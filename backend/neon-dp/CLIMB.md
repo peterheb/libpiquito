@@ -6100,3 +6100,136 @@ one decision. Across the two hosts, all 96 single-file
 CLI checks and 4800 files in the two sets of multi-file
 commands agreed within each model and input, including
 word times. The three-pass timings were separate.
+
+## 2026-12-12 — when a Cohere batch shrinks during warmup
+
+Hypothesis. A CPU batch can start with at least six chunks yet
+run fewer than six streams by its second step. The large decoder
+comparison counts streams and the small one counts chunks. If
+neither compares widths, a multi-lane encoder leaves the decoder
+using the whole pool. On a Linux GB10 a 601.85 s recording in
+PickBench Lite started with eight streams for one step, then five
+for 66. Test the smaller group on the live stream count while
+the large comparison has no pair under way. Keep any decision
+already made and check a recording which stays large as well.
+
+### Which change lost time?
+
+Linux GB10, ten X925 and ten A725, gcc 13.3, neon-sve,
+Cohere 2B. The first long file took 9.034 s at `a60f0b2`,
+9.043 s at `305788e`, 9.874 s at `0bd7039`, 9.762 s at
+`76335fa` and 9.700 s at `96ce834`. Four launches each,
+warm file cache. The slowdown starts at the pool change.
+The later choice of which encoder team lends a worker is
+under `PK_WIN_PAGES`, absent here. The two end binaries
+matched those of the independent review byte for byte.
+
+25 chunks, decoded eight, eight, eight and one. The first
+eight made one step together, then five made 66, four made
+six, three made two, two made 19 and one made 38. The first
+step warmed up the large comparison. There was never a
+pair to time at six streams or more. The small comparison
+never ran either. The encoder left 20 workers for the steps with two to five
+streams. On a 220.71 s recording in the same group the
+decoder chose ten.
+
+A temporary control set the decoder width for the **first
+batch only**. Four launches per choice. The encoder took
+2.09–2.16 s in these builds. Elapsed and process CPU seconds
+between starting the batch's decode and finishing it:
+
+| First decode | Elapsed |   CPU |
+| ------------ | ------: | ----: |
+| `305788e`    |   0.449 | 4.895 |
+| `96ce834`    |   1.800 | 5.136 |
+| forced 20    |   1.549 | 5.140 |
+| forced 10    |   0.249 | 2.327 |
+
+Use the increase in the existing generated token count.
+One token per stream that ran the step. Start on the fast
+group when several lanes shared the encoder and no decoder
+width has been chosen. Keep the existing two warmups for
+large batches. As soon as the large comparison times even
+one side of a pair, leave it the choice. Otherwise the
+first step below six starts the existing small comparison.
+Still require two wins of 10% each at constant stream count
+to widen. This trial lives for one batch. Restore the
+encoder width from the actual pool, including at early exit.
+No new cut, clock, thread count or model test.
+
+### Timings without the probes
+
+Whole commands, `--cpu -m MODEL --language en FILE`, one
+process per file. Stock is `a60f0b2`. Reviewed is `96ce834`.
+Eight blocks, two launches per build per file per block,
+second half in reverse order. Medians of block means.
+Speed is the median within-block ratio of reviewed time
+to new time. CPU is the median change in user plus system
+time for the whole process. Sum the two times within a
+block before comparing the group. The GB10's resident
+vLLM service stayed up. Check CPU and GPU load and worker
+activity around each run. All 128 plain commands matched
+stock text, including the pool experiment below. Eight
+additional JSON commands agreed on the full documents
+after removing engine and run, including word times.
+
+| Recording | Stock s | Reviewed s | Live streams s |  Speed |   CPU | Wins |
+| --------- | ------: | ---------: | -------------: | -----: | ----: | ---: |
+| 601.85 s  |   9.094 |      9.836 |          8.697 | 1.122× | -2.0% |  8/8 |
+| 220.71 s  |   3.261 |      3.194 |          3.189 | 1.002× | +0.3% |  4/8 |
+| Both      |   12.36 |      13.04 |          11.87 | 1.091× | -1.4% |  8/8 |
+
+Before this fix the pair ran at 0.948× stock. Individually
+0.926× and 1.018×. Duration alone does not identify the
+case. A short recording made from `tests/data/test.wav`
+reproduces it. Take the first nine seconds five times
+with one second of silence between copies. Append four
+seconds of silence and the samples from 2 to 2.55 s.
+With `--max-chunk 10`, 2B makes 33, 33, 33, 33, 33 and
+one token. For a second case use 26 s copies, eight seconds
+before the last extract and the default cut. For a control,
+six 26 s copies with a second between them and no tail.
+
+M5 Ultra, 36 workers, neon-sme, same eight mirrored blocks.
+Fresh `--cpu --json -v` with no language hint, compared
+with `96ce834`, live streams alone. The control shows the
+cost of starting narrow between the warmups in a batch that
+does reach the large comparison.
+
+| Input    | Model | Reviewed ms | Live streams ms |  Speed |    CPU | Wins |
+| -------- | ----- | ----------: | --------------: | -----: | -----: | ---: |
+| 53.55 s  | nano  |       156.5 |           141.8 | 1.106× | -18.3% |  8/8 |
+| 53.55 s  | 2B    |       446.4 |           419.0 | 1.062× | -11.2% |  8/8 |
+| 142.55 s | nano  |       337.7 |           299.4 | 1.129× | -23.1% |  8/8 |
+| 142.55 s | 2B    |       978.9 |           910.7 | 1.073× | -12.7% |  8/8 |
+| 161 s    | nano  |       329.1 |           329.2 | 0.999× |  +0.3% |  4/8 |
+| 161 s    | 2B    |      1017.6 |          1017.8 | 0.999× |  -0.1% |  3/8 |
+
+On Windows N1X the 53.55 s commands gave 1.018× and
+1.023×, 6/8 and 7/8 wins, CPU -3.8% and -4.8%.
+M4 Pro 1.009× and 1.008× in four blocks after reading
+the weights before a model switch. Set aside a first
+M4 comparison with page faults on switching models.
+See `backend/avx2/CLIMB.md` for the Ryzen tradeoff.
+
+Waiting for the first short step before changing the width
+also worked on the meeting. It cost 0.315 vs 0.264 s in
+the first decode in two traced runs each. Using the active
+count on entry to a step can count streams about to finish.
+On the GB10 53.55 s case that took 0.867 vs 0.819 s (2B),
+0.307 vs 0.286 s (nano), four launches each. Taking the
+count inside the decoder instead gave similar times but
+needed extra state through other call sites. On the Studio
+0.419 vs 0.420 s (2B), 0.143 vs 0.143 s (nano), six
+launches each. Kept the change in the CPU caller. A scratch
+test of the decision code with synthetic step counts, clocks,
+early stops and failures passed 156,706 cases under ASan and
+UBSan, including a pending large pair and restoring the pool.
+
+Two more controls. With live streams alone the Linux
+GB10 took 842 vs 1252 ms for the 53.55 s 2B command
+and 291 vs 505 ms for nano. Eight wins in eight mirrored
+blocks each, 1.494× and 1.735×. CPU -7.4% and -11.0%.
+Repeating the Windows N1X comparison for twelve blocks
+gave only 1.002× and 0.998×. At 142.55 s, 1.003× and
+1.016×. Do not count on the gain on another Arm board.

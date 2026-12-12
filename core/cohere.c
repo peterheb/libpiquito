@@ -1778,6 +1778,15 @@ typedef struct {
 } co_trial;
 
 static void co_try_width(pk_cohere *c, co_trial *t, size_t streams, double dt) {
+    /* Leave the large comparison alone once it has timed even
+     * one side of a pair. Its warmups can still be the last
+     * steps with enough streams to start it. */
+    if (c->dec_pairs || c->dec_race_nrun) {
+        t->step = 0;
+        return;
+    }
+    if (streams >= CO_DEC_RACE_MIN)
+        return;
     const int i = t->step++;
     if (streams <= 1 || (i > 1 && streams != t->streams) || !(dt > 0.0)) {
         c->wide = c->fast_nth;
@@ -1911,18 +1920,17 @@ static int co_run_chunks_batch(pk_cohere *c, const pk_audio *x, const pk_seg *se
             }
         }
         /* 2. Decode the wave together. Several encoder lanes share
-         * the whole pool without timing its two widths. A small wave
-         * never starts the large batch race either. Start such a
-         * wave on the fast cores. Keep a raced width between steps
-         * so a token doesn't wake workers the next one parks. On a
-         * 12900HK nano's decoder on test.wav took 142 ms against 164 ms
-         * (backend/avx2/CLIMB.md, 2026-12-11). */
+         * the whole pool without timing its two widths. Until the
+         * decoder chooses, keep the fast group between steps and
+         * count the streams that actually generated a token. On
+         * a GB10 a 2B wave fell from eight streams to five after
+         * one step. With ten workers it decoded in 0.25 s against
+         * 1.80 s on twenty (backend/neon-dp/CLIMB.md, 2026-12-12). */
         const int enc_wide = c->wide;
         co_trial trial = { 0 };
-        if (L > 1 && !c->dec_wide && nb < CO_DEC_RACE_MIN) {
+        if (L > 1 && !c->dec_wide && !c->dec_pairs && !c->dec_race_nrun) {
             c->wide = c->fast_nth;
-            if (!c->dec_pairs && !c->dec_race_nrun)
-                trial.step = 1;
+            trial.step = 1;
         }
         while (!rc) {
             co_slot *act[CO_BATCH_MAX];

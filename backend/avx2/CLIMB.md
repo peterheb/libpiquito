@@ -5221,3 +5221,74 @@ comparison for the short starts. It spends more CPU time
 where more workers help. There is no clip duration test.
 Keep explicit thread counts, accelerator inference and
 multi-lane encoding out of this decision.
+
+## 2026-12-12 — which work a warm pass leaves out
+
+A review on the Ryzen AI 9 365 found 0.99×, 0.99× and
+0.98× on the 60 s file. Its measurement was the best pass
+of `pktito-c bench --cpu`. An earlier comparison here
+included the start and first use of the transcriber. Test
+both on the reviewer's pair of binaries, and check the next
+files in one command separately. Stock is `a60f0b2`, new
+here is `96ce834`. Neither includes the live stream change.
+
+Vivobook on AC and Balanced, test.wav, ten physical cores,
+avx512-vnni. Six mirrored blocks per comparison. One launch
+of each executable each way round in a block, alternating
+which goes first. Medians of the within-block means. Speed
+is the median of the paired time ratios. CPU seconds are
+user plus kernel for the whole fresh command. Loaded is
+the best of three (Cohere) or five (v2) in a separate
+benchmark. Warm file cache for both. The reviewer's pair
+was clang 23.1.4. The last column repeats the fresh command
+with the earlier 23.1.7 pair.
+
+| Model |    Fresh ms |  Speed |         CPU s |   Loaded ms |  Speed | Fresh 23.1.7 |
+| ----- | ----------: | -----: | ------------: | ----------: | -----: | -----------: |
+| 2B    | 2166 → 2016 | 1.075× | 17.97 → 16.48 | 1655 → 1648 | 1.001× |       1.097× |
+| nano  |   650 → 551 | 1.168× |   5.20 → 3.84 |   393 → 399 | 0.989× |       1.186× |
+| v2    |   698 → 618 | 1.127× |   5.69 → 5.03 |   461 → 453 | 1.020× |       1.134× |
+
+Every fresh comparison won six of six blocks on both pairs.
+360 processes across the comparisons. With the same file
+three times in one `--cpu --json -v` command, the 2B first
+transcription took 1895 → 1714 ms on the reviewer's pair.
+The two following files averaged 1639 → 1643 ms, 1.000×
+by paired medians. Same document including word times on
+each file per model after removing engine and run.
+
+The mapped read runs once. The three chunks still run on
+two teams of five. With more chunks than teams the lending
+rule above uses the first team in both cases. And on this
+chip the six smaller cores can help. On the reviewer's
+loaded 2B comparison the encoder took 1382 → 1380 ms,
+generation 204 → 213 ms. Little changed there. Keep first
+use and later calls separate when reporting this board.
+
+### A wave that loses a stream early
+
+The live stream trial is described in `backend/neon-dp/CLIMB.md`
+under the same date. Compared with `96ce834`, eight mirrored
+blocks of fresh `--cpu --json -v` commands on the 53.55 s
+test.wav construction with `--max-chunk 10`. Live streams
+alone on this Ryzen gave 1.027× on 2B (7/8, CPU -3.6%)
+and 0.970× on nano (1/8, CPU +2.2%). The smaller group
+does not always win. Recheck with other chunk lengths and
+the same teams with six streams throughout.
+
+Twelve more blocks, same comparison, on the Ryzen.
+With nano, 0.969× at 53.55 s (4/12), 0.977× at 142.55 s
+(2/12). In both, six fell to five. Five copies of 14 s
+with `--max-chunk 15` actually gave seven streams. Six
+remained long enough for the existing comparison. 1.000×.
+Keeping six busy throughout the comparison gave 0.994×,
+the unchanged three-chunk minute 0.978×. On 2B the short
+construction gave 0.999×. On the Surface 8 with four
+cores the multi-lane choice is out. Eight blocks of the
+53.55 s comparison gave 0.993× for nano and 1.000× for 2B.
+
+Allow for a few percent lost on the Ryzen when five streams
+could make good use of all ten workers. Making an exception
+for five would lose the large wins on the GB10 and Studio.
+Keep the existing comparison on the actual work. The next
+entry checks the changes together.
