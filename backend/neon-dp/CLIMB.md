@@ -6233,3 +6233,139 @@ blocks each, 1.494× and 1.735×. CPU -7.4% and -11.0%.
 Repeating the Windows N1X comparison for twelve blocks
 gave only 1.002× and 0.998×. At 142.55 s, 1.003× and
 1.016×. Do not count on the gain on another Arm board.
+
+## 2026-12-12 — a worker that woke too late
+
+Hypothesis. In the pool at `0bd7039` a worker can miss a whole
+job. If the worker wakes too late to claim an item it goes
+straight back to sleep. With many very short jobs a caller
+can spend most of its time broadcasting to sleepers. Let the
+worker test for work in the outer loop after any wake so that
+the usual bounded polling applies to an active worker even
+after a miss. No lock around publishing a job, no shared
+waiter count and no change to the spin limit. Test separately
+from the live stream count, including on Parakeet.
+
+### Where the caller waited
+
+The 53.55 s public case above, Linux GB10, Cohere 2B.
+First probes, six launches each. Time on the calling thread
+from filling in a job up to calling `take`, summed over
+the decode. Includes the publication, the broadcast and
+any time descheduled there. 411 ms of a 450 ms decode in
+`96ce834`. Locking around the publication and broadcast
+cut the interval to 12 ms in a 79 ms decode. Cutting the
+polls to 2,000 gave 930 ms in 943 ms. Raising them to
+200,000 gave 18 ms in 88 ms and raised whole-command CPU
+time from 11.22 to 12.37 s.
+
+Rejected the extra lock. On the M5 Ultra the command took
+444 ms before it and 504 ms after. Locking after publication
+gave 503 ms and a trylock 495 ms. In a second comparison
+a flag for any waiter with a lock, a check for items left
+or a trylock gave 497, 494 and 484 ms against 441 ms.
+Going back to the outer loop on wake needed none of these.
+On the GB10 four uninstrumented launches each took a median
+of 1.496 s before and 0.807 s after, without the change to
+Cohere. On the Studio 445 and 427 ms. Adding the waiter
+flag and lock to that took 459 ms on the Studio.
+
+Check the explanation with the same timers in all four
+builds. Eight mirrored blocks, 16 launches per row. Each
+decode made the same 2,970 pool calls. Medians over launches,
+ms, and voluntary context switches for the whole process.
+The caller's share includes work it did itself. The final
+wait is after that share, up to observing all items done.
+These intervals are timed separately. Their medians need
+not sum to the decode time, which also includes serial work.
+
+| Change from `96ce834` | Publish and wake | Caller's share | Final wait | Decode | Switches |
+| --------------------- | ---------------: | -------------: | ---------: | -----: | -------: |
+| None                  |            512.4 |           22.5 |        9.2 |  549.8 |   38,611 |
+| Poll again            |              5.5 |           40.3 |       21.7 |   72.5 |    6,482 |
+| Live streams          |             33.1 |           50.4 |       11.2 |   96.9 |    9,222 |
+| Both                  |              0.3 |           50.7 |        9.6 |   65.3 |    5,757 |
+
+A wake does not grant an item. The outer loop tests the
+job count and width together and needs a successful acquire
+to use the callback. It still checks for a borrowed call.
+The stop test is still under the mutex. An inactive worker
+parks without polling. An active one can now poll even
+after a wake with no work. This can spend more CPU time.
+A spurious wake is safe for the same reason as a late one.
+
+### Whole processes on the Linux GB10
+
+Same eight mirrored blocks and medians as the live stream
+comparison, now without timers in the C code. Increment is
+the paired speedup from adding just the wake change to
+`0feb91d`. CPU is the change from `96ce834` to both.
+The two long files were separate commands. The last row
+was one command with 31 short English files.
+
+| Model and input | Stock s | Reviewed s | Live streams s | Both s | Increment | Both vs reviewed | Both vs stock |    CPU |
+| --------------- | ------: | ---------: | -------------: | -----: | --------: | ---------------: | ------------: | -----: |
+| 2B 601.85 s     |   9.094 |      9.836 |          8.697 |  8.492 |    1.023× |           1.161× |        1.070× |  -0.5% |
+| 2B 220.71 s     |   3.261 |      3.194 |          3.189 |  3.058 |    1.044× |           1.047× |        1.061× |  +1.6% |
+| 2B both files   |   12.36 |      13.04 |          11.87 |  11.56 |    1.027× |           1.131× |        1.070× |  -0.3% |
+| 2B 53.55 s      |   0.898 |      1.252 |          0.842 |  0.802 |    1.043× |           1.583× |        1.119× |  -6.3% |
+| nano 53.55 s    |   0.316 |      0.505 |          0.291 |  0.263 |    1.096× |           1.918× |        1.200× | -11.4% |
+| v2 shorts       |   1.734 |      3.015 |          3.047 |  1.473 |    1.948× |           1.965× |        1.189× |  -2.0% |
+
+Both changes together beat both stock and reviewed in all
+eight blocks of every row. The v2 speed varies. Minutes
+apart, 31 files in one JSON command gave 1.360× against
+reviewed in six more blocks, CPU +15.5%. Either worker
+loop can finish with the encoder on ten or twenty workers.
+With ten given by `-t`, 1.581 → 1.319 s, 1.198×. With
+twenty, 4.081 → 1.750 s, 2.342×. All six blocks won at
+either width. CPU -1.2% and -2.3% at the fixed widths.
+The mix of choices matters to the CPU bill. Against stock
+the first comparison spent 18.4% more CPU time for v2 shorts.
+
+Six blocks on other recordings. The two Lite files together
+gave 1.048× nano and 1.000× v2 against reviewed, CPU +2.2%
+and level. A public 640 s Wonderland chapter, separate from
+the trials, gave 1.009× on 2B and 1.021× on nano,
+CPU +4.4% and +1.1%. One v2 long trial overlapped active
+vLLM work and was discarded and repeated. The ordinary
+minute gave 1.043× 2B, 1.121× nano and 1.016× v2.
+
+### Controls on the other machines
+
+M5 Ultra, compared with `96ce834`. Eight mirrored blocks,
+whole CPU commands. On the public 53.55 and 142.55 s
+recordings the two changes gave 1.112× and 1.133× for
+nano, 1.073× and 1.075× for 2B. CPU fell 18–24% for nano
+and 11–13% for 2B. With six streams throughout the comparison,
+1.010× and 1.005×. On the minute 1.010× and 1.013×,
+and v2 1.019×. On Wonderland in six more blocks, 1.006×
+and 1.002×. In a three-file command on the 142.55 s
+recording, files two and three alone averaged 1.086×
+and 1.041× the earlier speed. On the M4 Pro with weights
+read before changing models, four blocks across seven
+cases gave 0.988–1.016×.
+
+RTX Spark N1X, Windows. Eight blocks on the two models
+on 53.55 s, the six-stream control and the minute, plus
+v2 on the minute. Range 0.991–1.012×. A second set of
+twelve blocks using 142.55 s instead of the steady six
+gave 0.996–1.011×. CPU -3.0% to +1.8% on the repeat.
+On the minute with forced Vulkan, six blocks gave 1.009×
+nano, 1.004× 2B, 0.997× v2. Nano spent 15.6% more CPU time
+in this comparison. In twelve more blocks, 1.000×,
+CPU +2.6%, or 0.996× and +4.8% with three files.
+See `backend/avx2/CLIMB.md` for the Intel and AMD results.
+
+The C checks passed for both builds on these four hosts
+and three x86 hosts. M4 Pro, full check with Silero
+`446da2a` (the optional no-dither golden file absent).
+An extra comparison of stock to both changes on the M4 Pro
+matched on all 1,680 JSON documents without engine and run.
+200 LibriSpeech for v2, 360 FLEURS for v3 and all 560 on
+each Cohere size. ASan and UBSan on the Macs and 12900HK,
+TSan on both Macs. An extra test on M4 Pro broadcast to
+both queues with no work while jobs and borrowed calls
+came and went. 160,000 jobs and 3,480 loans at 2, 4, 8 and
+16 workers under each sanitizer run. Each item once within
+its allowed width. Also checked the serial pool.

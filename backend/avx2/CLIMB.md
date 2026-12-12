@@ -5292,3 +5292,53 @@ could make good use of all ten workers. Making an exception
 for five would lose the large wins on the GB10 and Studio.
 Keep the existing comparison on the actual work. The next
 entry checks the changes together.
+
+## 2026-12-12 — live streams and polling again after a wake
+
+See `backend/neon-dp/CLIMB.md` for why a worker that
+missed its job might still help with the next one.
+Check the two changes together against `96ce834`. Same
+whole-command method as above. Each row covers the public
+53.55 s case that loses a stream after one step, the 161 s
+case with six streams and the 60 s `tests/data/test.wav`.
+Speed above one favours the candidate. Six mirrored blocks
+on the 12900HK, eight on each Windows machine.
+
+| CPU            | 53 s nano | 53 s 2B | 161 s nano | 161 s 2B | 60 s nano | 60 s 2B | 60 s v2 |
+| -------------- | --------: | ------: | ---------: | -------: | --------: | ------: | ------: |
+| 12900HK        |    1.000× |  1.006× |     1.022× |   0.997× |    0.997× |  0.999× |  1.003× |
+| Surface 8      |    1.011× |  1.009× |     0.982× |   0.989× |    1.000× |  1.004× |  1.010× |
+| Ryzen AI 9 365 |    0.968× |  1.013× |     0.981× |   1.001× |    1.008× |  0.999× |  0.998× |
+
+On the 12900HK the smaller group spent 8.5% and 4.7% less
+process CPU time on the 53.55 s cases at about the same
+elapsed time. On the Surface 8 the largest CPU increase
+was 1.7% (161 s nano). On the Ryzen, 4.4% on the minute
+with nano. In the Ryzen repeat of twelve blocks the minute
+gave 1.001× at the same CPU cost. 53.55 s nano gave 0.990×,
+CPU -0.9%, and 142.55 s nano gave 0.980× (3 wins in 12),
+CPU +0.8%. Allow for a small loss there. 53.55 s 2B gave
+1.006× in the repeat, CPU -0.7%. Kept the same rule on
+both families.
+
+Ryzen, another six blocks against stock `a60f0b2`, clang
+23.1.7 on both builds, the 60 s file three times in one
+process. Ratios for the first transcription, the mean of
+the next two, and the best loaded time in a separate
+`bench --cpu` command. Six wins in six on every first file.
+
+| Model | First file | Files two and three | Best loaded |
+| ----- | ---------: | ------------------: | ----------: |
+| 2B    |     1.090× |              1.005× |      1.002× |
+| nano  |     1.200× |              1.002× |      0.987× |
+| v2    |     1.111× |              1.000× |      1.000× |
+
+Forced Vulkan on the minute against `96ce834`, six mirrored
+blocks, same driver per machine. 12900HK (Iris Xe, Linux)
+gave 1.007× nano, 1.002× 2B, 1.001× v2. Surface 8 (Iris Xe,
+Windows) 1.001×, 0.995× and 1.000×. Each document matched
+the earlier branch on the same device including word times.
+The `check-c` comparisons to CPU are separate. With forced
+GPU both Intel machines passed 127 Vulkan cases on both
+builds. The Vivobook passed 136 on the Radeon 880M. The
+default there still declines the GPU.

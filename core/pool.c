@@ -165,8 +165,13 @@ static void *worker(void *v) {
             spins++;
         } else {
             pthread_mutex_lock(&p->mu);
-            while (!p->quit && !aside(p, id)
-                   && !can_take(atomic_load_explicit(&p->left, memory_order_relaxed), id)) {
+            /* Recheck in the outer loop on every wake. Even if the
+             * last item is gone, an active worker can poll for the
+             * next job. Returning straight to sleep cost 1.50 s
+             * against 0.81 s on a GB10 in a 2B command with five
+             * streams (backend/neon-dp/CLIMB.md, 2026-12-12). */
+            if (!p->quit && !aside(p, id)
+                && !can_take(atomic_load_explicit(&p->left, memory_order_relaxed), id)) {
                 const int idle = id >= atomic_load_explicit(&p->active, memory_order_relaxed);
                 pthread_cond_wait(idle ? &p->idle : &p->cv, &p->mu);
             }
