@@ -5,8 +5,8 @@
  *
  * Supports head dims dk <= 160 (multiple of 16: tiny dk=16, nano dk=96,
  * 2B dk=160) and uneven multi-chunk batches B <= 4 via per-slot lengths T0..T3.
- * Zero dynamically-indexed arrays (explicit vec4/vec2 register accumulators so
- * compilers never spill to local memory). ~16.3 KB LDS -> high occupancy.
+ * The accumulators are explicit vec4/vec2 registers. The workgroup
+ * shares 14.2 KiB, down from 16.3 (gpu/CLIMB.md, 2026-12-11).
  *
  * Dispatch: (H, (T_stride + 31) / 32, B).
  */
@@ -26,8 +26,9 @@ layout(push_constant) uniform PC {
     uint  T0, T1, T2, T3;
 };
 
-shared float sQ[32][17];
 shared float sTile[16][161]; /* K[16][32] transposed or V[16][dk <= 160] row-major */
+/* Queries, then scores and probabilities. The barrier after the
+ * last QK product frees this tile, the last V barrier frees it again. */
 shared float sS[32][33];
 
 void main() {
@@ -73,15 +74,15 @@ void main() {
         uint jj1 = base_t + min(j0 + ly + 16u, T - 1u);
 
         for (uint kd = 0u; kd < dk; kd += 16u) {
-            sQ[ly      ][lx] = Q[qi0 * D + ho + kd + lx];
-            sQ[ly + 16u][lx] = Q[qi1 * D + ho + kd + lx];
+            sS[ly      ][lx] = Q[qi0 * D + ho + kd + lx];
+            sS[ly + 16u][lx] = Q[qi1 * D + ho + kd + lx];
             sTile[lx][ly      ] = K[jj0 * D + ho + kd + lx];
             sTile[lx][ly + 16u] = K[jj1 * D + ho + kd + lx];
             barrier();
 
             for (uint d = 0u; d < 16u; d++) {
-                float q0 = sQ[ly      ][d];
-                float q1 = sQ[ly + 16u][d];
+                float q0 = sS[ly      ][d];
+                float q1 = sS[ly + 16u][d];
                 float k0 = sTile[d][lx      ];
                 float k1 = sTile[d][lx + 16u];
                 s00 = fma(q0, k0, s00); s01 = fma(q0, k1, s01);
@@ -120,15 +121,11 @@ void main() {
         sS[ly + 16u][lx      ] = p10; sS[ly + 16u][lx + 16u] = p11;
         barrier();
 
+        /* Accumulate the two row sums as we read probabilities for V,
+         * still visiting keys 0..nk-1 in order. */
         float lt0 = 0.0, lt1 = 0.0;
-        for (uint k = 0u; k < nk; k++) {
-            lt0 += sS[ly      ][k];
-            lt1 += sS[ly + 16u][k];
-        }
         o0a *= a0; o0b *= a0; o0c *= a0;
         o1a *= a1; o1b *= a1; o1c *= a1;
-        l_run0 = l_run0 * a0 + lt0; m_run0 = mn0;
-        l_run1 = l_run1 * a1 + lt1; m_run1 = mn1;
 
         for (uint kc = 0u; kc < nk; kc += 16u) {
             uint nkc = min(16u, nk - kc);
@@ -143,6 +140,7 @@ void main() {
                 for (uint k = 0u; k < nkc; k++) {
                     float w0 = sS[ly      ][kc + k];
                     float w1 = sS[ly + 16u][kc + k];
+                    lt0 += w0; lt1 += w1;
                     vec4 va = vec4(sTile[k][lx +  0u], sTile[k][lx + 16u],
                                    sTile[k][lx + 32u], sTile[k][lx + 48u]);
                     vec2 vb = vec2(sTile[k][lx + 64u], sTile[k][lx + 80u]);
@@ -153,6 +151,7 @@ void main() {
                 for (uint k = 0u; k < nkc; k++) {
                     float w0 = sS[ly      ][kc + k];
                     float w1 = sS[ly + 16u][kc + k];
+                    lt0 += w0; lt1 += w1;
                     vec4 va = vec4(sTile[k][lx +  0u], sTile[k][lx + 16u],
                                    sTile[k][lx + 32u], sTile[k][lx + 48u]);
                     vec4 vb = vec4(sTile[k][lx + 64u], sTile[k][lx + 80u],
@@ -165,6 +164,7 @@ void main() {
                 for (uint k = 0u; k < nkc; k++) {
                     float w0 = sS[ly      ][kc + k];
                     float w1 = sS[ly + 16u][kc + k];
+                    lt0 += w0; lt1 += w1;
                     float v_0 = sTile[k][lx];
                     o0a.x = fma(w0, v_0, o0a.x); o1a.x = fma(w1, v_0, o1a.x);
                     if (nd > 1u) { float v_1 = sTile[k][lx +  16u]; o0a.y = fma(w0, v_1, o0a.y); o1a.y = fma(w1, v_1, o1a.y); }
@@ -180,6 +180,8 @@ void main() {
             }
             barrier();
         }
+        l_run0 = l_run0 * a0 + lt0; m_run0 = mn0;
+        l_run1 = l_run1 * a1 + lt1; m_run1 = mn1;
     }
 
     if (i0 + ly < T) {

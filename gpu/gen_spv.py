@@ -25,6 +25,7 @@ import tempfile
 # require vulkan1.3).
 VULKAN13_SHADERS = {
     "gemm_q8_t2",
+    "gemm_q8_t2_xe",
     "gemm_w8a16_t1",
 }
 

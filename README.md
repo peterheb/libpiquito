@@ -35,7 +35,7 @@ that asks for them (below, "The Neural Engine and NPUs").
 | what it does | a recording to punctuated, cased text, every token with its time; long recordings cut at their silences; live input transcribed at its pauses; subtitles                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | audio        | WAV: PCM 8/16/24/32, float 32/64, A-law, mu-law, EXTENSIBLE, RF64, streamed from a pipe; AIFF and AIFF-C: PCM 8 to 32 bits either byte order, float 32/64, A-law, mu-law; any channel count; any rate, brought to 16 kHz                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | NPUs         | opt-in, in a build that asks for one: the encoder on Apple's Neural Engine (`make ANE=1`) or a Snapdragon's Hexagon NPU (`make QNN=1`), in fp16, from model files made for it ("The Neural Engine and NPUs")                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| GPUs         | on by default on Linux and Windows (`VULKAN=1`, off on macOS and Android; override with `VULKAN=0/1`): zero-SDK Vulkan compute acceleration for both Parakeet TDT 0.6B and Nemotron-3 Diarization, lazily loaded (`libvulkan.so.1` / `vulkan-1.dll`) with per-model auto-adoption and quiet CPU fallback ("Vulkan GPU acceleration")                                                                                                                                                                                                                                                                                                                                                                               |
+| GPUs         | on by default on Linux and Windows (`VULKAN=1`, off on macOS and Android; override with `VULKAN=0/1`): zero-SDK Vulkan compute acceleration for Parakeet, Cohere Transcribe 2 and Nemotron-3 Diarization, lazily loaded (`libvulkan.so.1` / `vulkan-1.dll`) with per-model auto-adoption and quiet CPU fallback ("Vulkan GPU acceleration")                                                                                                                                                                                                                                                                                                                                                                        |
 | dependencies | the C library, libm and pthreads (plus `libdl` on Linux when `VULKAN=1`; Vulkan driver loaded lazily at run time if present)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | systems      | Linux, macOS, and Windows 10 and later (built with MSYS2's MinGW-w64 gcc)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
@@ -354,9 +354,10 @@ The GB10's and the 9950X's defaults put the encoder on the GPU, which the
 probe's list adopts for Parakeet at tier 1 ("Vulkan GPU acceleration"): 2.9
 to 3.0 times the GB10's twenty cores and 3.3 to 3.4 times the 9950X's
 sixteen. Under WSL2 the 9950X shows no Vulkan GPU and its default is the
-CPU's. The 12900HK's Iris Xe, the Pi 5's V3D and the Snapdragons' Adrenos
-the probe declines (0.52 to 0.65, 0.02 and 0.12 of their CPUs' rate), so
-the default there is the CPU's path and its bytes, at its speed: v2 in
+CPU's. In this test, before the Iris Xe work below, the probe declined
+the 12900HK's Iris Xe, the Pi 5's V3D and the Snapdragons' Adrenos
+(0.52 to 0.65, 0.02 and 0.12 of their CPUs' rate). The default there
+ran on the CPU and gave its bytes at its speed. It ran v2 in
 144.04 s against `--cpu`'s 143.87 on the 12900HK, 660.30 against 658.76 on
 the Pi 5. The M4 Pro's 131x in the table above was `neon-dp`'s, before
 `neon-sme`, and the 12900HK's and the GB10's there are six of the chapters.
@@ -529,15 +530,25 @@ whenever it runs within 85% of Tier 2 (stepping down automatically to compact
 Tier 2 if FP16 weights exceed 85% of available VRAM/RAM). Auto-adoption is
 per-model so a GPU is only used where it wins on speed for the model it runs:
 
-- **Discrete GPUs:** adopted for both models when GPU beats CPU by ≥1.35×.
+- **Discrete GPUs:** adopted for all three when GPU beats CPU by ≥1.35×.
 - **Unified iGPUs:** verified unified chips recorded in `gpu/CLIMB.md` run a
   ~2 ms 64×64×64 correctness check on their verified tier and adopt each model
-  they beat the host CPU on (NVIDIA GB10 / N1X for both models; AMD Strix Halo
-  and Vega 8 for the diarizer only, keeping Parakeet on CPU) with zero timing
-  jitter across runs. Unlisted unified iGPUs auto-adopt the diarizer when GPU
-  beats CPU by ≥1.50× and stay on CPU for Parakeet (pass `--gpu` to force).
+  they beat the host CPU on. NVIDIA GB10 / N1X runs ASR and diarization.
+  AMD Strix Halo and Vega 8 run the diarizer only. These choices are stable
+  across runs. Unlisted unified iGPUs auto-adopt the diarizer when GPU
+  beats CPU by ≥1.50× and stay on CPU for Parakeet and Cohere.
 
-Both encoders run end-to-end on the GPU, with read-only GPU weight caching
+On **Intel Iris Xe**, try `--gpu` for long recordings or repeated use of a
+loaded model. On a 12900HK (Linux) and an 1185G7 (Windows), a 640 s chapter
+took 6.4 and 7.6 s with Parakeet v3, 4.8 and 4.5 s with Cohere nano, and
+16.2 and 16.3 s with Cohere 2B, including startup. The decoder still runs
+on the CPU. Both machines default to CPU for speech recognition. It was
+quicker for a single 12 s clip and gives exact results. GPU output can
+differ in punctuation, words and word times ([measurements and accuracy
+checks](gpu/CLIMB.md#2026-12-11--results-on-the-two-iris-xe-drivers),
+2026-12-11).
+
+The encoders run end-to-end on the GPU, with read-only GPU weight caching
 per `pk_model`. A diarizer's step is one `vkQueueSubmit`. A Parakeet encode
 is one where the GPU finishes it in about 0.4 s and several of that size
 where it does not, because a driver may stop a submission that runs for

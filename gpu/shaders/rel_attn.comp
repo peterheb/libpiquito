@@ -2,10 +2,9 @@
 
 /* Parakeet Transformer-XL relative self-attention (BQ=32 x BK=32 FlashAttention).
  *
- * 16x16 = 256 threads; zero dynamically-indexed arrays (all accumulators in
- * explicit vec4 registers so compilers never spill to local memory).
- * ~15.5 KB LDS -> high occupancy across RTX 5090, GB10, Strix Halo, Vega 8,
- * and Intel GPUs. Dispatch: (H, (T + 31) / 32, 1).
+ * 16x16 = 256 threads with explicit vec4 accumulators. The workgroup
+ * shares 12.2 KiB, down from 15.3 (gpu/CLIMB.md, 2026-12-11).
+ * Dispatch in (H, (T_stride + 31) / 32, B) workgroups.
  */
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
@@ -27,16 +26,13 @@ layout(push_constant) uniform PC {
     uint  T0, T1, T2, T3; /* actual frame counts for batch slots 0..3 */
 };
 
-shared float sQ[32][17];
-shared float sTile[16][129]; /* P[16][63], K[16][32], or row-major V[16][128] */
+shared float sTile[16][129]; /* P and K together, then V[16][128] */
+/* The two biased queries, then the scores and probabilities. */
 shared float sS[32][33];
-shared float sBu[128];
-shared float sBv[128];
 
 void main() {
     uint lx  = gl_LocalInvocationID.x; /* 0..15 */
     uint ly  = gl_LocalInvocationID.y; /* 0..15 */
-    uint tid = ly * 16u + lx;          /* 0..255 */
     uint h   = gl_WorkGroupID.x;
     uint i0  = gl_WorkGroupID.y * 32u;
     uint bi  = gl_WorkGroupID.z;
@@ -58,12 +54,6 @@ void main() {
         return;
     }
 
-    if (tid < dk) {
-        sBu[tid] = Params[bu_off + ho + tid];
-        sBv[tid] = Params[bv_off + ho + tid];
-    }
-    barrier();
-
     float m_run0 = -3.402823466e38, l_run0 = 0.0;
     float m_run1 = -3.402823466e38, l_run1 = 0.0;
     vec4 o0a = vec4(0.0), o0b = vec4(0.0);
@@ -84,39 +74,40 @@ void main() {
         int p_base = int(T_stride) - 1 - int(i0 + 31u) + int(j0);
 
         for (uint kd = 0u; kd < dk; kd += 16u) {
-            /* Load Q[i0..i0+31][kd..kd+15] + P[p_base..p_base+62][kd..kd+15] */
-            sQ[ly      ][lx] = Q[qi0 * D + ho + kd + lx];
-            sQ[ly + 16u][lx] = Q[qi1 * D + ho + kd + lx];
+            /* Add each bias once on load. P occupies columns 0..62
+             * and K 64..95, so one barrier makes both available.
+             * Keep the P products before K in each group of 16. */
+            float bv = Params[bv_off + ho + kd + lx];
+            float bu = Params[bu_off + ho + kd + lx];
+            float iq0 = Q[qi0 * D + ho + kd + lx];
+            float iq1 = Q[qi1 * D + ho + kd + lx];
+            sS[ly      ][lx      ] = iq0 + bv;
+            sS[ly + 16u][lx      ] = iq1 + bv;
+            sS[ly      ][lx + 16u] = iq0 + bu;
+            sS[ly + 16u][lx + 16u] = iq1 + bu;
             for (uint r = ly; r < 63u; r += 16u) {
                 uint pr = uint(clamp(p_base + int(r), 0, p_max));
                 sTile[lx][r] = P[pr * D + ho + kd + lx];
             }
+            uint jj0 = base_t + min(j0 + ly,       T - 1u);
+            uint jj1 = base_t + min(j0 + ly + 16u, T - 1u);
+            sTile[lx][64u + ly      ] = K[jj0 * D + ho + kd + lx];
+            sTile[lx][64u + ly + 16u] = K[jj1 * D + ho + kd + lx];
             barrier();
 
             for (uint d = 0u; d < 16u; d++) {
-                float bv = sBv[kd + d];
-                float q0 = sQ[ly      ][d] + bv;
-                float q1 = sQ[ly + 16u][d] + bv;
+                float q0 = sS[ly      ][d];
+                float q1 = sS[ly + 16u][d];
                 s00 = fma(q0, sTile[d][pr0],       s00);
                 s01 = fma(q0, sTile[d][pr0 + 16u], s01);
                 s10 = fma(q1, sTile[d][pr1],       s10);
                 s11 = fma(q1, sTile[d][pr1 + 16u], s11);
             }
-            barrier();
-
-            /* Load K[j0..j0+31][kd..kd+15] transposed into sTile[0..15][0..31] */
-            uint jj0 = base_t + min(j0 + ly,       T - 1u);
-            uint jj1 = base_t + min(j0 + ly + 16u, T - 1u);
-            sTile[lx][ly      ] = K[jj0 * D + ho + kd + lx];
-            sTile[lx][ly + 16u] = K[jj1 * D + ho + kd + lx];
-            barrier();
-
             for (uint d = 0u; d < 16u; d++) {
-                float bu = sBu[kd + d];
-                float q0 = sQ[ly      ][d] + bu;
-                float q1 = sQ[ly + 16u][d] + bu;
-                float k0 = sTile[d][lx      ];
-                float k1 = sTile[d][lx + 16u];
+                float q0 = sS[ly      ][d + 16u];
+                float q1 = sS[ly + 16u][d + 16u];
+                float k0 = sTile[d][64u + lx      ];
+                float k1 = sTile[d][64u + lx + 16u];
                 s00 = fma(q0, k0, s00); s01 = fma(q0, k1, s01);
                 s10 = fma(q1, k0, s10); s11 = fma(q1, k1, s11);
             }
@@ -129,12 +120,14 @@ void main() {
         s10 = v0 ? s10 * scale : -3.402823466e38;
         s11 = v1 ? s11 * scale : -3.402823466e38;
 
-        sS[ly      ][lx      ] = s00; sS[ly      ][lx + 16u] = s01;
-        sS[ly + 16u][lx      ] = s10; sS[ly + 16u][lx + 16u] = s11;
+        /* Each thread has two of the 32 scores in each row.
+         * Masked scores already hold the least possible value. */
+        sS[ly      ][lx      ] = max(s00, s01);
+        sS[ly + 16u][lx      ] = max(s10, s11);
         barrier();
 
         float mt0 = -3.402823466e38, mt1 = -3.402823466e38;
-        for (uint k = 0u; k < nk; k++) {
+        for (uint k = 0u; k < 16u; k++) {
             mt0 = max(mt0, sS[ly      ][k]);
             mt1 = max(mt1, sS[ly + 16u][k]);
         }
@@ -154,16 +147,10 @@ void main() {
         barrier();
 
         float lt0 = 0.0, lt1 = 0.0;
-        for (uint k = 0u; k < nk; k++) {
-            lt0 += sS[ly      ][k];
-            lt1 += sS[ly + 16u][k];
-        }
         o0a *= a0; o0b *= a0;
         o1a *= a1; o1b *= a1;
-        l_run0 = l_run0 * a0 + lt0; m_run0 = mn0;
-        l_run1 = l_run1 * a1 + lt1; m_run1 = mn1;
 
-        /* Prob * V in 16-key chunks with zero dynamic array indexing */
+        /* Sum each row in the original key order while multiplying by V. */
         for (uint kc = 0u; kc < nk; kc += 16u) {
             uint nkc = min(16u, nk - kc);
             uint jv  = base_t + min(j0 + kc + ly, T - 1u);
@@ -177,6 +164,7 @@ void main() {
                 for (uint k = 0u; k < nkc; k++) {
                     float w0 = sS[ly      ][kc + k];
                     float w1 = sS[ly + 16u][kc + k];
+                    lt0 += w0; lt1 += w1;
                     vec4 va = vec4(sTile[k][lx +  0u], sTile[k][lx + 16u],
                                    sTile[k][lx + 32u], sTile[k][lx + 48u]);
                     vec4 vb = vec4(sTile[k][lx + 64u], sTile[k][lx + 80u],
@@ -188,6 +176,7 @@ void main() {
                 for (uint k = 0u; k < nkc; k++) {
                     float w0 = sS[ly      ][kc + k];
                     float w1 = sS[ly + 16u][kc + k];
+                    lt0 += w0; lt1 += w1;
                     float v_0 = sTile[k][lx];
                     o0a.x = fma(w0, v_0, o0a.x); o1a.x = fma(w1, v_0, o1a.x);
                     if (nd > 1u) { float v_1 = sTile[k][lx + 16u]; o0a.y = fma(w0, v_1, o0a.y); o1a.y = fma(w1, v_1, o1a.y); }
@@ -201,6 +190,8 @@ void main() {
             }
             barrier();
         }
+        l_run0 = l_run0 * a0 + lt0; m_run0 = mn0;
+        l_run1 = l_run1 * a1 + lt1; m_run1 = mn1;
     }
 
     if (i0 + ly < T) {

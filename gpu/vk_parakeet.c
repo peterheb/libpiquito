@@ -680,10 +680,7 @@ static void cmd_gemm(pk_vk_ctx *c, VkCommandBuffer cmd, const pk_vk_pipe *gp,
                      VkDescriptorSet ds, const vk_mat *w, uint32_t T,
                      uint32_t bias_off, uint32_t flags) {
     pk_vk_pc_gemm pc = { w->R, w->K, T, w->R, w->w_off, w->ws_off, bias_off, flags };
-    c->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gp->pipe);
-    c->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gp->pl, 0, 1, &ds, 0, NULL);
-    c->vkCmdPushConstants(cmd, gp->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
-    c->vkCmdDispatch(cmd, (w->R + 63u) / 64u, (T + 63u) / 64u, 1u);
+    pk_vk_cmd_gemm(c, cmd, gp, ds, &pc);
 }
 
 static void cmd_qcast(pk_vk_ctx *c, VkCommandBuffer cmd, VkDescriptorSet ds,
@@ -717,7 +714,7 @@ static void cmd_conv2d(pk_vk_ctx *c, VkCommandBuffer cmd, VkDescriptorSet ds,
     c->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipe);
     c->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p->pl, 0, 1, &ds, 0, NULL);
     c->vkCmdPushConstants(cmd, p->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
-    c->vkCmdDispatch(cmd, (C + 63u) / 64u, Fo, To);
+    c->vkCmdDispatch(cmd, (C + 63u) / 64u, Fo, (To + 3u) / 4u);
 }
 
 /* ----------------------------------------------------------- public API --- */

@@ -1,9 +1,9 @@
 #version 450
 
-/* Parakeet 2D 3x3 stride-2 convolution (conv0: cin=1 -> C, or dw1/dw2: depthwise C -> C).
+/* Parakeet and Cohere 2D 3x3 stride-2 convolution (conv0: cin=1 -> C, or dw1/dw2: depthwise C -> C).
  * Exact match to backend/ref pk_k_conv3x3s2.
  *
- * Dispatch: ((C + 63) / 64, Fo, To), where Fo = (Fi + 1) / 2, To = (Ti + 1) / 2.
+ * Dispatch: ((C + 63) / 64, Fo, (To + 3) / 4), where Fo = (Fi + 1) / 2, To = (Ti + 1) / 2.
  */
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
@@ -23,28 +23,52 @@ layout(push_constant) uniform PC {
 void main() {
     uint c = gl_GlobalInvocationID.x;
     uint f = gl_WorkGroupID.y;
-    uint t = gl_WorkGroupID.z;
+    uint t = gl_WorkGroupID.z * 4u;
     if (c >= C) return;
-
     uint Fo = (Fi + 1u) >> 1u;
+    uint To = (Ti + 1u) >> 1u;
     bool dw = (flags & 1u) != 0u;
     uint cin = dw ? C : 1u;
+    uint lane = dw ? c : 0u;
     uint wbase = w_off + c * 9u;
 
-    precise float acc = 0.0;
-    for (int di = 0; di < 3; di++) {
-        int ti = 2 * int(t) + di - 1;
-        if (ti < 0 || ti >= int(Ti)) continue;
-        for (int dj = 0; dj < 3; dj++) {
-            int fi = 2 * int(f) + dj - 1;
-            if (fi < 0 || fi >= int(Fi)) continue;
-            uint idx = (uint(ti) * Fi + uint(fi)) * cin + (dw ? c : 0u);
-            acc = fma(Params[wbase + uint(3 * di + dj)], In[idx], acc);
+    /* Four neighboring outputs share nine weights, worth about 4x
+     * on conv0 on Iris Xe (gpu/CLIMB.md, 2026-12-11). Interior tiles
+     * need no bounds checks. A partial tile skips the same terms as
+     * the scalar convolution, in the same order. */
+    precise float acc[4];
+    for (int i = 0; i < 4; i++) acc[i] = 0.0;
+    if (t > 0u && f > 0u && t * 2u + 7u < Ti && f * 2u + 1u < Fi) {
+        uint stride = 2u * Fi * cin;
+        for (uint i = 0u; i < 3u; i++) {
+            for (uint j = 0u; j < 3u; j++) {
+                uint idx = ((2u * t + i - 1u) * Fi + (2u * f + j - 1u)) * cin + lane;
+                float w = Params[wbase + 3u * i + j];
+                for (uint u = 0u; u < 4u; u++)
+                    acc[u] = fma(w, In[idx + u * stride], acc[u]);
+            }
+        }
+    } else {
+        for (uint di = 0u; di < 3u; di++) {
+            for (uint dj = 0u; dj < 3u; dj++) {
+                uint fi = 2u * f + dj - 1u;
+                if (fi >= Fi) continue;
+                float w = Params[wbase + 3u * di + dj];
+                for (uint u = 0u; u < 4u; u++) {
+                    uint ti = 2u * (t + u) + di - 1u;
+                    if (ti < Ti) {
+                        uint ix = (ti * Fi + fi) * cin + lane;
+                        acc[u] = fma(w, In[ix], acc[u]);
+                    }
+                }
+            }
         }
     }
-
-    float v = acc + Params[b_off + c];
-    if ((flags & 2u) != 0u && v < 0.0) v = 0.0;
-    else if ((flags & 4u) != 0u) v = v / (1.0 + exp(-v));
-    Out[(t * Fo + f) * C + c] = v;
+    for (uint u = 0u; u < 4u; u++) {
+        if (t + u >= To) continue;
+        float v = acc[u] + Params[b_off + c];
+        if ((flags & 2u) != 0u && v < 0.0) v = 0.0;
+        else if ((flags & 4u) != 0u) v = v / (1.0 + exp(-v));
+        Out[((t + u) * Fo + f) * C + c] = v;
+    }
 }

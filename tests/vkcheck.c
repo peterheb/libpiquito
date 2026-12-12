@@ -206,6 +206,7 @@ static void test_gemm(vk_runner *r) {
         { 192, 576,  33,  0, 1 | 8 },     /* bias + silu */
         { 128, 256,  19,  0, 1 | 16 },    /* bias + gelu */
         { 512, 1024, 37,  0, 2 },         /* residual add only */
+        { 144,  32,  41, 16, 3 },         /* one block, partial Xe row and frame tiles */
         { 64,  4096, 17,  0, 1 },         /* long K=4096 (FP16 chunked accum test!) */
     };
     const size_t nc = sizeof cases / sizeof cases[0];
@@ -263,7 +264,8 @@ static void test_gemm(vk_runner *r) {
 
             VkBuffer bufs[5] = { bw.buf, bf.buf, baq.buf, bad.buf, bo.buf };
             pk_vk_pc_gemm pc = { R, K, T, os, 0, 0, R, flags };
-            run_one(r, &c->pipes.gemm_t2, 5, bufs, &pc, (R + 63u) / 64u, (T + 63u) / 64u, 1);
+            const pk_vk_grid grid = pk_vk_gemm_grid(&c->pipes.gemm_t2, R, T);
+            run_one(r, &c->pipes.gemm_t2, 5, bufs, &pc, grid.x, grid.y, 1);
             pk_vk_buf_download(c, ogot, &bo, (size_t)T * os * 4, 0);
 
             char name[96];
@@ -643,6 +645,8 @@ static void test_conv3x3s2(vk_runner *r) {
         { 35, 128, 256, 0, 2 }, /* silu (Cohere conv0) */
         { 18,  64, 256, 1, 0 },
         {  9,  32, 256, 1, 0 },
+        {  1,   1,  16, 0, 2 }, /* one real tap */
+        { 32,  17,  80, 1, 0 }, /* full time tile at the right edge */
     };
     for (size_t ci = 0; ci < sizeof cases / sizeof cases[0]; ci++) {
         uint32_t Ti = cases[ci].Ti, Fi = cases[ci].Fi, C = cases[ci].C;
@@ -670,7 +674,7 @@ static void test_conv3x3s2(vk_runner *r) {
         VkBuffer bufs[3] = { bi.buf, bp.buf, bo.buf };
         uint32_t fl = (dw ? 1u : 0u) | (act == 1u ? 2u : act == 2u ? 4u : 0u);
         pk_vk_pc_conv2d pc = { Ti, Fi, C, 0, C * 9u, fl };
-        run_one(r, &c->pipes.conv3x3s2, 3, bufs, &pc, (C + 63u) / 64u, Fo, To);
+        run_one(r, &c->pipes.conv3x3s2, 3, bufs, &pc, (C + 63u) / 64u, Fo, (To + 3u) / 4u);
         pk_vk_buf_download(c, ogot, &bo, n_out * 4, 0);
 
         char name[96];
@@ -853,6 +857,7 @@ static void test_rel_attn(vk_runner *r) {
         { 37, 4,  16 },
         { 17, 8, 128 },
         { 45, 8, 128 },
+        { 33, 8, 128 }, /* one key in the last tile */
     };
     for (size_t ci = 0; ci < sizeof cases / sizeof cases[0]; ci++) {
         uint32_t T = cases[ci].T, H = cases[ci].H, dk = cases[ci].dk, D = H * dk, R = 2 * T - 1;
@@ -1196,6 +1201,7 @@ static void test_cohere_attn(vk_runner *r) {
         { 1, { 37,  0,  0, 0 }, 8, 160, 32.0f },
         { 3, { 37, 19,  7, 0 }, 8,  96,  1.0f },
         { 3, { 35, 17,  9, 0 }, 8, 160, 32.0f },
+        { 4, { 33, 32, 16, 1 }, 8, 160,  1.0f },
     };
     const float eps = 2.44140625e-10f;
     for (size_t ci = 0; ci < sizeof cases / sizeof cases[0]; ci++) {

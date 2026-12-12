@@ -579,3 +579,372 @@ peak GEMM; T2 is `98–103 ms/chunk`) on 2B. End-to-end climb hypotheses:
 | **Adreno X2-85** (Win11 ARM64) | 6P Oryon SVE+I8MM      | nano  | `ch01` (640.5 s)  | 7.638 s (83.9×)  | n/a                  | 12.999 s (49.3×)     | 0.59× (`--gpu`, declined auto)      |
 
 On RTX 5090 (`gpucheck.exe`: `50,969 vs 6,583 GMAC/s = 7.7×` nano, `50,549 vs 6,902 = 7.3×` 2B), `PKTITO_GPU_PROFILE=1` T1 (`B=2`) runs at **8.70 ms/chunk** on nano and **30.87 ms/chunk** on 2B; on `ch01` the encoder is >97% hidden behind 16-core Zen 5 CPU decoding (`18 ms` wait nano, `62 ms` wait 2B), so T1 and T2 reach virtually identical wall times (`464.9×–471.4×` nano, `233.7×–236.4×` 2B).
+
+### 2026-12-11 — Iris Xe, tier 2 on Linux and Windows (hypotheses)
+
+Both the 12900HK (Mesa 26.2.4) and i7-1185G7 (Intel 101.7085) pass
+113 checks at a60f0b2. On the former the three calls of Cohere nano's
+encoder take 155, 250 and 124 ms after warmup. Their 265 GMAC of dense
+products would take about 270 ms at the probe's 981 GMAC/s. For 2B
+the same count is 1471 GMAC in 2149 ms. Test the GPU batch sizes
+separately, then the tier 2 product shared by both models and Parakeet.
+
+The 64 by 64 tile has 256 threads, two barriers and 64 scalar reads
+of shared memory per thread per block of 32. On Xe, try making the
+four inputs of a vector one shared read, varying the pitch and then
+the tile each thread owns. Also try reading one operand directly
+from the device buffer and using registers for the other within a
+subgroup. Each trial keeps the file's panels, the 32-input integer
+sums, the order of the float chain and the separate final scale.
+Check both drivers against the original product and time the whole
+transcription before keeping a faster tile.
+
+A first screen on Mesa makes a smaller workgroup worth a full run.
+At 2304 × 768 by 348 frames (nano) a 64 × 64 workgroup tile took
+823 GMAC/s at 16 × 16 threads and 1230 at 8 × 16, doing eight rows
+by four columns per thread. At 1280 × 3840 by 250 (2B) it went from
+942 to 1289. Try the same work as short loops. Test two copies of
+shared storage, alternating them to remove the barrier at the end of
+a block, and storing one block's data for two groups of four rows as
+vectors. Check the two drivers independently. On Windows the same
+control has varied by nearly a factor of two within a second.
+
+### Cohere on an iGPU, waiting for the encoder (hypothesis)
+
+On the i7-1185G7 the CPU waits for the GPU for 16.52 of 21.15 s on
+2B, ch01, at a60f0b2. That wait is a caller polling the pool's aside
+flag on a core for as long as it takes. Try parking it after a short
+spin, leaving the pool's short jobs alone. On a shared power budget
+this may buy GPU clocks too. Compare process CPU time and wall time,
+and check Parakeet where the same mechanism overlaps CPU decoding.
+
+### Uniform reads, convolution and attention (hypotheses)
+
+The test with a subgroup sharing the activation gave a simpler idea.
+Give every lane in a workgroup the same eight columns, varying only
+the output row. The reads of activations are then uniform and need
+no shuffle. On both Xes a thread doing two rows by eight columns
+beat the original tile on all four shapes with a subgroup broadcast
+of just the scales. Try reading those uniformly too, and arranging
+the workgroups to reuse the weights before losing them from cache.
+Try more columns and fewer rows, and compile the inner loop down to
+constant indices where necessary. Keep the same arithmetic and test
+partial tiles, bias, activation and residuals.
+
+Vulkan timestamps after each dispatch, including the overhead of
+that instrumentation, put the first 3 × 3 convolution at 13% of
+nano's encoder on Mesa with the 8 × 4 tile and 9% on Windows with
+the original tile at 348 frames. It reads the same nine weights for
+each channel across the whole feature map. Try several neighboring
+outputs per thread to reuse the weights, and separate interior from
+edges so that the loop can unroll. Keep the order of valid terms at
+an edge. The same profiles put attention at 21% on nano, 15–17%
+on 2B and 31–33% on v3's 382 frames. Try reducing its shared reads
+and barriers while preserving the reduction order and tile boundaries.
+
+Two rows and eight frames per invocation from uniform packed int4
+loads give 1390–1504 GMAC/s on the three large shapes on Mesa, but
+761–850 on Windows. One row and ten frames give 1426–1453 on Windows,
+1148–1167 on Mesa. Try one shader with the two loop bounds as
+specialization constants and the frame tile first in the dispatch.
+Check nearby tile sizes, the cost of indexing the tail, and whether
+the packed loads still work when the drivers see those constants
+later. Keep explicit dot4x8, fma and the same 32 inputs per scale.
+
+Loading K at the same barrier as P brought v3's attention from
+4.25 to 3.79 ms at 382 frames on Mesa. Try putting each query's two
+biases in the two halves of the space the scores will occupy, once
+on load instead of in the inner loops. The sum of probabilities
+reads the weights in the same order as the product with V. Try
+sharing those loads, making the maxima use the whole 32 entries
+(masked entries are already the minimum), and reading V directly.
+Check against the current shader byte for byte. Try simpler interior
+and edge handling and other widths in the first convolution too.
+
+The combined tiles now beat the CPU in warm runs on both boards.
+At startup an unlisted GPU still times the CPU and a large matrix,
+and loads the encoder's weights. Measure a fresh CLI process as well
+as a warm model, with the same small correctness probe as the verified
+table. Test a recognizer-only row on just each measured PCI ID and OS,
+with the CPU if the checked tier cannot run. Check the device actually
+chosen, including the diarizer, against the machine's report. Check
+repeats for distance to CPU, to the previous Vulkan, and to reference
+text before deciding on a default.
+
+With the faster encoder, try batching one, two or more chunks on it
+again. On the compact GPU a four-chunk wait before decoding a long
+recording may be too much for 2B, which spends rather more of its
+time in the encoder. Try starting decoding sooner. Also try putting
+the fast cores alone on the small CPU batches between GPU chunks.
+
+### Reusing attention tiles on Xe (hypotheses)
+
+The register GEMM and four-frame convolution make attention a larger
+part of the remaining cost. Can we remove another barrier? Between
+the product of probabilities with V and the next tile's loads there
+must be a barrier. Between writing probabilities and loading V the
+shared arrays are disjoint. Try letting the first V barrier cover
+the probabilities too. Also try staging 32 coordinates of Q and K
+in each iteration on Cohere instead of 16, using spare space in V's
+tile for the second half of K. This would halve the number of
+barriers in the dot product. Retain the grouping of softmax by 32
+keys and the order of every sum.
+
+GEMM now takes about a millisecond per 2304 by 768 by 348
+multiply. Try issuing the independent Q, K and V products under
+one barrier and separating the two feed-forward products from the
+activation with a single barrier too, wherever the encoder still
+serializes disjoint buffers. Check the actual recorded commands
+and time the whole model.
+
+### A CPU race while the GPU is busy (hypothesis)
+
+The hybrid race in co_cross_into times four CPU cross projections.
+On the 12900HK that sometimes picks all 14 cores, sometimes six.
+For the chapter with nano and the new Xe shader, a six-thread
+decoder took 4.09 s between 4.53 and 4.52 s on 14, and 54 CPU
+seconds over the three samples against 119. With 2B on 310 s it
+was 7.48 between 7.85 and 7.82 s, 63 CPU seconds against 116.
+The lower width can also reduce the GPU's wait for memory. Test
+how many physical cores make the decoder fastest with one GPU
+chunk in flight. Compare against both outcomes of the race. Also
+try starting narrow and leaving the regular six-slot race in
+place. Respect explicit thread counts and the width for CPU runs.
+
+### 2026-12-11 — Results on the two Iris Xe drivers
+
+i9-12900HK, 6P + 8E, PCI 8086:46a6, Ubuntu 26.04, Mesa 26.2.4,
+Vulkan 1.4.354, GCC 15.2. i7-1185G7, 4 cores, PCI 8086:9a49,
+Windows 11, Intel 101.7085, Vulkan 1.4.323, LLVM-MinGW clang
+23.1.7. Both on AC with their existing power settings, one job at a
+time. Both have tiers 2 and 3. These results are for tier 2, the
+one the probe picked. The CPU on each was the default backend
+(AVX-VNNI on the 12900HK, AVX512-VNNI on the 1185G7).
+
+**The product.** A workgroup of 64 threads reads the same frames
+in every lane. For each group of four inputs there's one uniform
+read of four activation bytes and one contiguous read of a panel's
+weights. The same weights serve eight frames on Mesa, ten on Windows,
+without a round trip through shared memory. Neighboring workgroups
+take the next frames first so they can reuse the weights too. The two
+loop bounds are specialization constants at pipeline creation. As
+well as the shader the pipeline carries the tile dimensions, so the
+sanity check, timed probe and all three encoders agree on the grid.
+The other devices keep the 64 × 64 product.
+
+In a separate dispatch loop, median of seven timings after two
+warmups, GMAC/s, with repeated controls. Clocks varied, particularly
+on Windows. The two right columns are the same SPIR-V specialized
+both ways, row count × frame count per invocation.
+
+| Driver  | Rows × inputs × frames | a60f0b2 | 2 × 8 | 1 × 10 |
+| ------- | ---------------------- | ------: | ----: | -----: |
+| Mesa    | 2304 × 768 × 348       |     771 |  1351 |   1100 |
+| Mesa    | 1280 × 3840 × 250      |     942 |  1390 |   1166 |
+| Mesa    | 4096 × 1024 × 382      |     956 |  1502 |   1165 |
+| Mesa    | 768 × 768 × 150        |     612 |  1073 |    902 |
+| Windows | 2304 × 768 × 348       |     863 |   697 |   1042 |
+| Windows | 1280 × 3840 × 250      |    1025 |   633 |   1244 |
+| Windows | 4096 × 1024 × 382      |    1065 |   835 |   1427 |
+| Windows | 768 × 768 × 150        |     714 |   730 |   1150 |
+
+- Tried different shared pitches, transposes, vector loads, alternating
+  two tiles and removing one barrier, and 16 to 256 threads per group.
+  Eight rows × four frames in shared memory reached 1230 GMAC/s on
+  Mesa on the first shape. Written as short loops it reached 1277
+  on Mesa but only 109 on Windows. Rejected.
+- Tried subgroup broadcasts and direct loads, scalar and vector
+  activation reads, 1–2 rows and 4–16 frames, loading the scales
+  earlier and skipping the last partial row group. Neither another
+  set of loops nor a subgroup-size requirement bought a consistent
+  gain over uniform loads of packed bytes through `ivec4`. There
+  were 1392 comparisons per device including controls, each the
+  CPU product's bytes, with bias. An exact product here concerns
+  the integer sums and their scaling. A full encoder has other
+  operations, including exp in attention.
+
+**Convolution and attention.** Four adjacent times per invocation
+in conv0, with the edge handling outside the interior loop, ran
+4.28× and 4.37× as fast at 1599 × 128 with 256 output channels and
+SiLU. At eight times it was 5.07× and 3.07×. Four also gave 2.10×
+and 2.22× depthwise at 800 × 64. Kept four. The 37 × 17 case with
+only 32 channels was 1.19× and 0.95×.
+
+Both attention shaders use the space for Q again for the scores.
+Each sums the probabilities as it reads them for the product with
+V, still in key order. Parakeet loads P and K before the same
+barrier, adds the two biases to Q once and starts the row maximum
+with the two scores already in each thread. The maximum sees the
+same valid scores. The sums of products retain the P terms before
+K in each group of 16. Shared storage went from 15.3 to 12.2 KiB
+for Parakeet and 16.3 to 14.2 KiB for Cohere.
+
+- Cohere attention ran 1.48–1.85× as fast on Mesa, 1.44–2.18×
+  on Windows, 250 and 348 frames, head widths 96 and 160.
+  Parakeet at 382 frames and width 128 ran 1.69× and 1.18×.
+  Its paired maximum cost up to 32% of throughput on Windows
+  when tried on Cohere. Kept it on Parakeet alone.
+- Direct V reads, eight-key steps, padding out the last product,
+  moving the probability barrier into V's first load, changing
+  the shared pitch and doubling the QK step to 32 all lost on
+  at least one shape or came within noise. Q/K/V and gate/up
+  already share a barrier. The convolution and attention trials
+  made 784 comparisons per device against the previous shaders
+  including controls, all byte-identical.
+- Measured in stages on the 1185G7 with the earlier one-row,
+  eight-frame product, then the convolution, then attention too,
+  seconds for test.wav. Nano 0.501 → 0.472 → 0.451, 2B
+  1.617 → 1.575 → 1.518, v3 0.656 → 0.615 → 0.599. These are
+  individual bench results. Other vendors' convolution and
+  attention speeds remain unmeasured here.
+
+**Rejected scheduling changes.** Parking a waiting CPU thread
+on Windows saved about 4 CPU seconds in a three-sample 2B bench
+but slowed 2.06–2.07 s to 2.13–2.16 s. A GPU batch of two instead
+of one lost on the minute on both boards before tuning. With
+the Xe shader it won on 118 s on Windows (nano 0.91 → 0.86 s,
+2B 3.00 → 2.89 s) but cost CPU time on ch01 and ran 4.33 s
+between 4.29 and 4.28 on nano. Four GPU chunks lost on both
+boards. Starting CPU decoding at one, two or three chunks instead
+of four also helped some 118 s cases and hurt the chapter. At
+two, nano took 5.11 s between 4.52 and 4.52 on Mesa. Kept the
+batch sizes. In an early decoder experiment the test setting
+was ignored by the environment parser. The rerun above checked
+the actual sizes.
+
+**Whole recognizers.** Warm seconds on test.wav, tier 2 with
+`--gpu`. Six independent triples of a60f0b2, candidate, a60f0b2
+for each model on each machine. Each number in a triple is a
+`pktito-c bench` result, the best of five for Parakeet (VAD
+excluded) or three for Cohere (VAD included). The table gives
+the medians of the twelve controls and the six trials. Speedup
+is the median of the six ratios of the mean of adjacent controls
+to the intervening trial. The interval resamples those triples
+6,000 times, percentiles 2.5 and 97.5. All 54 trials beat both
+neighbors with the same token count.
+
+| CPU     | Model          | a60f0b2 |    New | Speedup | Paired interval | Audio s/s |
+| ------- | -------------- | ------: | -----: | ------: | --------------: | --------: |
+| 12900HK | Cohere nano    |  0.6400 | 0.4950 |  1.287× |     1.268–1.316 |     121.2 |
+| 12900HK | Cohere 2B      |  2.2840 | 1.5925 |  1.435× |     1.433–1.440 |      37.7 |
+| 12900HK | Parakeet v2    |  0.8035 | 0.5170 |  1.553× |     1.552–1.559 |     116.1 |
+| 12900HK | Parakeet v3    |  0.8060 | 0.5160 |  1.561× |     1.551–1.567 |     116.3 |
+| 12900HK | Parakeet Ultra |  0.8060 | 0.5185 |  1.554× |     1.553–1.556 |     115.7 |
+| 1185G7  | Cohere nano    |  0.5730 | 0.4485 |  1.279× |     1.266–1.302 |     133.9 |
+| 1185G7  | Cohere 2B      |  2.0680 | 1.4500 |  1.427× |     1.418–1.437 |      41.4 |
+| 1185G7  | Parakeet v2    |  0.7915 | 0.5850 |  1.352× |     1.350–1.356 |     102.5 |
+| 1185G7  | Parakeet v3    |  0.7910 | 0.5795 |  1.364× |     1.359–1.369 |     103.5 |
+
+At about 1,515 GMAC/s in a large product, the dense projections
+alone would need roughly 0.175, 0.971 and 0.311 s for nano, 2B
+and Parakeet (about 25 widths squared per layer, 748 frames).
+The measured rates for the whole transcription are about 35%,
+61% and 60% of that on the 12900HK and 39%, 67% and 54% on
+the 1185G7. The rest includes convolution, attention, tails and
+the CPU decoder, which has most of two chunks to decode after
+the last long chunk finishes encoding on this recording.
+The largest device memory samples for 2B were 2,075 MiB on Linux
+(DRM resident) and 2,041 MiB on Windows (GPU process memory).
+On unified memory these can overlap process RSS.
+
+**A fresh command.** Wall seconds from launching
+`pktito-c --gpu -v --json -m MODEL WAV` to its exit, so these
+include the loader, probe, upload, VAD, retry if needed, and
+writing the JSON. File and driver caches warm. One old run and
+the median of three new processes on each input. ch01 is a
+different 640.5 s recording, Alice's Adventures in Wonderland.
+The four outputs for each file, model and driver are identical
+after removing the engine and run metadata, including the
+token IDs, word times and captions.
+
+| CPU     | Model          | test.wav old |  New | ch01 old |   New |
+| ------- | -------------- | -----------: | ---: | -------: | ----: |
+| 12900HK | Cohere nano    |         1.00 | 0.81 |     6.75 |  4.81 |
+| 12900HK | Cohere 2B      |         3.05 | 2.30 |    24.52 | 16.24 |
+| 12900HK | Parakeet v2    |         1.24 | 0.87 |    10.11 |  6.34 |
+| 12900HK | Parakeet v3    |         1.27 | 0.88 |    10.10 |  6.38 |
+| 12900HK | Parakeet Ultra |         1.23 | 0.87 |    10.14 |  6.37 |
+| 1185G7  | Cohere nano    |         1.13 | 0.97 |     6.17 |  4.52 |
+| 1185G7  | Cohere 2B      |         3.20 | 2.64 |    22.31 | 16.34 |
+| 1185G7  | Parakeet v2    |         1.39 | 1.14 |    10.14 |  7.63 |
+| 1185G7  | Parakeet v3    |         1.39 | 1.14 |    10.19 |  7.64 |
+
+Tried putting these devices on the verified ASR list, including
+the short correctness probe in place of the timed one. On a
+12 s clip warm nano, 2B and v3 all won on both machines. With
+startup included, all six lost. On Linux those commands took
+0.33, 0.98 and 0.32 s against about 0.27, 0.75 and 0.23 s
+on CPU. On Windows they took 0.58, 1.36 and 0.55 s against
+0.45, 1.26 and 0.45 s. Leave ASR on the CPU by default. The
+warm and long-recording gains are available with `--gpu`.
+
+**Accuracy.** Compared with a60f0b2 on the same device and with
+the exact CPU. Whole recordings, `--no-retry`, the reference
+texts and normalization of `tests/wercheck.py`. v2 uses the
+200 LibriSpeech utterances, v3 uses the 360 FLEURS utterances
+(de, es, fr, it, pl, ru), `--max-chunk 3600`. Cohere uses the
+200 English utterances and five supported FLEURS languages
+(de, es, fr, it, pl) with the language given, `--max-chunk 35`.
+Left out the one Italian recording of 39.96 s to keep each
+within one chunk. The two CPUs gave identical texts for all
+1,558 model and recording pairs.
+
+Against CPU, the last two columns count recordings whose text
+differs before and after WER normalization. Edits count word
+insertions, deletions or substitutions from normalized CPU to
+normalized GPU. WER itself compares each to the corpus reference.
+
+| Model | Driver  | Ref words | CPU errors | GPU errors | CPU WER | GPU WER | Edits | Raw | Normalized |
+| ----- | ------- | --------: | ---------: | ---------: | ------: | ------: | ----: | --: | ---------: |
+| nano  | Mesa    |    10,752 |        302 |        305 |  2.809% |  2.837% |     3 |   8 |          3 |
+| nano  | Windows |    10,752 |        302 |        306 |  2.809% |  2.846% |     7 |   8 |          5 |
+| 2B    | Mesa    |    10,752 |        219 |        219 |  2.037% |  2.037% |     0 |   2 |          0 |
+| 2B    | Windows |    10,752 |        219 |        217 |  2.037% |  2.018% |     4 |   6 |          3 |
+| v2    | Mesa    |     4,226 |         64 |         63 |  1.514% |  1.491% |     1 |   3 |          1 |
+| v2    | Windows |     4,226 |         64 |         63 |  1.514% |  1.491% |     1 |   2 |          1 |
+| v3    | Mesa    |     7,649 |        338 |        339 |  4.419% |  4.432% |    17 |  19 |         13 |
+| v3    | Windows |     7,649 |        338 |        340 |  4.419% |  4.445% |    16 |  16 |         11 |
+
+Some differences disappear with punctuation and case. v2's
+one remaining change on both devices is honorable → honourable.
+Other differences can change meaning, e.g. de → a in Spanish
+on nano, XIV → XV in German on v3 with Mesa, curry → curie in
+French on v3 with Windows. These differences were already there
+with a60f0b2. Use `--cpu` for the reference output.
+
+**Word times.** For each recording, align the words with
+identical spelling and punctuation in the two JSON documents
+(Python SequenceMatcher with autojunk off). Count a word once,
+using the larger of its two endpoint shifts. Compared to the
+same CPU documents for both drivers, the counts are as follows.
+
+| Model | Driver  | Words paired |  Exact | Within 10 ms | Over 90 ms | Max ms |
+| ----- | ------- | -----------: | -----: | -----------: | ---------: | -----: |
+| nano  | Mesa    |       10,671 | 10,389 |       10,653 |          0 |     80 |
+| nano  | Windows |       10,670 | 10,385 |       10,645 |          1 |    130 |
+| 2B    | Mesa    |       10,677 | 10,315 |       10,653 |          1 |    120 |
+| 2B    | Windows |       10,671 | 10,326 |       10,639 |          1 |    130 |
+| v2    | Mesa    |        4,217 |  4,186 |        4,186 |          3 |    160 |
+| v2    | Windows |        4,218 |  4,182 |        4,182 |          4 |    240 |
+| v3    | Mesa    |        7,553 |  7,423 |        7,423 |         10 |    240 |
+| v3    | Windows |        7,553 |  7,415 |        7,415 |         14 |  2,080 |
+
+The largest shift is the end of the last word, “assenti.”,
+in FLEURS it/5939275420399563651.wav. It starts at 15.52 s
+everywhere and ends at 16.72 s on the CPU and Mesa, 18.80 s
+on Windows Vulkan with both versions.
+
+**Against the previous GPU on each machine**, zero of 3,116
+model and recording pairs changed. Compared the whole per-file
+JSON except the run and engine metadata, including 67,084 token
+IDs on Linux and 67,071 on Windows, captions and word times.
+All 127 vkcheck cases passed on both, including the partial
+product tiles, short and padded attention rows and convolution
+edges. The forced GPU native suites passed with the installed
+models. The optional speaker embedding model was absent on
+both, and the diarization model on Windows. Linux also passed
+the GPU diarizer check.
+
+A separate run of `tests/wercheck.py --gpu --against` on the
+12900HK also found zero transcripts changed against the previous
+GPU, 200/200 identical for v2 and 360/360 for v3.

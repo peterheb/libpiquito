@@ -40,13 +40,28 @@ typedef struct {
     int            device_only;/* 1 if pure DEVICE_LOCAL (requires staging copy) */
 } pk_vk_buf;
 
+typedef struct { uint32_t rows, frames; } pk_vk_tile;
+
 typedef struct {
     VkDescriptorSetLayout dsl;
     VkPipelineLayout      pl;
     VkPipeline            pipe;
     uint32_t              n_bindings;
     uint32_t              pc_size;
+    pk_vk_tile            xe; /* rows and frames per invocation, zero for the usual grid */
 } pk_vk_pipe;
+
+/* Intel's tier 2 tile visits frames first to reuse the weights.
+ * The probe, vkcheck and the three encoders must dispatch the same grid. */
+typedef struct { uint32_t x, y; } pk_vk_grid;
+
+static inline pk_vk_grid pk_vk_gemm_grid(const pk_vk_pipe *p, uint32_t R, uint32_t T) {
+    if (p->xe.rows) {
+        uint32_t rows = 64u * p->xe.rows, frames = p->xe.frames;
+        return (pk_vk_grid){ (T + frames - 1) / frames, (R + rows - 1) / rows };
+    }
+    return (pk_vk_grid){ (R + 63u) / 64u, (T + 63u) / 64u };
+}
 
 /* Shared push constant layouts (must match gpu/shaders) */
 typedef struct { uint32_t R, K, T, os, w_off, ws_off, bias_off, flags; } pk_vk_pc_gemm;
@@ -152,6 +167,7 @@ typedef struct {
     uint32_t         qfam;
     uint32_t         api_version;
     uint32_t         dev_type;
+    uint32_t         device_id;
     uint32_t         vendor_id;  /* PCI's: 0x8086 Intel, 0x1002 AMD, 0x10de NVIDIA, 0x5143 Qualcomm */
     uint32_t         subg_size;
     uint32_t         max_ssbo_range;
@@ -211,7 +227,10 @@ int  pk_vk_submit_sync(pk_vk_ctx *c, VkCommandBuffer cmd, VkFence fen);
 int  pk_vk_cmd_done(pk_vk_ctx *c, VkCommandBuffer cmd);
 int  pk_vk_submit_done(pk_vk_ctx *c, VkCommandBuffer cmd, VkFence fen);
 
-/* Barrier helpers inside a recorded command buffer */
+/* GEMM and barriers inside a recorded command buffer */
+void pk_vk_cmd_gemm(pk_vk_ctx *c, VkCommandBuffer cmd, const pk_vk_pipe *gp,
+                    VkDescriptorSet ds, const pk_vk_pc_gemm *pc);
+
 void pk_vk_barrier_compute(pk_vk_ctx *c, VkCommandBuffer cmd);
 void pk_vk_barrier_xfer_to_compute(pk_vk_ctx *c, VkCommandBuffer cmd);
 void pk_vk_barrier_compute_to_xfer(pk_vk_ctx *c, VkCommandBuffer cmd);

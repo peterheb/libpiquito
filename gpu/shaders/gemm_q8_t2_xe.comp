@@ -1,0 +1,103 @@
+#version 450
+#extension GL_EXT_integer_dot_product : require
+
+/* Tier 2, Iris Xe. A thread owns NR rows, each at the same NT frames
+ * as every other thread in the workgroup. So each activation and scale
+ * is a uniform read, and neighboring threads read neighboring weights
+ * from the 16-row panels. No shared memory or barriers. NR x NT is
+ * 2 x 8 on Alder Lake (Mesa), 1 x 10 on Tiger Lake (Windows).
+ * See gpu/CLIMB.md, 2026-12-11, for the two drivers' different optima.
+ *
+ * As in gemm_q8_t2.comp, each group of 32 inputs gives one integer
+ * sum scaled into the float result with a single fma.
+ */
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer BufW    { int   W[];   };
+layout(set = 0, binding = 1) readonly  buffer BufF    { float F[];   };
+layout(set = 0, binding = 2) readonly  buffer BufAq   { ivec4 Aq[];  };
+layout(set = 0, binding = 3) readonly  buffer BufAd   { float Ad[];  };
+layout(set = 0, binding = 4)           buffer BufOut  { float Out[]; };
+
+layout(push_constant) uniform PC {
+    uint R;         /* output rows (multiple of 16) */
+    uint K;         /* input cols  (multiple of 32) */
+    uint T;         /* sequence frames */
+    uint os;        /* output row stride in floats (usually R) */
+    uint w_off;     /* int32 offset into BufW (byte_off / 4) */
+    uint ws_off;    /* float offset into BufF for row scales [R] */
+    uint bias_off;  /* float offset into BufF for bias [R] (if flags & 1) */
+    uint flags;     /* bit0=bias, bit1=add_residual, bit2=relu, bit3=silu, bit4=gelu */
+};
+
+float act_fn(float x) {
+    if ((flags & 4u) != 0u) return x > 0.0 ? x : 0.0;
+    if ((flags & 8u) != 0u) return x / (1.0 + exp(-x));
+    if ((flags & 16u) != 0u) {
+        float z = abs(x) * 0.7071067811865475;
+        float t = 1.0 / (1.0 + 0.3275911 * z);
+        float p = ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t
+                    - 0.284496736) * t + 0.254829592) * t;
+        float e = 1.0 - p * exp(-z * z);
+        if (x < 0.0) e = -e;
+        return x * 0.5 * (1.0 + e);
+    }
+    return x;
+}
+
+layout(constant_id = 0) const int NR = 2;
+layout(constant_id = 1) const int NT = 8;
+
+void main() {
+    uint r0 = gl_WorkGroupID.y * (64u * uint(NR)) + gl_LocalInvocationIndex;
+    uint t0 = gl_WorkGroupID.x * uint(NT);
+    uint K4 = K >> 2u;
+    uint nb = K >> 5u;
+    /* For a partial tile, read the last panel or frame again and
+     * suppress the extra outputs below. */
+    uint off[NR];
+    for (int i = 0; i < NR; i++) {
+        uint r = r0 + uint(i) * 64u;
+        off[i] = w_off + min(r >> 4u, (R >> 4u) - 1u) * K4 * 16u + (r & 15u);
+    }
+
+    precise float acc[NR][NT];
+    for (int i = 0; i < NR; i++)
+        for (int j = 0; j < NT; j++)
+            acc[i][j] = 0.0;
+    for (uint b = 0u; b < nb; b++) {
+        int s[NR][NT];
+        for (int i = 0; i < NR; i++)
+            for (int j = 0; j < NT; j++)
+                s[i][j] = 0;
+        for (int j = 0; j < NT; j++) {
+            uint col = min(t0 + uint(j), T - 1u);
+            for (uint g = 0u; g < 8u; g++) {
+                int a = Aq[(col * nb + b) * 2u + (g >> 2u)][g & 3u];
+                for (int i = 0; i < NR; i++)
+                    s[i][j] += dotPacked4x8EXT(W[off[i] + (b * 8u + g) * 16u], a);
+            }
+        }
+        for (int j = 0; j < NT; j++) {
+            float d = Ad[min(t0 + uint(j), T - 1u) * nb + b];
+            for (int i = 0; i < NR; i++)
+                acc[i][j] = fma(float(s[i][j]), d, acc[i][j]);
+        }
+    }
+
+    for (int i = 0; i < NR; i++) {
+        uint r = r0 + uint(i) * 64u;
+        if (r >= R) continue;
+        float sc = F[ws_off + r];
+        float bs = ((flags & 1u) != 0u) ? F[bias_off + r] : 0.0;
+        for (int j = 0; j < NT; j++) {
+            uint col = t0 + uint(j);
+            if (col >= T) continue;
+            precise float v = acc[i][j] * sc;
+            if ((flags & 1u) != 0u) v = v + bs;
+            if ((flags & 2u) != 0u) v = Out[col * os + r] + v;
+            if ((flags & 28u) != 0u) v = act_fn(v);
+            Out[col * os + r] = v;
+        }
+    }
+}

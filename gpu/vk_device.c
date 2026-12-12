@@ -367,11 +367,42 @@ int pk_vk_buf_download(pk_vk_ctx *c, void *dst, pk_vk_buf *src, VkDeviceSize siz
     return rc;
 }
 
+/* The two Iris Xe drivers want different shapes. The 2 x 8 tile on
+ * Windows can lose to the ordinary shader (gpu/CLIMB.md, 2026-12-11).
+ * Use it only on the device and OS where it won. */
+static pk_vk_tile xe_tile(const pk_vk_ctx *c) {
+    if (c->is_unified && c->vendor_id == 0x8086u) {
+#ifdef _WIN32
+        if (c->device_id == 0x9a49u) /* Tiger Lake */
+            return (pk_vk_tile){ 1, 10 };
+#elif defined(__linux__)
+        if (c->device_id == 0x46a6u) /* Alder Lake */
+            return (pk_vk_tile){ 2, 8 };
+#endif
+    }
+    return (pk_vk_tile){ 0, 0 };
+}
+
 int pk_vk_pipe_create(pk_vk_ctx *c, pk_vk_pipe *p, const uint32_t *spv, size_t spv_bytes,
                       uint32_t n_bindings, uint32_t pc_size, uint32_t req_subg) {
     memset(p, 0, sizeof *p);
     p->n_bindings = n_bindings;
     p->pc_size = pc_size;
+
+    /* The probe and the encoder both build Tier 2 here. The shader's
+     * loop bounds and its dispatch grid come from the same tile. */
+    const VkSpecializationMapEntry entries[] = {
+        { 0, offsetof(pk_vk_tile, rows),   sizeof(uint32_t) },
+        { 1, offsetof(pk_vk_tile, frames), sizeof(uint32_t) }
+    };
+    const VkSpecializationInfo spec = { 2, entries, sizeof p->xe, &p->xe };
+    if (spv == pk_spv_gemm_q8_t2) {
+        p->xe = xe_tile(c);
+        if (p->xe.rows) {
+            spv = pk_spv_gemm_q8_t2_xe;
+            spv_bytes = sizeof pk_spv_gemm_q8_t2_xe;
+        }
+    }
 
     VkShaderModuleCreateInfo smci = {0};
     smci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
@@ -423,6 +454,8 @@ int pk_vk_pipe_create(pk_vk_ctx *c, pk_vk_pipe *p, const uint32_t *spv, size_t s
     cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     cpci.stage.module = sm;
     cpci.stage.pName = "main";
+    if (p->xe.rows)
+        cpci.stage.pSpecializationInfo = &spec;
     if (req_subg && c->has_subg_ctrl) {
         cpci.stage.pNext = &rss;
         cpci.stage.flags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
@@ -555,6 +588,15 @@ int pk_vk_submit_done(pk_vk_ctx *c, VkCommandBuffer cmd, VkFence fen) {
     memcpy(&got, c->done_dst.mapped, sizeof got);
     pk_lock_give(c->q_lock);
     return vr == VK_SUCCESS && got == want ? 0 : -1;
+}
+
+void pk_vk_cmd_gemm(pk_vk_ctx *c, VkCommandBuffer cmd, const pk_vk_pipe *gp,
+                    VkDescriptorSet ds, const pk_vk_pc_gemm *pc) {
+    const pk_vk_grid grid = pk_vk_gemm_grid(gp, pc->R, pc->T);
+    c->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gp->pipe);
+    c->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gp->pl, 0, 1, &ds, 0, NULL);
+    c->vkCmdPushConstants(cmd, gp->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof *pc, pc);
+    c->vkCmdDispatch(cmd, grid.x, grid.y, 1u);
 }
 
 void pk_vk_barrier_compute(pk_vk_ctx *c, VkCommandBuffer cmd) {
@@ -997,6 +1039,7 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
     c->qfam = qfam;
     c->api_version = p10.apiVersion;
     c->dev_type = p10.deviceType;
+    c->device_id = p10.deviceID;
     c->vendor_id = p10.vendorID;
     c->subg_size = p11.subgroupSize ? p11.subgroupSize : 32u;
     c->max_ssbo_range = p10.maxStorageBufferRange;
@@ -1081,10 +1124,6 @@ uint64_t pk_vk_avail_bytes(pk_vk_ctx *c) {
     return avail;
 }
 
-typedef struct {
-    uint32_t R, K, T, os, w_off, ws_off, bias_off, flags;
-} gemm_pc;
-
 /* Probe a single tier on open device `c`: runs a 64x64x64 sanity/exactness check,
  * then (unless `sanity_only` is set for a table-verified unified GPU) times
  * 4096x1024 T=256. Returns measured GMAC/s (or 1.0 when `sanity_only` passes),
@@ -1112,7 +1151,7 @@ static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only
     }
 
     pk_vk_pipe pipe;
-    if (pk_vk_pipe_create(c, &pipe, spv, spv_sz, nb, sizeof(gemm_pc), req_subg) != 0)
+    if (pk_vk_pipe_create(c, &pipe, spv, spv_sz, nb, sizeof(pk_vk_pc_gemm), req_subg) != 0)
         return 0.0;
 
     const uint32_t R = sanity_only ? 64u : 4096u;
@@ -1212,16 +1251,13 @@ static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only
 
         int sane = 0;
         if (up) {
-            gemm_pc pc = { sR, sK, sT, sR, 0, 0, 0, 0 };
+            pk_vk_pc_gemm pc = { sR, sK, sT, sR, 0, 0, 0, 0 };
             pk_lock_take(c->q_lock);
             c->vkResetCommandBuffer(c->xfer_cmd, 0);
             VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL,
                                             VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, NULL };
             c->vkBeginCommandBuffer(c->xfer_cmd, &bi);
-            c->vkCmdBindPipeline(c->xfer_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pipe);
-            c->vkCmdBindDescriptorSets(c->xfer_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pl, 0, 1, &ds, 0, NULL);
-            c->vkCmdPushConstants(c->xfer_cmd, pipe.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
-            c->vkCmdDispatch(c->xfer_cmd, 1, 1, 1);
+            pk_vk_cmd_gemm(c, c->xfer_cmd, &pipe, ds, &pc);
             pk_vk_barrier_compute_to_host(c, c->xfer_cmd);
             c->vkEndCommandBuffer(c->xfer_cmd);
             c->vkResetFences(c->dev, 1, &c->xfer_fen);
@@ -1292,8 +1328,8 @@ static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only
                 free(zeros);
             }
 
-            gemm_pc pc = { R, K, T, R, 0, 0, 0, 0 };
-            uint32_t gx = (R + 63u) / 64u, gy = (T + 63u) / 64u;
+            pk_vk_pc_gemm pc = { R, K, T, R, 0, 0, 0, 0 };
+            const pk_vk_grid grid = pk_vk_gemm_grid(&pipe, R, T);
             double best = 1e30;
             int reps = 1;
             double p_start = pk_os_now();
@@ -1310,7 +1346,7 @@ static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only
                 c->vkCmdBindDescriptorSets(c->xfer_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pl, 0, 1, &ds, 0, NULL);
                 c->vkCmdPushConstants(c->xfer_cmd, pipe.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
                 for (int k = 0; k < reps; k++)
-                    c->vkCmdDispatch(c->xfer_cmd, gx, gy, 1);
+                    c->vkCmdDispatch(c->xfer_cmd, grid.x, grid.y, 1);
                 c->vkEndCommandBuffer(c->xfer_cmd);
                 c->vkResetFences(c->dev, 1, &c->xfer_fen);
                 VkSubmitInfo si = {0};
