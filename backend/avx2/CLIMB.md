@@ -5148,3 +5148,76 @@ The two Windows hosts ran 1728 commands on the 12 files
 and 1152 in the order test. All documents including word
 times agreed for each input and model after removing run
 metadata. The order test compares each input with itself.
+
+## 2026-12-12 — choose the Cohere encoder width once without the reader
+
+On a Ryzen AI 9 365, Windows, the first 12 seconds of
+test.wav with nano gave 1.393× at ten workers over four,
+the encoder 1.472×. Explicit counts on 76335fa, four
+mirrored blocks, best pass of the usual three. The first
+automatic comparison of widths runs on real encoder layers.
+On Windows a worker can be reading the rest of a mapped
+model at the time. This can leave a short first call's
+choice in effect long after the worker has returned.
+
+Try the usual comparison once more, on the next unbatched
+CPU encode, only if a reader actually started during an
+automatic comparison. No extra layer, pass or worker.
+Compare this with 09f951a, which decides once. Use six
+mirrored blocks of four launches per clip, three starting
+each way. Use the ratio of the two means per block, then
+the median, then the geometric mean across the clips.
+
+| Three passes | First 4, 12, 24 s or new clips | Best pass | Whole command | CPU time |
+| ------------ | ------------------------------ | --------: | ------------: | -------: |
+| nano         | test.wav                       |    1.025× |        0.985× |    +9.8% |
+| nano         | new                            |    1.031× |        1.003× |    +6.9% |
+| 2B           | test.wav                       |    1.086× |        1.024× |    +5.3% |
+| 2B           | new                            |    1.098× |        1.031× |    +6.0% |
+
+The new recordings are Spanish, French and Italian FLEURS
+utterances of 5.76, 12.12 and 23.88 s. Out of 72 launches
+per model, nano ended with all ten workers 49 then 71
+times, 2B 47 then 71. On the N1X the same rule instead
+favored the smaller team (backend/neon-dp/CLIMB.md).
+
+### Different files on one engine
+
+To see what the best pass hides, transcribe six different
+recordings in one command. Rotate their order by one each
+block. Compare stock, 09f951a and the second decision,
+all six orders followed by the reverse. Use the language of
+the group. On 3–10 s English LibriSpeech, the second choice
+over one gave 1.071× on nano and 1.208× on 2B. CPU seconds
+rose 37% and 27%. The 8–21 s Italian FLEURS group gave
+0.998× and 0.986×. A longer first file may leave less to
+correct.
+
+Keep the last four files the same and exchange just the
+first two. For English use the first 4 and 24 seconds of
+test.wav. For Italian use the 8.34 and 21.06 s clips.
+Rotate the last four within each group across eight
+mirrored blocks per order and model. Wide counts commands
+ending at ten workers out of sixteen, deciding once and
+then twice. Speed is for the whole six-file command,
+later for just the recognition of files three to six.
+
+| Model | Start       |    Wide |  Speed |  Later | CPU time | Wins / losses of 8 |
+| ----- | ----------- | ------: | -----: | -----: | -------: | -----------------: |
+| nano  | 4 then 24 s |  1 → 16 | 1.095× | 1.135× |   +36.8% |              8 / 0 |
+| nano  | 24 then 4 s | 15 → 16 | 1.004× | 0.993× |    +0.3% |              2 / 2 |
+| nano  | 8 then 21 s | 13 → 16 | 1.013× | 1.051× |    +2.1% |              2 / 2 |
+| nano  | 21 then 8 s | 16 → 16 | 0.988× | 0.994× |    +1.3% |              0 / 4 |
+| 2B    | 4 then 24 s |  0 → 16 | 1.334× | 1.468× |   +29.0% |              8 / 0 |
+| 2B    | 24 then 4 s | 16 → 16 | 1.002× | 1.014× |    -2.1% |              1 / 1 |
+| 2B    | 8 then 21 s |  8 → 16 | 1.222× | 1.285× |   +12.9% |              2 / 0 |
+| 2B    | 21 then 8 s | 16 → 16 | 0.981× | 0.984× |    +0.1% |              0 / 3 |
+
+The second choice helped most after the shortest first
+file. The 4 s start gave eight wins in eight blocks on
+each model. The 24 s start gave little change. Starting
+with the longer Italian clip cost 1–2%. Keep the second
+comparison for the short starts. It spends more CPU time
+where more workers help. There is no clip duration test.
+Keep explicit thread counts, accelerator inference and
+multi-lane encoding out of this decision.

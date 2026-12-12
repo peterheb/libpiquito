@@ -203,6 +203,7 @@ struct pk_cohere {
     pk_pool *pool;
 #ifdef PK_WIN_PAGES
     pk_pages pages;                /* first use of a mapped model on CPU */
+    int retry_width;               /* one encoder trial without the reader */
 #endif
     int nth;                       /* pool capacity (threads allocated) */
     int wide;                      /* active worker count for single-chunk encoder */

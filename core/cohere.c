@@ -486,9 +486,10 @@ static long make_prompt(const pk_model *m, const pk_cohere_opts *o, uint32_t *p)
 /* One lane borrows a worker for one chunk. Only that lane gets
  * the owner and can touch its read state. All lanes share the
  * mapping. Join before taking any queued chunk. */
-static int co_encode_chunk(pk_cohere *c, uint32_t T, pk_cohere *owner) {
+static int co_encode_chunk(pk_cohere *c, uint32_t T, pk_cohere *owner, int single) {
 #ifdef PK_WIN_PAGES
-    if (!owner || !T || owner->pages.map)
+    const int retry = single && c->retry_width;
+    if (!owner || !T || (owner->pages.map && !retry))
         return co_encode(c, T);
 #ifdef PK_ANE
     if (owner->ane)
@@ -499,13 +500,25 @@ static int co_encode_chunk(pk_cohere *c, uint32_t T, pk_cohere *owner) {
         return co_encode(c, T);
 #endif
     if (!pk_cohere_ensure_gpu(c)) {
+        /* A borrowed worker can change the encoder's first race.
+         * Repeat it once on reuse, never inside a team. Ten workers
+         * against four gave 1.39x on 12 s of warm nano on a Ryzen
+         * AI 9 365 (backend/avx2/CLIMB.md, 2026-12-12). */
+        if (retry) {
+            c->retry_width = 0;
+            c->tune_hybrid = 1;
+            return co_encode(c, T);
+        }
         const int reading = pk_pages_begin(&owner->pages, c->pool, c->m);
+        if (reading && single && c->tune_hybrid)
+            c->retry_width = 1;
         const int rc = co_encode(c, T);
         pk_pages_end(&owner->pages, c->pool, reading);
         return rc;
     }
 #else
     (void)owner;
+    (void)single;
 #endif
     return co_encode(c, T);
 }
@@ -523,7 +536,7 @@ static long hear(pk_cohere *c, const float *x, size_t n) {
     c->T = (uint32_t)T;
     if (getenv("PK_CO_FEAT")) { FILE *df = fopen(getenv("PK_CO_FEAT"), "wb"); fwrite(c->feat, sizeof(float), (size_t)T * c->m->n_mels, df); fclose(df); }
     t0 = pk_os_now();
-    if (co_encode_chunk(c, (uint32_t)T, c))
+    if (co_encode_chunk(c, (uint32_t)T, c, 1))
         return -1;
     c->times.encoder += pk_os_now() - t0;
     t0 = pk_os_now();
@@ -1693,7 +1706,7 @@ static int co_encode_one_slot(pk_cohere *lane, const pk_audio *x, pk_lock *io_lo
     if (T == 0)
         return 0;
     t0 = pk_os_now();
-    if (co_encode_chunk(lane, (uint32_t)T, owner))
+    if (co_encode_chunk(lane, (uint32_t)T, owner, 0))
         return -1;
     *t_enc += pk_os_now() - t0;
     if (!lane->A)

@@ -6055,3 +6055,48 @@ choice as its chunk went from longer to shorter. The
 load rule was within 0.2% of lending from the known
 lighter team in either order. Keep the rule shared with
 x86. No change to the split or the order of the output.
+
+## 2026-12-12 — the encoder width after first use, Windows N1X
+
+Use the same additional width comparison and controls as
+backend/avx2/CLIMB.md, against 09f951a. On the first 12 s
+of test.wav the automatic choice can go the other way here.
+In a diagnostic on a loaded nano, twenty workers instead
+of ten gave 0.936×. Across the six clips, 72 ordinary
+bench commands per model and build, all twenty were used
+31 then 5 times on nano and 25 then 11 times on 2B.
+
+| Three passes | First 4, 12, 24 s or new clips | Best pass | Whole command | CPU time |
+| ------------ | ------------------------------ | --------: | ------------: | -------: |
+| nano         | test.wav                       |    1.039× |        1.000× |    −4.1% |
+| nano         | new                            |    1.044× |        0.999× |    −0.8% |
+| 2B           | test.wav                       |    1.014× |        1.009× |    −7.0% |
+| 2B           | new                            |    0.980× |        0.984× |    +3.0% |
+
+In one process over six different files, rotating their
+order across six blocks, the gain on English was 1.003×
+for nano and 1.006× for 2B. Italian gave 0.995× and 0.992×.
+Exchange just the first two, eight blocks per case.
+Wide counts how many of sixteen runs used twenty workers,
+before and after. Speed covers the six-file command and
+later the recognition of files three to six.
+
+| Model | Start       |  Wide |  Speed |  Later | CPU time | Wins / losses of 8 |
+| ----- | ----------- | ----: | -----: | -----: | -------: | -----------------: |
+| nano  | 4 then 24 s | 7 → 1 | 1.009× | 1.020× |    -0.5% |              2 / 0 |
+| nano  | 24 then 4 s | 3 → 2 | 1.002× | 1.036× |    -0.3% |              1 / 1 |
+| nano  | 8 then 21 s | 6 → 1 | 1.010× | 1.018× |    -8.2% |              1 / 1 |
+| nano  | 21 then 8 s | 1 → 0 | 0.997× | 1.002× |    +0.8% |              1 / 3 |
+| 2B    | 4 then 24 s | 7 → 4 | 1.009× | 1.006× |    -3.3% |              1 / 0 |
+| 2B    | 24 then 4 s | 8 → 3 | 1.018× | 1.040× |    +1.1% |              3 / 1 |
+| 2B    | 8 then 21 s | 5 → 1 | 0.988× | 0.991× |    -0.7% |              0 / 3 |
+| 2B    | 21 then 8 s | 8 → 0 | 1.001× | 1.000× |   -12.0% |              2 / 2 |
+
+No clear gain on N1X across the different recordings.
+The extra choice cost up to 1.2% here in the order test.
+Use it for the gains on the Ryzen, with no assumptions
+about which team is faster. The first call still makes
+one decision. Across the two hosts, all 96 single-file
+CLI checks and 4800 files in the two sets of multi-file
+commands agreed within each model and input, including
+word times. The three-pass timings were separate.
