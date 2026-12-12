@@ -6013,3 +6013,45 @@ with fewer than three workers, a copied model, accelerator
 inference and a mapping above half of available physical RAM.
 This leaves room for another mapping of that size. No page
 pinning. The times here include the cost of the read.
+
+## 2026-12-12 — lend a worker from the lighter Cohere team
+
+Windows N1X, two teams of ten, same files and mirrored
+orders as backend/avx2/CLIMB.md. With one chunk per team,
+pick the least speech per remaining worker, leaving at
+least two. The reference without a reader is 76335fa.
+5815ace always takes a worker from the first team. The
+last two columns compare directly with 5815ace.
+
+| 8 two-chunk files | First vs none | By load vs none | By load vs first | Wins / losses of 48 |
+| ----------------- | ------------: | --------------: | ---------------: | ------------------: |
+| Cohere nano       |        1.316× |          1.332× |           1.012× |              15 / 3 |
+| Cohere 2B         |        1.210× |          1.229× |           1.016× |              32 / 0 |
+
+On the four new sequences the gain over the first team
+was 1.011× on nano and 1.009× on 2B. Across the four files
+with more than two chunks it was 0.998× and 1.003×.
+The connection broke after the host had saved command
+745 of 864. Kept all its results. Omitting the whole
+interrupted block on French nano would give 0.996×
+instead of 0.992× on that file.
+
+In all eight two-chunk files the shorter chunk came
+second. To separate load from position, use four pairs
+of excerpts from test.wav, first one way round, then
+the other. Compare the fixed first, fixed second and
+load choices in six mirrored orders per pair, direction
+and model. Each row gives equal weight to the four pairs.
+
+| Model | Shorter chunk | Second vs first | By load vs heavier | By load vs lighter | Wins / losses vs heavier of 24 |
+| ----- | ------------- | --------------: | -----------------: | -----------------: | -----------------------------: |
+| nano  | first         |          0.992× |             1.010× |             0.993× |                          6 / 3 |
+| nano  | second        |          1.016× |             1.017× |             0.999× |                         11 / 1 |
+| 2B    | first         |          0.984× |             1.015× |             0.998× |                         13 / 2 |
+| 2B    | second        |          1.015× |             1.013× |             0.999× |                          9 / 1 |
+
+On 2B the second team went from the slower to the faster
+choice as its chunk went from longer to shorter. The
+load rule was within 0.2% of lending from the known
+lighter team in either order. Keep the rule shared with
+x86. No change to the split or the order of the output.

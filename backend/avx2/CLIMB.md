@@ -5088,3 +5088,63 @@ Across these machines and the Windows N1X, 2520 commands
 including 304 benchmarks. All 2216 documents matched within
 a device after removing run metadata, including 112 Vulkan
 commands. Same inputs and chunk settings for each comparison.
+
+## 2026-12-12 — which Cohere team can lend a worker?
+
+On the Ryzen AI 9 365 with two encoder teams of five, the
+41 s Spanish example above has 27.89 s and 10.70 s of speech.
+Taking a worker from the first team gives the longest chunk
+the fewest workers. When one chunk is ready per team, try
+the team with the least audio per worker after lending one.
+Leave at least two workers. With a queue the teams already
+pick up chunks as they finish. Keep taking the first there.
+
+Windows x64, normal CPU command, warm files, new process.
+Compare 76335fa (no reader), 5815ace (first team) and the
+choice above. Use all six orders followed by their reverses,
+average the two runs of each build per block and take the
+median of six ratios. Give each file equal weight by taking
+the geometric mean. A win requires both new times to beat
+both old ones. CPU time sums the work of all threads.
+
+| 8 two-chunk files | First vs none | By load vs none | By load vs first | CPU time vs first | Wins / losses of 48 |
+| ----------------- | ------------: | --------------: | ---------------: | ----------------: | ------------------: |
+| Cohere nano       |        1.025× |          1.063× |           1.035× |             +2.1% |              31 / 0 |
+| Cohere 2B         |        0.977× |          1.016× |           1.040× |             +1.0% |              32 / 0 |
+
+On Spanish 2B the three medians were 1689, 1746 and 1682 ms.
+The direct gain over lending from the first team was 1.042×.
+With 26.29 and 16.88 s in new Italian speech the times were
+1667, 1750 and 1623 ms. On the four new sequences together,
+including one with three chunks, the direct gains were 1.030×
+on each model. On the four files with more than two chunks
+the gains were 0.997× and 0.988×. The policy on these longer
+queues stayed the same.
+
+### Does the shorter chunk just come second?
+
+It did on all eight two-chunk files. Take 26 s of test.wav
+from 30 s in and an opening 6, 12, 18 or 23 s, in both orders.
+Put 26 s of silence between them so the VAD separates them.
+Compare fixed first and fixed second with the load rule.
+Same six mirrored orders. Each row covers four lengths.
+
+| Model | Shorter chunk | Second vs first | By load vs heavier | By load vs lighter | Wins / losses vs heavier of 24 |
+| ----- | ------------- | --------------: | -----------------: | -----------------: | -----------------------------: |
+| nano  | first         |          0.971× |             1.038× |             1.010× |                         14 / 0 |
+| nano  | second        |          1.026× |             1.022× |             0.994× |                         11 / 0 |
+| 2B    | first         |          0.955× |             1.043× |             1.000× |                         16 / 0 |
+| 2B    | second        |          1.050× |             1.043× |             0.995× |                         19 / 0 |
+
+On 2B lending from the second team gave 0.955× when it
+had the longer chunk and 1.050× when it had the shorter.
+The estimated load picked the shorter in either order.
+
+The same test on Windows N1X gave the same direction
+(backend/neon-dp/CLIMB.md). Use the estimated load. Only
+one lane may pass the owner's read state to its encoder.
+Return its worker when the read ends, including on error.
+The two Windows hosts ran 1728 commands on the 12 files
+and 1152 in the order test. All documents including word
+times agreed for each input and model after removing run
+metadata. The order test compares each input with itself.
