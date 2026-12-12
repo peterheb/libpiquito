@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pktito-tools"
-version = "1.0.0-beta.1"
+version = "1.0.0-rc.1"
 description = "Convert NVIDIA's Parakeet TDT .nemo checkpoints to pktito's .pkf, and check the result"
 license = "MIT"
 requires-python = ">=3.9"
