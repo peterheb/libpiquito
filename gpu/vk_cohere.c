@@ -988,6 +988,17 @@ int pk_vk_cohere_info(const pk_vk_cohere *g, pk_gpu_info *out) {
     return 1;
 }
 
+/* On the 12900HK the hybrid race can pick 14 for the cross
+ * projections while the GPU is encoding. Six workers on the
+ * decoder took 2.14 s against 2.33 for nano on 310 s of speech,
+ * using half the CPU time (gpu/CLIMB.md, 2026-12-11). Limit this
+ * to the tested topology and Xe path. With an explicit thread
+ * count, fast and total are equal. */
+int pk_vk_cohere_fast_cpu(const pk_vk_cohere *g, int fast, int total) {
+    return fast == 6 && total == 14 && g->cm->tier == PK_VK_TIER_2_Q8_DOT4X8
+        && g->c->pipes.gemm_t2.xe.rows;
+}
+
 int pk_vk_cohere_encode_batch(pk_vk_cohere *g, uint32_t B, const float *const *feats,
                               const uint32_t *T0s, float *const *x_outs,
                               float *const *hc_outs, float *const *hb_outs,

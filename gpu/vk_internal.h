@@ -269,6 +269,7 @@ int         pk_vk_diar_step(pk_vk_diar *g, const float *in, uint32_t T, float *p
 pk_vk_cohere *pk_vk_cohere_open(const pk_model *m, int mode, pk_gpu_info *info_out);
 void          pk_vk_cohere_free(pk_vk_cohere *g);
 int           pk_vk_cohere_info(const pk_vk_cohere *g, pk_gpu_info *out);
+int           pk_vk_cohere_fast_cpu(const pk_vk_cohere *g, int fast, int total);
 uint32_t      pk_vk_cohere_encode(pk_vk_cohere *g, const float *feat, uint32_t T0,
                                   float *x_out, float *hc_out, float *hb_out);
 int           pk_vk_cohere_encode_batch(pk_vk_cohere *g, uint32_t B, const float *const *feats,

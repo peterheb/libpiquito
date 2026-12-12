@@ -955,7 +955,7 @@ int co_slots_step(pk_cohere *c, co_slot **slots, uint32_t nb, size_t max_new) {
          * small-B steps where barrier overhead hides strong E/Perf cores
          * (e.g. A18 2P+4E with neon-sme). Until nrun reaches 6, run at c->wide
          * (already tuned on chunk 0 by co_encode or co_cross_into). */
-        if (nrun < 6 && !c->dec_pairs && !c->dec_race_nrun) {
+        if (nrun < CO_DEC_RACE_MIN && !c->dec_pairs && !c->dec_race_nrun) {
             want = wide;
         } else if (c->dec_warm < 2) {
             want = c->dec_warm == 0 ? fast : c->nth;

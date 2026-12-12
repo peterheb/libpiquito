@@ -165,6 +165,8 @@ typedef struct {
 
 /* The tokens each side of co_generate's race times (core/cohere_decoder.c) */
 #define CO_TOK_RACE 8
+/* Active slots needed to start racing the two widths in co_slots_step */
+#define CO_DEC_RACE_MIN 6
 
 /* Multi-chunk batched decoding slot (core/cohere_decoder.c, core/cohere.c):
  * holds one chunk's saved features, alignment taps, self/cross KV caches, and

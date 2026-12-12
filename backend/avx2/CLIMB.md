@@ -4398,3 +4398,336 @@ Every host below passed `tests/kcheck` (3,352/3,352 per supported ISA), `tests/q
 | `hopper0`         | Ryzen 7 PRO 4750G (8c Zen 2)              | Linux | `avx2`        | 10.638 s (60.2x)     | 10.538 s (60.8x; cross -44%, tokens -3.4%)       | +0.9%                  |
 
 Zen 4 note (`lenny.local`): Zen 4 does not expose `avx2-vnni` (`avxvnni` absent), so `avx512-vnni` (double-pumped 2x256-bit in hardware) is its only VNNI path and delivers 2.0x end-to-end speedup over `avx2` (4.84-4.90 s vs 9.59 s). Similarly, Intel Tiger Lake (`surface8.local`) lacks `avx2-vnni` and gains 2.1x from `avx512-vnni` over `avx2` (8.20 s vs 17.36 s).
+
+## 2026-12-11 — Alder Lake and Tiger Lake, Cohere and Parakeet (hypotheses)
+
+At a60f0b2 the 12900HK's three chunks of test.wav use three Cohere
+encoder lanes. A lane takes a third of the threads whatever its chunk's
+length. The lengths here are about 20, 28 and 12 seconds. A lane left
+alone to finish the long one has five threads of fourteen. Time the
+existing lane choices on both the minute and the 23 chunks of ch01 before
+changing that split. Also time the decoder on six threads where a short
+wave never reaches the race at six active slots (2026-12-10,
+backend/neon-dp/CLIMB.md). On the four-core i7-1185G7, time the two
+lanes and the second thread per core separately. A read of 256 MiB in
+parallel measured 34 to 35 GB/s at four threads and 59 at eight. A
+decoder step reads about 75 MB of weights for nano and 134 MB for 2B.
+
+### AVX-VNNI, the offset as a starting sum (hypothesis)
+
+On the 12900HK the feed-forwards alone are 52% of Parakeet v3's minute
+in a PROFILE=1 run. For a long product the ymm tile accumulates from
+zero and subtracts the same two vectors of corrections from three pairs
+of sums at each block's end. The zmm pair (2026-11-09) starts each
+sum at the negative correction. Try that in the ymm tile too. For 32
+inputs the six subtracts follow 48 dot products. Starting with the
+correction could take them off the chain at the cost of register moves
+and two negations per block shared by all tiles. The int32 result fits
+in either order. Inspect both compilers for spills and check the
+whole run against a60f0b2.
+
+A first test giving each spare thread to the lane with most audio
+per thread left, with one chunk per lane, took 2.466 and 2.467 s
+on 2B at 14 threads, against 2.62 to 2.67. Verify at other lengths.
+Where a wave is too small to race the decoder, try narrowing its
+pool once for the whole decode. Returning to all fourteen threads
+after each step only to set it to six again wakes eight threads
+with no work for them. Leave a larger wave's race and any result
+from it alone. Also test capping the prefill at each lane's share
+instead of reactivating its whole pool.
+
+### Scheduling and the product's items (hypotheses)
+
+On a 14-thread multi-lane run a step may pick six fast threads and
+put the other eight back after each token, even though the next step
+is another token. Keep the chosen width until the wave ends. Try
+at most one lane per substantial chunk and use the queue for a short
+tail, against giving the longest chunks more threads. Try the
+smaller of a lane's share and its prompt width separately.
+
+The encoder tiles get a 192 KiB copy of the activations per thread.
+The 2B feed-forward has 3840 inputs on the way down, just 48 frames
+per copy. Try longer and shorter blocks to trade the repeated weight
+sums against cache pressure. In the caller try a different split
+between rows and frames for these shapes. The decoder has only a few
+frames but hundreds of jobs a token. Measure the cost of the queue
+by assigning each worker its first item without contending for the
+counter. That may lose when the caller can finish a small job before
+a worker starts.
+
+On Tiger Lake try the lone-panel tile (one panel by 12 columns)
+throughout instead of the two-panel tile picked on Zen 5 (two by
+six). That doubles the activation broadcasts but halves the weight
+traffic and leaves the arithmetic alone. On Alder Lake look at what
+both compilers made of the inner loop. Try keeping the three columns'
+activations together in the offset copy to simplify addressing, and
+making the copy in larger units than the 32-byte broadcast group.
+
+### Filling the last wave (hypothesis)
+
+The three lengths above were a guess. The JSON for Cohere on test.wav
+gives 28.6, 28.9 and 2.3 s. Equal shares leave 4 of 14 threads idle
+for most of that wave. On a two-chunk recording the helper pool's
+seven-thread capacity limits the benefit of sharing, and on longer
+ones the last wave can have five to seven chunks for four lanes.
+Try using fewer lanes where they divide the work evenly and compare
+to the queue. Also try giving each lane a share for a whole number
+of chunks when the count falls just short of a multiple of four.
+Test on prefixes from a different recording. A simple policy that
+only lends to long chunks in a one-chunk-per-lane wave is preferable
+if the extra scheduling buys little.
+
+The 1185G7 sustains about 220 GMAC/s on a single thread with a
+long column tile. The 8-column decode cases are a different problem.
+Check whether the offset copy used in the long tile also pays for
+itself on the medium widths of the Cohere decoder. Likewise on the
+12900HK. Try the crossover on the real widths with their changing
+active counts. Check both encoders for regressions before keeping it.
+
+### Sixteen channels for the first convolution (hypothesis)
+
+Tiger Lake uses zmm for SiLU but ymm for conv3x3s2. C is a multiple
+of 16. Try the same eight columns at 16 channels, so a store covers
+a whole cache line. It halves the broadcasts in the first convolution.
+For the depthwise stages the loads double in width too. Try 4, 8 and
+16 columns to see how much the overlap at the right edge costs. Also
+try leaving the depthwise stages alone. On Alder Lake compare 4, 6
+and 8 columns and try sharing an input column between two neighboring
+outputs. Keep the nine taps in order including at the edges. Measure
+the whole run since convolution is a small part of these models.
+
+### The whole feed-forward, a run of frames at a time (hypothesis)
+
+On the Pi the two feed-forward matrices and the gate in one job per
+output tile were level (backend/neon-dp/CLIMB.md, 2026-12-08). The
+other experiment proposed there suits these two CPUs. Each of the
+14 threads on Alder Lake gets about 70 frames of a 28 s chunk in a
+three-lane run, and about 90 on Tiger Lake's four threads. For 48
+frames of nano each of the gate and up outputs is 432 KiB. Both fit
+in a core's 1.25 MiB L2. The two products, activation, requantization
+and down product for those frames could be one job and use the
+activations before they cool. That costs another read of the weights
+for each job, and a shorter int8 product. Measure both costs across
+frame counts. Each sum and each 32-input scale stays as it is.
+
+Also try keeping the gate and up output for only a slice of the
+rows at a time, for the whole run of frames, in this case a few
+hundred. A compact output per thread could let the SiLU run on the
+whole slice and the quantize on one slice at a time. Compare with
+the simpler split by frames. Check the bit-for-bit greedy output in
+addition to the kernel checks.
+
+### What didn't carry through to the recognizer
+
+a60f0b2, i9-12900HK on Linux with GCC 15.2 and clang 21, and
+i7-1185G7 on Windows with LLVM-MinGW clang 23.1.7. AC power,
+one job per machine. The product trials use seven matrix shapes
+on a single core. The recognizer times below are seconds from
+`pktito-c bench` on test.wav with the default thread count,
+unless the input or count is given. The two controls are the
+same build without the change, before and after the trial.
+
+- **AVX-VNNI.** Starting sums at the correction bought 0–1% on
+  250 and 348 frames with GCC and under 0.5% with clang. Neither
+  nano nor Parakeet v3 consistently improved. Packing the three
+  columns together cost about 1%. Making larger copies and
+  making the weight sums constant came within 1%. At eight
+  frames the two-column loop cost 10.9% with GCC and 10.7% with
+  clang. The shorter tile does spill registers with clang, but
+  switching earlier to the long tile still lost, by 9.8% at
+  eight frames and 3.2% at sixteen. GCC lost 17.4% and 8.3%.
+- **AVX512-VNNI.** On the 1185G7 using just one panel at a time
+  cost 7% at 64 frames and came within 1% at 250 and 348.
+  Switching to the offset copy for 12 to 16 columns lost 13–31%.
+  Kept the crossovers.
+- **Jobs.** Tried 96, 384 and 768 KiB in place of the 192 KiB
+  block, first item per worker without the counter, 32 to 512
+  rows per job, one to three groups of frames, and two, four
+  or six rounds. No consistent gain on the two machines.
+  The short block needed a separate setting for the loop bound
+  in the test. The scratch still has to fit the largest copy.
+- **Convolution.** Median rate change over seven shapes, five
+  runs per shape. With ymm, four and six columns gave −3.6% and
+  −6.9% on GCC and +4.0% and +0.8% on clang. Reusing the input
+  shared by two adjacent outputs gave +10.9% and −3.8%. With
+  zmm on Tiger Lake, four, eight and sixteen columns all gave
+  about +31%, though sixteen lost 13% on the last depthwise
+  stage. At eight the whole nano bench took 0.743 s between
+  0.760 and 0.764, winning three of three. But v3 took 1.031 s
+  between 1.000 and 1.001, winning none of three. Left it out.
+- **Cohere feed-forward.** Giving a worker 36 to 108 frames
+  for the whole feed-forward took 0.716–0.797 s on nano on the
+  12900HK, controls 0.662–0.674 s. On the 1185G7 it took
+  0.793–0.876 s, controls 0.744–0.762 s. Joining just gate
+  and up for 24 to 96 frames also lost. Taking 64 to 384 rows
+  at a time, all the frames, got back to about even at best.
+  The three versions gave the original transcript and times.
+- **Lanes.** A fixed two lanes on either board and a two-slot
+  decoder on the 1185G7 failed to beat the existing choices.
+  On the 12900HK, reserving a single thread for the shortest
+  chunk and leaving the tail to the queue both lost to giving
+  it two. Capping prefill at the lane width also lost. Trying
+  fewer lanes or an unequal split with more than four chunks
+  per wave on 118, 143, 183 and 310 s prefixes was mixed.
+  At 183 s the split by whole chunks took 1.981 s on nano
+  between 1.789 and 1.852. Kept the queue there.
+
+### The zmm panel's starting sums on Tiger Lake (hypothesis)
+
+In q8z_starts the correction for the offset copy is minus 128
+times the sum of each block's weights. It reads the whole panel
+once for every column block, with a serial dot product per block.
+For 3840 inputs the copy holds 48 frames. Try computing the
+corrections in several independent chains for the usual blocks
+of 32, and using an unsigned 128 in the dot itself to save the
+shift. On the first column tile the weights are typically already
+in cache from this pass. Check whether moving more than one panel
+through it together helps. The one-thread test in 64-row slices
+should show the cost best on the widest matrices. Also test
+making the offset copy in 64-byte units, keeping the 32-byte tail.
+Keep the accumulations and scaling of every product unchanged.
+
+### The starting sums (rejected)
+
+On the 1185G7, four rounds per shape with a control at the
+start, middle and end of each round. At 64, 250 and 348 frames,
+the best change in the median of seven rates for any of the
+six trials was +0.4%. Splitting the eight groups across two
+chains gave −0.1%, −0.9% and +0.4%. Doing four blocks together
+cost 0.4%, 0.4% and 3.4%. Taking two panels together cost
+about 0.5% throughout. Using 128 instead of a shift, unrolling
+the blocks of 32 and copying with zmm lost up to 6.5%, 5.8%
+and 3.0%. All six passed kcheck and q8check.
+
+### Parakeet on four physical cores (hypothesis)
+
+The two logical threads per core on Tiger Lake gave an early
+win on Parakeet v3. But eight workers also allow test.wav to
+use two encoder lanes instead of one (core/asr.h). Two lanes
+of two instead of one lane of four were level on the Pi 5 in
+the November 2 trials. Try that split on the 1185G7, and one
+lane of eight, to separate the effects. Look at the actual CPU
+time and at sustained throughput. Eight threads using much
+more CPU for a short run's gain alone would be a poor default.
+Also try six workers, which allow a three-thread share between
+the two lanes. Use unchanged lane assignment and VAD rules.
+
+### Streaming the decoder's short products on Intel (hypothesis)
+
+The 2026-11-09 one-column trial read the weights 4 KiB ahead.
+It won on 8208 rows, broke even at 2560 and lost on 32. In
+Cohere the head has 16384 rows, each of 1024 inputs. Each
+step reads some 75 or 134 MB even before it gets to the
+attention caches. On the 1185G7 an independent stream on each
+of the four physical cores read 34 GB/s together, against
+59 GB/s with eight workers. Can four in the shorter products
+get closer to the eight, without adding any workers? Measure
+one, two, three and eight columns over matrices too big to stay
+in cache, with the engine's own pool and row slices. Try reading
+one, two and four KiB ahead inside a panel, one or more lines
+per block, and compare prefetch to L1 and L2. Also try breaking
+up the short zmm tile's dot product dependency chains. Keep
+the same integer sums and scaling order. Check short, hot
+matrices as well as a full run before keeping anything.
+
+### Decoder batch on a chapter (hypothesis)
+
+A wave of 16 slots won on the M5 Ultra's nano with ANE
+(backend/neon-dp/CLIMB.md, 2026-12-09). The x86 CPUs have
+different short tiles. On 310 s and 640 s of speech, try a
+smaller wave on nano to reduce the number of short tiles in
+each step. With 2B try 12 instead of eight to take a 23-chunk
+chapter in two waves, and 16 as well. How much extra memory
+does a shorter wall time take, where it is shorter?
+
+### Cohere's CPU lanes on the 12900HK (kept)
+
+The chunk lengths were an estimate. Cohere actually sends 28.6, 28.8 and 2.3 s through the encoder on
+test.wav. With three lanes each taking one chunk on 14 threads,
+5, 5 and 4 workers become 6, 6 and 2. Give each lane two, then
+give each extra worker to the lane with most audio per worker,
+up to the number its pool holds. The first chunk on each lane
+is the one it was sized for. With more chunks than lanes use
+the same equal division as before, and the queue for the rest.
+
+Before, if several lanes ran, the encoder hadn't timed the two
+widths and a batch of fewer than six slots couldn't time them
+in the decoder either. Such a batch now starts on the fast
+cores. After a larger batch has timed the two choices, keep its
+choice between steps. Restore the encoder width for alignment.
+An explicit thread count makes the two widths the same.
+
+Separation on nano, GCC 15.2, one trial each on test.wav between
+two controls. Changing the lane shares alone gave 0.650 s against
+0.675, the decoder alone 0.659 against 0.680. With both, generation
+took 142 ms against 164. A fresh build of the two together gave
+the following six trials per row. Seconds from `pktito-c bench`,
+the medians of the twelve controls and the six trials. The last
+column counts trials that beat **both** immediate controls. Each
+invocation takes the best of three. No change to any product.
+
+| Compiler | Model | a60f0b2 |   Both | Generate before | Generate after | Wins |
+| -------- | ----- | ------: | -----: | --------------: | -------------: | ---: |
+| GCC 15.2 | nano  |   0.671 | 0.6455 |           0.163 |         0.1395 |  6/6 |
+| clang 21 | nano  |   0.669 |  0.652 |           0.165 |          0.144 |  6/6 |
+| GCC 15.2 | 2B    |  2.6225 |  2.505 |           0.310 |          0.285 |  5/6 |
+| clang 21 | 2B    |   2.622 |  2.434 |           0.342 |         0.2855 |  6/6 |
+
+Earlier tests with the two changes on another recording,
+prefixes of the first chapter of Alice. GCC, one trial between
+two controls at each length. Nano beat both at 34, 63, 75,
+85, 102, 118 and 143 s, by 1 to 6% against the mean of the
+two. At 183 and 310 s the difference was under 1% either way.
+2B at 63, 85 and 102 s took 2.668, 3.683 and 4.082 s against
+2.932, 3.747 and 4.275. No reason here to expect the gain on
+every recording. A full wave already gets to race the decoder.
+
+The two widths here are worker counts. The operating system
+places the threads. Nano on the M4 Pro, also a hybrid, gave
+the same JSON as a60f0b2 on 15 files in one process with the
+default, three lanes with batch three, and one lane with batch
+eight. The machine was in use. The tiny fixture also agreed
+with one worker on 48 runs of four files at a time, varying the
+pool, lane and batch sizes and the chunk limit.
+
+### Giving Parakeet both threads of each core (1185G7)
+
+Eight workers win on test.wav, but at substantial CPU cost.
+With 4bd2854 and the same Windows compiler, six trials at
+`-t 8` between controls at the default four. Wall seconds from
+`bench` (best of five), CPU seconds over each whole invocation.
+The speedup is the median of the mean of the neighboring times
+divided by the trial's time.
+
+| Model |   Four |  Eight | Speedup | CPU s, four | CPU s, eight | Beat both |
+| ----- | -----: | -----: | ------: | ----------: | -----------: | --------: |
+| v2    |  1.035 |  0.955 |  1.086× |       21.64 |        40.65 |       6/6 |
+| v3    | 1.0605 | 0.9675 |  1.101× |       22.71 |        40.65 |       6/6 |
+
+v3 on 118, 310 and 640 s of Alice, this time with a60f0b2,
+from starting a fresh process to getting the JSON document,
+one trial between controls at each length. Eight took 2.203,
+5.984 and 12.125 s against 2.383, 6.407 and 13.039. CPU time
+on the chapter went from 51.08 to 92.45 s. Same document in
+each comparison. Left the physical-core default alone.
+
+The second lane helps at eight. Disabling it gave 0.985 and
+0.997 s between controls at 0.945 and 0.955 s on v2 and v3,
+two trials each. At six, three lanes of two against a single
+lane of six gave 0.984 vs 0.983 on v2 and 0.980 vs 1.012 on
+v3. At four, two lanes of two instead of one lane of four
+on 118, 310 and 640 s of Alice gave 2.375, 6.187 and 12.765 s
+against 2.383, 6.329 and 13.094 on v3, one trial each.
+
+Six more trials of two lanes of two on test.wav, each between
+controls at one lane of four. v2 went from 0.9855 to 0.9740 s,
+v3 from 1.0130 to 0.9895. Only three of six on each model beat
+both controls. Another lane needs another encoder's workspace.
+Kept one at four workers.
+
+The Cohere changes passed check-c with GCC 15 and Clang 21
+on the 12900HK, llvm-mingw on the 1185G7, and the native CPU
+build on the M4 Pro. The latter also passed check-tsan with
+the three unequal chunks on three lanes. It now gets to the
+end of the speaker checks too, with --diarizer for the second
+model instead of a second -m.

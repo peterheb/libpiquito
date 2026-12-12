@@ -948,3 +948,65 @@ the GPU diarizer check.
 A separate run of `tests/wercheck.py --gpu --against` on the
 12900HK also found zero transcripts changed against the previous
 GPU, 200/200 identical for v2 and 360/360 for v3.
+
+### What a Cohere GPU check is measuring (hypothesis, 2026-12-11)
+
+On the 1185G7, the same test.wav through nano at tier 2
+changed three word times by 10 ms when PKTITO_GPU_CHECK was
+on. Four changed by up to 20 ms on 2B. All those times were
+then exactly the CPU's. In co_encode the check runs the CPU
+encoder second, replacing both the intermediate layers that
+give the words their times. It restores only the final layer
+from the GPU. And co_run_chunks_batch, used for the check on
+several chunks, can still assign some of them to CPU-only
+helper lanes. This could give a misleadingly close agreement.
+Count comparisons at 12 workers where three lanes can run.
+Force a single GPU chunk per encode in both cases and check
+every field of the document with and without the diagnostic.
+
+### Cohere's CPU workers beside Iris Xe (kept on the 12900HK)
+
+With the Xe shader at 4bd2854, run the cross projections and
+decoder on the six fast workers for a batch of one GPU chunk.
+Previously, the race on the cross projections could pick
+fourteen. Even with the GPU busy this did little for the
+projections and made the rest of the decode slower. Leaving
+the decoder to race once enough chunks arrived gave 2.324 s
+for nano on 310 s against 2.334 and 2.355, compared to 2.137
+with six throughout. The CPU pool keeps its own settings for
+subsequent runs. An explicit thread count, a different tier or
+a larger GPU batch keeps its old behavior.
+
+Six controls before and six after the six trials, interleaved,
+on prefixes of chapter one. Each wall time is the median of
+the best times from `pktito-c bench`. Process CPU seconds
+cover the **whole** invocation including the three samples.
+They do not measure power or energy.
+
+| Model | Audio s | 4bd2854 |    Six | CPU s before | CPU s after | Beat both |
+| ----- | ------: | ------: | -----: | -----------: | ----------: | --------: |
+| nano  |     310 |  2.3415 | 2.1405 |       58.325 |      27.505 |       6/6 |
+| 2B    |     118 |  3.0675 | 3.0070 |       44.515 |      25.465 |       4/6 |
+
+Nano went from 2.335–2.351 to 2.132–2.142 s. With 2B the
+old race sometimes found six anyway. In the first pair of
+controls both found six. Then 2B took 3.014 s between 3.000
+and 2.992 and used 25.45 CPU seconds against 25.39 and 25.23.
+Expect less from this change when the GPU sets the pace.
+
+On the 1185G7, reducing four workers to three or two lost all
+eight comparisons. At 118 s nano took 0.904, 1.004 and 1.101 s
+and 2B 3.013, 3.083 and 3.292. The four-worker figures are the
+medians of three controls, the others one observation each.
+Kept four.
+
+On each machine, 42 pairs of Cohere JSON documents against
+a60f0b2 matched on the same device, including the word times
+(leave out engine and run metadata). The 28 pairs at the defaults
+cover both models on CPU and GPU through a whole chapter. The
+other 14 vary the number of workers, lanes or chunks per batch.
+Also alternated CPU and GPU on one nano handle, stopping at
+the first callback, failing a read, and repeating the successful
+calls. Same IDs and times on the same device, in order. The
+pool had its original width on return. Tried the default and
+an explicit count on both machines.

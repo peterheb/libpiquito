@@ -60,6 +60,8 @@ int          pk_gpu_diar_step(pk_gpu_diar *g, const float *in, uint32_t T, float
 pk_gpu_cohere *pk_gpu_cohere_open(const pk_model *m, int mode, pk_gpu_info *info_out);
 void           pk_gpu_cohere_free(pk_gpu_cohere *g);
 int            pk_gpu_cohere_info(const pk_gpu_cohere *g, pk_gpu_info *out);
+/* Whether the fast cores alone win with one GPU chunk in flight. */
+int            pk_gpu_cohere_fast_cpu(const pk_gpu_cohere *g, int fast, int total);
 /* feat[T0][n_mels] -> x_out[T3][d_model], optional hc_out/hb_out[T3][d_model].
  * Returns T3 on success, 0 on fallback. */
 uint32_t       pk_gpu_cohere_encode(pk_gpu_cohere *g, const float *feat, uint32_t T0,

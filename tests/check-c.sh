@@ -100,9 +100,11 @@ else
 fi
 # A Cohere Transcribe 2 model's words and their times, in the JSON document: the
 # tiny model's (its odd shapes), and nano's, each the bytes ref wrote, on
-# every thread and on one
+# every thread and on one. Twelve threads give the tiny model's three
+# unequal chunks a lane each, even on a small CPU.
 ./pktito-c -m $TINY_COHERE --json tests/data/test.wav | doc | cmp -s - tests/data/test.tiny-cohere.json \
   && ./pktito-c -t 1 -m $TINY_COHERE --json tests/data/test.wav | doc | cmp -s - tests/data/test.tiny-cohere.json \
+  && ./pktito-c --cpu -t 12 -m $TINY_COHERE --json tests/data/test.wav | doc | cmp -s - tests/data/test.tiny-cohere.json \
   && ./pktito-c -m $TINY_COHERE tests/data/test.wav tests/data/test.wav > /dev/null \
   && echo "pktito-c: the tiny Cohere model's words and times are ref's" \
   || { echo "pktito-c: FAIL - the tiny Cohere model's differ from tests/data/test.tiny-cohere.json"; exit 1; }

@@ -217,6 +217,15 @@ int pk_gpu_cohere_info(const pk_gpu_cohere *g, pk_gpu_info *out) {
 #endif
 }
 
+int pk_gpu_cohere_fast_cpu(const pk_gpu_cohere *g, int fast, int total) {
+#ifdef PK_VULKAN
+    return pk_vk_cohere_fast_cpu((const pk_vk_cohere *)g, fast, total);
+#else
+    (void)g; (void)fast; (void)total;
+    return 0;
+#endif
+}
+
 uint32_t pk_gpu_cohere_encode(pk_gpu_cohere *g, const float *feat, uint32_t T0,
                               float *x_out, float *hc_out, float *hb_out) {
 #ifdef PK_VULKAN
