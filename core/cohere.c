@@ -1691,6 +1691,40 @@ static int co_lanes_ready(pk_cohere *c, int L) {
     return L;
 }
 
+/* A small wave can be over before a long trial pays for itself.
+ * Time real decoder steps. After one warmup on the fast cores,
+ * keep the quicker of two more as the time to beat. All cores
+ * must beat that by 10% twice. Stop at the first miss and on a
+ * change of stream count. On the 12900HK an early average
+ * chose 14 workers even when six finished decoding 18% sooner
+ * (backend/avx2/CLIMB.md, 2026-12-12). */
+typedef struct {
+    int step;
+    size_t streams;
+    double fast;
+} co_trial;
+
+static void co_try_width(pk_cohere *c, co_trial *t, size_t streams, double dt) {
+    const int i = t->step++;
+    if (streams <= 1 || (i > 1 && streams != t->streams) || !(dt > 0.0)) {
+        c->wide = c->fast_nth;
+        t->step = 0;
+    } else if (i == 1) {
+        t->streams = streams;
+    } else if (i == 2) {
+        t->fast = dt;
+    } else if (i == 3) {
+        if (dt < t->fast)
+            t->fast = dt;
+        c->wide = c->nth;
+    } else if (dt >= 0.90 * t->fast) {
+        c->wide = c->fast_nth;
+        t->step = 0;
+    } else if (i == 5) {
+        t->step = 0;    /* both steps won, stay wide for this wave */
+    }
+}
+
 static int co_run_chunks_batch(pk_cohere *c, const pk_audio *x, const pk_seg *segs, size_t n,
                                const pk_cohere_opts *o, int B, co_chunk_done_fn fn, void *arg) {
     uint32_t prompt[CO_PROMPT];
@@ -1801,14 +1835,18 @@ static int co_run_chunks_batch(pk_cohere *c, const pk_audio *x, const pk_seg *se
         }
         /* 2. Decode the wave together. Several encoder lanes share
          * the whole pool without timing its two widths. A small wave
-         * never reaches the decoder race either. Start such a wave
-         * on the fast cores. Keep a raced width between steps so a
-         * token doesn't wake workers the next one parks. On a 12900HK
-         * nano's decoder on test.wav took 142 ms against 164 ms
+         * never starts the large batch race either. Start such a
+         * wave on the fast cores. Keep a raced width between steps
+         * so a token doesn't wake workers the next one parks. On a
+         * 12900HK nano's decoder on test.wav took 142 ms against 164 ms
          * (backend/avx2/CLIMB.md, 2026-12-11). */
         const int enc_wide = c->wide;
-        if (L > 1 && !c->dec_wide && nb < CO_DEC_RACE_MIN)
+        co_trial trial = { 0 };
+        if (L > 1 && !c->dec_wide && nb < CO_DEC_RACE_MIN) {
             c->wide = c->fast_nth;
+            if (!c->dec_pairs && !c->dec_race_nrun)
+                trial.step = 1;
+        }
         while (!rc) {
             co_slot *act[CO_BATCH_MAX];
             uint32_t nact = 0;
@@ -1819,12 +1857,19 @@ static int co_run_chunks_batch(pk_cohere *c, const pk_audio *x, const pk_seg *se
                 break;
             if (L > 1 && c->dec_wide)
                 c->wide = c->dec_wide;
+            const size_t tokens = c->times.tokens;
+            const double start = c->times.generate;
             if (co_slots_step(c, act, nact, w->max_tokens - CO_PROMPT))
                 rc = -1;
+            else if (trial.step)
+                co_try_width(c, &trial, c->times.tokens - tokens, c->times.generate - start);
         }
-        if (L > 1 && c->wide != enc_wide) {
+        if (L > 1) {
+            /* A trial can have picked a width for a next step the
+             * wave never took. Restore the pool from its actual width. */
             c->wide = enc_wide;
-            pk_pool_set_active(c->pool, enc_wide);
+            if (pk_pool_active(c->pool) != enc_wide)
+                pk_pool_set_active(c->pool, enc_wide);
         }
         /* 3. Align and emit each chunk in order. */
         for (size_t k = 0; k < nb && !rc; k++) {

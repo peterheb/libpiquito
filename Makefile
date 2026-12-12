@@ -490,8 +490,10 @@ check-tsan:
 	@# and a chunk at a time
 	cat tests/data/test.wav | TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan -t 8 --max-chunk 4 -m $(MODEL) - > /dev/null
 	cat tests/data/test.wav | TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan -t 6 --max-chunk 12 -m $(MODEL) - > /dev/null
-	@# Cohere's three unequal chunks on three lanes, then a longer
-	@# queue than there are lanes, including a partial last wave
+	@# Cohere's default including the small decoder width trial on
+	@# hybrid CPUs, then three unequal chunks on three lanes and a
+	@# longer queue than there are lanes, with a partial last wave
+	TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan --cpu -m $(TINY_COHERE) tests/data/test.wav > /dev/null
 	TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan --cpu -t 12 -m $(TINY_COHERE) tests/data/test.wav > /dev/null
 	PKTITO_COHERE_BATCH=6 TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan --cpu -t 12 --max-chunk 8 \
 	  -m $(TINY_COHERE) tests/data/test.wav > /dev/null

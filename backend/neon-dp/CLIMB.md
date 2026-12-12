@@ -5892,3 +5892,55 @@ claim. On a pool of nine, failed thread creation 24 times at
 each of its eight possible positions. Both ASan with UBSan and
 TSan passed all 3,000 delayed claims and 192 partial starts in
 separate runs with the test hooks. No hooks in the pool.
+
+## 2026-12-12 — check a small Cohere batch on both widths
+
+See `backend/avx2/CLIMB.md` on the same date for the two-win
+test. On the M5 Ultra the smaller group is twelve workers of
+36, on the Windows N1X ten of twenty. The Russian 2B recording
+on the Studio took 0.80 ms per step on twelve and 0.97 ms on
+36 at steps 21–40, still on all three streams, median over six
+processes. On each machine the five-step rule kept the smaller
+group in all 48 cases, twice. Whole commands compared with
+staying narrow ran at 0.995× and 0.997× on the M5 Ultra,
+0.995× and 0.999× on the N1X. Both machines still use the full
+pool across the encoder lanes. A given thread count, an already
+measured decoder width and a comparison under way take priority.
+
+### Which process went first
+
+On Windows N1X, six alternating triples (pool alone and this
+change, reversing the order at every triple) gave 0.916× for
+2B on the minute. The repeat gave 1.085×. With an explicit
+twenty threads, which bypasses the new trial, 1.088×. Within
+each such group only one build ran at odd positions.
+
+Ran the minute 24 times on one executable with one command.
+21 reversals of direction in 22 chances. Correlation of
+successive command times −0.67. There was a change of phase,
+so odd positions need not be faster. Paired the launch orders
+by running each permutation of the three builds and its reverse
+as one block (see backend/avx2/CLIMB.md on this date for
+commands, material and method). This puts every build in
+one odd and one even position at the same mean launch number
+per block.
+
+| CPU         | Model | vs stock |    CPU | vs pool alone |   CPU |
+| ----------- | ----- | -------: | -----: | ------------: | ----: |
+| M5 Ultra    | nano  |   3.624× | -59.9% |        0.998× | +0.7% |
+| M5 Ultra    | 2B    |   2.850× | -47.2% |        0.999× | +0.4% |
+| Windows N1X | nano  |   1.503× | -18.1% |        1.002× | -1.2% |
+| Windows N1X | 2B    |   1.362× |  -3.6% |        1.002× | +0.8% |
+| M4 Pro      | nano  |   1.207× | -16.2% |        1.010× | +0.1% |
+| M4 Pro      | 2B    |   1.124× |  -9.1% |        0.999× | +0.1% |
+
+On test.wav itself the balanced 2B result was 1.488× against
+stock and 0.981× against the pool alone. The times of the latter
+two overlapped in all six blocks. These times include startup. On M4 Pro also compared the
+six natural recordings of two to five chunks in PickBench
+Medium. Six paired blocks each, stock then this build twice
+then stock or the reverse assignment. Nano ran at 1.295× and
+2B at 1.198×. Both won all 36 blocks and used less total CPU
+time. On the full set, 939 model and recording pairs across
+both sizes and Parakeet v2, v3 and Ultra, the output documents
+matched stock, excluding engine and run metadata.

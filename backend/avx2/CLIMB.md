@@ -4904,3 +4904,112 @@ diarizer's first pass on conv2.wav went from 422 to 420.5 ms
 file the first and best were 4737.75 and 4696 ms (1.009×
 first and 1.007× best). No clear gain. All 6,000 and 60,000
 probability rows matched the old pool and the Arm hosts.
+
+## 2026-12-12 — when do the other cores help a small Cohere batch?
+
+The Intel change at `305788e` used the count of fast cores for
+a small group of chunks after encoding on several lanes. The lanes
+use all the workers between them. There is no measurement of which
+width helps the decoder, and below six streams its large batch
+comparison never starts. On a Ryzen AI 9 365 that default took the
+decoder from ten workers down to four.
+
+On the new pool (`0bd7039`), forced the two widths and timed each
+number of active streams separately. A German 2B recording took
+518 ms to decode on six workers and 630 ms on fourteen on the
+i9-12900HK. On the Vivobook, 428 ms on four workers and 329 ms
+on ten. Medians of six processes. On Windows these are the first
+of three passes. The first trial on real work, one warm-up then
+narrow, full, full, narrow, chose fourteen seven times in nine
+on this Intel recording. A 5% win on the totals did not hold.
+
+Looked at the first 128 steps of the Russian 2B comparison with
+the same three streams still present. Median step times in ms
+over six processes. The first step includes the cost of changing
+width when the pool starts at the other width.
+
+| Host     | Workers | First | Steps 21–40 |
+| -------- | ------: | ----: | ----------: |
+| 12900HK  |       6 |  4.53 |        3.45 |
+| 12900HK  |      14 |  4.76 |        4.49 |
+| Vivobook |       4 |  3.36 |        2.92 |
+| Vivobook |      10 |  2.83 |        2.23 |
+
+Use one warm-up step on the smaller group. Take the better of
+its next two. Require **both** of the next two steps on all
+workers to take less than 90% of that time, the same margin as
+for the cross keys. Stop at the first miss. Keep the smaller
+group on an invalid time or any change in stream count during
+the comparison. Keep the result for this wave only. The one-stream
+tail still makes its own choice. Restore the saved width from the
+pool's actual count, since a wave can end just after choosing a
+different count for the next step. The decoder already records
+both elapsed time and tokens. No extra model work or clock calls.
+
+Two sets of eight rotating blocks for each of six cases. Nano on
+English and French, 2B on German and Russian, both on test.wav.
+Count the full group at step ten. Compare with staying narrow in
+the same block, median over blocks, geometric mean over cases.
+The five-step rule above chose fourteen on the 12900HK in 0/48
+and 0/48 trials, ten on the Vivobook in 37/48 and 39/48. The
+Vivobook ran at 1.034× and 1.054× for the whole process, 1.242×
+and 1.238× in the decoder, spending 8% and 7% more CPU time.
+The 12900HK ran at 1.001× and 0.998× for the whole process.
+
+Alternating widths with the two-win rule picked the full group
+twice on Intel, 30 times on AMD. A warm-up also on the full group
+picked it three times on Intel and 47 on AMD. In the second set
+an eight-step trial, one warm-up and three measured steps on each
+side, picked it once on Intel and 31 times on AMD. It missed all
+16 AMD trials on test.wav. The third stream finishes after six
+steps there. Kept five steps. The decision uses only these times,
+the number of running streams and the two widths already available.
+
+### Fresh processes and other recordings
+
+Three builds. Stock a60f0b2, the pool alone (305788e with
+core/pool.c from 0bd7039) and this change on 0bd7039.
+Public FLEURS sets put together from 18 different utterances
+kept out of the timing trials above. Spanish 41 s, Italian
+92 s and German 113 s, two, four and four chunks. One command
+at a time with --cpu --json, warm file cache, including start,
+model load and exit. For the launch order see the N1X note in
+backend/neon-dp/CLIMB.md on this date.
+
+Six blocks for each model and file. Run the three builds once
+each and again in reverse order. Use every permutation in the
+first half once. Divide the two reference commands' sum by
+this change's sum within each block, take the median over
+blocks, then the geometric mean over the three files. Above
+1× is faster. CPU is the change in process CPU seconds, all
+threads together, against the same reference.
+
+| CPU            | Model | vs stock |    CPU | vs pool alone |   CPU |
+| -------------- | ----- | -------: | -----: | ------------: | ----: |
+| i9-12900HK     | nano  |   1.039× | -14.2% |        0.999× | -1.1% |
+| i9-12900HK     | 2B    |   1.031× |  -7.5% |        0.997× | -2.2% |
+| Ryzen AI 9 365 | nano  |   0.967× |  -2.7% |        1.006× | +3.9% |
+| Ryzen AI 9 365 | 2B    |   0.997× |  -0.7% |        1.014× | +3.0% |
+
+On the Vivobook the new choice gives back only part of the
+gain from ten workers. On the Spanish recording, nano has
+42 multi-stream steps followed by 58 steps at one stream.
+Always using ten rather than four for the multi-stream part
+gave 1.280× on those steps and 1.018× on the whole command.
+The trial widened in three of eight calls on that file. It
+leaves single-stream steps to the existing policy.
+
+The existing -t 10 on this machine also takes the encoder from
+two lanes to one. In four mirrored blocks per file on the three
+new files and test.wav the geometric mean against automatic
+was 0.853× for nano and 1.000× for 2B. With -t 10 and
+PKTITO_COHERE_LANES=2, 1.025× and 1.007× at 8.5% and 3.1%
+more process CPU. No new settings. No change to a one-lane
+encoder, a fixed worker count or GPU decoding.
+
+On five hosts, including test.wav, all 1,440 mirrored commands
+matched the corresponding outputs in the 1,560 document checks
+from the first comparison. Compared tokens, text and times, omitting only
+engine and run metadata. Additional short, large batch and
+fixed count controls in the first set. Ran the default tiny
+Cohere case also under ThreadSanitizer.
