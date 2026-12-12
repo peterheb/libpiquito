@@ -1136,3 +1136,58 @@ machine, both Cohere sizes agreed with a60f0b2 on CPU and on
 Vulkan respectively. Across devices the token IDs also agreed.
 Word times differed by up to 10 ms except one 130 ms shift on
 2B on Windows. Seven errors in 128 words for nano, four for 2B.
+
+## 2026-12-12 — ask for the physical devices once
+
+On the Windows RTX Spark N1X, the Parakeet v2 GPU encoder ran
+through a minute of audio in a fraction of a second. A whole
+command took over three seconds. Timed the first open in six
+fresh processes per model, with the files and driver caches warm.
+The cost was in both calls to `vkEnumeratePhysicalDevices`. The
+first asked for a count, the second for the handles. Median ms
+on Vulkan 1.4.351 with LLVM-MinGW clang 23.1.4. Pipes sums the
+calls that create compute pipelines.
+
+| Model |  Count | Handles | Pipes | Upload |
+| ----- | -----: | ------: | ----: | -----: |
+| v2    | 1156.6 |  1106.0 |   7.4 |  204.1 |
+| nano  | 1116.9 |  1137.8 |   2.9 |  110.5 |
+| 2B    | 1140.8 |  1123.7 |   2.7 |  643.9 |
+
+The array already holds 16 handles. [Vulkan](https://docs.vulkan.org/refpages/latest/refpages/source/vkEnumeratePhysicalDevices.html)
+lets the caller give its capacity and returns the count written,
+even on `VK_INCOMPLETE`. Ask once. Check the return of the call
+that writes the handles. Keep the same first 16, software filter,
+speed probe, tiers and device choice. A mock of the list and
+filter passed 600 cases under ASan and UBSan, from zero to 99
+devices, all hardware, all software or a mix, success (including
+a truncated list) or an error.
+
+Without the timers, `pktito-c --gpu --json -v` on `tests/data/test.wav`.
+Only the enumeration changed from `305788e`. Six fresh triples
+per model and host, alternating which binary ran in the middle.
+Average the two outside process times, report the median of
+the six old/new ratios. A win beats both controls. The ms
+columns are separate medians of whole commands.
+
+| Host    | Model | Two calls ms | One call ms | Speedup | Wins |
+| ------- | ----- | -----------: | ----------: | ------: | ---: |
+| N1X     | v2    |       3568.6 |      2433.4 |  1.473× |    6 |
+| N1X     | nano  |       4011.5 |      3135.2 |  1.334× |    5 |
+| N1X     | 2B    |       4819.1 |      3715.8 |  1.258× |    6 |
+| 12900HK | v2    |        862.3 |       859.5 |  1.000× |    0 |
+| 12900HK | v3    |        875.4 |       875.7 |  0.995× |    2 |
+| 12900HK | ultra |        859.6 |       854.9 |  0.991× |    2 |
+| 12900HK | nano  |        805.3 |       804.6 |  1.004× |    3 |
+| 12900HK | 2B    |       2280.9 |      2274.7 |  0.999× |    2 |
+| 1185G7  | v2    |       1136.8 |      1136.5 |  0.996× |    1 |
+| 1185G7  | v3    |       1172.0 |      1172.0 |  1.000× |    1 |
+| 1185G7  | nano  |        953.0 |       957.0 |  0.996× |    3 |
+| 1185G7  | 2B    |       2663.8 |      2691.2 |  0.996× |    1 |
+
+The same GPU, tier and CLI document (excluding run and engine
+metadata) throughout each comparison. Also checked the CPU
+commands on both Intel hosts. Little change on Iris Xe. On
+the N1X the second saved is per process. The first open
+remains expensive and repeated transcriptions on the same
+loaded engine do not pay it again.

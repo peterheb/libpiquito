@@ -27,6 +27,7 @@ typedef int32_t  VkResult;
 #define VK_TRUE  1u
 #define VK_FALSE 0u
 #define VK_SUCCESS 0
+#define VK_INCOMPLETE 5
 #define VK_ERROR_OUT_OF_HOST_MEMORY   (-1)
 #define VK_ERROR_OUT_OF_DEVICE_MEMORY (-2)
 #define VK_ERROR_INCOMPATIBLE_DRIVER  (-9)

@@ -1523,16 +1523,19 @@ static void list_devices_locked(void) {
         return;
     }
 
-    uint32_t nd = 0;
-    if (g_ctx.vkEnumeratePhysicalDevices(g_ctx.inst, &nd, NULL) != VK_SUCCESS || nd == 0) {
+    /* Ask for the handles directly. Counting first cost another
+     * 1.1 s on the RTX Spark (gpu/CLIMB.md, 2026-12-12). On
+     * VK_INCOMPLETE, nd still says how many the driver wrote.
+     * As before, ignore devices past the first 16. */
+    uint32_t nd = (uint32_t)(sizeof g_pds / sizeof g_pds[0]);
+    VkPhysicalDevice *pds = g_pds;
+    vr = g_ctx.vkEnumeratePhysicalDevices(g_ctx.inst, &nd, pds);
+    if ((vr != VK_SUCCESS && vr != VK_INCOMPLETE) || nd == 0) {
         g_ctx.vkDestroyInstance(g_ctx.inst, NULL); g_ctx.inst = NULL;
         dl_close(g_ctx.lib); g_ctx.lib = NULL;
         snprintf(info->reason, sizeof info->reason, "no Vulkan physical devices");
         return;
     }
-    if (nd > 16) nd = 16;
-    VkPhysicalDevice *pds = g_pds;
-    g_ctx.vkEnumeratePhysicalDevices(g_ctx.inst, &nd, pds);
 
     /* Filter out software renderers (e.g. Mesa llvmpipe) up front so single-GPU
      * Linux systems keep the winning logical device open instead of destroying
