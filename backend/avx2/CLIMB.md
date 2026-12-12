@@ -4822,3 +4822,85 @@ This lets all eleven chunks fit in one wave. Worth trying
 for offline 2B on this CPU. Keep eight by default given the
 extra memory, possible wait for the first result and little
 gain on the 1185G7.
+
+## 2026-12-12 — finish the work without waiting for an idle worker
+
+The smaller jobs on the M5 Ultra paid for workers that arrived after
+all the items had been dealt. Tried counting finished items instead.
+See `backend/neon-dp/CLIMB.md` for the protocol and the alternatives.
+An x86 pause can cost much more than an Arm yield. For example,
+`tests/spinbench` at `305788e` put the 20,000 empty polls at about
+282 µs on the Vivobook and 6 µs on the Windows RTX Spark. Left the
+count alone and checked the new pool on each family.
+
+Pool alone against `305788e`, `pktito-c bench --cpu` on the minute
+`tests/data/test.wav`. Linux gcc 15 on the i9-12900HK (14 physical
+cores, avx2-vnni), Windows LLVM-MinGW clang 23.1.7 on the i7-1185G7
+(four) and Vivobook (ten Zen 5 and 5c), both avx512-vnni. Six triples
+per comparison, alternating which binary ran in the middle. Average
+the outside two, take the ratio in each triple, report the median.
+The millisecond columns are separate medians of the best of three
+passes in each Cohere process and five in each Parakeet process.
+All CPU documents still matched, including token and word times.
+
+| Host     | Model |  Old ms |  New ms | Speedup | Wins over both controls |
+| -------- | ----- | ------: | ------: | ------: | ----------------------: |
+| 12900HK  | nano  |  642.50 |  647.25 |  0.993× |                       0 |
+| 12900HK  | 2B    | 2496.75 | 2462.75 |  1.018× |                       3 |
+| 12900HK  | v2    |  745.25 |  734.25 |  0.998× |                       1 |
+| 1185G7   | nano  |  758.25 |  765.75 |  0.990× |                       1 |
+| 1185G7   | 2B    | 3300.00 | 3306.50 |  0.997× |                       2 |
+| 1185G7   | v2    | 1011.00 |  998.50 |  1.015× |                       3 |
+| Vivobook | nano  |  455.25 |  455.75 |  1.002× |                       1 |
+| Vivobook | 2B    | 1822.00 | 1800.00 |  0.998× |                       2 |
+| Vivobook | v2    |  532.00 |  528.75 |  1.004× |                       2 |
+
+No consistent gain here on this recording. Kept it for the larger
+machines and the diarizer. `tests/poolcheck` changes the width between
+jobs, repeats the same item count, lends and takes back the last
+worker and frees each job immediately on return.
+
+### The pool on an early exit
+
+With `PKTITO_GPU=0`, `--gpu` correctly reported the device was off.
+On the Vivobook the Windows process sometimes then ended with
+0xc0000409 instead of exit status 1, also at `a60f0b2`. Repeated
+the error on the two pools, with v2, nano and the tiny diarizer.
+The control stopped at two failures or ten calls in each case.
+All six default-thread controls reached two failures, 12 failures
+in 28 calls. At one thread all 30 calls ended 1.
+
+Freeing the just-created engine joins its workers before the error
+ends the process. All 150 default-thread calls and all 30 at one
+thread ended 1 and named the variable, on each of the Vivobook and
+the 1185G7. The 1185G7 also passed all 90 controls. The three
+frees covered only a refused GPU.
+
+A second screen on the Vivobook included a missing WAV, a
+missing encoder and `--npu` on a build without one. With the
+new pool alone, 15 failures in 40 automatic calls and none in
+24 one-thread calls. Stop each automatic case after two failures
+or 12 calls. Joining workers when a device failed covered the
+device cases, but still gave four failures in 13 missing-file
+calls. Waiting for the workers to start before returning from
+`pk_pool_new` also failed. No Vulkan driver is needed to see this.
+
+Instead, during device and input setup, the CLI keeps track of
+the engines it can safely free on a fatal error. They are idle
+and the pointers are cleared before any inference. No extra
+wait on the successful path. On the Vivobook all 512 automatic
+calls (64 per model and error) and 24 one-thread calls now returned
+status 1. On the 1185G7 all 192 automatic and 24 one-thread calls
+did too. Both check-c scripts exercise failed opens including the
+standalone Cohere benchmark and the embedder. The underlying
+Windows failure was not identified.
+
+### Diarization on the 1185G7
+
+With the same pool comparison as on Arm, on the 1185G7 the
+diarizer's first pass on conv2.wav went from 422 to 420.5 ms
+(0.996× paired), the best of five from 398.25 to 399.25 ms
+(1.003×). On ten copies of test.wav joined into a ten-minute
+file the first and best were 4737.75 and 4696 ms (1.009×
+first and 1.007× best). No clear gain. All 6,000 and 60,000
+probability rows matched the old pool and the Arm hosts.

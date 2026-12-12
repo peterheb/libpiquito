@@ -1,6 +1,6 @@
 /* The thread pool (pool.h).
  *
- * Workers wait on a generation counter: spinning for a while, because a
+ * Workers wait for items to claim: spinning for a while, because a
  * layer of the encoder is a dozen jobs back to back and a wakeup through
  * the condition variable costs tens of microseconds each time, then parked
  * on it, so that an idle pool between recordings costs nothing. The last
@@ -63,12 +63,10 @@ void pk_lock_free(pk_lock *l) { free(l); }
 #include <stdatomic.h>
 #include <stdint.h>
 
-/* Polls of the generation counter before a worker parks, meant to outlast
- * the gaps between a layer's jobs. A poll is the core's relax hint and two
- * loads, so their time is the core's, sixty-fold apart: 20000 last 6 us on
- * an M4 Pro, 40 on a Pi 5's A76, 169 on a Pi 4's A72, 214 on a Pi 3's A53
- * and 372 on a 9950X, whose PAUSE waits about 100 cycles (tests/spinbench,
- * best of 200, 2026-10-27). */
+/* Polls before parking, meant to outlast the gaps between a layer's
+ * jobs. A poll includes the core's relax hint. The same count can last
+ * microseconds on one core and hundreds on another (tests/spinbench,
+ * backend/neon-dp/CLIMB.md, 2026-12-12). */
 #define PK_SPIN 20000
 
 static inline void relax(void) {
@@ -79,26 +77,25 @@ static inline void relax(void) {
 #endif
 }
 
-/* A job's number and its width, the threads it runs on, travel in one word,
- * (number << 16) | width, so that one load tells a worker both that there
- * is a new job and whether it is in it. Read from two words, a worker slow
- * to look could pair one job's number with the next one's width, and count
- * itself out of a job it was in or into one it was not. */
+/* The caller waits for the last item. A slow worker can miss a
+ * whole job. On an M5 Ultra this pool took Parakeet v2 on test.wav
+ * from 158 to 119 ms (backend/neon-dp/CLIMB.md, 2026-12-12).
+ * A worker can cross a job boundary between looking and claiming.
+ * Its first claim has to check both the work left and the width
+ * allowed to take it, in the same word. */
 #define PK_WIDTH_BITS 16
+#define PK_ITEM ((int64_t)1 << PK_WIDTH_BITS)
 
 struct pk_pool {
-    int n;
+    int n, started;               /* n stays fixed even if a thread fails to start */
     pthread_t *th;
     pthread_mutex_t mu;
     pthread_cond_t cv;             /* a job, for the active workers asleep */
     pthread_cond_t idle;           /* the inactive sleep here (pk_pool_set_active) */
-    _Atomic uint64_t gen;          /* the job: (number << PK_WIDTH_BITS) | width */
-    _Atomic int next;              /* the next item to take */
-    _Atomic int busy;              /* workers still in the job */
-    _Atomic int active;            /* threads a job runs on, the caller one of them */
-    /* read outside the lock by a worker that is in no job, so that nothing
-     * else orders its read before pk_pool_free's write */
-    _Atomic int quit;
+    _Atomic int64_t left;         /* unclaimed items * PK_ITEM + width */
+    _Atomic int busy;             /* unfinished items, including those still to claim */
+    _Atomic int active;           /* threads a job runs on, the caller one of them */
+    int quit;                     /* with mu held */
     int items;
     pk_job_fn fn;
     void *arg;
@@ -112,13 +109,32 @@ struct pk_pool {
 
 typedef struct { pk_pool *p; int id; } pk_worker;
 
-static void take(pk_pool *p, int id) {
-    for (;;) {
-        int i = atomic_fetch_add_explicit(&p->next, 1, memory_order_relaxed);
-        if (i >= p->items)
-            return;
-        p->fn(p->arg, i, id);
-    }
+static int can_take(int64_t left, int id) {
+    return left >= PK_ITEM && id < (left & (PK_ITEM - 1));
+}
+
+/* Touch fn, arg and items only after a successful claim. Even if two
+ * jobs have the same width and count, the acquire reads the job we
+ * actually joined. Until we give back our completed items the caller
+ * cannot change jobs, so later claims need only a fetch and subtract.
+ * One final fetch per worker can take the count below zero. */
+static int take(pk_pool *p, int id) {
+    int64_t left = atomic_load_explicit(&p->left, memory_order_relaxed);
+    do {
+        if (!can_take(left, id))
+            return 0;
+    } while (!atomic_compare_exchange_weak_explicit(&p->left, &left, left - PK_ITEM,
+                                                     memory_order_acquire, memory_order_relaxed));
+    int n = 0;
+    do {
+        p->fn(p->arg, p->items - (int)(left >> PK_WIDTH_BITS), id);
+        n++;
+        left = atomic_fetch_sub_explicit(&p->left, PK_ITEM, memory_order_relaxed);
+    } while (left >= PK_ITEM);
+    /* One release per worker. All the subtractions are in the release
+     * sequence the caller acquires when it sees zero. */
+    atomic_fetch_sub_explicit(&p->busy, n, memory_order_release);
+    return 1;
 }
 
 /* pk_pool_aside's fn, out for the last thread */
@@ -132,43 +148,30 @@ static void *worker(void *v) {
     int id = w->id;
     free(w);
     pk_os_unthrottle();
-    uint64_t seen = 0;
+    int spins = 0;
     for (;;) {
-        uint64_t g;
-        int spins = 0;
-        /* an inactive worker sleeps at once; an active one spins first */
-        while ((g = atomic_load_explicit(&p->gen, memory_order_acquire)) == seen && spins < PK_SPIN
-               && id < atomic_load_explicit(&p->active, memory_order_relaxed) && !aside(p, id)) {
+        /* An inactive worker parks at once unless lent out. */
+        if (take(p, id)) {
+            spins = 0;
+        } else if (aside(p, id)) {
+            p->aside_fn(p->aside_arg);
+            atomic_store_explicit(&p->aside, 0, memory_order_release);
+            spins = 0;
+        } else if (spins < PK_SPIN && id < atomic_load_explicit(&p->active, memory_order_relaxed)) {
             relax();
             spins++;
-        }
-        if (g == seen && !aside(p, id)) {
+        } else {
             pthread_mutex_lock(&p->mu);
-            while (!atomic_load_explicit(&p->quit, memory_order_relaxed) && !aside(p, id)) {
-                if (id >= atomic_load_explicit(&p->active, memory_order_relaxed))
-                    pthread_cond_wait(&p->idle, &p->mu);
-                else if ((g = atomic_load_explicit(&p->gen, memory_order_acquire)) == seen)
-                    pthread_cond_wait(&p->cv, &p->mu);
-                else
-                    break;
+            while (!p->quit && !aside(p, id)
+                   && !can_take(atomic_load_explicit(&p->left, memory_order_relaxed), id)) {
+                const int idle = id >= atomic_load_explicit(&p->active, memory_order_relaxed);
+                pthread_cond_wait(idle ? &p->idle : &p->cv, &p->mu);
             }
+            const int stop = p->quit;
             pthread_mutex_unlock(&p->mu);
-        }
-        if (atomic_load_explicit(&p->quit, memory_order_acquire))
-            return NULL;
-        if (aside(p, id)) {
-            p->aside_fn(p->aside_arg);
-            /* Every job since pk_pool_aside ran without this thread, so it
-             * counts them seen before it says it is back: a job that finds
-             * it back has a later number and counts it in. */
-            seen = atomic_load_explicit(&p->gen, memory_order_acquire);
-            atomic_store_explicit(&p->aside, 0, memory_order_release);
-            continue;
-        }
-        seen = g;
-        if (id < (int)(g & ((1u << PK_WIDTH_BITS) - 1))) {
-            take(p, id);
-            atomic_fetch_sub_explicit(&p->busy, 1, memory_order_release);
+            if (stop)
+                return NULL;
+            spins = 0;
         }
     }
 }
@@ -178,23 +181,26 @@ pk_pool *pk_pool_new(int threads) {
     if (!p)
         return NULL;
     p->n = threads < 1 ? 1 : threads >= 1 << PK_WIDTH_BITS ? (1 << PK_WIDTH_BITS) - 1 : threads;
+    atomic_init(&p->left, 0);
+    atomic_init(&p->busy, 0);
+    atomic_init(&p->aside, 0);
     atomic_init(&p->active, p->n);
     pthread_mutex_init(&p->mu, NULL);
     pthread_cond_init(&p->cv, NULL);
     pthread_cond_init(&p->idle, NULL);
     p->th = calloc((size_t)p->n, sizeof *p->th);
     if (!p->th) {
-        free(p);
+        pk_pool_free(p);
         return NULL;
     }
     for (int i = 1; i < p->n; i++) {
         pk_worker *w = malloc(sizeof *w);
         if (!w || (w->p = p, w->id = i, pthread_create(&p->th[i], NULL, worker, w))) {
             free(w);
-            p->n = i;                  /* the ones that started */
             pk_pool_free(p);
             return NULL;
         }
+        p->started++;
     }
     return p;
 }
@@ -203,12 +209,12 @@ void pk_pool_free(pk_pool *p) {
     if (!p)
         return;
     pthread_mutex_lock(&p->mu);
-    atomic_store_explicit(&p->quit, 1, memory_order_release);
-    atomic_fetch_add_explicit(&p->gen, (uint64_t)1 << PK_WIDTH_BITS, memory_order_release);
+    p->quit = 1;
+    atomic_store_explicit(&p->active, 0, memory_order_relaxed);  /* end any polling */
     pthread_cond_broadcast(&p->cv);
     pthread_cond_broadcast(&p->idle);
     pthread_mutex_unlock(&p->mu);
-    for (int i = 1; i < p->n; i++)
+    for (int i = 1; i <= p->started; i++)
         pthread_join(p->th[i], NULL);
     pthread_cond_destroy(&p->idle);
     pthread_cond_destroy(&p->cv);
@@ -243,13 +249,13 @@ void pk_pool_run(pk_pool *p, pk_job_fn fn, void *arg, int items) {
     p->fn = fn;
     p->arg = arg;
     p->items = items;
-    atomic_store_explicit(&p->next, 0, memory_order_relaxed);
-    atomic_store_explicit(&p->busy, k - 1, memory_order_relaxed);
-    pthread_mutex_lock(&p->mu);
-    uint64_t number = (atomic_load_explicit(&p->gen, memory_order_relaxed) >> PK_WIDTH_BITS) + 1;
-    atomic_store_explicit(&p->gen, number << PK_WIDTH_BITS | (uint64_t)k, memory_order_release);
+    atomic_store_explicit(&p->busy, items, memory_order_relaxed);
+    /* A worker can miss this broadcast on the way to sleep and help
+     * with the next job. The caller can do every item itself. Waking
+     * the last worker for a borrowed call, changing the active set
+     * and shutting down still take the lock. */
+    atomic_store_explicit(&p->left, items * PK_ITEM + k, memory_order_release);
     pthread_cond_broadcast(&p->cv);
-    pthread_mutex_unlock(&p->mu);
     take(p, 0);
     while (atomic_load_explicit(&p->busy, memory_order_acquire) > 0)
         relax();

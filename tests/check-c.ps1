@@ -49,6 +49,7 @@ function samedoc([string]$a, [string]$b) {
 
 run 'tests\mathcheck.exe'
 run "tests\kcheck.exe `"$Model`""
+run 'tests\poolcheck.exe'
 run 'tests\vkcheck.exe'
 run 'tests\q8check.exe'
 run "tests\pkfcheck.exe $tiny tests\pkfcheck.wav"
@@ -218,6 +219,10 @@ rc 2 "pktito-c.exe --cpu --gpu -m `"$Model`" tests\data\test.wav"
 rc 2 "pktito-c.exe --fast --gpu -m `"$Model`" tests\data\test.wav"
 rc 2 "pktito-c.exe -m `"$Model`" -m `"$Model`" tests\data\test.wav"
 rc 1 "pktito-c.exe -m `"$Model`" tests\data\no-such.wav"
+rc 1 "pktito-c.exe --cpu -m $tinycohere tests\data\no-such.wav"
+rc 1 "pktito-c.exe bench --cpu -m $tinycohere tests\data\no-such.wav"
+rc 1 "pktito-c.exe embed --cpu -m $tinyembed tests\data\no-such.wav"
+rc 1 "pktito-c.exe --encoder tests\data\no-such.qnn -m $tinycohere tests\data\test.wav"
 rc 1 "pktito-c.exe -m `"$Model`" --diarizer `"$Model`" tests\data\test.wav"
 rc 0 "pktito-c.exe --cpu -m `"$Model`" -- tests\data\test.wav"
 $wasGpuEnv = $env:PKTITO_GPU
@@ -225,6 +230,8 @@ $env:PKTITO_GPU = '1'
 rc 1 "pktito-c.exe -m `"$Model`" tests\data\test.wav"
 $env:PKTITO_GPU = '0'
 rc 1 "pktito-c.exe --gpu -m `"$Model`" tests\data\test.wav"
+rc 1 "pktito-c.exe --gpu -m $tinycohere tests\data\test.wav"
+rc 1 "pktito-c.exe speakers --gpu --diarizer $tinydiar tests\data\conv2.wav"
 $env:PKTITO_GPU = $wasGpuEnv
 'pktito-c: ends 2 for a command line it cannot act on and 1 for a run that failed; PKTITO_GPU=0 keeps --gpu off the GPU'
 

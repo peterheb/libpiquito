@@ -5,8 +5,9 @@
  * more of them than a slow one (an i9-12900HK's P-cores and E-cores, or a
  * Pi whose other cores are busy) and none waits for a share it was given
  * in advance. The thread that calls pk_pool_run is one of the workers, and
- * it returns when every item is done. `thread` is in [0, threads), for
- * indexing per-thread scratch.
+ * it returns when every item is done. Any subset of the workers may
+ * do the job. An item must be able to finish without waiting for another
+ * worker. `thread` is in [0, threads), for indexing per-thread scratch.
  *
  * An item's result must not depend on which thread ran it, and nothing in
  * pktito's does: every output element is computed whole by one item, so a

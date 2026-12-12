@@ -295,13 +295,15 @@ TINY_EMBED := tests/data/tiny-embed.pkf
 TINY_COHERE := tests/data/tiny-cohere.pkf
 TESTS := tests/cocheck tests/kcheck tests/vkcheck tests/q8check tests/mathcheck tests/pkfcheck tests/wavcheck tests/capcheck tests/langcheck \
          tests/chunkcheck tests/pathcheck tests/transcheck tests/growcheck tests/holdcheck tests/gpucheck tests/sentcheck tests/streamcheck \
-         tests/editioncheck tests/voicecheck tests/markcheck
+         tests/editioncheck tests/voicecheck tests/markcheck tests/poolcheck
 BENCHES := tests/q8bench tests/gemmbench tests/spinbench
 
 # kcheck holds every backend of the build that this CPU can run to ref, bit
 # for bit, in one binary.
 tests/kcheck: tests/kcheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/kcheck.c $(LIB_OBJ) $(LDLIBS)
+tests/poolcheck: tests/poolcheck.c core/pool.o core/os.o
+	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/poolcheck.c core/pool.o core/os.o $(LDLIBS)
 tests/vkcheck: tests/vkcheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/vkcheck.c $(LIB_OBJ) $(LDLIBS)
 # q8check the int8 product of each at its edges, every operand at a guard page
@@ -451,6 +453,9 @@ check-sanitize: $(if $(filter 1,$(ANE)),tests/ane-san.o)
 	  tests/pkfcheck.c $(LIB_SRC) backend/ref/kernels.c backend/kernels.c $(LDLIBS)
 	$(CC) $(SAN) -std=c11 -ffp-contract=off -Wall -Wextra $(PLATFLAGS) $(INC) -o tests/wavcheck-san \
 	  tests/wavcheck.c core/wav.c core/os.c $(LDLIBS)
+	$(CC) $(SAN) -std=c11 -ffp-contract=off -Wall -Wextra $(PLATFLAGS) $(INC) -o tests/poolcheck-san \
+	  tests/poolcheck.c core/pool.c core/os.c $(LDLIBS)
+	ASAN_OPTIONS=detect_leaks=0 ./tests/poolcheck-san
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_DIAR)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_EMBED)
@@ -469,6 +474,8 @@ check-sanitize: $(if $(filter 1,$(ANE)),tests/ane-san.o)
 # the diarizer's passes on six (core/diar.c), which must report nothing.
 TSAN := -O1 -g -fsanitize=thread -std=c11 -ffp-contract=off $(PLATFLAGS) $(INC)
 check-tsan:
+	$(CC) $(TSAN) -o tests/poolcheck-tsan tests/poolcheck.c core/pool.c core/os.c $(LDLIBS)
+	TSAN_OPTIONS=halt_on_error=1 ./tests/poolcheck-tsan
 	$(foreach b,$(BACKENDS) ref,$(CC) $(TSAN) $(ISA_$(b)) -c backend/$(b)/kernels.c -o tests/tsan-$(b).o &&) true
 	$(CC) $(TSAN) $(HAVE) -o tests/pktito-tsan core/cli.c core/editions.c core/catalog.c $(LIB_SRC) \
 	  backend/kernels.c $(foreach b,$(BACKENDS) ref,tests/tsan-$(b).o) $(LDLIBS)
@@ -621,6 +628,6 @@ shaders:
 clean:
 	rm -f pktito-c pktito libpktito.a libpktito.so libpktito.dylib libpktito.dll examples/transcribe build.opts
 	rm -f core/*.o core/*.d npu/*.o npu/*.d gpu/*.o gpu/*.d backend/*.o backend/*.d backend/*/*.o backend/*/*.d tests/*.o tests/*.d $(TESTS) $(PYTESTS) $(BENCHES)
-	rm -f tests/*-san tests/pktito-tsan tests/tsan-*.o tests/ane-san.o tests/*.tmp tests/pkfcheck.wav tests/pkfcheck.json
+	rm -f tests/*-san tests/poolcheck-tsan tests/pktito-tsan tests/tsan-*.o tests/ane-san.o tests/*.tmp tests/pkfcheck.wav tests/pkfcheck.json
 	rm -rf tests/*.dSYM tests/pathcheck-* build/android-*
 	rm -f $(FUZZ_BINS) $(FUZZ_DIR)/seeds   # not the corpora a campaign grew

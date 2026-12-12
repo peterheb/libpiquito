@@ -5803,3 +5803,92 @@ Profiled Cohere Transcribe 2 nano (`wonderland_ch_01.wav` / `.flac`, 640.5 s, 23
 | iPhone 16e (`neon-sme`, app)   | v2 ANE `ch01` (warm) | 2.07 s (309.3x, dp)  | 1.92 s (332.9x, sme)                       | +7.6%   |
 | M4 Pro (`neon-sme`, 8P+4E)     | nano ANE `ch01`      | 1.102 s (581.2x)     | 0.956 s (669.7x; pipe 1.23 s byte-exact)   | +15.3%  |
 | M4 Pro (`neon-sme`, 8P+4E)     | nano CPU `ch01`      | 2.253 s (284.3x)     | 1.939 s (330.3x)                           | +16.2%  |
+
+## 2026-12-12 — finish a pool job on its last item
+
+At `305788e` every worker in the active set had to check in, including
+one that woke after the last item had been claimed. The callers already
+split the work into independent items, down to one per output when the
+work is small. The hypothesis was that the caller could go on as soon
+as every item had finished. Same kernels, spin count (20,000 polls),
+OS placement and thread counts throughout this comparison.
+
+A worker claims its first item with a compare and exchange of the item
+count and the width together. That claim acquires the current job even
+if it saw the same count in a previous one. Only then may it read the
+function, argument or item count. While it holds an item the job cannot
+change. It can take more with a single fetch and subtract each and give
+back all it finished in one release. The caller acquires the last of
+these subtractions before reusing any of that storage. A worker on its
+way to sleep can miss a job. The caller can do all its work. Lending a
+worker, changing the active set and stopping still hold the mutex.
+
+Apple clang 21 on the M5 Ultra (36 threads) and M4 Pro (12), neon-sme.
+LLVM-MinGW clang 23.1.4 on the Windows RTX Spark N1X (20), neon-sve.
+`pktito-c bench --cpu` on `tests/data/test.wav`, best of three passes
+for Cohere, five for Parakeet. Six triples per pair, three in either
+order. Average the two outside times within each triple, then take
+the median of the six old/new ratios. The millisecond columns are
+separate medians. A win beats both controls, in either order. The
+comparison build changed just the pool. Its CLI documents matched
+the originals including token times, on each system.
+
+| Host     | Model | Old ms | New ms | Speedup | Wins |
+| -------- | ----- | -----: | -----: | ------: | ---: |
+| M5 Ultra | nano  | 129.50 | 109.25 |  1.172× |    6 |
+| M5 Ultra | 2B    | 368.75 | 331.00 |  1.114× |    6 |
+| M5 Ultra | v2    | 157.50 | 118.50 |  1.332× |    6 |
+| M4 Pro   | nano  | 213.50 | 207.50 |  1.031× |    5 |
+| M4 Pro   | 2B    | 767.50 | 764.50 |  1.001× |    2 |
+| M4 Pro   | v2    | 237.25 | 234.00 |  1.011× |    5 |
+| N1X      | nano  | 301.00 | 294.50 |  1.026× |    4 |
+| N1X      | 2B    | 927.25 | 910.00 |  1.012× |    5 |
+| N1X      | v2    | 291.50 | 289.50 |  1.006× |    4 |
+
+The diarizer times whole steps to choose a width. Take the first
+pass of `bench -v` as well as the fastest of five, same triples,
+`nemotron-3-diarization.pkf`. The minute is `conv2.wav`. The ten
+minutes are ten copies of `test.wav` in one file. On both Macs all
+6,000 and 60,000 speaker probability rows agreed byte for byte.
+
+| Host     | Minutes | First ms, old → new | Speedup | Best ms, old → new | Speedup |
+| -------- | ------: | ------------------: | ------: | -----------------: | ------: |
+| M5 Ultra |       1 |         146 → 93.25 |  1.566× |        113 → 72.25 |  1.562× |
+| M5 Ultra |      10 |       1202 → 803.25 |  1.494× |   1180.25 → 770.75 |  1.530× |
+| M4 Pro   |       1 |        148 → 144.25 |  1.021× |    140.75 → 135.75 |  1.045× |
+| M4 Pro   |      10 |   1610.25 → 1479.75 |  1.096× |     1500 → 1461.25 |  1.027× |
+
+On the M5 Ultra, counting workers that got in gave 1.100× on nano,
+1.046× on 2B and 1.182× on v2. Counting finished items but still
+keeping a separate generation and locking for a wake gave 1.106×,
+1.055× and 1.167×. A second word to check for work, a count of
+sleepers and a check before the final fetch each failed to beat the
+simpler version consistently. Caching the callback and its argument
+was level. Reserving one item for the caller cost 1.7% on v2, losing
+all six trials. Kept the single word for the claim. In `tests/spinbench`
+the same 20,000 polls took a median of 7.4 µs on the M5 Ultra.
+
+Retested Parakeet v2's split search on this pool. In a new process
+on the M5 Ultra, lifting its four-worker limit made search take
+2.45× as long on the first 20 seconds and 1.91× on the whole
+minute. The complete commands ran at 0.947× and 0.960× the speed,
+with the same transcript. Two workers gave 0.984× and 0.989×.
+Kept four. See also `backend/avx2/CLIMB.md` for x86.
+
+Repeated the diarizer comparison on the Windows RTX Spark N1X.
+The minute's first pass fell from 242 to 201 ms (1.213×),
+the best from 159 to 154.25 ms (1.034×). For ten minutes the
+first went from 1944 to 1727.5 ms (1.127×) and the best from
+1867.5 to 1665 ms (1.123×). All four beat both controls in
+all six triples. The same 6,000 and 60,000 rows as on the
+Macs, including across hosts after normalizing line endings.
+
+On the M5 Ultra also paused a worker before its first compare
+and exchange. Let the caller finish, free the job and start the
+next before resuming the worker. Repeated 1,000 times each with
+the identical claim word, a different item count and a width
+that excluded that worker. The latter two must reject the stale
+claim. On a pool of nine, failed thread creation 24 times at
+each of its eight possible positions. Both ASan with UBSan and
+TSan passed all 3,000 delayed claims and 192 partial starts in
+separate runs with the test hooks. No hooks in the pool.

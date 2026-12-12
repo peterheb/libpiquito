@@ -21,6 +21,7 @@ run() {
 }
 run ./tests/mathcheck
 run ./tests/kcheck "$MODEL"
+run ./tests/poolcheck
 run ./tests/vkcheck
 run ./tests/q8check
 run ./tests/pkfcheck $TINY tests/pkfcheck.wav
@@ -171,12 +172,18 @@ rc 2 ./pktito-c --fast --gpu -m "$MODEL" tests/data/test.wav
 rc 2 ./pktito-c -m "$MODEL" -m "$MODEL" tests/data/test.wav
 rc 2 ./pktito-c -m "$MODEL"
 rc 1 ./pktito-c -m "$MODEL" tests/data/no-such.wav
+rc 1 ./pktito-c --cpu -m "$TINY_COHERE" tests/data/no-such.wav
+rc 1 ./pktito-c bench --cpu -m "$TINY_COHERE" tests/data/no-such.wav
+rc 1 ./pktito-c embed --cpu -m "$TINY_EMBED" tests/data/no-such.wav
+rc 1 ./pktito-c --encoder tests/data/no-such.qnn -m "$TINY_COHERE" tests/data/test.wav
 rc 1 ./pktito-c -m "$MODEL" --diarizer "$MODEL" tests/data/test.wav
 rc 0 ./pktito-c --cpu -m "$MODEL" -- tests/data/test.wav
 rc 1 env PKTITO_GPU=1 ./pktito-c -m "$MODEL" tests/data/test.wav
 rc 1 env PKTITO_GPU_TIER=tier1 ./pktito-c -m "$MODEL" tests/data/test.wav
 rc 1 env PKTITO_GPU_CHECK=yes ./pktito-c -m "$MODEL" tests/data/test.wav
 rc 1 env PKTITO_GPU=0 ./pktito-c --gpu -m "$MODEL" tests/data/test.wav
+rc 1 env PKTITO_GPU=0 ./pktito-c --gpu -m "$TINY_COHERE" tests/data/test.wav
+rc 1 env PKTITO_GPU=0 ./pktito-c speakers --gpu --diarizer "$TINY_DIAR" tests/data/conv2.wav
 [ "$has_gpu" = 0 ] || PKTITO_GPU=0 ./pktito-c --gpu -m "$MODEL" tests/data/test.wav 2>&1 | grep -q 'PKTITO_GPU=0' \
   || { echo "pktito-c: FAIL - PKTITO_GPU=0 --gpu did not name the variable"; exit 1; }
 echo "pktito-c: ends 2 for a command line it cannot act on and 1 for a run that failed; PKTITO_GPU=0 keeps --gpu off the GPU"

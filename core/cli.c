@@ -231,6 +231,18 @@ typedef struct {
     double max_chunk, pause_ms, at, seconds;
 } opts;
 
+/* A device or file can fail to open just after an engine starts.
+ * On the Vivobook, leaving its workers to process exit sometimes
+ * gave 0xc0000409 instead of 1 (backend/avx2/CLIMB.md, 2026-12-12).
+ * Keep only idle engines here, during open. Clear them before a
+ * run, where even a callback could report an error. */
+static struct {
+    pk_asr *asr;
+    pk_diar *diar;
+    pk_cohere *cohere;
+    pk_embed *embed;
+} opening;
+
 static void die(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -238,6 +250,10 @@ static void die(const char *fmt, ...) {
     vfprintf(stderr, fmt, ap);
     fputc('\n', stderr);
     va_end(ap);
+    pk_embed_free(opening.embed);
+    pk_cohere_free(opening.cohere);
+    pk_diar_free(opening.diar);
+    pk_asr_free(opening.asr);
     exit(1);
 }
 
@@ -750,10 +766,7 @@ static void gpu_held(const opts *o, int on, const pk_gpu_info *gi) {
     fprintf(stderr, "pktito-c: --gpu: %s: the CPU ran the rest\n", gi->reason[0] ? gi->reason : "the GPU stopped");
 }
 
-static pk_asr *asr_new(const opts *o, const pk_model *m, int encodes) {
-    pk_asr *a = pk_asr_new(m, o->threads);
-    if (!a)
-        die("out of memory");
+static void asr_device(pk_asr *a, const opts *o, const pk_model *m, int encodes) {
     pk_asr_set_fast_mode(a, o->fast);
     char err[512], here[4608];
     const int whole = pk_model_has_encoder(m);
@@ -766,10 +779,10 @@ static pk_asr *asr_new(const opts *o, const pk_model *m, int encodes) {
         pk_gpu_info gi;
         if (encodes && o->dev == DEV_GPU && !pk_asr_gpu_open(a, &gi))
             die("--gpu: no GPU runs the encoder here: %s", gi.reason[0] ? gi.reason : "none found");
-        return a;
+        return;
     }
     if (!encodes)
-        return a;
+        return;
     const char *npu = o->npu;
     const ed_edition *e = NULL;
     int build = 0;              /* --npu with QNN=1 and no graph beside the model: built here */
@@ -812,6 +825,15 @@ static pk_asr *asr_new(const opts *o, const pk_model *m, int encodes) {
         npu_name = "the Hexagon NPU";
         snprintf(npu_file, sizeof npu_file, "%s", cache ? cache : "the graph built here");
     }
+}
+
+static pk_asr *asr_new(const opts *o, const pk_model *m, int encodes) {
+    pk_asr *a = pk_asr_new(m, o->threads);
+    if (!a)
+        die("out of memory");
+    opening.asr = a;
+    asr_device(a, o, m, encodes);
+    opening.asr = NULL;
     return a;
 }
 
@@ -822,6 +844,7 @@ static pk_diar *diar_new(const opts *o, const pk_model *dm) {
     pk_diar *dz = pk_diar_new(dm, o->threads);
     if (!dz)
         die("out of memory");
+    opening.diar = dz;
     if (o->dev == DEV_CPU || o->dev == DEV_NPU)
         pk_diar_set_gpu(dz, 0);
     else if (o->dev == DEV_GPU) {
@@ -830,6 +853,7 @@ static pk_diar *diar_new(const opts *o, const pk_model *dm) {
         if (!pk_diar_gpu_open(dz, &gi))
             die("--gpu: no GPU runs the diarizer here: %s", gi.reason[0] ? gi.reason : "none found");
     }
+    opening.diar = NULL;
     return dz;
 }
 
@@ -2193,7 +2217,9 @@ static int transcribe_file(const opts *o, const char *path, pk_model *m, pk_asr 
     file_audio f;
     /* a pipe is transcribed as it comes; with a diarizer, which hears the
      * recording first, it is copied to a scratch file whole as before */
+    opening.asr = a;
     const pk_audio x = open_audio(path, rate, o, &f, !dm);
+    opening.asr = NULL;
     const int growing = x.n < 0;
     size_t n = growing ? 0 : (size_t)x.n;
     if (!n && !growing) {
@@ -2209,7 +2235,9 @@ static int transcribe_file(const opts *o, const char *path, pk_model *m, pk_asr 
     rows_buf rb = { 0 };
     double diar_s = 0;
     if (dm) {    /* freed before the recognizer runs: 34 MB at -t 4 (x86-64) */
+        opening.asr = a;
         pk_diar *dz = diar_new(o, dm);
+        opening.asr = NULL;
         diar_s = diarize(dz, dm, &x, &f, path, &rb, !o->no_hold);
         pk_gpu_info dgi;
         gpu_held(o, pk_diar_gpu(dz, &dgi), &dgi);
@@ -3023,7 +3051,9 @@ static int embed(const opts *o, const pk_model *em) {
         die("out of memory");
     for (int i = 0; i < o->nin; i++) {
         size_t n;
+        opening.embed = e;
         float *x = whole_audio(o->ins[i], rate, o, &n), *out = v + (i && o->cosine ? dim : 0);
+        opening.embed = NULL;
         const float *clip = excerpt(o, x, rate, &n);
         if (pk_embed_run(e, clip, n, out))
             die("%s: %.3f s is not a clip the embedder takes (85 ms to ten minutes)", o->ins[i],
@@ -3188,6 +3218,7 @@ static int cohere(const opts *o, pk_model *m) {
     pk_cohere *c = pk_cohere_new(m, o->threads);
     if (!c)
         die("out of memory");
+    opening.cohere = c;
     const char *enc_kind = NULL, *enc_name = NULL;
     pk_gpu_info gi = { 0 };
     int on_gpu = 0;
@@ -3275,6 +3306,7 @@ static int cohere(const opts *o, pk_model *m) {
     if (bench) {
         size_t n;
         float *all = whole_audio(o->in, pk_model_rate(m), o, &n);
+        opening.cohere = NULL;
         const pk_audio x = pk_audio_floats(all, n);
         cohere_out out = { o, 1, 0, 0, 0, m, { 0 } };
         double best = 1e30;

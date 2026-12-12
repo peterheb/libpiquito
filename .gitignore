@@ -6,6 +6,9 @@
 /build/
 /models/
 /tests/kcheck
+/tests/poolcheck
+/tests/poolcheck-san
+/tests/poolcheck-tsan
 /tests/vkcheck
 /tests/q8check
 /tests/mathcheck
