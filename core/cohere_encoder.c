@@ -443,6 +443,7 @@ int co_encode(pk_cohere *c, uint32_t T0) {
 #endif
     if (m->encoder_coreml)
         return -1;
+    int gpu_check = 0;
     if (pk_cohere_ensure_gpu(c)) {
         if (co_grow((void **)&c->gpu_x, &c->gpu_x_cap, (size_t)T3 * D * sizeof(float)))
             return -1;
@@ -455,7 +456,7 @@ int co_encode(pk_cohere *c, uint32_t T0) {
                 c->A = Te;
                 return 0;
             }
-            /* PKTITO_GPU_CHECK=1: also run CPU encoder below and print cosine */
+            gpu_check = 1;  /* also run the CPU encoder below and print cosine */
         } else {
             pk_cohere_drop_gpu(c, "GPU encode failed");
         }
@@ -524,11 +525,16 @@ int co_encode(pk_cohere *c, uint32_t T0) {
                 pk_pool_set_active(c->pool, c->wide);
             }
         }
-        /* the alignment heads read two blocks' outputs (core/cohere_align.c) */
-        if (w->has_align && i == w->al.ctc_layer)
-            memcpy(c->hc, c->x, (size_t)T3 * D * sizeof(float));
-        if (w->has_align && i == w->al.boundary_layer)
-            memcpy(c->hb, c->x, (size_t)T3 * D * sizeof(float));
+        /* The two blocks for word times (core/cohere_align.c).
+         * In a GPU check these already hold the GPU's outputs.
+         * Overwriting them moved four word times on test.wav
+         * with 2B (gpu/CLIMB.md, 2026-12-11). */
+        if (w->has_align && !gpu_check) {
+            if (i == w->al.ctc_layer)
+                memcpy(c->hc, c->x, (size_t)T3 * D * sizeof(float));
+            if (i == w->al.boundary_layer)
+                memcpy(c->hb, c->x, (size_t)T3 * D * sizeof(float));
+        }
     }
     if (n_run == m->n_layers)
         co_rms_rows(c, c->x, c->x, T3, D, w->enc_norm, w->rms_eps);
@@ -585,7 +591,7 @@ int co_encode(pk_cohere *c, uint32_t T0) {
         co_free(qnn_hc), co_free(qnn_hb);
     }
 #endif
-    if (c->gpu && pk_env_on("PKTITO_GPU_CHECK")) {
+    if (gpu_check) {
         double dot = 0.0, na = 0.0, nb = 0.0, maxd = 0.0;
         const size_t cnt = (size_t)T3 * D;
         for (size_t k = 0; k < cnt; k++) {

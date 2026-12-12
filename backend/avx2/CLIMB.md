@@ -4731,3 +4731,94 @@ build on the M4 Pro. The latter also passed check-tsan with
 the three unequal chunks on three lanes. It now gets to the
 end of the speaker checks too, with --diarizer for the second
 model instead of a second -m.
+
+### Streaming the short products (rejected)
+
+A pass over 72 MiB of packed weights, shaped as four layers
+and the head of nano, through 37 calls to pk_gemm_on. Warm
+activations, 32 inputs per scale, six workers on the 12900HK
+and four on the 1185G7. Median of 19 passes after two
+warmups. Six rounds with controls at the start, in the
+middle and at the end. In the last column, the median ratio
+to the middle of the three controls in the same round, for
+prefetching all eight lines of a 512-byte block to L1 two
+KiB ahead. The GB/s counts weight bytes divided by wall
+time. It includes cache hits.
+
+| Machine | Columns | Control ms | GB/s | Prefetch |
+| ------- | ------: | ---------: | ---: | -------: |
+| 12900HK |       1 |      1.634 | 46.2 |    −1.9% |
+| 12900HK |       2 |      1.383 | 54.6 |    +2.0% |
+| 12900HK |       3 |      1.446 | 52.2 |    +6.0% |
+| 12900HK |       8 |      1.756 | 43.0 |   +15.9% |
+| 1185G7  |       1 |      1.243 | 60.7 |    +2.9% |
+| 1185G7  |       2 |      1.238 | 61.0 |    +3.3% |
+| 1185G7  |       3 |      1.265 | 59.7 |    +4.9% |
+| 1185G7  |       8 |      1.474 | 51.2 |    +1.0% |
+
+Reading two lines one, two or four KiB ahead lost as much
+as 10.7% on the 1185G7 at three columns. Sending two to L2
+lost 7.8%. One line was close to level on the 1185G7 and
++1.1 to +7.0% here on the 12900HK. Splitting short zmm dots
+into independent sums gave −0.2, +0.7 and −0.5% in the first
+three widths, −5.0% at eight. Every version passed kcheck
+and q8check and the checksums matched at all four widths.
+
+Back in the engine at a60f0b2, three trials between pairs of
+controls, all eight lines on the 1185G7. On test.wav nano
+went from 0.767 to 0.775 s, 2B from 3.479 to 3.488. None beat
+both controls. On 12 s of speech only one of three did on each
+model. On the 12900HK all three did on nano, 0.683 to 0.649 s.
+But generation took 163 ms either way. In six more trials only
+two beat both controls, 0.676 to 0.669 s, paired speedup
+1.006× (95% resampled range 0.988–1.021). On 183 s it went
+from 1.832 to 1.860 s and 2B on test.wav went from 2.630 to
+2.651 s. Kept the hardware prefetcher alone.
+
+### Cohere on the 1185G7's eight logical processors
+
+With the new schedule, six trials of `-t 8` between controls
+at the default four. Nano took 0.746 s against 0.764 and
+2B 3.312 against 3.345. Four of six trials on each beat
+both controls. Median paired speedups 1.020× and 1.013×,
+with 95% resampled ranges 0.987–1.034 and 0.993–1.020.
+Process CPU seconds per invocation of `bench` went from
+9.48 to 18.40 on nano and 40.89 to 79.14 on 2B. Kept four.
+
+### Decoder batch on a chapter (results)
+
+On CPU, at b2d6216, a new process for each transcription with
+JSON output and retry on, caches warm. The first 310 s of
+Alice gave 11 chunks, the whole 640.5 s gave 23. The chunk
+count itself caps the batch, so a limit of 12 or 16 means
+the same thing on the shorter recording. Each trial ran once
+between controls at the default (16 on nano, eight on 2B).
+The table gives the median of all controls on the recording,
+then the individual trials. Times in seconds.
+
+| Host    | Model | Audio | Default |     6 |       8 |     12 |      16 |
+| ------- | ----- | ----: | ------: | ----: | ------: | -----: | ------: |
+| 12900HK | nano  | 640.5 |   6.139 | 6.988 |   6.722 |  6.037 | default |
+| 1185G7  | nano  | 640.5 |   8.235 | 8.468 |   8.344 |  8.219 | default |
+| 12900HK | 2B    |   310 |  12.890 |       | default | 12.157 |         |
+| 1185G7  | 2B    |   310 |  17.336 |       | default | 17.031 |         |
+| 12900HK | 2B    | 640.5 |  25.884 |       | default | 24.636 |  24.370 |
+| 1185G7  | 2B    | 640.5 |  35.110 |       | default | 35.000 |  35.015 |
+
+On the shorter cut six and eight also lost on nano, 3.237 and
+3.227 s against about 3.0 on the 12900HK, 4.047 and 4.062
+against 3.9 on the 1185G7. Largest working set samples for
+2B on the whole chapter, eight, twelve and sixteen in turn,
+2,679, 2,728 and 2,802 MiB on Linux and 2,381, 2,467 and
+2,552 MiB on Windows. Same JSON at every width.
+
+Repeated the 2B CPU test on the 12900HK with the diagnostic fix
+and checks off. On 310 s, all six runs with
+`PKTITO_COHERE_BATCH=12` beat both their controls. Median wall
+time fell from 12.936 to 12.116 s, paired speedup 1.065×
+(95% resampled range 1.042–1.081). Process CPU time fell from
+163.2 to 151.2 s. Same JSON, including all 1,408 token IDs.
+This lets all eleven chunks fit in one wave. Worth trying
+for offline 2B on this CPU. Keep eight by default given the
+extra memory, possible wait for the first result and little
+gain on the 1185G7.

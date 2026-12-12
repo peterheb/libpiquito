@@ -267,6 +267,13 @@ if [ "$gpu_runs" = 1 ]; then
       && [ "$cgdiff" -le 8 ] \
       && echo "test.wav: Cohere nano --gpu stable 3/3 and within CPU ref ($cgdiff word lines)" \
       || { rm -f $g-*; echo "test.wav: FAIL - Cohere nano --gpu transcript unstable or diverged from CPU"; exit 1; }
+    # With twelve workers the CPU could take three lanes. A GPU
+    # check must compare all three chunks and keep the GPU's word times.
+    (unset PKTITO_GPU_CHECK; PKTITO_GPU_BATCH=1 ./pktito-c --gpu --json --no-retry -t 12 -m "$cf" tests/data/test.wav > $g-c1.json) \
+      && PKTITO_GPU_BATCH=1 PKTITO_GPU_CHECK=1 ./pktito-c --gpu --json --no-retry -t 12 -m "$cf" tests/data/test.wav > $g-c2.json 2> $g-c2.err \
+      && [ "$(grep -c '^cohere gpu check:' $g-c2.err)" -eq 3 ] && cmp -s $g-c1.json $g-c2.json \
+      && echo "test.wav: Cohere nano compared all three GPU chunks and kept the GPU document" \
+      || { cat $g-c2.err >&2; rm -f $g-*; echo "test.wav: FAIL - Cohere GPU check"; exit 1; }
   fi
 fi
 rm -f $g-*

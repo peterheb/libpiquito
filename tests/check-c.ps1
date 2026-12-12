@@ -304,6 +304,20 @@ if ($gpuRuns) {
     }
     if (-not $gok) { Remove-Item "$g-*" -ErrorAction SilentlyContinue; 'test.wav: FAIL - --gpu transcript unstable or diverged from CPU'; exit 1 }
     "test.wav: --gpu stable 3/3 and within CPU ref ($gdiff word diffs)"
+    if (Test-Path $nano) {
+        # Even where twelve workers could take three CPU lanes,
+        # check all three GPU chunks and keep the GPU's word times.
+        $co = "pktito-c.exe --gpu --json --no-retry -t 12 -m $nano tests\data\test.wav"
+        cmd /c "set PKTITO_GPU_CHECK=& set PKTITO_GPU_BATCH=1&& $co > $g-c1.json"
+        $ok = -not $LASTEXITCODE
+        cmd /c "set PKTITO_GPU_BATCH=1&& set PKTITO_GPU_CHECK=1&& $co > $g-c2.json 2> $g-c2.err"
+        $ok = $ok -and -not $LASTEXITCODE -and (same "$g-c1.json" "$g-c2.json")
+        if (-not $ok -or @(Select-String -Path "$g-c2.err" -Pattern '^cohere gpu check:').Count -ne 3) {
+            Get-Content "$g-c2.err"; Remove-Item "$g-*" -ErrorAction SilentlyContinue
+            'test.wav: FAIL - Cohere GPU check'; exit 1
+        }
+        "test.wav: Cohere nano compared all three GPU chunks and kept the GPU document"
+    }
 }
 Remove-Item "$g-*" -ErrorAction SilentlyContinue
 

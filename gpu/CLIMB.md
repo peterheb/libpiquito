@@ -1010,3 +1010,129 @@ the first callback, failing a read, and repeating the successful
 calls. Same IDs and times on the same device, in order. The
 pool had its original width on return. Tried the default and
 an explicit count on both machines.
+
+### Starting a forced encoder (hypothesis, 2026-12-11)
+
+With the new Xe product a short warm run can win where a
+fresh command loses. The list alone answers the automatic
+choice for ASR. For a forced run the probe still times the
+CPU and GPU, since another caller might ask the same process
+to choose a diarizer. When that comparison declines the last
+device, pk_vk_acquire can find it has to reopen the same one
+straight away. On an otherwise identical forced run, how
+much of startup can keeping that device open recover? Time
+each part before changing the order or lifetime of anything.
+Leave the correctness check, the measured ratio and both
+models' selection rules in place.
+
+### Parakeet Ultra on the 12900HK, and the longest shifts
+
+The same comparison on all 560 recordings with Ultra. WER
+3.048% on CPU (362 errors in 11,875 words), 3.057% on Xe
+(363). Twelve texts changed, seven after normalization,
+including any one → anyone and invirtió → invitió. There
+were eight edits in 11,847 normalized CPU words. Of 11,797
+paired words, 11,616 had identical times. Nineteen moved
+more than 90 ms. On the same GPU all 560 documents matched
+a60f0b2 including 26,907 token IDs. With these, the total is
+3,676 comparisons and 161,062 IDs.
+
+Three paired words across the nine sets moved by more than a
+second. Each was the last word. Every token ID in these files
+and the start of each last word agreed between CPU and GPU.
+The following are seconds on the recording. The last column
+is the largest speech probability in `pktito-c probs` over
+the 32 ms frames starting between the two ends.
+
+| Model       | FLEURS                  | Word        | Start | CPU end | GPU end |  Peak |
+| ----------- | ----------------------- | ----------- | ----: | ------: | ------: | ----: |
+| Ultra, Mesa | fr/18089194814440918695 | Roxhampton. |  9.36 |   12.96 |   10.72 | 0.013 |
+| v3, Windows | it/5939275420399563651  | assenti.    | 15.52 |   16.72 |   18.80 | 0.028 |
+| Ultra, Mesa | es/2091282180166302823  | abarca.     |  9.76 |   10.96 |   12.16 | 0.014 |
+
+These look like differences in how much trailing silence the
+word gets. They can still affect captions. The recordings
+with different normalized text merit a separate look. Of 44
+across the nine comparisons, 14 had fewer word errors on the
+GPU, 18 had more, and 12 tied. These are counts over models and
+devices, often the same recording more than once.
+
+### Tier 3 on Iris Xe
+
+One forced tier 3 between two forced tier 2 runs of test.wav
+at 4bd2854. Median of the two controls and the single trial,
+seconds from `bench`. The timed runs leave PKTITO_GPU_CHECK
+off. There is no reason here to prefer the fp16 fallback.
+
+| Machine | nano T2 |    T3 |  2B T2 |    T3 |  v3 T2 |    T3 |
+| ------- | ------: | ----: | -----: | ----: | -----: | ----: |
+| 12900HK |  0.4860 | 1.120 | 1.5900 | 5.157 | 0.5095 | 1.648 |
+| 1185G7  |  0.4505 | 0.994 | 1.4545 | 4.592 | 0.5785 | 1.533 |
+
+In a separate JSON run v2's “is,” became “is:” on Mesa
+and “How” became “how” on Windows. The v3 token IDs agreed
+across tiers on each machine.
+
+### Cohere GPU checks (fixed)
+
+With 12 workers and PKTITO_GPU_BATCH=1 on test.wav, a60f0b2
+and b2d6216 both compared just one chunk of the three. IDs
+were unchanged on this file. Four word times changed on nano
+and six on 2B on the 12900HK, three and four respectively on
+the 1185G7. Largest endpoint shifts 10 ms on nano and 20 ms
+on 2B.
+
+For PKTITO_GPU_CHECK, keep the work on the main lane so
+every chunk sees the GPU. Keep the two intermediate layers
+from the GPU through the CPU comparison, as well as the final
+output. Ordinary GPU transcription still overlaps CPU work
+and encoding. The check now agrees with it on both machines
+on all twelve JSON documents, leaving out run and engine
+metadata. Two models, test.wav with 12 workers and with the
+default, then the first 118 s of the chapter at the default.
+All 3 + 3 + 5 comparisons ran for each model on each machine.
+Lowest cosine on nano and 2B respectively, 0.9998773 and
+0.9964313 on Mesa, 0.9977614 and 0.9965600 on Windows.
+Both native suites now check the three-chunk nano case
+including literal JSON bytes without verbose timing.
+
+### Opening a forced encoder (kept the current lifetime)
+
+Elapsed ms within six fresh commands per model in rotation.
+The first 12 s of Alice, `--gpu --json -v`, warm filesystem
+and driver caches. Measured around each call, separately from
+the speed comparisons. Loader includes enumeration, CPU and GPU
+are the probe's two speed tests, pipes the encoder pipelines,
+and upload includes the buffers and weight copies. Median of
+each part. There is other work too, including model load,
+transcription, output and teardown.
+
+| Host    | Model | Loader | Device |   CPU |   GPU | Reopen | Pipes | Upload |
+| ------- | ----- | -----: | -----: | ----: | ----: | -----: | ----: | -----: |
+| 12900HK | nano  |  15.05 |   1.89 | 23.77 | 54.69 |   5.47 |  1.87 |  80.55 |
+| 12900HK | 2B    |  16.65 |   2.26 | 25.05 | 54.55 |   5.08 |  1.66 | 378.43 |
+| 12900HK | v3    |  15.98 |   1.95 | 24.18 | 54.43 |   5.95 |  1.59 | 127.60 |
+| 1185G7  | nano  |  55.55 |   8.42 | 15.01 | 49.01 |  14.80 |  0.84 |  65.75 |
+| 1185G7  | 2B    |  53.30 |   8.44 | 15.26 | 49.28 |  14.28 |  0.77 | 330.61 |
+| 1185G7  | v3    |  54.26 |   8.45 | 15.13 | 49.00 |  12.60 |  0.73 | 105.95 |
+
+Reopen includes closing the same device and counts zero in
+the runs that kept it. Thirteen of the eighteen on each host
+closed and reopened it. Even getting all of that time back
+would have saved at most 9 ms on the 12900HK and 17 ms on
+the 1185G7. The larger cost here is copying in the weights.
+A second transcription using the same loaded model can reuse
+them. Left the probe and its choice of device alone.
+
+### Additional chunk and output checks
+
+Repeated the full 3,676-pair comparison with the scheduling
+and diagnostic changes together. The same-device documents
+still matched throughout. Separately, used the four longest
+Italian FLEURS recordings, including the 39.96 s one omitted
+from the single-chunk comparison. With a 12 s limit that gave
+four, three, three and two chunks in one process. On each
+machine, both Cohere sizes agreed with a60f0b2 on CPU and on
+Vulkan respectively. Across devices the token IDs also agreed.
+Word times differed by up to 10 ms except one 130 ms shift on
+2B on Windows. Seven errors in 128 words for nano, four for 2B.

@@ -1572,6 +1572,11 @@ static void co_lane_shares(int *share, int total, int L, const pk_seg *segs, siz
 }
 
 static int co_lanes_pick(const pk_cohere *c, size_t nb) {
+    /* Only the main lane can compare a GPU encode with the CPU.
+     * Helpers run on CPU alone and would skip their chunks' checks.
+     * A normal GPU run takes co_run_chunks_gpu instead. */
+    if (c->gpu && pk_env_on("PKTITO_GPU_CHECK"))
+        return 1;
     int L = pk_env_int("PKTITO_COHERE_LANES", 0);
     if (L <= 0) {
         if (c->nth >= 12)
