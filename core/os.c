@@ -24,6 +24,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <stdatomic.h>
 #include <fcntl.h>
 #include <io.h>
 #include <wchar.h>
@@ -609,6 +610,34 @@ void pk_unmap(const unsigned char *p, size_t size) {
     if (p)
         UnmapViewOfFile(p);
 }
+
+#ifdef PK_WIN_PAGES
+/* Leave at least the size of the mapping available for other work.
+ * This hint never locks pages in memory and never copies the file. */
+int pk_os_pages(pk_pages *r, size_t n) {
+    MEMORYSTATUSEX mem = { .dwLength = sizeof mem };
+    if (!n || !GlobalMemoryStatusEx(&mem) || n > mem.ullAvailPhys / 2)
+        return 0;
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    if (!si.dwPageSize)
+        return 0;
+    r->step = si.dwPageSize;
+    r->n = n;
+    atomic_init(&r->stop, 0);
+    return 1;
+}
+
+void pk_os_read_pages(void *arg) {
+    const pk_pages *r = arg;
+    const volatile unsigned char *p = r->map;
+    for (size_t i = 0; !atomic_load_explicit(&r->stop, memory_order_relaxed); i += r->step) {
+        (void)p[i];
+        if (r->n - i <= r->step)
+            break;
+    }
+}
+#endif
 
 /* D: deleted when its last handle closes, which the process's end does too */
 FILE *pk_os_temp(void) {

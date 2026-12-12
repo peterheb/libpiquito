@@ -5013,3 +5013,78 @@ from the first comparison. Compared tokens, text and times, omitting only
 engine and run metadata. Additional short, large batch and
 fixed count controls in the first set. Ran the default tiny
 Cohere case also under ThreadSanitizer.
+
+## 2026-12-12 — Windows CPU, first use of a mapped model
+
+Several workers may first need the same pages of a new mapping
+at the same time. See backend/neon-dp/CLIMB.md on this date for
+the N1X controls. On the Ryzen AI 9 365 one early reader
+experiment looked good on test.wav. The same policy lost
+time on a shorter recording.
+
+For the first full implementation compare six mirrored blocks
+per file with 76335fa and stock a60f0b2. On the Spanish case,
+27.9 and 10.7 s in two chunks, both teams have five workers.
+The first team gave up one of its five slots to the reader
+until it had finished its chunk. Against 76335fa this gave
+0.960× on nano and 0.922× on 2B. On a full-width team the pool
+already allows the last worker back on the next job when the
+side call is done. Try that for a team with fewer workers.
+
+Repeat the Spanish case and add four new two-chunk sequences
+from 16 other public utterances (Polish, English, French and
+German). Run all six orders of three builds followed by the
+reverse of each order. Use the median paired ratio per file,
+then the geometric mean of the five ratios. Count a win only
+when both new calls beat both reference calls in a block.
+
+| Model | Hold slot vs no read | Return vs no read | Return vs hold | Wins / losses vs hold |
+| ----- | -------------------: | ----------------: | -------------: | --------------------: |
+| nano  |               1.000× |            1.027× |         1.027× |                14 / 0 |
+| 2B    |               0.924× |            0.980× |         1.055× |                25 / 0 |
+
+A gain against holding the slot can still be a loss to no
+reader. Returning it promptly used 12.4% and 6.7% less CPU time
+than no reader, respectively. Forcing three lanes on this
+machine was expensive too. Comparing the first implementation
+to no read with the same forced width gave 0.917× and 0.895×
+on test.wav. Automatic uses two lanes there. With two lanes,
+1.105× and 1.067×. No change to automatic lane counts.
+
+The next trial lends from the lane with the least audio per
+remaining worker when all the chunks fit at once. For this
+comparison both versions return the slot promptly. Keep
+the first lane when the work queue can refill a lane.
+Alongside the five two-chunk cases use the public minute,
+the longer Italian and German recordings above and 18 separate
+utterances in four new sequences (35 s Russian, 44 s Italian,
+53 s Spanish and 71 s English). Use the same six orders.
+
+Before changing which lane lends, repeat the full comparison
+using the first lane and returning the worker promptly.
+Times include launch and exit with a warm file cache. Six
+mirrored blocks per test.wav case, both calls of each build
+averaged within a block, then medians. Speed is the median of
+the six ratios against 76335fa. Stock is a60f0b2.
+
+| Windows CPU         | Stock ms | 76335fa ms | Reader ms |  Speed |
+| ------------------- | -------: | ---------: | --------: | -----: |
+| Ryzen AI 9 365 nano |    594.5 |      614.5 |     551.3 | 1.113× |
+| Ryzen AI 9 365 2B   |   2144.0 |     2162.2 |    1996.6 | 1.086× |
+| Ryzen AI 9 365 v2   |    678.1 |      677.2 |     605.3 | 1.108× |
+| i7-1185G7 nano      |    952.1 |      954.0 |     913.5 | 1.033× |
+| i7-1185G7 2B        |   3788.9 |     3736.6 |    3647.8 | 1.027× |
+| i7-1185G7 v2        |   1226.4 |     1238.2 |    1284.1 | 0.978× |
+| i7-1185G7 v3        |   1291.6 |     1316.9 |    1272.4 | 1.044× |
+
+For v2 on the i7 kernel CPU time fell from 0.37 to 0.23 s
+against 76335fa but user CPU time rose from 4.29 to 4.55 s.
+On the three Spanish, Italian and German samples the reader
+gave 1.014× and 1.031× on the i7, 1.043× and 1.024× on AMD
+(nano and 2B respectively). On Spanish alone AMD 2B dropped
+to 0.966×, six losses. That is the case for the next trial.
+
+Across these machines and the Windows N1X, 2520 commands
+including 304 benchmarks. All 2216 documents matched within
+a device after removing run metadata, including 112 Vulkan
+commands. Same inputs and chunk settings for each comparison.

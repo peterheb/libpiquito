@@ -93,6 +93,22 @@ static int check(int threads) {
                 rc = -1;
         }
     }
+#ifdef PK_WIN_PAGES
+    if (!rc && n > 2) {
+        /* A smaller lane lends one of its own slots. The last
+         * worker cannot return until after the first job. */
+        const int before = s.count;
+        pk_pool_set_active(p, n - 1);
+        pk_lock_take(s.lock);
+        pk_pool_aside_active(p, borrowed, &s);
+        rc = run(p, 137, n - 2, tag++);
+        pk_lock_give(s.lock);
+        pk_pool_join(p);
+        if (s.count != before + 1 || pk_pool_active(p) != n - 1 || run(p, 137, n - 1, tag++))
+            rc = -1;
+        pk_pool_set_active(p, n);
+    }
+#endif
     if (!rc)
         rc = run(p, 65537, n, tag);   /* more items than fit in 16 bits */
     pk_lock_free(s.lock);

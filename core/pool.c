@@ -105,6 +105,9 @@ struct pk_pool {
     void (*aside_fn)(void *);
     void *aside_arg;
     _Atomic int aside;
+#ifdef PK_WIN_PAGES
+    int share;                  /* the caller's width when lending within a lane */
+#endif
 };
 
 typedef struct { pk_pool *p; int id; } pk_worker;
@@ -239,6 +242,14 @@ int pk_pool_active(const pk_pool *p) { return atomic_load_explicit(&p->active, m
 
 void pk_pool_run(pk_pool *p, pk_job_fn fn, void *arg, int items) {
     int k = atomic_load_explicit(&p->active, memory_order_relaxed);
+#ifdef PK_WIN_PAGES
+    /* A lane can use fewer than n workers. Keep one of its share
+     * for the reader only while it runs. Withholding it for a whole
+     * chunk lost 8% to no reader on a Ryzen AI 9 365 (Cohere 2B,
+     * backend/avx2/CLIMB.md, 2026-12-12). */
+    if (p->share && k == p->share && atomic_load_explicit(&p->aside, memory_order_acquire))
+        k--;
+#endif
     if (k == p->n && atomic_load_explicit(&p->aside, memory_order_acquire))
         k = p->n - 1;                  /* the last thread is out on pk_pool_aside's fn */
     if (k == 1 || items <= 1) {
@@ -273,7 +284,18 @@ void pk_pool_aside(pk_pool *p, void (*fn)(void *), void *arg) {
     pthread_mutex_unlock(&p->mu);
 }
 
+#ifdef PK_WIN_PAGES
+void pk_pool_aside_active(pk_pool *p, void (*fn)(void *), void *arg) {
+    const int k = pk_pool_active(p);
+    p->share = k > 1 && k < p->n ? k : 0;
+    pk_pool_aside(p, fn, arg);
+}
+#endif
+
 void pk_pool_join(pk_pool *p) {
+#ifdef PK_WIN_PAGES
+    p->share = 0;
+#endif
     if (p->n == 1) {
         void (*fn)(void *) = p->aside_fn;
         p->aside_fn = NULL;

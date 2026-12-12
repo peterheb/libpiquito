@@ -412,6 +412,38 @@ void pk_asr_free(pk_asr *a) {
     free(a);
 }
 
+#ifdef PK_WIN_PAGES
+/* Several workers can fault on the same pages of a newly mapped
+ * model. Let one get ahead while the others encode. Serial reads
+ * before starting lost 16% on a Windows N1X (Cohere 2B, test.wav).
+ * Overlap trials gained 8% there and 39% on Parakeet v2. See
+ * backend/neon-dp/CLIMB.md, 2026-12-12. Keep at least two workers
+ * per lane. A mapping only needs the help on its first use. */
+int pk_pages_begin(pk_pages *r, pk_pool *pool, const pk_model *m) {
+    if (r->map || m->raw || !m->map)
+        return 0;
+    r->map = m->map;   /* skip later calls even if this one has no worker to spare */
+    const int width = pk_pool_active(pool);
+    if (width <= 2 || !pk_os_pages(r, m->size))
+        return 0;
+    pk_pool_aside_active(pool, pk_os_read_pages, r);
+    return 1;
+}
+
+void pk_pages_end(pk_pages *r, pk_pool *pool, int reading) {
+    if (reading) {
+        atomic_store_explicit(&r->stop, 1, memory_order_relaxed);
+        pk_pool_join(pool);
+    }
+}
+
+static int asr_pages(pk_asr *a) {
+    if (a->pages.map || a->ane || a->qnn || pk_asr_ensure_gpu(a))
+        return 0;
+    return pk_pages_begin(&a->pages, a->pool, a->m);
+}
+#endif
+
 /* A chunk up to its search: its features, the encoder, and the joint's
  * encoder half of its frames, into f. Returns its encoder frames, or -1
  * where the encoder can't run: a slim model's with no accelerator's
@@ -504,7 +536,13 @@ long pk_asr_run_f(pk_asr *a, const float *x, size_t n, const pk_ftok **toks) {
     if (T0 > UINT32_MAX / 4 || reserve(a, T0))
         return -1;
     pk_os_throttle was = pk_os_unthrottle();  /* this thread runs a share of every job */
+#ifdef PK_WIN_PAGES
+    const int reading = asr_pages(a);
+#endif
     const long Te = encode(a, x, n, a->fproj[0]);
+#ifdef PK_WIN_PAGES
+    pk_pages_end(&a->pages, a->pool, reading);
+#endif
     long nt = -1;
     if (Te >= 0)
         PROF(PK_P_DEC, nt = pk_decode(a, (uint32_t)Te, a->fproj[0], 1));
@@ -660,7 +698,15 @@ static void lane_job(void *arg, int item, int thread) {
         const int has = chunk_get(r->l, i, l->pool, &c);
         if (has == 0)
             break;
+#ifdef PK_WIN_PAGES
+        /* Only the main lane lends a worker, for one chunk even
+         * if the queue holds a whole book. */
+        const int reading = !thread && has > 0 ? asr_pages(l) : 0;
+#endif
         const long Te = has < 0 ? -1 : encode_at(l, r->x, &c, l->fproj[0]);
+#ifdef PK_WIN_PAGES
+        pk_pages_end(&l->pages, l->pool, reading);
+#endif
         const long nt = Te < 0 ? -1 : pk_decode(l, (uint32_t)Te, l->fproj[0], 1);
         pk_ftok *t = nt > 0 ? malloc((size_t)nt * sizeof *t) : NULL;
         if (nt > 0 && t)
@@ -790,7 +836,13 @@ static int run_one(pk_asr *a, const pk_audio *x, const chunk_list *l, pk_each_fn
     if (has <= 0)
         return has;
     pk_os_throttle was = pk_os_unthrottle();  /* this thread runs a share of every job */
+#ifdef PK_WIN_PAGES
+    const int reading = asr_pages(a);
+#endif
     long Te = encode_at(a, x, &c, a->fproj[0]);
+#ifdef PK_WIN_PAGES
+    pk_pages_end(&a->pages, a->pool, reading);
+#endif
     int rc = Te < 0 ? -1 : 0;
     for (size_t i = 0; has == 1 && rc == 0; i++) {
         const float *f = a->fproj[i % 2];

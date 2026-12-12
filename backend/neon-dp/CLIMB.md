@@ -5944,3 +5944,72 @@ then stock or the reverse assignment. Nano ran at 1.295× and
 time. On the full set, 939 model and recording pairs across
 both sizes and Parakeet v2, v3 and Ultra, the output documents
 matched stock, excluding engine and run metadata.
+
+## 2026-12-12 — first access to a mapped model on Windows
+
+A warm file cache does not make a mapping warm in a new
+process. Test whether giving one worker a head start over the
+mapping lets the others spend more time encoding. Windows
+N1X, 20 cores, public test.wav on CPU. Record wall time from
+process creation through exit, and process CPU seconds across
+all threads, with the earlier launch-order controls. No cache
+flush. No measurements of a cold drive.
+
+In 48 instrumented fresh 2B commands the faster and slower
+halves took 1299 and 1444 ms. From features through prefill,
+831 and 974 ms. Decoding took 146 ms in both. Correlation
+between the first interval and transcription time was 0.998.
+That locates the gap without establishing what caused it.
+
+Visiting one byte per page in order before the run cut kernel
+CPU time from 3.82 to 1.23 s on 2B. The read itself took
+427 ms. Including it, 0.840× the speed without the read on 2B,
+0.851× on nano. Rejected. Eight mirrored blocks per model, two
+commands per build per block. Reading alongside three encoder
+lanes instead gave 1.087× on 2B and 0.984× on nano. Subtracting
+a worker from the lane budget gave 1.054× and 0.981×. Six
+mirrored blocks of all three choices. Use an existing worker.
+
+A first implementation kept a slot out of a smaller team for
+an entire chunk. On five two-chunk examples (Spanish, Polish,
+English, French and German), returning it on the first job
+after the read moved the speedup against 76335fa from 1.312×
+to 1.323× on nano and from 1.249× to 1.215× on 2B. Both beat
+the build without the reader in all 30 blocks per model.
+The direct 2B comparison against holding the worker was
+0.975×, 27 losses and three overlaps. See the same day's
+backend/avx2/CLIMB.md for the opposite result on AMD.
+
+With three nano lanes the first implementation gave 0.983×
+on test.wav's 28.6, 28.8 and 2.3 s chunks, 1.384× with a 23 s
+cap giving 20.0, 22.0 and 17.8 s. One possible reason is that
+a short lane can bring in pages for longer ones. Compare
+with and without reading at each split. Changing the split
+itself can change the transcript. Kept the original split.
+
+Returning the worker promptly, six mirrored blocks per
+recording with a fresh process and a warm file cache, N1X.
+Use the median within-build mean of two launches per block
+for times and the median of six paired ratios for speed.
+Kernel seconds sum across threads.
+
+| test.wav    | 76335fa ms | Reader ms |  Speed | Kernel s before | Kernel s after |
+| ----------- | ---------: | --------: | -----: | --------------: | -------------: |
+| Parakeet v2 |      595.4 |     431.8 | 1.371× |            3.66 |           0.73 |
+| Cohere nano |      421.4 |     425.2 | 0.988× |            0.88 |           0.91 |
+| Cohere 2B   |     1362.5 |    1261.9 | 1.087× |            4.28 |           1.94 |
+
+For v2 the user CPU time went from 4.96 to 4.86 s. The
+kernel time accounts for most of the saving. For nano the
+shape matters. On the three Spanish, Italian and German
+examples the reader gave 1.138× on nano and 1.127× on 2B
+against 76335fa. Against a60f0b2, 1.671× and 1.523× with
+37.5% and 23.6% less process CPU. Geometric means of three
+paired speedups. Both beat stock in all 18 blocks.
+
+Use the existing last worker and stop it at the end of the
+first CPU encode. One read per engine at most. Skip a team
+with fewer than three workers, a copied model, accelerator
+inference and a mapping above half of available physical RAM.
+This leaves room for another mapping of that size. No page
+pinning. The times here include the cost of the read.

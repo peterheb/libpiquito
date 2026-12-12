@@ -82,9 +82,19 @@ int pk_asr_set_ask(pk_asr *a, const pk_ask *ask);
 /* pk_asr_run to the engine's tokens: a->toks */
 long pk_asr_run_f(pk_asr *a, const float *x, size_t n, const pk_ftok **toks);
 
+#ifdef PK_WIN_PAGES
+/* Lend a worker until the first CPU chunk has been encoded.
+ * Begin returns one if a worker was borrowed. */
+int  pk_pages_begin(pk_pages *r, pk_pool *pool, const pk_model *m);
+void pk_pages_end(pk_pages *r, pk_pool *pool, int reading);
+#endif
+
 struct pk_asr {
     const pk_model *m;
     pk_pool *pool;
+#ifdef PK_WIN_PAGES
+    pk_pages pages;                /* first use of a mapped model on CPU */
+#endif
     int nth;
     /* A Cohere Transcribe model's engine (core/cohere.h), where m is one:
      * then pool is its pool, and nothing below but ask, vad and pcm is

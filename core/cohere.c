@@ -483,6 +483,30 @@ static long make_prompt(const pk_model *m, const pk_cohere_opts *o, uint32_t *p)
 
 #define CO_PROMPT 6
 
+/* Only chunk zero can start a read. The other lanes share the
+ * mapping. Return the worker before taking any queued chunk. */
+static int co_encode_chunk(pk_cohere *c, uint32_t T, size_t index) {
+#ifdef PK_WIN_PAGES
+#ifdef PK_ANE
+    if (c->ane)
+        return co_encode(c, T);
+#endif
+#ifdef PK_QNN
+    if (c->qnn)
+        return co_encode(c, T);
+#endif
+    if (index == 0 && T && !c->pages.map && !pk_cohere_ensure_gpu(c)) {
+        const int reading = pk_pages_begin(&c->pages, c->pool, c->m);
+        const int rc = co_encode(c, T);
+        pk_pages_end(&c->pages, c->pool, reading);
+        return rc;
+    }
+#else
+    (void)index;
+#endif
+    return co_encode(c, T);
+}
+
 /* x through the features, the encoder and the cross-attention's keys and
  * values: the frames, or -1 */
 static long hear(pk_cohere *c, const float *x, size_t n) {
@@ -496,7 +520,7 @@ static long hear(pk_cohere *c, const float *x, size_t n) {
     c->T = (uint32_t)T;
     if (getenv("PK_CO_FEAT")) { FILE *df = fopen(getenv("PK_CO_FEAT"), "wb"); fwrite(c->feat, sizeof(float), (size_t)T * c->m->n_mels, df); fclose(df); }
     t0 = pk_os_now();
-    if (co_encode(c, (uint32_t)T))
+    if (co_encode_chunk(c, (uint32_t)T, 0))
         return -1;
     c->times.encoder += pk_os_now() - t0;
     t0 = pk_os_now();
@@ -1638,7 +1662,7 @@ static int co_encode_one_slot(pk_cohere *lane, const pk_audio *x, pk_lock *io_lo
     if (T == 0)
         return 0;
     t0 = pk_os_now();
-    if (co_encode(lane, (uint32_t)T))
+    if (co_encode_chunk(lane, (uint32_t)T, chunk_idx))
         return -1;
     *t_enc += pk_os_now() - t0;
     if (!lane->A)

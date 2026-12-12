@@ -201,6 +201,9 @@ struct pk_cohere {
     const pk_model *m;
     const pk_coherew *w;
     pk_pool *pool;
+#ifdef PK_WIN_PAGES
+    pk_pages pages;                /* first use of a mapped model on CPU */
+#endif
     int nth;                       /* pool capacity (threads allocated) */
     int wide;                      /* active worker count for single-chunk encoder */
     int fast_nth;                  /* non-slowest core count (when hybrid and > 1) */

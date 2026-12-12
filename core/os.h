@@ -112,6 +112,19 @@ typedef struct {
 pk_os_throttle pk_os_unthrottle(void);
 void pk_os_rethrottle(pk_os_throttle was);
 
+#if defined(_WIN32) && !defined(PK_NO_MMAP) && !defined(PK_NO_THREADS)
+#define PK_WIN_PAGES 1
+/* A mapped file on first use. Read a byte per page in increasing
+ * address order until stop is set. The caller joins before reuse. */
+typedef struct {
+    const unsigned char *map;
+    size_t n, step;
+    _Atomic int stop;
+} pk_pages;
+int  pk_os_pages(pk_pages *r, size_t n);
+void pk_os_read_pages(void *arg);
+#endif
+
 /* Seconds on a monotonic clock, for timing. */
 double pk_os_now(void);
 
