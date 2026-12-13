@@ -2,7 +2,7 @@
  *
  * Keeps libpktito free of build-time Vulkan SDK / libvulkan-dev dependencies:
  * every symbol is resolved lazily at run time through dlopen("libvulkan.so.1")
- * or LoadLibraryA("vulkan-1.dll"). Struct layouts match Khronos vulkan_core.h
+ * or LoadLibraryExW of System32's vulkan-1.dll. Struct layouts match Khronos vulkan_core.h
  * on 64-bit LP64 (Linux) and LLP64 (Windows). Internal to gpu/. */
 #ifndef PK_VK_MIN_H
 #define PK_VK_MIN_H

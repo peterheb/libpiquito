@@ -94,8 +94,9 @@ and the same three arguments for the others. What differs from the CPU's:
 - **Linking.** On Linux, the default Vulkan build (`VULKAN=1`) loads
   `libvulkan.so.1` through `dlopen`, so static links of `libpktito.a` link
   `-ldl` (`go/main.go` includes `#cgo linux LDFLAGS: -ldl`, and
-  `rust/build.rs` reads `VULKAN=1` from `build.opts`). Windows uses
-  `LoadLibraryA("vulkan-1.dll")` from `kernel32` and needs no extra flag.
+  `rust/build.rs` reads `VULKAN=1` from `build.opts`). Windows loads
+  System32's `vulkan-1.dll` with `LoadLibraryExW` from `kernel32` and needs
+  no extra flag.
   An archive built with ANE=1 calls Core ML and Foundation.
   go/main.go names both on macOS, which always has them, and a binary of
   an archive built without loads them unused (cgo refuses the

@@ -2,8 +2,8 @@
  * and shared buffer / pipeline helpers.
  *
  * Zero build-time Vulkan SDK dependencies (uses gpu/vk_min.h) and zero runtime
- * hard dependencies (loads libvulkan.so.1 or vulkan-1.dll via dlopen /
- * LoadLibraryA and quietly falls back to CPU if absent, broken, or slower than
+ * hard dependencies (loads libvulkan.so.1 via dlopen, or System32's
+ * vulkan-1.dll via LoadLibraryExW, and quietly falls back to CPU if absent, broken, or slower than
  * CPU by less than 1.35x).
  */
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
@@ -91,7 +91,11 @@ float pk_f16_to_f32(uint16_t h) {
 
 static void *dl_open_vulkan(void) {
 #ifdef _WIN32
-    return (void *)LoadLibraryA("vulkan-1.dll");
+    /* System32 alone, where every GPU driver and the Vulkan runtime install
+     * the loader. The default search reaches the current folder and PATH on
+     * a PC with no Vulkan driver, so a vulkan-1.dll left in a folder of
+     * downloads would run in the program that transcribes them. */
+    return (void *)LoadLibraryExW(L"vulkan-1.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
 #else
     void *h = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!h)

@@ -1493,3 +1493,13 @@ device only a forced one chose (auto).
 |                                  | lostcheck, four models           | lost 4, open 3; the 2B lost 3, open 3, then no room         |
 | 12900HK Iris Xe (1.4.354)        | `make check-c FORCED_GPU=1`      | passed; 1 before the model, 4 the CPU ran the rest, 10 past |
 |                                  | lostcheck, four models           | lost 4, open 3, then the CPU                                |
+
+## 2026-12-13 — the Vulkan loader from System32 alone
+
+pktito-9950x's review of the CUDA branch found that `LoadLibraryA("vulkan-1.dll")`
+searched Windows' default order. On a PC with no Vulkan driver, where System32
+has no `vulkan-1.dll`, that search goes on to the current folder and PATH, so a
+`vulkan-1.dll` left in a folder of downloads ran inside `pktito-cli` or the app
+transcribing them, at the first automatic GPU probe. `dl_open_vulkan` now calls
+`LoadLibraryExW(L"vulkan-1.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32)`: every GPU
+driver and the Vulkan runtime install the loader there. No arithmetic changes.
