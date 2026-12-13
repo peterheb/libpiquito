@@ -1621,3 +1621,71 @@ time:
 | nano  | SC8480XP, `88,81,8,1,1`    | 379,282,112   | d0b3dd83d52ba8249f0d9fa965a822f2d6f6fbb765a0d11b122900e488371348 | 49.53 s       | 2.57 GiB  |
 | 2B    | SC8480XP, `88,81,8,1,1`    | 2,057,474,752 | c6a442ee5a42a0fb287640728989414301c99f44b3b51a59d12a0845419a1442 | 313.57 s      | 12.26 GiB |
 | 2B    | X1E80100, `60,73,8,1,1`    | 2,055,574,208 | 3390ef611fbdbc1d01dfd1d994f1bbacfc5409a1f4f2161d228317c0776b967b | 128.28 s      | 12.27 GiB |
+
+# 2026-12-12 - Cohere 2B on X1E80100 (Windows): Modern Standby watchdog reset, marked preview
+
+## Machine and run
+
+snappy (ASUS Vivobook S 15 S5507QA, Snapdragon X Elite X1E-78-100, Hexagon V73,
+32 GB RAM, Windows 11 build 26300, Qualcomm Hexagon NPU driver `30.0.220.3000`,
+on AC), `pktito-c` 1.0.0-rc.1 (`deaf857`, `QNN=1`), QAIRT `2.51.0.260929` V73
+stub/skel/cat beside the exe, AliceBench with `--npu --encoder *.qnn` against the
+full `.pkf` files (`472947c2...` for 2B).
+
+## What happened in the crashed run (Modern Standby)
+
+The first run (`21:28`, over SSH) executed while Windows was in Modern Standby
+(S0 Low Power Idle): `Kernel-Power` Event `506` (`Idle Timeout`) at `21:11:33`
+with no `507` exit before the reset, confirmed by `powercfg /sleepstudy` and
+Event `41` (`ConnectedStandbyInProgress=true`, `BugcheckCode=0`).
+
+In that Modern Standby window, Qualcomm's Windows MCDM NPU stack
+(`qcnspmcdm8380.sys` / PEP) throttled the Hexagon V73 NPU ~4× (while CPU ran at
+full speed during an earlier Modern Standby window at `18:07–18:21`):
+
+- `nano-npu` chapter 12 (`21:28:25`): `10.44 s` (`74.0×`) vs `2.76 s` (`279.8×`)
+  awake 3.5 minutes later and `2.67 s` (`288.9×`) in follow-up — **3.9× slower**.
+- `2b-npu` chapter 12 (`21:28:38`): loaded the 2.055 GB graph and wrote 16 of 27
+  chunks (`6,870` bytes, 0 word diffs against CPU and X2 Elite through
+  `"They gave him two."`) over `34 s` (~`2.13 s/chunk`), then froze at `21:29:16`
+  and triggered a hardware-watchdog reset at `21:29:32` (`Kernel-Power` Event
+  `142`, `ResetReasonMask=1`, no minidump).
+
+## Awake verification on snappy (same binary, model, and graph `3390ef61...`)
+
+With `snappy` awake (no Event `506`), the exact same build and graphs passed
+cleanly:
+
+- `PKTITO_QNN_LOG=4` + `PKTITO_QNN_PROFILE=1` on a 5 s clip (1 chunk): PD 0
+  reserve `2,052.73 MB` (`2,032 MB` weights mapped at NSP VA `0x13400000`,
+  `13.0 MB` spill-fill), 4 HVX threads, `467.9 ms` accelerator execute time
+  (`1.781 G` cycles) via `McdmTransport.dmaHandleExecute`.
+- 90 s slice (3 chunks, exercising `co_run_chunks_qnn` pipelining): `2.07 s`
+  (`43.5×`).
+- Chapter 12 (`772.3 s`, 27 chunks): `13.33 s` (`58.0×`, `0.49 s/chunk`), peak
+  57 °C, flat `4,035 MB` working set.
+- Full 12-chapter AliceBench (`10,731.4 s`, ~370 chunks, continuous): `exit=0`,
+  `189.84 s` wall (~`57.4×` vs CPU's `44.4×`, `511.5 s` CPU time), steady
+  60–71 °C, flat `2,292 MB` working set; `6` of `27,181` words from CPU
+  (`0.022%`, 7/12 chapters word-identical) and `1` of `27,181` words from X2
+  Elite V81 (`0.004%`, 11/12 word-identical).
+
+| model | NPU, awake AliceBench   | CPU, AliceBench   | words from CPU |
+| ----- | ----------------------- | ----------------- | -------------- |
+| nano  | 280.2×                  | 172.0×            | 20 of 27,122   |
+| Ultra | 155.1×                  | 118.0×            | 11 of 27,141   |
+| 2B    | ~57.4× (`189.8 s` wall) | 44.4× (`241.5 s`) | 6 of 27,181    |
+
+## Why `cohere-transcribe-2.0`'s `qnn-x1e80100` edition is marked preview
+
+Awake V73 runs the 2B graph cleanly (`467.9 ms/chunk`), but ~4× NPU throttling
+during Windows Modern Standby pushes each `McdmTransport.dmaHandleExecute` call
+past `~2 s` (Windows WDDM/MCDM's default 2 s `TdrDelay` and/or CDSP/S0ix
+watchdog during sustained `vote(sleepDisable=1, MAX_VOLTAGE_CORNER)`), resetting
+the machine. `nano` (~`80 ms` → `~320 ms`) and `Ultra` (~`172 ms` → `~690 ms`)
+stay well below 2 s. Because Windows laptops enter Modern Standby automatically
+when the screen turns off (3 min on battery on `snappy`, lock screen, lid close,
+or SSH) and awake NPU is only ~`1.29×` faster than CPU (`57.4×` vs `44.4×`) for
+a 2.055 GB graph, `models.json` marks `cohere-transcribe-2.0`'s `qnn-x1e80100`
+edition `preview` so X Elite laptops default to CPU for 2B (`--encoder` still
+runs the `.qnn` file explicitly).

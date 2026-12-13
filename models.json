@@ -1166,7 +1166,7 @@
               "by": "pktito-qnn-cohere 1, libpktito cohere-npu 9912d79, from the CPU edition's file",
               "with": "QAIRT 2.51.0.260929",
               "on": "2026-12-09",
-              "note": "compiled for X1E80100 V73; same graph verified 498/498 on X2 Elite V81, not yet run on an X1E"
+              "note": "compiled for X1E80100 V73; same graph verified 498/498 on X2 Elite V81; on an X1E-78-100 (Windows, 2026-12-12) AliceBench at 280.2x against the CPU's 172x, 20 of 27,122 words from the CPU's"
             }
           }
         },
@@ -1374,6 +1374,7 @@
         {
           "id": "qnn-x1e80100",
           "about": "the Snapdragon X Elite (X1E80100)",
+          "status": "preview",
           "runtime": {
             "kind": "qnn",
             "chip": "60,73,8,1,1",
@@ -1395,7 +1396,7 @@
               "by": "pktito-qnn-cohere 1, libpktito cohere-npu 9912d79, from the CPU edition's file",
               "with": "QAIRT 2.51.0.260929",
               "on": "2026-12-09",
-              "note": "compiled for X1E80100 V73 (Windows laptops); same graph verified 498/498 on X2 Elite V81, not yet run on an X1E"
+              "note": "compiled for X1E80100 V73 (Windows laptops); same graph verified 498/498 on X2 Elite V81. A preview, never chosen: on an X1E-78-100 (Windows, 2026-12-12, QAIRT 2.51.0.260929) it finishes AliceBench cleanly when awake (~57.4x vs CPU 44.4x, 6 of 27,181 words from the CPU's, 468 ms/chunk on HTP), but in Windows Modern Standby (screen off) V73 is throttled ~4x (>2 s/chunk) and froze into a hardware-watchdog reset (Kernel-Power 41 and 142) on chapter 12. The CPU runs this model there"
             }
           }
         },

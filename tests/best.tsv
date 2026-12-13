@@ -19,8 +19,10 @@
 # A computer with fewer than ED_SMALL_CORES CPUs, no GPU a transcriber
 # runs on and only the CPU edition of the 2B takes the phone's pick: a
 # four-CPU Linux box gets nano for Greek, the same box with a GPU the 2B;
-# a Snapdragon X runs the 2B on QNN and a Mac on Core ML, so four CPUs
-# change nothing there, but a Mac on macOS 14 has only the CPU's. Cores
+# a Snapdragon X2 Elite runs the 2B on QNN and a Mac on Core ML, so four
+# CPUs change nothing there, but a Mac on macOS 14 has only the CPU's, and
+# so has an X Elite, whose QNN edition of the 2B is a preview
+# (tools/qnn/CLIMB.md, 2026-12-12). Cores
 # "-" is a device that did not say, which keeps the computer's pick. A row
 # here goes stale when a model is added, measured again or picked again,
 # and is then written again from what ed_best says and why. Both test
@@ -71,7 +73,9 @@ hi	linux	0.0	-	-	-	-
 el	linux	0.0	-	4	-	cohere-transcribe-2.0-nano
 el	linux	0.0	-	4	gpu	cohere-transcribe-2.0
 el	linux	0.0	-	16	-	cohere-transcribe-2.0
-zh	windows	0.0	2147483647,73,8,1,1	4	-	cohere-transcribe-2.0
+zh	windows	0.0	2147483647,73,8,1,1	4	-	cohere-transcribe-2.0-nano
+zh	windows	0.0	2147483647,73,8,1,1	12	-	cohere-transcribe-2.0
+zh	windows	0.0	2147483647,81,8,1,1	4	-	cohere-transcribe-2.0
 pl	macos	15.0	-	4	-	cohere-transcribe-2.0
 pl	macos	14.7	-	4	-	cohere-transcribe-2.0-nano
 en	linux	0.0	-	4	-	cohere-transcribe-2.0-nano
