@@ -300,67 +300,78 @@ AliceBench is the figure for a whole recording: the twelve chapters of
 LibriVox's _Alice's Adventures in Wonderland_ (10,731 s, 2:58:51, as 16 kHz
 WAVs) given to one `./pktito-c -v`, and the time its last line reports, the
 VAD and the reading of the files in it and the model's load out of it. At
-091a8ec, 2026-12-03, each machine's own compiler, through v2, v3 and
-Parakeet Ultra (models.json's `parakeet-ultra`: Moondream's, post-trained
-from v3, and v3's size), the best of three rounds with the models taken in
-turn (the M4 Pro's eight, the Pi 5's two); seconds, and how many times real
-time:
+1.0.0-rc.1 (deaf857), 2026-12-12, each machine's own compiler, through the
+three models 1.0 recommends (Cohere Transcribe 2 nano and 2B, and Parakeet
+Ultra), the best of three rounds with the models taken in turn (two on the
+Snapdragons, the Vivobook, the Surface, the Pi 5 and the S24); seconds,
+and how many times real time:
 
-|                              | compiler         | backend       | threads | the encoder on            | v2             | v3             | Ultra          |
-| ---------------------------- | ---------------- | ------------- | ------- | ------------------------- | -------------- | -------------- | -------------- |
-| Ryzen 9 9950X, Windows 11    | clang 23.1       | `avx512-vnni` | 16      | the CPU (`--cpu`)         | 28.43 (377x)   | 28.23 (380x)   | 28.33 (379x)   |
-|                              |                  |               |         | an RTX 5090 (the default) | 8.30 (1293x)   | 8.48 (1266x)   | 8.27 (1298x)   |
-| Ryzen 9 9950X, Linux in WSL2 | gcc 15.2         | `avx512-vnni` | 16      | the CPU                   | 30.65 (350x)   | 30.23 (355x)   | 30.14 (356x)   |
-| Apple M4 Pro, in use         | Apple clang 21.0 | `neon-sme`    | 12      | the CPU                   | 44.10 (243x)   | 44.96 (239x)   | 44.39 (242x)   |
-| DGX Spark GB10               | gcc 13.3         | `neon-sve`    | 20      | the CPU (`--cpu`)         | 49.93 (215x)   | 51.21 (210x)   | 50.78 (211x)   |
-|                              |                  |               |         | its GPU (the default)     | 17.04 (630x)   | 17.44 (615x)   | 16.91 (635x)   |
-| Snapdragon X2 Elite X2E84100 | clang 23.1       | `neon-sve`    | 12      | the CPU, rested           | 82.03 (131x)   | 83.27 (129x)   | 82.71 (130x)   |
-|                              |                  |               |         | its NPU (`--npu`)         | 37.83 (284x)   | 37.99 (283x)   | 36.45 (294x)   |
-| Snapdragon X Elite X1E78100  | clang 23.1       | `neon-i8mm`   | 12      | the CPU                   | 89.93 (119x)   | 91.10 (118x)   | 90.46 (119x)   |
-|                              |                  |               |         | its NPU (`--npu`)         | 71.76 (150x)   | 72.23 (149x)   | 69.91 (154x)   |
-| Intel Core i9-12900HK        | gcc 15.2         | `avx2-vnni`   | 14      | the CPU                   | 143.87 (74.6x) | 148.49 (72.3x) | 144.54 (74.2x) |
-| Raspberry Pi 5               | gcc 14.2         | `neon-dp-a76` | 4       | the CPU                   | 658.76 (16.3x) | 672.90 (15.9x) | 667.39 (16.1x) |
+|                              | compiler         | backend       | threads | the encoder on              | nano           | 2B             | Ultra          |
+| ---------------------------- | ---------------- | ------------- | ------- | --------------------------- | -------------- | -------------- | -------------- |
+| Apple M5 Ultra, Mac Studio   | Apple clang 21.0 | `neon-sme`    | 36      | the CPU                     | 15.52 (692x)   | 54.40 (197x)   | 19.16 (560x)   |
+|                              |                  |               |         | the Neural Engine (`--npu`) | 9.08 (1,182x)  | 27.05 (397x)   | 12.41 (865x)   |
+| Ryzen 9 9950X, Windows 11    | clang 23.1       | `avx512-vnni` | 16      | the CPU (`--cpu`)           | 26.11 (411x)   | 99.29 (108x)   | 29.83 (360x)   |
+|                              |                  |               |         | an RTX 5090 (the default)   | 11.99 (895x)   | 23.47 (457x)   | 8.21 (1,307x)  |
+| DGX Spark GB10, Linux        | gcc 13.3         | `neon-sve`    | 20      | the CPU (`--cpu`)           | 37.99 (282x)   | 141.09 (76.1x) | 49.09 (219x)   |
+|                              |                  |               |         | its GPU (the default)       | 13.99 (767x)   | 38.03 (282x)   | 16.71 (642x)   |
+| Apple M4 Pro, in use         | Apple clang 21.0 | `neon-sme`    | 12      | the CPU                     | 32.17 (334x)   | 121.34 (88.4x) | 44.40 (242x)   |
+|                              |                  |               |         | the Neural Engine (`--npu`) | 16.08 (667x)   | 55.48 (193x)   | 23.34 (460x)   |
+| RTX Spark N1X, Windows 11    | clang 23.1       | `neon-sve`    | 20      | the CPU (`--cpu`)           | 39.88 (269x)   | 147.34 (72.8x) | 51.92 (207x)   |
+|                              |                  |               |         | its GPU (the default)       | 18.09 (593x)   | 47.12 (228x)   | 19.13 (561x)   |
+| Ryzen AI Max+ 395, Linux     | gcc 13.3         | `avx512-vnni` | 16      | the CPU                     | 28.25 (380x)   | 113.15 (94.8x) | 38.35 (280x)   |
+| Snapdragon X2 Elite X2E84100 | clang 23.1       | `neon-sve`    | 12      | the CPU                     | 76.36 (140x)   | 318.18 (33.7x) | 116.20 (92.4x) |
+|                              |                  |               |         | its NPU (`--npu`)           | 29.67 (362x)   | 110.43 (97.2x) | 34.11 (315x)   |
+| Snapdragon X Elite X1E78100  | clang 23.1       | `neon-i8mm`   | 12      | the CPU                     | 62.40 (172x)   | 241.51 (44.4x) | 90.91 (118x)   |
+|                              |                  |               |         | its NPU (`--npu`)           | 38.30 (280x)   |                | 69.17 (155x)   |
+| Ryzen AI 9 365, Windows 11   | clang 23.1       | `avx512-vnni` | 10      | the CPU                     | 58.55 (183x)   | 236.31 (45.4x) | 85.24 (126x)   |
+| Galaxy S24 Ultra, Android 17 | NDK r30 clang    | `neon-i8mm`   | 8       | the CPU                     | 286.63 (37.4x) | 1355.19 (7.9x) | 452.36 (23.7x) |
+|                              |                  |               |         | its NPU (`--npu`)           | 63.95 (168x)   | 197.43 (54.4x) | 71.24 (151x)   |
+| Core i9-12900HK, Linux       | gcc 15.2         | `avx2-vnni`   | 14      | the CPU                     | 95.99 (112x)   | 417.61 (25.7x) | 146.47 (73.3x) |
+| Core i7-1185G7, Windows 11   | clang 23.1       | `avx512-vnni` | 4       | the CPU                     | 131.76 (81.4x) | 574.53 (18.7x) | 210.68 (50.9x) |
+| Raspberry Pi 5               | gcc 14.2         | `neon-dp-a76` | 4       | the CPU                     | 479.09 (22.4x) | 1985.08 (5.4x) | 683.28 (15.7x) |
 
-A machine's rounds are within 3.3% of its best, with three exceptions: the
-M4 Pro's, where other work on the machine made a round up to 7.5% slower;
-the RTX 5090's first round of v2, 17.52 s before 8.44 and 8.30; and the X2
-Elite's CPU, a laptop whose second and third rounds of 82 s on every core
-took 92 to 96 s until each run had 240 s of rest before it, which is the
-row here. The Snapdragons' are Windows 11 on Arm builds with `QNN=1`, the
-9950X's clang is llvm-mingw's, and its clang 21.1 under Linux is within 1%
-of its gcc.
+A machine's rounds are within 4.2% of its best, with these exceptions:
+the M4 Pro's 2B, 5.4%, other work on the machine; the M5 Ultra's nano on
+the Neural Engine, 6.4%; the Vivobook's 2B and Ultra, 6.7% and 5.0%, and
+the Surface's 2B, 4.6%, laptops; the RTX Spark N1X's GPU, 23 to 34%, where
+now and then one wait for the GPU takes 0.5 to 0.9 s longer than its work
+(gpu/CLIMB.md, 2026-12-12), and one round of its 2B that Windows's reset
+of the GPU stopped, which 3958774 now finishes on the CPU; and the S24,
+which heated through its run (its CPU's nano took 365 s the second time),
+so its row is its first round. The S24's 2B on the NPU is from a graph
+compiled for this test, not a catalog edition; the X Elite's 2B has no NPU
+row, its edition a preview after it reset the laptop in Modern Standby
+(tools/qnn/CLIMB.md, 2026-12-12). The Snapdragons' are Windows 11 on Arm
+and Android builds with `QNN=1`, the Windows clang is llvm-mingw's.
 
-The CPU's transcript is the same bytes on the seven machines and under both
-of the 9950X's systems, model by model. v2's was one word from pktito-app's AliceBench reference (its
-scripts/alicebench/ref) at 091a8ec: chapter 5's "And", the first word after
-a pause, left out by 0237012's rule for a word cut in two. Since 71c0b40
-(LIB-20, "Between the speech") it is the reference's 27,137 words, chapter
-by chapter, and one transcript where it was run again: the M4 Pro, the
-9950X under both systems and the two Snapdragons. v3's and Ultra's did not
-move.
+The CPU's transcript is the same bytes on all thirteen machines, model by
+model, in every round.
 
-A GPU or an NPU gives its own transcript, the same in every round, and its
-distance is from the same machine's CPU: words changed, the WER between the
-two, and character edits.
+A GPU, the Neural Engine or an NPU gives its own transcript, the same in
+every round, and its distance is from the same machine's CPU: words
+changed, the WER between the two, and character edits:
 
-| the encoder on     | v2 (27,113 words) | v3 (27,157)    | Ultra (27,141) |
-| ------------------ | ----------------- | -------------- | -------------- |
-| the GB10's GPU     | 20, 0.074%, 83    | 24, 0.088%, 75 | 5, 0.018%, 40  |
-| the RTX 5090       | 20, 0.074%, 83    | 24, 0.088%, 75 | 5, 0.018%, 40  |
-| the X2 Elite's NPU | 17, 0.063%, 78    | 30, 0.110%, 92 | 17, 0.063%, 76 |
-| the X Elite's NPU  | 17, 0.063%, 68    | 24, 0.088%, 91 | 11, 0.041%, 72 |
+| the encoder on                       | nano (27,122 words) | 2B (27,106)     | Ultra (27,141) |
+| ------------------------------------ | ------------------- | --------------- | -------------- |
+| an NVIDIA GPU (RTX 5090, GB10, N1X)  | 7, 0.026%, 24       | 7, 0.026%, 29   | 5, 0.018%, 40  |
+| the Neural Engine (M4 Pro, M5 Ultra) | 18, 0.066%, 165     | 17, 0.063%, 132 | 9, 0.033%, 70  |
+| the X2 Elite's NPU                   | 15, 0.055%, 92      | 9, 0.033%, 38   | 17, 0.063%, 76 |
+| the X Elite's NPU                    | 20, 0.074%, 101     |                 | 11, 0.041%, 72 |
+| the S24's NPU                        | 20, 0.074%, 103     | 9, 0.033%, 41   | 11, 0.041%, 75 |
 
-The GB10's and the 9950X's defaults put the encoder on the GPU, which the
-probe's list adopts for Parakeet at tier 1 ("Vulkan GPU acceleration"): 2.9
-to 3.0 times the GB10's twenty cores and 3.3 to 3.4 times the 9950X's
-sixteen. Under WSL2 the 9950X shows no Vulkan GPU and its default is the
-CPU's. In this test, before the Iris Xe work below, the probe declined
-the 12900HK's Iris Xe, the Pi 5's V3D and the Snapdragons' Adrenos
-(0.52 to 0.65, 0.02 and 0.12 of their CPUs' rate). The default there
-ran on the CPU and gave its bytes at its speed. It ran v2 in
-144.04 s against `--cpu`'s 143.87 on the 12900HK, 660.30 against 658.76 on
-the Pi 5. The M4 Pro's 131x in the table above was `neon-dp`'s, before
-`neon-sme`, and the 12900HK's and the GB10's there are six of the chapters.
+The three NVIDIA GPUs run tier 1 and give one transcript between them,
+as the two Macs' Neural Engines do. The NVIDIA defaults put the encoder on
+the GPU ("Vulkan GPU acceleration"): 2.2 to 4.2 times the 9950X's sixteen
+cores, 2.7 to 3.7 times the GB10's twenty and 2.2 to 3.1 times the N1X's.
+The Neural Engine is 1.5 to 2.2 times the Macs' CPUs, and the NPUs 2.6 to
+3.4 times the X2 Elite's, 1.3 to 1.6 times the X Elite's and 4.5 to 6.9
+times the S24's. The other GPUs leave these models on the CPU: the Radeon 8060S, listed
+for the diarizer alone; the Radeon 880M, the Adrenos X2-85 and X1-85 and
+the Pi 5's V3D, which timed at 0.66, 0.15, 0.11 and 0.02 of their CPUs'
+rate; and the Iris Xe, which timed either side of the bar from one run to
+the next and is now listed to stay on the CPU (gpu/CLIMB.md, 2026-12-12). The M4 Pro's 131x in the lanes table above was
+`neon-dp`'s v2, before `neon-sme`, and the 12900HK's and the GB10's there
+are six of the chapters.
 
 ## Why int8
 
