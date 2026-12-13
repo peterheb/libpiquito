@@ -6,6 +6,19 @@ about. `make check-c` runs the ones that need only a compiler and a model;
 Python, torchaudio or the corpora, each skipped with a line when what it
 needs is not there.
 
+segcheck compares core/segment.c with Silero's Python at the commit the
+segmenter follows (`SILERO_AT` in tests/segcheck.py), which is newer than
+the v6.2.3 the README converts from. Make looks for it in
+models/src/silero-vad-master:
+
+```sh
+git clone https://github.com/snakers4/silero-vad models/src/silero-vad-master
+git -C models/src/silero-vad-master checkout 446da2a
+```
+
+When `SILERO_AT` moves, that checkout has to move with it; segcheck names
+one that is behind rather than running against it.
+
 | check                 | in                                  | holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | --------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mathcheck`           | check-c (`--all`: check-math)       | core/vmath.h's exp, tanh, sigmoid and log to the double result over every float, its sin and cos over the positional encoding's angles, and sqrt(x \* x) == \|x\| wherever x \* x is normal                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
