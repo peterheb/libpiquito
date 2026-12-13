@@ -126,6 +126,8 @@ static void test_gemm(pk_cu_ctx *c) {
 
         for (size_t i = 0; i < (size_t)R * K; i++) wq[i] = (int8_t)((int)(rnd32() % 255u) - 127);
         for (uint32_t i = 0; i < R; i++) { ws[i] = frand(0.05f); bias[i] = frand(0.5f); }
+        if (flags & 4u)  /* ReLU: NaN to 0, as ref */
+            bias[3] = NAN;
         memcpy(F, ws, R * sizeof(float));
         memcpy(F + R, bias, R * sizeof(float));
         for (size_t i = 0; i < (size_t)T * K; i++) x[i] = frand(2.0f);
@@ -231,8 +233,10 @@ static void test_quant(pk_cu_ctx *c) {
     pk_cu_upload(c, bx.ptr, x, (size_t)T * N * sizeof(float));
 
     for (uint32_t act = 0; act <= 3; act++) {
+        /* the activation first, then the quantizer, as core/ runs them: ReLU
+         * takes the NaN block's NaN to 0, the others keep it non-finite */
         for (size_t i = 0; i < (size_t)T * N; i++)
-            xa[i] = isfinite(x[i]) ? ref_act(x[i], act) : x[i];
+            xa[i] = ref_act(x[i], act);
         pk_act a = { refq, refd, N, 32u, T };
         kr->quantize(&a, xa, N);
 
@@ -343,6 +347,8 @@ static void test_conv_pos_diar(pk_cu_ctx *c) {
         float *ref = xmalloc((size_t)To * Fo * C * sizeof(float));
         float *got = xmalloc((size_t)To * Fo * C * sizeof(float));
         for (size_t i = 0; i < (size_t)Ti * Fi * cin; i++) in[i] = frand(2.0f);
+        if (flags & 2u)  /* ReLU: NaN to 0, as ref */
+            in[5 * Fi + 7] = NAN;
         for (size_t i = 0; i < C * 10u; i++) par[i] = frand(0.5f);
 
         for (uint32_t t = 0; t < To; t++)

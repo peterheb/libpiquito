@@ -243,7 +243,7 @@ extern "C" __global__ void conv3x3s2(
     for (u32 u = 0u; u < 4u; u++) {
         if (t + u >= To) continue;
         float v = add_rn(acc[u], bias);
-        if ((flags & 2u) != 0u && v < 0.0f) v = 0.0f;
+        if ((flags & 2u) != 0u) v = v > 0.0f ? v : 0.0f;  /* NaN and -0 to +0, as ref */
         else if ((flags & 4u) != 0u) v = mul_rn(v, cu_sigmoidf(v));
         Out[((t + u) * Fo + f) * C + c] = v;
     }

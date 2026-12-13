@@ -214,7 +214,7 @@ static __device__ inline float cu_erff(float x) {
 }
 
 static __device__ __attribute__((noinline)) float cu_act_noinline(float x, u32 flags) {
-    if (flags & 4u) return x <= 0.0f ? 0.0f : x;
+    if (flags & 4u) return x > 0.0f ? x : 0.0f;  /* NaN to 0, as ref (backend/ref/kernels.c) */
     if (flags & 8u) return mul_rn(x, cu_sigmoidf(x));
     if (flags & 16u) {
         float e = cu_erff(mul_rn(x, 0x1.6a09e6p-1f));
@@ -228,7 +228,7 @@ static __device__ inline float cu_act(float x, u32 flags) {
 }
 
 static __device__ inline float cu_act_mode(float x, u32 act) {
-    if (act == 1u) return x <= 0.0f ? 0.0f : x;
+    if (act == 1u) return x > 0.0f ? x : 0.0f;
     if (act == 2u) return mul_rn(x, cu_sigmoidf(x));
     if (act == 3u) {
         float e = cu_erff(mul_rn(x, 0x1.6a09e6p-1f));
@@ -237,7 +237,8 @@ static __device__ inline float cu_act_mode(float x, u32 act) {
     return x;
 }
 
-/* Exact core/vmath.h pk_sincosf (double Cody-Waite + Taylor, 0 ULP). */
+/* core/vmath.h's pk_sincosf, its constants and its order of operations:
+ * double Cody-Waite reduction and the Taylor series. */
 static __device__ inline void cu_sincosf(float a, float *so, float *co) {
     double x = (double)a;
     double k = rint_f64(x * 0x1.45f306dc9c883p-1);
@@ -255,8 +256,8 @@ static __device__ inline void cu_sincosf(float a, float *so, float *co) {
     ps = ps * r2 + -0x1.5555555555555p-3;
     double sn = r + r * r2 * ps;
 
-    double pc = -0x1.b8f5e0c252930p-54;
-    pc = pc * r2 +  0x1.e37451835a147p-45;
+    double pc = -0x1.6827863b97d97p-53;
+    pc = pc * r2 +  0x1.ae7f3e733b81fp-45;
     pc = pc * r2 + -0x1.93974a8c07c9dp-37;
     pc = pc * r2 +  0x1.1eed8eff8d898p-29;
     pc = pc * r2 + -0x1.27e4fb7789f5cp-22;

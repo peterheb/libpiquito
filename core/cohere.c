@@ -1231,7 +1231,8 @@ static int co_gpu_batch_max(const pk_cohere *c, int B) {
     if (!gb) {
         pk_gpu_info gi;
         pk_cohere_gpu(c, &gi);
-        gb = (strstr(gi.driver, "(unified)") != NULL && gi.gpu_gmac < 4000.0) ? 1 : PK_GPU_ASR_MAX_BATCH;
+        /* as asr.c's gpu_batch_max, for a compact unified GPU */
+        gb = (strstr(gi.driver, "unified)") != NULL && gi.gpu_gmac < 4000.0) ? 1 : PK_GPU_ASR_MAX_BATCH;
     }
     if (gb < 1)
         gb = 1;

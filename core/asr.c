@@ -884,8 +884,9 @@ static int gpu_batch_max(const pk_asr *a) {
     pk_asr_gpu(a, &gi);
     /* Compact unified iGPUs (e.g. Vega 8, Intel N97, Iris Xe) saturate their
      * CUs/EUs and L2 cache at B=1; discrete GPUs and high-bandwidth unified
-     * chips (GB10, Strix Halo) gain strongly from B=2..4 batching. */
-    if (strstr(gi.driver, "(unified)") != NULL && gi.gpu_gmac < 4000.0)
+     * chips (GB10, Strix Halo) gain strongly from B=2..4 batching. The
+     * driver ends "(unified)" on Vulkan and "(sm_NN, unified)" on CUDA. */
+    if (strstr(gi.driver, "unified)") != NULL && gi.gpu_gmac < 4000.0)
         return 1;
     return PK_GPU_ASR_MAX_BATCH;
 }
