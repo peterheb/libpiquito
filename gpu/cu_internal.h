@@ -54,6 +54,7 @@ typedef struct {
     CUfunction rel_attn;
     CUfunction rope_attn;
     CUfunction cohere_attn;
+    CUfunction pk_stall;
 
     /* Cohere decoder kernels */
     CUfunction dec_embed_step;
@@ -85,15 +86,12 @@ typedef struct pk_cu_ctx {
     PFN_cuCtxDestroy_v2             cuCtxDestroy;
     PFN_cuCtxSetCurrent             cuCtxSetCurrent;
     PFN_cuCtxGetCurrent             cuCtxGetCurrent;
-    PFN_cuCtxSynchronize            cuCtxSynchronize;
 
     PFN_cuMemGetInfo_v2             cuMemGetInfo;
     PFN_cuMemAlloc_v2               cuMemAlloc;
     PFN_cuMemFree_v2                cuMemFree;
     PFN_cuMemAllocHost_v2           cuMemAllocHost;
     PFN_cuMemFreeHost               cuMemFreeHost;
-    PFN_cuMemcpyHtoD_v2             cuMemcpyHtoD;
-    PFN_cuMemcpyDtoH_v2             cuMemcpyDtoH;
     PFN_cuMemcpyHtoDAsync_v2        cuMemcpyHtoDAsync;
     PFN_cuMemcpyDtoHAsync_v2        cuMemcpyDtoHAsync;
     PFN_cuMemcpyDtoDAsync_v2        cuMemcpyDtoDAsync;
@@ -107,12 +105,7 @@ typedef struct pk_cu_ctx {
 
     PFN_cuStreamCreate              cuStreamCreate;
     PFN_cuStreamDestroy_v2          cuStreamDestroy;
-    PFN_cuStreamSynchronize         cuStreamSynchronize;
-    PFN_cuEventCreate               cuEventCreate;
-    PFN_cuEventDestroy_v2           cuEventDestroy;
-    PFN_cuEventRecord               cuEventRecord;
-    PFN_cuEventSynchronize          cuEventSynchronize;
-    PFN_cuEventQuery                cuEventQuery;
+    PFN_cuStreamQuery               cuStreamQuery;
 
     PFN_cuStreamBeginCapture_v2     cuStreamBeginCapture;
     PFN_cuStreamEndCapture          cuStreamEndCapture;
@@ -151,7 +144,8 @@ pk_cu_ctx *pk_cu_acquire(int force, pk_gpu_info *info_out);
 int        pk_cu_bind(pk_cu_ctx *c);
 int        pk_cu_context_info(const pk_cu_ctx *c, const pk_gpu_info *info, pk_gpu_info *out);
 void       pk_cu_mark_lost(pk_cu_ctx *c, const char *why);
-int        pk_cu_check_stall(pk_cu_ctx *c);
+/* Everything queued on st finished, within a bound; -1, the device lost,
+ * where it did not (cu_device.c) */
 int        pk_cu_stream_sync(pk_cu_ctx *c, CUstream st);
 
 /* Memory helpers */

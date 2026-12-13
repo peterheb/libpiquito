@@ -30,7 +30,6 @@ typedef struct CUctx_st       *CUcontext;
 typedef struct CUmod_st       *CUmodule;
 typedef struct CUfunc_st      *CUfunction;
 typedef struct CUstream_st    *CUstream;
-typedef struct CUevent_st     *CUevent;
 typedef struct CUgraph_st     *CUgraph;
 typedef struct CUgraphExec_st *CUgraphExec;
 typedef struct CUgraphNode_st *CUgraphNode;
@@ -79,8 +78,6 @@ enum {
     CU_CTX_SCHED_BLOCKING_SYNC          = 0x04,
     CU_STREAM_DEFAULT                   = 0x00,
     CU_STREAM_NON_BLOCKING              = 0x01,
-    CU_EVENT_DEFAULT                    = 0x00,
-    CU_EVENT_DISABLE_TIMING             = 0x02,
     CU_MEMHOSTALLOC_PORTABLE            = 0x01,
     CU_STREAM_CAPTURE_MODE_GLOBAL       = 0,
     CU_STREAM_CAPTURE_MODE_THREAD_LOCAL = 1,
@@ -100,15 +97,12 @@ typedef CUresult (PK_CU_API *PFN_cuCtxCreate_v2)(CUcontext *pctx, unsigned int f
 typedef CUresult (PK_CU_API *PFN_cuCtxDestroy_v2)(CUcontext ctx);
 typedef CUresult (PK_CU_API *PFN_cuCtxSetCurrent)(CUcontext ctx);
 typedef CUresult (PK_CU_API *PFN_cuCtxGetCurrent)(CUcontext *pctx);
-typedef CUresult (PK_CU_API *PFN_cuCtxSynchronize)(void);
 
 typedef CUresult (PK_CU_API *PFN_cuMemGetInfo_v2)(size_t *free_bytes, size_t *total_bytes);
 typedef CUresult (PK_CU_API *PFN_cuMemAlloc_v2)(CUdeviceptr *dptr, size_t bytesize);
 typedef CUresult (PK_CU_API *PFN_cuMemFree_v2)(CUdeviceptr dptr);
 typedef CUresult (PK_CU_API *PFN_cuMemAllocHost_v2)(void **pp, size_t bytesize);
 typedef CUresult (PK_CU_API *PFN_cuMemFreeHost)(void *p);
-typedef CUresult (PK_CU_API *PFN_cuMemcpyHtoD_v2)(CUdeviceptr dst, const void *src, size_t bytes);
-typedef CUresult (PK_CU_API *PFN_cuMemcpyDtoH_v2)(void *dst, CUdeviceptr src, size_t bytes);
 typedef CUresult (PK_CU_API *PFN_cuMemcpyHtoDAsync_v2)(CUdeviceptr dst, const void *src, size_t bytes, CUstream hStream);
 typedef CUresult (PK_CU_API *PFN_cuMemcpyDtoHAsync_v2)(void *dst, CUdeviceptr src, size_t bytes, CUstream hStream);
 typedef CUresult (PK_CU_API *PFN_cuMemcpyDtoDAsync_v2)(CUdeviceptr dst, CUdeviceptr src, size_t bytes, CUstream hStream);
@@ -129,12 +123,7 @@ typedef CUresult (PK_CU_API *PFN_cuLaunchKernel)(
 
 typedef CUresult (PK_CU_API *PFN_cuStreamCreate)(CUstream *phStream, unsigned int Flags);
 typedef CUresult (PK_CU_API *PFN_cuStreamDestroy_v2)(CUstream hStream);
-typedef CUresult (PK_CU_API *PFN_cuStreamSynchronize)(CUstream hStream);
-typedef CUresult (PK_CU_API *PFN_cuEventCreate)(CUevent *phEvent, unsigned int Flags);
-typedef CUresult (PK_CU_API *PFN_cuEventDestroy_v2)(CUevent hEvent);
-typedef CUresult (PK_CU_API *PFN_cuEventRecord)(CUevent hEvent, CUstream hStream);
-typedef CUresult (PK_CU_API *PFN_cuEventSynchronize)(CUevent hEvent);
-typedef CUresult (PK_CU_API *PFN_cuEventQuery)(CUevent hEvent);
+typedef CUresult (PK_CU_API *PFN_cuStreamQuery)(CUstream hStream);
 
 /* CUDA Graphs (CUDA 10.0+ driver API) */
 typedef CUresult (PK_CU_API *PFN_cuStreamBeginCapture_v2)(CUstream hStream, int mode);

@@ -23,6 +23,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifndef _WIN32
+#include <sched.h>
+#endif
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -105,14 +108,11 @@ static int load_driver_procs(pk_cu_ctx *c) {
     LOAD_SYM(c, cuCtxDestroy,           "cuCtxDestroy_v2");
     LOAD_SYM(c, cuCtxSetCurrent,        "cuCtxSetCurrent");
     LOAD_SYM(c, cuCtxGetCurrent,        "cuCtxGetCurrent");
-    LOAD_SYM(c, cuCtxSynchronize,       "cuCtxSynchronize");
     LOAD_SYM(c, cuMemGetInfo,           "cuMemGetInfo_v2");
     LOAD_SYM(c, cuMemAlloc,             "cuMemAlloc_v2");
     LOAD_SYM(c, cuMemFree,              "cuMemFree_v2");
     LOAD_SYM(c, cuMemAllocHost,         "cuMemAllocHost_v2");
     LOAD_SYM(c, cuMemFreeHost,          "cuMemFreeHost");
-    LOAD_SYM(c, cuMemcpyHtoD,           "cuMemcpyHtoD_v2");
-    LOAD_SYM(c, cuMemcpyDtoH,           "cuMemcpyDtoH_v2");
     LOAD_SYM(c, cuMemcpyHtoDAsync,      "cuMemcpyHtoDAsync_v2");
     LOAD_SYM(c, cuMemcpyDtoHAsync,      "cuMemcpyDtoHAsync_v2");
     LOAD_SYM(c, cuMemcpyDtoDAsync,      "cuMemcpyDtoDAsync_v2");
@@ -124,12 +124,7 @@ static int load_driver_procs(pk_cu_ctx *c) {
     LOAD_SYM(c, cuLaunchKernel,         "cuLaunchKernel");
     LOAD_SYM(c, cuStreamCreate,         "cuStreamCreate");
     LOAD_SYM(c, cuStreamDestroy,        "cuStreamDestroy_v2");
-    LOAD_SYM(c, cuStreamSynchronize,    "cuStreamSynchronize");
-    LOAD_SYM(c, cuEventCreate,          "cuEventCreate");
-    LOAD_SYM(c, cuEventDestroy,         "cuEventDestroy_v2");
-    LOAD_SYM(c, cuEventRecord,          "cuEventRecord");
-    LOAD_SYM(c, cuEventSynchronize,     "cuEventSynchronize");
-    LOAD_SYM(c, cuEventQuery,           "cuEventQuery");
+    LOAD_SYM(c, cuStreamQuery,          "cuStreamQuery");
     /* Optional CUDA Graph entry points (CUDA 10.0+ / 11.4+) */
     LOAD_SYM(c, cuStreamBeginCapture,        "cuStreamBeginCapture_v2");
     LOAD_SYM(c, cuStreamEndCapture,          "cuStreamEndCapture");
@@ -145,13 +140,12 @@ static int load_driver_procs(pk_cu_ctx *c) {
 
     return c->cuInit && c->cuDriverGetVersion && c->cuDeviceGetCount && c->cuDeviceGet
         && c->cuDeviceGetName && c->cuDeviceGetAttribute && c->cuDeviceTotalMem
-        && c->cuCtxCreate && c->cuCtxDestroy && c->cuCtxSetCurrent && c->cuCtxSynchronize
+        && c->cuCtxCreate && c->cuCtxDestroy && c->cuCtxSetCurrent
         && c->cuMemGetInfo && c->cuMemAlloc && c->cuMemFree
-        && c->cuMemcpyHtoD && c->cuMemcpyDtoH
         && c->cuMemcpyHtoDAsync && c->cuMemcpyDtoHAsync && c->cuMemcpyDtoDAsync
         && c->cuMemsetD8Async && c->cuMemsetD32Async
         && c->cuModuleLoadData && c->cuModuleUnload && c->cuModuleGetFunction && c->cuLaunchKernel
-        && c->cuStreamCreate && c->cuStreamDestroy && c->cuStreamSynchronize
+        && c->cuStreamCreate && c->cuStreamDestroy && c->cuStreamQuery
         ? 0 : -1;
 }
 
@@ -223,7 +217,7 @@ static int load_modules(pk_cu_ctx *c) {
         K(rope_attn_tf32_dk64), K(cohere_attn_tf32_dk96), K(cohere_attn_tf32_dk128),
         K(quant_q8), K(layernorm), K(conv3x3s2), K(conv_glu_dw), K(pos_emb), K(diar_ops),
         K(cohere_swiglu), K(cohere_qknorm_rope), K(rope_qk), K(rel_attn), K(rope_attn),
-        K(cohere_attn),
+        K(cohere_attn), K(pk_stall),
         K(dec_embed_step), K(dec_gemm_q8), K(dec_gemm_q8_qkv), K(dec_gemm_q8_pair),
         K(dec_gemm_q8_mma), K(dec_gemm_q8_qkv_mma), K(dec_gemm_q8_pair_mma),
         K(dec_self_kv_store), K(dec_self_attn), K(dec_cross_kv_pack), K(dec_cross_attn_q8),
@@ -258,32 +252,74 @@ int pk_cu_bind(pk_cu_ctx *c) {
     return c->cuCtxSetCurrent(c->ctx) == CUDA_SUCCESS ? 0 : -1;
 }
 
-int pk_cu_check_stall(pk_cu_ctx *c) {
+/* A wait is bounded, as Vulkan's is (vk_device.c, wait_ns), and for the same
+ * reason: work that never finishes may not hold a transcript for ever. The
+ * stream is polled, not given to cuStreamSynchronize, which has no bound: a
+ * busy spin for the first PK_CU_SPIN_S, where every wait of a working GPU
+ * ends (an encoder pass, a decoder step) and where cuStreamSynchronize spun
+ * too (CU_CTX_SCHED_AUTO, one context), then yielding the core between
+ * polls. The bound is Vulkan's 120 s, as many times longer as the GPU
+ * measured slower than the CPU, for one forced with --gpu. A wait that ends
+ * past it, or in an error, loses the device: nothing touches it again
+ * (pk_cu_mark_lost), the caller falls back to the CPU, and the next model to
+ * open gets a new context (reopen_locked).
+ *
+ * PKTITO_GPU_STALL=n makes the process's nth wait with it set a real stall,
+ * for tests/lostcheck: pk_stall holds the stream for PK_CU_STALL_S of the
+ * GPU's clock, and that wait's bound is PK_CU_STALL_WAIT_S, so it is the
+ * bound that ends it, by the same path as a GPU that stopped answering. The
+ * stall is short enough that Windows's watchdog (2 s by default) never sees
+ * it. */
+#define PK_CU_WAIT_S       120.0
+#define PK_CU_SPIN_S       0.002
+#define PK_CU_STALL_S      0.5
+#define PK_CU_STALL_WAIT_S 0.1
+
+static void cu_yield(void) {
+#ifdef _WIN32
+    SwitchToThread();
+#else
+    sched_yield();
+#endif
+}
+
+/* the bound of this wait in seconds; a stall asked for is queued on st */
+static double wait_bound(pk_cu_ctx *c, CUstream st) {
     static _Atomic int n_waits = 0;
     const int stall = pk_env_int("PKTITO_GPU_STALL", 0);
-    if (stall > 0) {
-        int w = atomic_fetch_add(&n_waits, 1) + 1;
-        if (w == stall) {
-            pk_cu_mark_lost(c, "it did not finish a submission");
-            return -1;
-        }
+    if (stall > 0 && atomic_fetch_add(&n_waits, 1) + 1 == stall) {
+        unsigned long long ns = (unsigned long long)(PK_CU_STALL_S * 1e9);
+        void *p[] = { &ns };
+        c->cuLaunchKernel(c->fn.pk_stall, 1, 1, 1, 1, 1, 1, 0, st, p, NULL);
+        return PK_CU_STALL_WAIT_S;
     }
-    return 0;
+    double s = PK_CU_WAIT_S;
+    if (c->info.gpu_gmac > 0.0 && c->info.cpu_gmac > c->info.gpu_gmac)
+        s *= c->info.cpu_gmac / c->info.gpu_gmac;
+    return s;
 }
 
 int pk_cu_stream_sync(pk_cu_ctx *c, CUstream st) {
     if (!c || atomic_load(&c->lost)) return -1;
-    if (pk_cu_check_stall(c) != 0) return -1;
     if (pk_cu_bind(c) != 0) {
         pk_cu_mark_lost(c, "CUDA context bind failed");
         return -1;
     }
-    CUresult cr = c->cuStreamSynchronize(st ? st : c->xfer_stream);
-    if (cr != CUDA_SUCCESS) {
-        pk_cu_mark_lost(c, "it did not finish a submission");
-        return -1;
+    if (!st) st = c->xfer_stream;
+    const double bound = wait_bound(c, st), t0 = pk_os_now();
+    for (;;) {
+        const CUresult cr = c->cuStreamQuery(st);
+        if (cr == CUDA_SUCCESS)
+            return 0;
+        const double t = pk_os_now() - t0;
+        if (cr != CUDA_ERROR_NOT_READY || t > bound) {
+            pk_cu_mark_lost(c, cr != CUDA_ERROR_NOT_READY ? "it failed a submission"
+                                                          : "it did not finish a submission");
+            return -1;
+        }
+        if (t > PK_CU_SPIN_S)
+            cu_yield();
     }
-    return 0;
 }
 
 #ifdef __linux__
@@ -377,19 +413,30 @@ void pk_cu_stager_init(pk_cu_ctx *c, pk_cu_stager *s, size_t cap) {
     }
 }
 
+/* src to dst through the pinned staging buffer, each chunk waited for before
+ * the buffer is filled again; without one, straight from src (pk_cu_upload).
+ * Both on xfer_stream and waited for there, so bounded (pk_cu_stream_sync)
+ * and finished before the call returns. cuMemcpyHtoD, as this was, has no
+ * bound, and from pageable memory (no staging buffer) it returns once the
+ * bytes are staged, its DMA not yet done and not ordered before work on a
+ * non-blocking stream that reads dst. */
 int pk_cu_stager_put(pk_cu_ctx *c, pk_cu_stager *s, CUdeviceptr dst, const void *src, size_t size) {
     if (!c || atomic_load(&c->lost)) return -1;
     if (size == 0) return 0;
-    if (!s || !s->host || s->cap == 0) {
-        return c->cuMemcpyHtoD(dst, src, size) == CUDA_SUCCESS ? 0 : -1;
-    }
+    if (!s || !s->host || s->cap == 0)
+        return pk_cu_upload(c, dst, src, size);
+    if (pk_cu_bind(c) != 0) return -1;
     const uint8_t *p = (const uint8_t *)src;
     size_t off = 0;
     while (off < size) {
         size_t chunk = size - off;
         if (chunk > s->cap) chunk = s->cap;
         memcpy(s->host, p + off, chunk);
-        if (c->cuMemcpyHtoD(dst + off, s->host, chunk) != CUDA_SUCCESS)
+        if (c->cuMemcpyHtoDAsync(dst + off, s->host, chunk, c->xfer_stream) != CUDA_SUCCESS) {
+            pk_cu_mark_lost(c, "CUDA upload failed");
+            return -1;
+        }
+        if (pk_cu_stream_sync(c, c->xfer_stream) != 0)
             return -1;
         off += chunk;
     }
