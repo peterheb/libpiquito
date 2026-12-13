@@ -335,6 +335,41 @@ static void test_layernorm(pk_cu_ctx *c) {
 
 /* ------------------------------------------- conv3x3s2, pos_emb, diar --- */
 
+/* An attention kernel's fused PK_Q8 epilogue, the path the encoders take:
+ * the launch just made, with Au and Ad set (params[iau], params[iau + 1]),
+ * writes ref's quantization of the floats it wrote without them (got, rows
+ * by D), bit for bit */
+static void check_q8_epilogue(pk_cu_ctx *c, const char *what, CUfunction f, uint32_t gx, uint32_t gy,
+                              uint32_t gz, uint32_t bs, void **params, int iau, const float *got,
+                              uint32_t rows, uint32_t D) {
+    const uint32_t nb = D / 32u;
+    int8_t *gq = xmalloc((size_t)rows * D), *rq = xmalloc((size_t)rows * D);
+    float *gd = xmalloc((size_t)rows * nb * sizeof(float)), *rd = xmalloc((size_t)rows * nb * sizeof(float));
+    pk_cu_buf bau, bad;
+    pk_cu_buf_alloc(c, &bau, (size_t)rows * D);
+    pk_cu_buf_alloc(c, &bad, (size_t)rows * nb * sizeof(float));
+    pk_cu_upload(c, bau.ptr, gq, (size_t)rows * D);
+    pk_cu_upload(c, bad.ptr, gd, (size_t)rows * nb * sizeof(float));
+    void *was_u = params[iau], *was_d = params[iau + 1];
+    params[iau] = &bau.ptr;
+    params[iau + 1] = &bad.ptr;
+    c->cuLaunchKernel(f, gx, gy, gz, bs, 1, 1, 0, c->xfer_stream, params, NULL);
+    pk_cu_stream_sync(c, c->xfer_stream);
+    params[iau] = was_u;
+    params[iau + 1] = was_d;
+    pk_cu_download(c, gq, bau.ptr, (size_t)rows * D);
+    pk_cu_download(c, gd, bad.ptr, (size_t)rows * nb * sizeof(float));
+    pk_act a = { rq, rd, D, 32u, rows };
+    kr->quantize(&a, got, D);
+    char lbl[64];
+    snprintf(lbl, sizeof lbl, "%s Q8 out q", what);
+    check_exact(lbl, gq, rq, (size_t)rows * D);
+    snprintf(lbl, sizeof lbl, "%s Q8 out d", what);
+    check_exact(lbl, gd, rd, (size_t)rows * nb * sizeof(float));
+    pk_cu_buf_free(c, &bau); pk_cu_buf_free(c, &bad);
+    free(gq); free(rq); free(gd); free(rd);
+}
+
 static void test_conv_pos_diar(pk_cu_ctx *c) {
     /* conv3x3s2: conv0 (ReLU + SiLU) and depthwise */
     const uint32_t Ti = 23, Fi = 16, C = 64;
@@ -689,6 +724,7 @@ static void test_conv_pos_diar(pk_cu_ctx *c) {
         char lbl[48];
         snprintf(lbl, sizeof lbl, "cohere_attn dk=%u B=2", dk);
         check_close(lbl, got, ref, (size_t)B * Ts * D, 1e-5f, 1e-5f);
+        check_q8_epilogue(c, lbl, c->fn.cohere_attn, H, (Ts + 31u) / 32u, B, 128, params, 4, got, B * Ts, D);
         CUfunction tf32_fn = dk == 96u ? c->fn.cohere_attn_tf32_dk96
                            : (dk == 128u ? c->fn.cohere_attn_tf32_dk128 : NULL);
         if (tf32_fn) {
@@ -700,6 +736,7 @@ static void test_conv_pos_diar(pk_cu_ctx *c) {
             pk_cu_download(c, got, bo.ptr, (size_t)B * Ts * D * sizeof(float));
             snprintf(lbl, sizeof lbl, "cohere_attn_tf32 dk=%u B=2", dk);
             check_close(lbl, got, ref, (size_t)B * Ts * D, 5e-4f, 5e-4f);
+            check_q8_epilogue(c, lbl, tf32_fn, H, (Ts + 15u) / 16u, B, 32, pt, 4, got, B * Ts, D);
         }
         pk_cu_buf_free(c, &bq); pk_cu_buf_free(c, &bk); pk_cu_buf_free(c, &bv);
         pk_cu_buf_free(c, &bo); pk_cu_buf_free(c, &bl);
@@ -772,6 +809,8 @@ static void test_conv_pos_diar(pk_cu_ctx *c) {
         pk_cu_stream_sync(c, c->xfer_stream);
         pk_cu_download(c, got, bo.ptr, (size_t)B * Ts * D * sizeof(float));
         check_close("rel_attn dk=128 B=2", got, ref, (size_t)B * Ts * D, 1e-5f, 1e-5f);
+        check_q8_epilogue(c, "rel_attn dk=128 B=2", c->fn.rel_attn, H, (Ts + 31u) / 32u, B, 128, params, 6, got,
+                          B * Ts, D);
         pk_cu_buf_free(c, &bq); pk_cu_buf_free(c, &bk); pk_cu_buf_free(c, &bv);
         pk_cu_buf_free(c, &bp); pk_cu_buf_free(c, &bpar); pk_cu_buf_free(c, &bo);
         pk_cu_buf_free(c, &bl);
@@ -844,6 +883,7 @@ static void test_conv_pos_diar(pk_cu_ctx *c) {
         pk_cu_stream_sync(c, c->xfer_stream);
         pk_cu_download(c, got, bo.ptr, (size_t)T * D * sizeof(float));
         check_close("rope_attn dk=64", got, ref, (size_t)T * D, 1e-5f, 1e-5f);
+        check_q8_epilogue(c, "rope_attn dk=64", c->fn.rope_attn, H, (T + 15u) / 16u, 1, 128, params, 4, got, T, D);
         if (c->fn.rope_attn_tf32_dk64) {
             void *pt[11] = { &bq.ptr, &bk.ptr, &bv.ptr, &bo.ptr, &null_p, &null_p,
                              &T, &D, &s_in, &H, &scale };
@@ -852,6 +892,8 @@ static void test_conv_pos_diar(pk_cu_ctx *c) {
             pk_cu_stream_sync(c, c->xfer_stream);
             pk_cu_download(c, got, bo.ptr, (size_t)T * D * sizeof(float));
             check_close("rope_attn_tf32 dk=64", got, ref, (size_t)T * D, 5e-4f, 5e-4f);
+            check_q8_epilogue(c, "rope_attn_tf32 dk=64", c->fn.rope_attn_tf32_dk64, H, (T + 15u) / 16u, 1, 32, pt, 4,
+                              got, T, D);
         }
         pk_cu_buf_free(c, &bq); pk_cu_buf_free(c, &bk); pk_cu_buf_free(c, &bv);
         pk_cu_buf_free(c, &bc); pk_cu_buf_free(c, &bs); pk_cu_buf_free(c, &bo);
@@ -976,6 +1018,52 @@ static void test_cohere_dec(pk_cu_ctx *c) {
                 snprintf(lbl, sizeof lbl, "dec_gemm_q8_mma T=%u fl=%u", T, flags);
                 check_close(lbl, got, ref, (size_t)T * R, 1e-5f, 1e-5f);
             }
+        }
+
+        /* the fused launches the decoder makes (cu_cohere.c, dec_launch_qkv and
+         * dec_launch_pair): the same 256 rows as Q, K and V (128, 64, 64) and as
+         * a gate and up pair (128, 128), each against ref's product of its rows */
+        {
+            const uint32_t r0[3] = { 0, 128, 192 }, rn[3] = { 128, 64, 64 };
+            pk_cu_buf bx[3];
+            for (int j = 0; j < 3; j++) pk_cu_buf_alloc(c, &bx[j], (size_t)16u * R * sizeof(float));
+            for (int ti = 0; ti < 6; ti++) {
+                uint32_t T = Ts[ti];
+                pk_act a = { aq, ad, K, 32u, T };
+                for (int pair = 0; pair < 2; pair++) {
+                    const int nm = pair ? 2 : 3;
+                    uint32_t ro[3], rr[3], wo3[3], wso3[3];
+                    for (int j = 0; j < nm; j++) {
+                        ro[j] = pair ? 128u * (uint32_t)j : r0[j];
+                        rr[j] = pair ? 128u : rn[j];
+                        wo3[j] = ro[j] * (K / 4u);
+                        wso3[j] = ro[j];
+                    }
+                    void *pq[18] = { &bw.ptr, &bf.ptr, &bau.ptr, &bad.ptr, &bx[0].ptr, &bx[1].ptr, &bx[2].ptr,
+                                     &rr[0], &rr[1], &rr[2], &K, &T, &wo3[0], &wso3[0], &wo3[1], &wso3[1],
+                                     &wo3[2], &wso3[2] };
+                    void *pp[14] = { &bw.ptr, &bf.ptr, &bau.ptr, &bad.ptr, &bx[0].ptr, &bx[1].ptr,
+                                     &rr[0], &rr[1], &K, &T, &wo3[0], &wso3[0], &wo3[1], &wso3[1] };
+                    for (int mma = 0; mma < 2; mma++) {
+                        if (mma && T < 2u)
+                            continue;  /* the decoder launches the mma forms for T 2 to 16 */
+                        CUfunction f = pair ? (mma ? c->fn.dec_gemm_q8_pair_mma : c->fn.dec_gemm_q8_pair)
+                                            : (mma ? c->fn.dec_gemm_q8_qkv_mma : c->fn.dec_gemm_q8_qkv);
+                        c->cuLaunchKernel(f, (rr[0] + rr[1] + (pair ? 0u : rr[2])) / 16u, mma ? 1u : (T + 3u) / 4u, 1,
+                                          256, 1, 1, 0, c->xfer_stream, pair ? pp : pq, NULL);
+                        pk_cu_stream_sync(c, c->xfer_stream);
+                        for (int j = 0; j < nm; j++) {
+                            kr->gemm_q8(ref, rr[j], w + (size_t)ro[j] * K, ws + ro[j], NULL, rr[j], &a, 0);
+                            pk_cu_download(c, got, bx[j].ptr, (size_t)T * rr[j] * sizeof(float));
+                            char lbl[64];
+                            snprintf(lbl, sizeof lbl, "dec_gemm_q8_%s%s T=%u out %d", pair ? "pair" : "qkv",
+                                     mma ? "_mma" : "", T, j);
+                            check_close(lbl, got, ref, (size_t)T * rr[j], 1e-5f, 1e-5f);
+                        }
+                    }
+                }
+            }
+            for (int j = 0; j < 3; j++) pk_cu_buf_free(c, &bx[j]);
         }
         pk_cu_buf_free(c, &bw); pk_cu_buf_free(c, &bf);
         pk_cu_buf_free(c, &bau); pk_cu_buf_free(c, &bad); pk_cu_buf_free(c, &bo);
@@ -1302,7 +1390,7 @@ int main(void) {
         printf("cucheck: FAILED (%d/%d)\n", g_fail, g_cases);
         return 1;
     }
-    printf("cucheck: %d/%d ok (0 bit-diffs on GEMM MMA, quant, conv3x3s2, pos_emb, dec_embed, dec_argmax; the caller's context kept)\n",
+    printf("cucheck: %d/%d ok (0 bit-diffs on GEMM MMA, quant, attention's Q8 out, conv3x3s2, pos_emb, dec_embed, dec_argmax; the caller's context kept)\n",
            g_cases, g_cases);
     return 0;
 }
