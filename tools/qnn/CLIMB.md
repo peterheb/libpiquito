@@ -1888,3 +1888,6 @@ M4 Pro. On the X2 Elite's NPU, each model's `sc8480xp` graph gave it too
 v2 another. A check of a graph is against its own edition's value, so a
 value shared by models is no loss. The other chips' values follow, two
 runs each, from pktito-9950x.
+
+Peter made the clip with ElevenLabs on a paid subscription, whose terms let
+its output ship inside the apps and this repository.
