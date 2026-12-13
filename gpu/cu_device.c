@@ -779,6 +779,10 @@ static void run_probe_body_locked(void) {
         snprintf(info->reason, sizeof info->reason, "PKTITO_GPU_TIER=%d is a Vulkan tier", tier_env);
         return;
     }
+    if (pk_env_int("PKTITO_GPU_CUDA", 1) == 0) {
+        snprintf(info->reason, sizeof info->reason, "off: PKTITO_GPU_CUDA=0");
+        return;
+    }
     g_cur->lib = dl_open_cuda();
     if (!g_cur->lib) {
 #ifdef _WIN32

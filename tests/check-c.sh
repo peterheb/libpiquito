@@ -183,6 +183,7 @@ rc 1 ./pktito-c -m "$MODEL" --diarizer "$MODEL" tests/data/test.wav
 rc 0 ./pktito-c --cpu -m "$MODEL" -- tests/data/test.wav
 rc 1 env PKTITO_GPU=1 ./pktito-c -m "$MODEL" tests/data/test.wav
 rc 1 env PKTITO_GPU_TIER=tier1 ./pktito-c -m "$MODEL" tests/data/test.wav
+rc 1 env PKTITO_GPU_CUDA=1 ./pktito-c -m "$MODEL" tests/data/test.wav
 rc 1 env PKTITO_GPU_CHECK=yes ./pktito-c -m "$MODEL" tests/data/test.wav
 rc 1 env PKTITO_GPU=0 ./pktito-c --gpu -m "$MODEL" tests/data/test.wav
 rc 1 env PKTITO_GPU=0 ./pktito-c --gpu -m "$TINY_COHERE" tests/data/test.wav

@@ -8,7 +8,12 @@
  * them. PKTITO_GPU is the one a user of somebody else's program may need:
  * 0 keeps every model off the GPU whatever the program asks, for a machine
  * whose driver fails. The rest pin what the library would have chosen, or
- * show its working, for a test or a measurement.
+ * show its working, for a test or a measurement. Of the GPU's: CUDA opens a
+ * GPU first, and Vulkan one CUDA does not (gpu/gpu.c), so PKTITO_GPU_DEV is
+ * a number in the list of whichever opens it, PKTITO_GPU_TIER=1 is CUDA's
+ * one tier where CUDA opens the GPU and 2 and 3 are Vulkan's alone, and
+ * PKTITO_GPU_CUDA=0 runs Vulkan on an NVIDIA GPU, as a build without CUDA
+ * would.
  *
  * Not here, each refused where it is read by what reads it: PKTITO_KERNELS
  * (backend/kernels.c, a backend's name), PKTITO_QNN_TARGET and
@@ -20,8 +25,9 @@ static const struct {
     const char *takes;
 } k_env[] = {
     { "PKTITO_GPU", 0, 0, NULL, "0, which keeps every model off the GPU" },
-    { "PKTITO_GPU_DEV", 0, 15, NULL, "a device's number as Vulkan lists them, 0 to 15" },
-    { "PKTITO_GPU_TIER", 1, 3, NULL, "a tier of gpu/CLIMB.md, 1 to 3" },
+    { "PKTITO_GPU_CUDA", 0, 0, NULL, "0, which leaves every GPU to Vulkan" },
+    { "PKTITO_GPU_DEV", 0, 15, NULL, "a device's number in the list of the API that opens it, CUDA's or Vulkan's, 0 to 15" },
+    { "PKTITO_GPU_TIER", 1, 3, NULL, "a tier of gpu/CLIMB.md, 1 to 3 (2 and 3 Vulkan's)" },
     { "PKTITO_GPU_BATCH", 1, 4, NULL, "the chunks encoded together, 1 to 4" },
     { "PKTITO_GPU_CHECK", 1, 1, NULL, "1" },
     { "PKTITO_GPU_PROFILE", 1, 1, NULL, "1" },

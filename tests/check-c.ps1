@@ -229,6 +229,10 @@ rc 0 "pktito-c.exe --cpu -m `"$Model`" -- tests\data\test.wav"
 $wasGpuEnv = $env:PKTITO_GPU
 $env:PKTITO_GPU = '1'
 rc 1 "pktito-c.exe -m `"$Model`" tests\data\test.wav"
+$wasCudaEnv = $env:PKTITO_GPU_CUDA
+$env:PKTITO_GPU_CUDA = '1'
+rc 1 "pktito-c.exe -m `"$Model`" tests\data\test.wav"
+$env:PKTITO_GPU_CUDA = $wasCudaEnv
 $env:PKTITO_GPU = '0'
 rc 1 "pktito-c.exe --gpu -m `"$Model`" tests\data\test.wav"
 rc 1 "pktito-c.exe --gpu -m $tinycohere tests\data\test.wav"

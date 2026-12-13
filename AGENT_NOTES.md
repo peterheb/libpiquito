@@ -409,10 +409,15 @@ The switches pin what the library would have chosen, or show its working;
 they are for a check or a measurement, and may change between versions.
 `PKTITO_KERNELS=NAME` picks the CPU backend, by the name `pktito-c info`
 prints. `PKTITO_GPU_DEV`, `PKTITO_GPU_TIER` and `PKTITO_GPU_BATCH` pick the
-GPU, its tier and the chunks encoded together; `PKTITO_GPU_CHECK=1` runs
-the CPU's encoder beside the GPU's and prints how far apart they are,
-`PKTITO_GPU_PROFILE=1` each encode's time, and `PKTITO_GPU_STALL=N` gives up
-the Nth wait for the GPU, for a check. `PKTITO_COHERE_BATCH` (1 to 16) and
+GPU, its tier and the chunks encoded together: the device's number is in
+the list of the API that opens it (CUDA's on an NVIDIA GPU CUDA takes,
+Vulkan's otherwise), tier 1 is CUDA's where CUDA opens the GPU, and tiers 2
+and 3 are Vulkan's alone. `PKTITO_GPU_CUDA=0` leaves every GPU to Vulkan, as
+a build without CUDA would, to measure Vulkan on an NVIDIA GPU.
+`PKTITO_GPU_CHECK=1` runs the CPU's encoder beside the GPU's and prints how
+far apart they are, `PKTITO_GPU_PROFILE=1` each encode's time, and
+`PKTITO_GPU_STALL=N` makes the Nth wait for the GPU a stall it gives up on,
+for a check. `PKTITO_COHERE_BATCH` (1 to 16) and
 `PKTITO_COHERE_LANES` (1 to 4) set the Cohere chunks decoded together and
 encoded together on the CPU. `PKTITO_ANE_INFLIGHT` (1 to 4, 2) and
 `PKTITO_ANE_LOG=1` are the Neural Engine's; `PKTITO_QNN_CHECK`,
