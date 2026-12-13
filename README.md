@@ -345,7 +345,7 @@ row, its edition a preview after it reset the laptop in Modern Standby
 and Android builds with `QNN=1`, the Windows clang is llvm-mingw's.
 
 The CPU's transcript is the same bytes on all thirteen machines, model by
-model, in every round.
+model (nano `af661622ee69`, 2B `cc349e4ccb85`, Ultra `45c5e167c819`).
 
 A GPU, the Neural Engine or an NPU gives its own transcript, the same in
 every round, and its distance is from the same machine's CPU: words
