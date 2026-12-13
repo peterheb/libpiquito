@@ -543,7 +543,7 @@ typedef enum {
 
 typedef struct {
     pk_gpu_status status;
-    char          api[16];     /* "vulkan", (future: "cuda"), or "" */
+    char          api[16];     /* "cuda", "vulkan", or "" */
     char          device[128]; /* e.g. "NVIDIA GeForce RTX 5090" */
     char          driver[64];  /* e.g. "Vulkan 1.4.351 (discrete)" */
     char          tier[64];    /* e.g. "tier2-q8 (dot4x8)" */

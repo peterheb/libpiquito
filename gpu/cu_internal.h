@@ -143,7 +143,10 @@ typedef struct pk_cu_ctx {
 } pk_cu_ctx;
 
 /* Probe & context acquisition */
-void       pk_cu_probe(pk_gpu_info *out);
+/* The process's CUDA verdict in *out; returns 1 where the GPU was lost and
+ * the next open will try it again (cu_device.c, reopen_locked), so that the
+ * dispatch does not hand the machine to Vulkan between a loss and a reopen. */
+int        pk_cu_probe(pk_gpu_info *out);
 pk_cu_ctx *pk_cu_acquire(int force, pk_gpu_info *info_out);
 int        pk_cu_bind(pk_cu_ctx *c);
 int        pk_cu_context_info(const pk_cu_ctx *c, const pk_gpu_info *info, pk_gpu_info *out);

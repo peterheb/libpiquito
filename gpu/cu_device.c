@@ -912,11 +912,14 @@ static int reopen_locked(void) {
     return 0;
 }
 
-void pk_cu_probe(pk_gpu_info *out) {
+int pk_cu_probe(pk_gpu_info *out) {
     cu_lock();
     run_probe_locked();
     if (out) *out = g_cur->info;
+    const int again = atomic_load(&g_cur->lost) && !g_probe_lost && g_best_dev >= 0
+                   && g_cur->lib && g_reopens < PK_CU_MAX_REOPENS;
     cu_unlock();
+    return again;
 }
 
 pk_cu_ctx *pk_cu_acquire(int force, pk_gpu_info *info_out) {

@@ -1,6 +1,6 @@
-/* GPU accelerator dispatch facade: prefers zero-dep CUDA Driver API on NVIDIA
- * GPUs, falls through seamlessly to Vulkan on AMD / Intel / Qualcomm or older
- * NVIDIA drivers, and falls back quietly to CPU if neither is available.
+/* GPU accelerator dispatch facade: the CUDA Driver API on NVIDIA GPUs of sm_80
+ * and later, Vulkan on any other GPU and on an NVIDIA GPU CUDA does not take,
+ * and quietly the CPU where neither opens (pk_gpu_probe).
  * Always compiled into libpktito so callers can query pk_gpu_describe() on
  * every platform, including macOS or CUDA=0 VULKAN=0 builds. */
 #include "gpu.h"
@@ -39,6 +39,21 @@ static int env_off(pk_gpu_info *out) {
 }
 #endif
 
+/* CUDA first, where the build holds it; Vulkan whenever CUDA does not take
+ * the GPU, whatever its reason (no NVIDIA driver, a GPU older than sm_80, a
+ * probe that measured it slower than the CPU, a device lost in this run more
+ * often than it is reopened, a model it does not run); the CPU when neither
+ * does. A GPU CUDA declines may still win on Vulkan, which has its own tiers
+ * and its own probe, and a model CUDA refuses may fit Vulkan's limits. */
+#if defined(PK_CUDA) && defined(PK_VULKAN)
+/* What a caller is told when neither opened: CUDA's word where CUDA saw a
+ * GPU (it was the one to decline it), else Vulkan's */
+static void tell(pk_gpu_info *out, const pk_gpu_info *ci, const pk_gpu_info *vi) {
+    if (out)
+        *out = ci->status != PK_GPU_NONE ? *ci : *vi;
+}
+#endif
+
 void pk_gpu_probe(pk_gpu_info *out) {
     if (!out)
         return;
@@ -47,24 +62,20 @@ void pk_gpu_probe(pk_gpu_info *out) {
     if (env_off(out))
         return;
 #endif
-#ifdef PK_CUDA
-    pk_gpu_info cu_info;
-    pk_cu_probe(&cu_info);
-    if (cu_info.status == PK_GPU_ACTIVE) {
-        *out = cu_info;
+#if defined(PK_CUDA) && defined(PK_VULKAN)
+    pk_gpu_info ci, vi;
+    /* lost and still to be reopened: the next open is CUDA's again */
+    if (pk_cu_probe(&ci) || ci.status == PK_GPU_ACTIVE) {
+        *out = ci;
         return;
     }
-#ifdef PK_VULKAN
-    if (cu_info.status == PK_GPU_NONE) {
-        pk_vk_probe(out);
-        return;
-    }
-    /* CUDA saw a device (e.g. rejected or lost); check Vulkan only if not lost
-     * in a CUDA run, otherwise surface CUDA's finding. */
-    *out = cu_info;
-#else
-    *out = cu_info;
-#endif
+    pk_vk_probe(&vi);
+    if (vi.status == PK_GPU_ACTIVE)
+        *out = vi;
+    else
+        tell(out, &ci, &vi);
+#elif defined(PK_CUDA)
+    (void)pk_cu_probe(out);
 #elif defined(PK_VULKAN)
     pk_vk_probe(out);
 #else
@@ -101,56 +112,45 @@ pk_gpu_asr *pk_gpu_asr_open(const pk_model *m, int mode, pk_gpu_info *info_out) 
 #if defined(PK_CUDA) || defined(PK_VULKAN)
     if (env_off(info_out))
         return NULL;
-#endif
-#ifdef PK_CUDA
-    {
-        pk_gpu_info ci;
-        memset(&ci, 0, sizeof ci);
-        pk_cu_asr *cu = pk_cu_asr_open(m, mode, &ci);
-        if (cu) {
-            pk_gpu_asr *g = malloc(sizeof *g);
-            if (!g) { pk_cu_asr_free(cu); return NULL; }
-            g->be = PK_GPU_BE_CUDA;
-            g->impl = cu;
-            if (info_out) *info_out = ci;
-            return g;
-        }
-        if (ci.status != PK_GPU_NONE) {
-            if (info_out) *info_out = ci;
-            return NULL;
-        }
-#ifndef PK_VULKAN
-        if (info_out) *info_out = ci;
+    pk_gpu_asr *g = malloc(sizeof *g);
+    if (!g)
         return NULL;
 #endif
+#ifdef PK_CUDA
+    pk_gpu_info ci;
+    memset(&ci, 0, sizeof ci);
+    if ((g->impl = pk_cu_asr_open(m, mode, &ci))) {
+        g->be = PK_GPU_BE_CUDA;
+        if (info_out) *info_out = ci;
+        return g;
     }
 #endif
 #ifdef PK_VULKAN
-    {
-        pk_gpu_info vi;
-        memset(&vi, 0, sizeof vi);
-        pk_vk_asr *vk = pk_vk_asr_open(m, mode, &vi);
-        if (vk) {
-            pk_gpu_asr *g = malloc(sizeof *g);
-            if (!g) { pk_vk_asr_free(vk); return NULL; }
-            g->be = PK_GPU_BE_VULKAN;
-            g->impl = vk;
-            if (info_out) *info_out = vi;
-            return g;
-        }
+    pk_gpu_info vi;
+    memset(&vi, 0, sizeof vi);
+    if ((g->impl = pk_vk_asr_open(m, mode, &vi))) {
+        g->be = PK_GPU_BE_VULKAN;
         if (info_out) *info_out = vi;
-        return NULL;
+        return g;
     }
+#endif
+#if defined(PK_CUDA) && defined(PK_VULKAN)
+    tell(info_out, &ci, &vi);
+#elif defined(PK_CUDA)
+    if (info_out) *info_out = ci;
+#elif defined(PK_VULKAN)
+    if (info_out) *info_out = vi;
+#endif
+#if defined(PK_CUDA) || defined(PK_VULKAN)
+    free(g);
 #else
     (void)m;
-#ifndef PK_CUDA
     if (info_out) {
         info_out->status = PK_GPU_OFF;
         snprintf(info_out->reason, sizeof info_out->reason, "built without GPU support");
     }
 #endif
     return NULL;
-#endif
 }
 
 void pk_gpu_asr_free(pk_gpu_asr *g) {
@@ -219,56 +219,45 @@ pk_gpu_diar *pk_gpu_diar_open(const pk_model *m, int mode, pk_gpu_info *info_out
 #if defined(PK_CUDA) || defined(PK_VULKAN)
     if (env_off(info_out))
         return NULL;
-#endif
-#ifdef PK_CUDA
-    {
-        pk_gpu_info ci;
-        memset(&ci, 0, sizeof ci);
-        pk_cu_diar *cu = pk_cu_diar_open(m, mode, &ci);
-        if (cu) {
-            pk_gpu_diar *g = malloc(sizeof *g);
-            if (!g) { pk_cu_diar_free(cu); return NULL; }
-            g->be = PK_GPU_BE_CUDA;
-            g->impl = cu;
-            if (info_out) *info_out = ci;
-            return g;
-        }
-        if (ci.status != PK_GPU_NONE) {
-            if (info_out) *info_out = ci;
-            return NULL;
-        }
-#ifndef PK_VULKAN
-        if (info_out) *info_out = ci;
+    pk_gpu_diar *g = malloc(sizeof *g);
+    if (!g)
         return NULL;
 #endif
+#ifdef PK_CUDA
+    pk_gpu_info ci;
+    memset(&ci, 0, sizeof ci);
+    if ((g->impl = pk_cu_diar_open(m, mode, &ci))) {
+        g->be = PK_GPU_BE_CUDA;
+        if (info_out) *info_out = ci;
+        return g;
     }
 #endif
 #ifdef PK_VULKAN
-    {
-        pk_gpu_info vi;
-        memset(&vi, 0, sizeof vi);
-        pk_vk_diar *vk = pk_vk_diar_open(m, mode, &vi);
-        if (vk) {
-            pk_gpu_diar *g = malloc(sizeof *g);
-            if (!g) { pk_vk_diar_free(vk); return NULL; }
-            g->be = PK_GPU_BE_VULKAN;
-            g->impl = vk;
-            if (info_out) *info_out = vi;
-            return g;
-        }
+    pk_gpu_info vi;
+    memset(&vi, 0, sizeof vi);
+    if ((g->impl = pk_vk_diar_open(m, mode, &vi))) {
+        g->be = PK_GPU_BE_VULKAN;
         if (info_out) *info_out = vi;
-        return NULL;
+        return g;
     }
+#endif
+#if defined(PK_CUDA) && defined(PK_VULKAN)
+    tell(info_out, &ci, &vi);
+#elif defined(PK_CUDA)
+    if (info_out) *info_out = ci;
+#elif defined(PK_VULKAN)
+    if (info_out) *info_out = vi;
+#endif
+#if defined(PK_CUDA) || defined(PK_VULKAN)
+    free(g);
 #else
     (void)m;
-#ifndef PK_CUDA
     if (info_out) {
         info_out->status = PK_GPU_OFF;
         snprintf(info_out->reason, sizeof info_out->reason, "built without GPU support");
     }
 #endif
     return NULL;
-#endif
 }
 
 void pk_gpu_diar_free(pk_gpu_diar *g) {
@@ -322,56 +311,45 @@ pk_gpu_cohere *pk_gpu_cohere_open(const pk_model *m, int mode, pk_gpu_info *info
 #if defined(PK_CUDA) || defined(PK_VULKAN)
     if (env_off(info_out))
         return NULL;
-#endif
-#ifdef PK_CUDA
-    {
-        pk_gpu_info ci;
-        memset(&ci, 0, sizeof ci);
-        pk_cu_cohere *cu = pk_cu_cohere_open(m, mode, &ci);
-        if (cu) {
-            pk_gpu_cohere *g = malloc(sizeof *g);
-            if (!g) { pk_cu_cohere_free(cu); return NULL; }
-            g->be = PK_GPU_BE_CUDA;
-            g->impl = cu;
-            if (info_out) *info_out = ci;
-            return g;
-        }
-        if (ci.status != PK_GPU_NONE) {
-            if (info_out) *info_out = ci;
-            return NULL;
-        }
-#ifndef PK_VULKAN
-        if (info_out) *info_out = ci;
+    pk_gpu_cohere *g = malloc(sizeof *g);
+    if (!g)
         return NULL;
 #endif
+#ifdef PK_CUDA
+    pk_gpu_info ci;
+    memset(&ci, 0, sizeof ci);
+    if ((g->impl = pk_cu_cohere_open(m, mode, &ci))) {
+        g->be = PK_GPU_BE_CUDA;
+        if (info_out) *info_out = ci;
+        return g;
     }
 #endif
 #ifdef PK_VULKAN
-    {
-        pk_gpu_info vi;
-        memset(&vi, 0, sizeof vi);
-        pk_vk_cohere *vk = pk_vk_cohere_open(m, mode, &vi);
-        if (vk) {
-            pk_gpu_cohere *g = malloc(sizeof *g);
-            if (!g) { pk_vk_cohere_free(vk); return NULL; }
-            g->be = PK_GPU_BE_VULKAN;
-            g->impl = vk;
-            if (info_out) *info_out = vi;
-            return g;
-        }
+    pk_gpu_info vi;
+    memset(&vi, 0, sizeof vi);
+    if ((g->impl = pk_vk_cohere_open(m, mode, &vi))) {
+        g->be = PK_GPU_BE_VULKAN;
         if (info_out) *info_out = vi;
-        return NULL;
+        return g;
     }
+#endif
+#if defined(PK_CUDA) && defined(PK_VULKAN)
+    tell(info_out, &ci, &vi);
+#elif defined(PK_CUDA)
+    if (info_out) *info_out = ci;
+#elif defined(PK_VULKAN)
+    if (info_out) *info_out = vi;
+#endif
+#if defined(PK_CUDA) || defined(PK_VULKAN)
+    free(g);
 #else
     (void)m;
-#ifndef PK_CUDA
     if (info_out) {
         info_out->status = PK_GPU_OFF;
         snprintf(info_out->reason, sizeof info_out->reason, "built without GPU support");
     }
 #endif
     return NULL;
-#endif
 }
 
 void pk_gpu_cohere_free(pk_gpu_cohere *g) {
