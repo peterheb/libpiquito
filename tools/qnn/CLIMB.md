@@ -1869,3 +1869,22 @@ Windows's QNN gives 2147483647 for the SoC (snappy's X1E, the X2 Elite).
 So on Windows no graph's chip is the device's to the letter. Every graph
 there is fit 2 and checked before its first run: each Windows edition
 needs its `check`.
+
+## 2026-12-13 — check.wav is a 9.84 s pangram
+
+`tools/qnn/check.wav` is now a clip Peter made with text-to-speech: 9.84 s,
+16 kHz mono 16-bit, 314,958 bytes, SHA-256 `6eef2e1cc4dd...`, "The beige
+hue on the waters of the Loch impressed all, including the French Queen,
+before she heard that symphony again, just as young Arthur wanted." It
+replaces the first 29.30 s of `tests/data/test.wav` above. pktito-app
+carries it as LSC1, lossless, whose samples are the WAV's.
+
+Every model gives the same plain output for it, with the same SHA-256
+`86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba`. On
+the CPU, pktito-c 498782f gave it for nano, the 2B, Ultra and v2 on the
+9950X (`avx512-vnni`; pktito-9950x), and 392db24 for nano and v2 on the
+M4 Pro. On the X2 Elite's NPU, each model's `sc8480xp` graph gave it too
+(pktito-9950x). The old clip gave nano and the 2B one value and Ultra and
+v2 another. A check of a graph is against its own edition's value, so a
+value shared by models is no loss. The other chips' values follow, two
+runs each, from pktito-9950x.
