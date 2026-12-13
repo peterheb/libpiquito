@@ -1891,3 +1891,46 @@ runs each, from pktito-9950x.
 
 Peter made the clip with ElevenLabs on a paid subscription, whose terms let
 its output ship inside the apps and this repository.
+
+## 2026-12-13 — the pangram's value on every QNN edition's own chip, and the X2 Elite's graph on an S26
+
+Measured by pktito-9950x: `pktito-c --npu --encoder GRAPH -m WHOLE.pkf
+check.wav | sha256sum`, pktito-c 498782f (Android NDK r30 and Windows on Arm
+builds, QAIRT 2.51.0.260929's libraries), the pangram above, two runs of each
+graph on the chip it was compiled for, each graph's file checked against the
+catalog's SHA-256 first. All twenty-five gave
+`86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba`, both runs.
+
+| edition      | device, and its `PKTITO_QNN_TARGET`                         | graphs                   |
+| ------------ | ----------------------------------------------------------- | ------------------------ |
+| qnn-sm8650   | S24 Ultra, Android, `57,75,8,1,0`                           | nano, 2B, Ultra, v2, v3  |
+| qnn-sm8750   | S25 Ultra, Android, `69,79,8,1,0`                           | nano, 2B, Ultra, v2, v3  |
+| qnn-sm8850   | Galaxy S26 (SM-S942U, Samsung's lab), Android 16, `87,81,8,1,0` | nano, 2B, Ultra, v2, v3  |
+| qnn-x1e80100 | XPS Googlebook, Android, `60,73,8,1,1`                      | nano, 2B, Ultra, v2, v3  |
+| qnn-sc8480xp | X2 Elite, Windows, `2147483647,81,8,1,1`                    | nano, 2B, Ultra, v2, v3  |
+
+The 2B's `x1e80100` file, which the catalog offers to Windows alone, opens
+and runs on the Googlebook's Android, so its value is from there. snappy
+(X1E80100, Windows) reports `2147483647,73,8,1,1`.
+
+**The reverse V81 direction.** On the lab's S26 (SM8850) the X2 Elite's
+`cohere-transcribe-2.0-nano-sc8480xp.qnn`, compiled for `88,81,8,1,1`, gives
+the pangram's value, and on AliceBench's chapter 12 (772.3 s) the S26's own
+graph's transcript to the byte, `7903419cf69d`, which is also what the S26
+Ultra and the X2 Elite gave above: 336.3× and 360.9× with the X2 Elite's
+graph, 343.0× and 287.0× with its own, in that order, one after the other. So
+nano crosses the two V81 chips both ways, with the same bytes and no speed
+lost. Still not tried: the 2B on a V73 pair, any V75 or V79 pair.
+
+**An NPU load in Modern Standby fails without a reset.** A nano run started
+over ssh on snappy while it was in standby hung until the laptop was woken
+(System event 507), then ended nonzero: `loadRemoteSymbols failed with err
+4000`, context create from binary `err 5005` on each PD, and from pktito-c
+`graphFinalize failed (QNN error 1002): Waiting unloaded timeout! (over 2000
+ms)`. The boot time did not change.
+
+**Samsung's Remote Test Lab, for the next run there.** Its monitor drops the
+adb link on a shell line with command substitution in it (three drops, each
+at such a line, none at `a; b; c`). A Fold8 Ultra on Android 17 (SM-F976U)
+did not complete adb's handshake through the lab's bridge, so nothing is
+measured on a Fold8. The link gives 1.6 to 3.6 MB/s.
