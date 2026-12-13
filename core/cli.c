@@ -528,14 +528,14 @@ static void encoder_name(const ed_edition *e, char *out, size_t cap) {
     snprintf(out, cap, "%.*s", (int)n, f);
 }
 
-/* path's size, or -1 where it can't be opened */
+/* path's size, or -1 where it can't be opened or isn't a regular file */
 static long long file_size(const char *path) {
     FILE *f = pk_os_fopen(path, "rb");
     if (!f)
         return -1;
-    long long n = fseek(f, 0, SEEK_END) ? 0 : (long long)ftell(f);
+    const int64_t n = pk_os_file_size(f);
     fclose(f);
-    return n;
+    return (long long)n;
 }
 
 /* e's encoder at path: a Core ML model is a folder, there once its

@@ -1334,13 +1334,10 @@ static int read_cache(pk_qnn *e, const pk_model *m, const char *path, char *err,
         snprintf(err, errlen, "no compiled graph at %s", path);
         return -1;
     }
-    /* its length as pk_map_file finds a model's */
-    long size = -1;
-    if (fseek(f, 0, SEEK_END) == 0)
-        size = ftell(f);
+    const int64_t size = pk_os_file_size(f);
     unsigned char raw[sizeof(cohere_cache_head)];
     const size_t need = head_size(e);
-    const size_t n = size >= 0 && fseek(f, 0, SEEK_SET) == 0 ? fread(raw, 1, need, f) : 0;
+    const size_t n = size > 0 ? fread(raw, 1, need, f) : 0;
     parsed_head h;
     if (check_head(e, m, raw, n, size > 0 ? (uint64_t)size : 0, path, err, errlen)
         || parse_head(e, raw, n, &h, path, err, errlen)) {
