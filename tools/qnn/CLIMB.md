@@ -1726,12 +1726,12 @@ and the catalog's `*-sm8850.qnn`. The audio is AliceBench's chapter 12 alone
 was installing apps the whole time, so these are not AliceBench rows. The
 lab's adb bridge moves 3.6 MB/s and a session is an hour; the book did not fit.
 
-| phone     | model | NPU, chapter 12              | CPU, chapter 12 | words from CPU | NPU transcript |
-| --------- | ----- | ---------------------------- | --------------- | -------------- | -------------- |
+| phone     | model | NPU, chapter 12               | CPU, chapter 12 | words from CPU | NPU transcript |
+| --------- | ----- | ----------------------------- | --------------- | -------------- | -------------- |
 | S26 Ultra | 2B    | 96.3×, 97.0× (8.02 s, 7.96 s) | 17.3× (44.73 s) | 1 of 2,173     | `37ee4a9de765` |
-| S26 Ultra | Ultra | 285.6× (2.70 s)              | 60.4× (12.79 s) | 1 of 2,170     | `53632840bab6` |
-| S26 Ultra | nano  | 395.0× (1.96 s)              | not run         |                | `7903419cf69d` |
-| S26+      | nano  | 363.9× (2.12 s)              | not run         |                | `7903419cf69d` |
+| S26 Ultra | Ultra | 285.6× (2.70 s)               | 60.4× (12.79 s) | 1 of 2,170     | `53632840bab6` |
+| S26 Ultra | nano  | 395.0× (1.96 s)               | not run         |                | `7903419cf69d` |
+| S26+      | nano  | 363.9× (2.12 s)               | not run         |                | `7903419cf69d` |
 
 So the three SM8850 graphs the catalog names for nano, Ultra and the 2B
 (`9c3b60cc...`, `39e0774b...`, `7d85e994...`) have each run on a real SM8850;
