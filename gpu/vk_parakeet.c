@@ -316,18 +316,9 @@ static vk_asr_model *upload_asr_model(pk_vk_ctx *c, const pk_model *m, int tier)
                 c->vkFlushMappedMemoryRanges(c->dev, 1, &r);
             }
             /* Copy staging -> device-local */
-            pk_lock_take(c->q_lock);
-            c->vkResetCommandBuffer(c->xfer_cmd, 0);
-            VkCommandBufferBeginInfo cbi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL,
-                                             VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, NULL };
-            c->vkBeginCommandBuffer(c->xfer_cmd, &cbi);
-            VkBufferCopy reg = { 0, 0, bsz };
-            c->vkCmdCopyBuffer(c->xfer_cmd, stg.buf, am->w_bufs[bi].buf, 1, &reg);
-            c->vkEndCommandBuffer(c->xfer_cmd);
-            VkResult vr = pk_vk_submit_locked(c, c->xfer_cmd, c->xfer_fen);
-            pk_lock_give(c->q_lock);
+            if (pk_vk_copy_weights(c, stg.buf, am->w_bufs[bi].buf, bsz) != 0)
+                ok = 0;
             pk_vk_buf_free(c, &stg);
-            if (vr != VK_SUCCESS) ok = 0;
         }
     }
     pk_pool_free(pool);
@@ -907,9 +898,7 @@ void pk_vk_asr_free(pk_vk_asr *g) {
 }
 
 int pk_vk_asr_info(const pk_vk_asr *g, pk_gpu_info *out) {
-    if (!g) return 0;
-    if (out) *out = g->info;
-    return 1;
+    return g && pk_vk_context_info(g->c, &g->info, out);
 }
 
 int pk_vk_asr_encode_batch(pk_vk_asr *g, uint32_t B, const float *const *feats,

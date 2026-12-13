@@ -210,6 +210,7 @@ typedef struct {
 
 /* Probe & singleton device access */
 void       pk_vk_probe(pk_gpu_info *out);
+int        pk_vk_context_info(const pk_vk_ctx *c, const pk_gpu_info *info, pk_gpu_info *out);
 pk_vk_ctx *pk_vk_acquire(int mode, pk_gpu_info *info_out);
 int        pk_vk_asr_never(pk_gpu_info *out);
 int        pk_vk_ensure_pipes(pk_vk_ctx *c);
@@ -219,6 +220,7 @@ uint64_t   pk_vk_avail_bytes(pk_vk_ctx *c);
 /* Buffer, descriptor, submit & pipeline helpers */
 int  pk_vk_buf_alloc(pk_vk_ctx *c, pk_vk_buf *b, VkDeviceSize size, VkFlags usage, int host_visible);
 void pk_vk_buf_free(pk_vk_ctx *c, pk_vk_buf *b);
+int  pk_vk_copy_weights(pk_vk_ctx *c, VkBuffer src, VkBuffer dst, VkDeviceSize size);
 int  pk_vk_buf_upload(pk_vk_ctx *c, pk_vk_buf *dst, const void *src, VkDeviceSize size, VkDeviceSize dst_off);
 int  pk_vk_buf_download(pk_vk_ctx *c, void *dst, pk_vk_buf *src, VkDeviceSize size, VkDeviceSize src_off);
 

@@ -41,6 +41,8 @@ static void stall(int n) {
 static int heard(pk_model *m, int mode, const float *x, size_t n, int lose, char *out, size_t cap, pk_gpu_info *gi) {
     pk_asr *a = pk_asr_new(m, 0);
     out[0] = 0;
+    memset(gi, 0, sizeof *gi);
+    CHECK(a, "transcriber allocated");
     if (!a)
         return 0;
     pk_asr_set_gpu(a, mode);
@@ -49,10 +51,18 @@ static int heard(pk_model *m, int mode, const float *x, size_t n, int lose, char
     stall(lose);
     const long nt = pk_asr_run(a, x, n, NULL, &h);
     stall(0);
-    if (nt >= 0)
-        snprintf(out, cap, "%s", h.text);
-    else
-        snprintf(out, cap, "(no transcript)");
+    CHECK(nt > 0 && h.text && h.text_len && h.text_len < cap, "a complete transcript fits");
+    if (nt > 0 && h.text && h.text_len < cap)
+        memcpy(out, h.text, h.text_len + 1);
+    /* The two transcripts can agree even when the GPU did not run. */
+    pk_gpu_info end;
+    const int gpu = pk_asr_gpu(a, &end);
+    CHECK(gpu == (on && !lose), "the encoder finished on the expected device");
+    if (lose && on) {
+        CHECK(end.status == PK_GPU_REJECTED && end.reason[0], "the transcriber saw the loss");
+        pk_gpu_describe(&end);
+        CHECK(end.status == PK_GPU_REJECTED && !end.asr && !end.diar, "the probe saw the loss");
+    }
     pk_asr_free(a);
     return on;
 }
@@ -85,12 +95,16 @@ int main(int argc, char **argv) {
 
     enum { TEXT = 1 << 15 };
     char *cpu = malloc(TEXT), *gpu = malloc(TEXT), *t = malloc(TEXT);
+    if (!cpu || !gpu || !t)
+        return 2;
     pk_gpu_info gi;
     stall(0);
     heard(m, 0, x, n, 0, cpu, TEXT, &gi);
     if (!heard(m, 2, x, n, 0, gpu, TEXT, &gi)) {
         printf("lostcheck: no GPU runs this model here (%s) - skipped\n", gi.reason);
-        return 0;
+        pk_model_free(m);
+        free(x); free(cpu); free(gpu); free(t);
+        return fails != 0;
     }
     CHECK(cpu[0] && gpu[0], "a transcript on the CPU and on the GPU");
 

@@ -214,6 +214,7 @@ static uint32_t find_mem_type(const VkPhysicalDeviceMemoryProperties *mp, uint32
 
 int pk_vk_buf_alloc(pk_vk_ctx *c, pk_vk_buf *b, VkDeviceSize size, VkFlags usage, int host_visible) {
     memset(b, 0, sizeof *b);
+    if (c->lost) return -1;
     if (size == 0) size = 16;
     b->size = size;
 
@@ -300,9 +301,11 @@ void pk_vk_buf_free(pk_vk_ctx *c, pk_vk_buf *b) {
 
 static int vk_copy_sync(pk_vk_ctx *c, VkBuffer src, VkDeviceSize src_off,
                         VkBuffer dst, VkDeviceSize dst_off, VkDeviceSize size, int to_host) {
-    if (c->lost)
-        return -1;
     pk_lock_take(c->q_lock);
+    if (c->lost) {                  /* the last copy may still be pending */
+        pk_lock_give(c->q_lock);
+        return -1;
+    }
     c->vkResetCommandBuffer(c->xfer_cmd, 0);
     VkCommandBufferBeginInfo bi = {0};
     bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -318,7 +321,15 @@ static int vk_copy_sync(pk_vk_ctx *c, VkBuffer src, VkDeviceSize src_off,
     return vr == VK_SUCCESS ? 0 : -1;
 }
 
+/* Model weights have already been unpacked into a staging buffer.
+ * Take the same lock and check for a timed-out transfer before reusing
+ * the shared command buffer, as for any other upload. */
+int pk_vk_copy_weights(pk_vk_ctx *c, VkBuffer src, VkBuffer dst, VkDeviceSize size) {
+    return vk_copy_sync(c, src, 0, dst, 0, size, 0);
+}
+
 int pk_vk_buf_upload(pk_vk_ctx *c, pk_vk_buf *dst, const void *src, VkDeviceSize size, VkDeviceSize dst_off) {
+    if (c->lost) return -1;
     if (size == 0) return 0;
     if (dst->mapped) {
         memcpy((unsigned char *)dst->mapped + dst_off, src, (size_t)size);
@@ -342,6 +353,7 @@ int pk_vk_buf_upload(pk_vk_ctx *c, pk_vk_buf *dst, const void *src, VkDeviceSize
 }
 
 int pk_vk_buf_download(pk_vk_ctx *c, void *dst, pk_vk_buf *src, VkDeviceSize size, VkDeviceSize src_off) {
+    if (c->lost) return -1;
     if (size == 0) return 0;
     if (src->mapped) {
         if (!src->coherent && c->vkInvalidateMappedMemoryRanges) {
@@ -543,12 +555,13 @@ static uint64_t wait_ns(const pk_vk_ctx *c) {
 VkResult pk_vk_submit_locked(pk_vk_ctx *c, VkCommandBuffer cmd, VkFence fen) {
     if (c->lost)
         return VK_ERROR_DEVICE_LOST;
-    c->vkResetFences(c->dev, 1, &fen);
+    VkResult vr = c->vkResetFences(c->dev, 1, &fen);
     VkSubmitInfo si = {0};
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
-    VkResult vr = c->vkQueueSubmit(c->queue, 1, &si, fen);
+    if (vr == VK_SUCCESS)
+        vr = c->vkQueueSubmit(c->queue, 1, &si, fen);
     if (vr == VK_SUCCESS)
         vr = c->vkWaitForFences(c->dev, 1, &fen, VK_TRUE, wait_ns(c));
     if (vr != VK_SUCCESS)
@@ -588,6 +601,10 @@ static void flush_done(pk_vk_ctx *c, pk_vk_buf *b, int to_host) {
  * buffers cannot be had. */
 int pk_vk_cmd_done(pk_vk_ctx *c, VkCommandBuffer cmd) {
     pk_lock_take(c->q_lock);
+    if (c->lost) {
+        pk_lock_give(c->q_lock);
+        return -1;
+    }
     int ok = c->done_src.mapped && c->done_dst.mapped;
     if (!ok) {
         pk_vk_buf_free(c, &c->done_src);
@@ -619,7 +636,9 @@ int pk_vk_cmd_done(pk_vk_ctx *c, VkCommandBuffer cmd) {
  * made */
 int pk_vk_submit_done(pk_vk_ctx *c, VkCommandBuffer cmd, VkFence fen) {
     pk_lock_take(c->q_lock);
-    if (!c->done_src.mapped || !c->done_dst.mapped) {   /* never pk_vk_cmd_done's */
+    /* A different encoder may have timed out since this one recorded its
+     * copy. The pending submission still owns both buffers in that case. */
+    if (c->lost || !c->done_src.mapped || !c->done_dst.mapped) {
         pk_lock_give(c->q_lock);
         return -1;
     }
@@ -630,13 +649,16 @@ int pk_vk_submit_done(pk_vk_ctx *c, VkCommandBuffer cmd, VkFence fen) {
     memcpy(c->done_dst.mapped, &got, sizeof got);
     flush_done(c, &c->done_src, 0);
     flush_done(c, &c->done_dst, 0);
-    VkResult vr = pk_vk_submit_locked(c, cmd, fen);
+    if (pk_vk_submit_locked(c, cmd, fen) != VK_SUCCESS) {
+        pk_lock_give(c->q_lock);
+        return -1;                  /* no fence yet, so no host read */
+    }
     flush_done(c, &c->done_dst, 1);
     memcpy(&got, c->done_dst.mapped, sizeof got);
     if (got != want)
         c->lost = 1;                /* cut off: the submissions after it would be too */
     pk_lock_give(c->q_lock);
-    return vr == VK_SUCCESS && got == want ? 0 : -1;
+    return got == want ? 0 : -1;
 }
 
 void pk_vk_cmd_gemm(pk_vk_ctx *c, VkCommandBuffer cmd, const pk_vk_pipe *gp,
@@ -719,6 +741,11 @@ static void free_pipes_locked(pk_vk_ctx *c) {
 int pk_vk_ensure_model_pipes(pk_vk_ctx *c, int which, int tier) {
     if (!c || !c->dev) return -1;
     vk_lock();
+    /* A weight upload may have lost this device before the tier 2 retry. */
+    if (c->lost) {
+        vk_unlock();
+        return -1;
+    }
     int ok = 1;
     int all_gemm = (which == PK_VK_PIPES_ALL);
     if ((all_gemm || tier == PK_VK_TIER_1_W8A16) && c->has_coop_f16 && c->has_fp16 && !c->pipes.gemm_t1.pipe) {
@@ -1118,6 +1145,10 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
 
     c->vkGetDeviceQueue(c->dev, qfam, 0, &c->queue);
     c->q_lock = pk_lock_new();
+    if (!c->q_lock) {
+        destroy_device_only(c);
+        return -1;
+    }
     c->qfam = qfam;
     c->api_version = p10.apiVersion;
     c->dev_type = p10.deviceType;
@@ -1212,6 +1243,7 @@ uint64_t pk_vk_avail_bytes(pk_vk_ctx *c) {
  * or 0.0 on failure. */
 static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only) {
     if (exact_out) *exact_out = 0;
+    if (c->lost) return 0.0;        /* an earlier tier failed */
 
     const uint32_t *spv = NULL;
     size_t spv_sz = 0;
@@ -1395,14 +1427,14 @@ static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only
         } else if (sane) {
             size_t wsz = (size_t)R * K * (is_fp16 ? 2u : 1u);
             void *zeros = calloc(1, wsz);
-            if (zeros) {
-                pk_vk_buf_upload(c, &ba, zeros, (VkDeviceSize)T * K * (is_fp16 ? 2u : 1u), 0);
-                pk_vk_buf_upload(c, &bw, zeros, (VkDeviceSize)wsz, 0);
-                pk_vk_buf_upload(c, &bf, zeros, (VkDeviceSize)R * 4u, 0);
-                if (!is_fp16)
-                    pk_vk_buf_upload(c, &bad, zeros, (VkDeviceSize)T * (K / 32u) * 4u, 0);
-                free(zeros);
-            }
+            /* On a discrete device an upload uses the same command buffer
+             * as the timing loop. A failed wait can leave it in flight. */
+            up = zeros
+              && pk_vk_buf_upload(c, &ba, zeros, (VkDeviceSize)T * K * (is_fp16 ? 2u : 1u), 0) == 0
+              && pk_vk_buf_upload(c, &bw, zeros, (VkDeviceSize)wsz, 0) == 0
+              && pk_vk_buf_upload(c, &bf, zeros, (VkDeviceSize)R * 4u, 0) == 0
+              && (is_fp16 || pk_vk_buf_upload(c, &bad, zeros, (VkDeviceSize)T * (K / 32u) * 4u, 0) == 0);
+            free(zeros);
 
             pk_vk_pc_gemm pc = { R, K, T, R, 0, 0, 0, 0 };
             const pk_vk_grid grid = pk_vk_gemm_grid(&pipe, R, T);
@@ -1412,7 +1444,7 @@ static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only
             /* Run >= 6 rounds and >= 45 ms so cold-clocked GPUs (GB10, Iris Xe GuC,
              * AMD RDNA GFXOFF/P-states) reach steady boost clocks; very slow GPUs
              * (>50 ms) exit early. */
-            for (int r = 0; r < 24; r++) {
+            for (int r = 0; up && r < 24; r++) {
                 pk_lock_take(c->q_lock);
                 c->vkResetCommandBuffer(c->xfer_cmd, 0);
                 VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL,
@@ -1476,7 +1508,7 @@ static uint32_t         g_nd = 0;
 static pk_vk_ctx        g_ctx0;
 static pk_vk_ctx       *g_cur = &g_ctx0;
 #define g_ctx (*g_cur)
-static int              g_reopens = 0;
+static int              g_attempts = 0, g_reopens = 0;
 static int              g_probe_lost = 0;   /* the probe itself lost the device: its answer stands */
 static VkPhysicalDevice g_best_phys = NULL;
 static int              g_best_tier = PK_VK_TIER_NONE;
@@ -1860,10 +1892,25 @@ int pk_vk_asr_never(pk_gpu_info *out) {
     return never;
 }
 
+/* A probe describes the current context. An encoder can still point to
+ * an earlier one. Keep each context's original settings for its successor. */
+int pk_vk_context_info(const pk_vk_ctx *c, const pk_gpu_info *info, pk_gpu_info *out) {
+    const int lost = c->lost;
+    if (out) {
+        *out = *info;
+        if (lost) {
+            out->status = PK_GPU_REJECTED;
+            out->asr = out->diar = 0;
+            snprintf(out->reason, sizeof out->reason, "it did not finish a submission");
+        }
+    }
+    return !lost;
+}
+
 void pk_vk_probe(pk_gpu_info *out) {
     vk_lock();
     run_probe_locked();
-    if (out) *out = g_ctx.info;
+    pk_vk_context_info(&g_ctx, &g_ctx.info, out);
     vk_unlock();
 }
 
@@ -1882,9 +1929,9 @@ void pk_vk_probe(pk_gpu_info *out) {
 #define PK_VK_REOPENS 3
 static int reopen_locked(void) {
     pk_vk_ctx *old = g_cur;
-    if (g_probe_lost || g_reopens >= PK_VK_REOPENS || !old->inst || !old->phys)
+    if (g_probe_lost || g_attempts >= PK_VK_REOPENS || !old->inst || !old->phys)
         return 0;
-    g_reopens++;
+    g_attempts++;
     pk_vk_ctx *n = malloc(sizeof *n);
     if (!n)
         return 0;
@@ -1905,6 +1952,7 @@ static int reopen_locked(void) {
         return 0;
     }
     g_cur = n;
+    g_reopens++;
     return 1;
 }
 
@@ -1912,9 +1960,10 @@ pk_vk_ctx *pk_vk_acquire(int mode, pk_gpu_info *info_out) {
     vk_lock();
     run_probe_locked();
     pk_vk_ctx *ret = NULL;
-    const int lost = g_ctx.lost && !reopen_locked();
+    const int wanted = mode == PK_GPU_MODE_FORCE || (mode == PK_GPU_MODE_AUTO && g_ctx.info.status == PK_GPU_ACTIVE);
+    const int lost = g_ctx.lost && (!wanted || !reopen_locked());
     if (lost) {
-        /* no device answers: nothing opens on the GPU for the rest of the process */
+        /* This open has no usable device. */
     } else if (mode == PK_GPU_MODE_AUTO) {
         if (g_ctx.info.status == PK_GPU_ACTIVE && g_ctx.dev)
             ret = &g_ctx;
@@ -1930,9 +1979,9 @@ pk_vk_ctx *pk_vk_acquire(int mode, pk_gpu_info *info_out) {
         }
     }
     if (info_out) {
-        *info_out = g_ctx.info;
+        if (!pk_vk_context_info(&g_ctx, &g_ctx.info, info_out))
+            ret = NULL;
         if (lost && !g_probe_lost) {
-            info_out->status = PK_GPU_REJECTED;
             snprintf(info_out->reason, sizeof info_out->reason, "it stopped answering %d time%s in this run",
                      g_reopens + 1, g_reopens ? "s" : "");
         } else if (ret && info_out->status == PK_GPU_REJECTED) {
