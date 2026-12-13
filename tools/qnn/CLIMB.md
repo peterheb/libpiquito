@@ -1765,12 +1765,12 @@ AliceBench's chapter 12 alone (772.3 s), two runs of each graph in turn. "Its
 own" graph is compiled on the 9950X for `43,73,8,1,0` by the same deaf857; the
 X Elite's is the catalog's `qnn-x1e80100` file, compiled for `60,73,8,1,1`.
 
-| model | graph                                  | chapter 12, NPU | CPU   | NPU transcript |
-| ----- | -------------------------------------- | --------------- | ----- | -------------- |
-| nano  | `...-nano-x1e80100.qnn` (`e28f2df8...`) | 153.0×, 137.7×  | 24.2× | `806e5a9bad92` |
-| nano  | its own, SM8550                        | 143.2×, 139.3×  |       | `806e5a9bad92` |
-| Ultra | `parakeet-ultra-x1e80100.qnn` (`0fc4e9a3...`) | 129.0×, 122.5× | 19.5× | `53632840bab6` |
-| Ultra | its own, SM8550                        | 131.3×, 124.3×  |       | `53632840bab6` |
+| model | graph                                         | chapter 12, NPU | CPU   | NPU transcript |
+| ----- | --------------------------------------------- | --------------- | ----- | -------------- |
+| nano  | `...-nano-x1e80100.qnn` (`e28f2df8...`)       | 153.0×, 137.7×  | 24.2× | `806e5a9bad92` |
+| nano  | its own, SM8550                               | 143.2×, 139.3×  |       | `806e5a9bad92` |
+| Ultra | `parakeet-ultra-x1e80100.qnn` (`0fc4e9a3...`) | 129.0×, 122.5×  | 19.5× | `53632840bab6` |
+| Ultra | its own, SM8550                               | 131.3×, 124.3×  |       | `53632840bab6` |
 
 The X Elite's graph opens on the SM8550, though it was compiled for another
 chip number and a signed PD the phone does not report, and gives its own
