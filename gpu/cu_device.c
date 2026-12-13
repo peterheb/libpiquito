@@ -53,7 +53,6 @@ static void cu_unlock(void) {}
 #endif
 
 #define PK_CU_MIN_VRAM    (256ull * 1024ull * 1024ull)
-#define PK_CU_MAX_REOPENS 3
 
 /* --------------------------------------------------------- dynamic load --- */
 
@@ -678,6 +677,7 @@ static int        g_probed     = 0;
 static int        g_probe_lost = 0;
 static int        g_reopens    = 0;
 static int        g_attempts   = 0;
+static pk_gpu_info g_verdict;   /* the probe's, for every context after a loss */
 static CUdevice   g_best_dev   = -1;
 static int        g_best_tier  = PK_CU_TIER_NONE;
 static pk_cu_ctx  g_ctx0;
@@ -915,14 +915,22 @@ static void run_probe_locked(void) {
     g_in_probe = 1;
     run_probe_body_locked();
     g_in_probe = 0;
+    g_verdict = g_cur->info;
 }
 
+/* A new context where the last was lost, for the next model that wants the
+ * GPU (pk_cu_acquire), as Vulkan's reopen_locked, whose reasons hold here
+ * too. PK_CU_REOPENS attempts a process, counted whether or not the context
+ * opens, so that a GPU that cannot be opened again is not tried at every
+ * model's open; the new context has the probe's verdict, not one taken
+ * from the open that lost the last. */
+#define PK_CU_REOPENS 3
 static int reopen_locked(void) {
     if (g_probe_lost || g_best_dev < 0 || !g_cur->lib)
         return -1;
-    if (g_reopens >= PK_CU_MAX_REOPENS) {
+    if (g_attempts >= PK_CU_REOPENS) {
         snprintf(g_cur->info.reason, sizeof g_cur->info.reason,
-                 "it stopped answering %d times in this run", g_attempts + 1);
+                 "it stopped answering %d times in this run", g_reopens + 1);
         g_cur->info.status = PK_GPU_REJECTED;
         g_cur->info.asr = g_cur->info.diar = 0;
         return -1;
@@ -945,11 +953,7 @@ static int reopen_locked(void) {
         return -1;
     }
     nc->tier = g_best_tier;
-    nc->info.status = PK_GPU_ACTIVE;
-    nc->info.diar = 1;
-    nc->info.asr  = !nc->is_unified || (nc->unified_flags & PK_CU_U_ASR) || nc->pinned_tier != 0;
-    snprintf(nc->info.reason, sizeof nc->info.reason, "reopened CUDA context (%d/%d)",
-             g_reopens + 1, PK_CU_MAX_REOPENS);
+    nc->info = g_verdict;
 
     /* Retire lost context without freeing it (active encoders may still reference it). */
     g_cur->retired_next = g_retired;
@@ -964,7 +968,7 @@ int pk_cu_probe(pk_gpu_info *out) {
     run_probe_locked();
     if (out) *out = g_cur->info;
     const int again = atomic_load(&g_cur->lost) && !g_probe_lost && g_best_dev >= 0
-                   && g_cur->lib && g_reopens < PK_CU_MAX_REOPENS;
+                   && g_cur->lib && g_attempts < PK_CU_REOPENS && g_verdict.status == PK_GPU_ACTIVE;
     cu_unlock();
     return again;
 }
@@ -972,8 +976,9 @@ int pk_cu_probe(pk_gpu_info *out) {
 pk_cu_ctx *pk_cu_acquire(int force, pk_gpu_info *info_out) {
     cu_lock();
     run_probe_locked();
+    /* reopened only for an open that would have had the GPU before the loss */
     if (atomic_load(&g_cur->lost)) {
-        if (reopen_locked() != 0) {
+        if (!(force || g_verdict.status == PK_GPU_ACTIVE) || reopen_locked() != 0) {
             if (info_out) *info_out = g_cur->info;
             cu_unlock();
             return NULL;
