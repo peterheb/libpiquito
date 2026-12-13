@@ -1662,10 +1662,19 @@ Verification after hill-climb: `gpu/kernels_ptx.h` is **242,242 B LZ4** (`pktito
 | (6 GB VRAM, 14T AVX2-VNNI; CUDA 13.4 vs Vulkan 3.9 TMAC/s)       | Nemotron-3 Diar             |  4.656 |     1.416 |             1.087 |  **0.524** (1,223x RT) |       **2.07x / 2.70x / 8.9x** |
 |                                                                  | Cohere Nano                 |  7.467 |     2.305 |             1.789 |    **1.323** (484x RT) |       **1.35x / 1.74x / 5.6x** |
 |                                                                  | Cohere 2B                   | 29.905 |     7.797 |             4.665 |    **3.742** (171x RT) |       **1.25x / 2.08x / 8.0x** |
-| **worker1** (Linux x86_64, **RTX A4000**, `sm_86`, drv 580.196)  | Parakeet Ultra              |  9.380 |     1.052 |             0.714 |  **0.547** (1,171x RT) |      **1.31x / 1.92x / 17.1x** |
+| **worker1** (Linux x86_64, **RTX A4000**, `sm_86`, drv 580.196)  | Parakeet v2 / Ultra         |  9.380 |     1.052 |             0.714 |  **0.547** (1,171x RT) |     (two models: struck below) |
 | (8C Zen 3 AVX2; CUDA 24.6 vs Vulkan 7.8 TMAC/s = 3.14x)          | Nemotron-3 Diar             |  3.761 |     0.861 |             0.639 |  **0.307** (2,084x RT) |      **2.08x / 2.80x / 12.3x** |
-| (note: Pre-Climb / CPU / Vulkan Parakeet row is v2)              | Cohere Nano                 |  6.791 |     1.639 |             1.071 |    **0.921** (695x RT) |       **1.16x / 1.78x / 7.4x** |
+| (CPU, Vulkan, pre-climb: v2; post-climb: Ultra)                  | Cohere Nano                 |  6.791 |     1.639 |             1.071 |    **0.921** (695x RT) |       **1.16x / 1.78x / 7.4x** |
 |                                                                  | Cohere 2B                   | 29.947 |     4.161 |             2.336 |    **1.922** (333x RT) |      **1.22x / 2.17x / 15.6x** |
+
+Corrected 2026-12-13, before the merge: worker1's Parakeet row set Ultra's
+post-climb time against v2's CPU, Vulkan and pre-climb times, so its
+ratios (1.31x / 1.92x / 17.1x) were across two models; they are struck.
+Ultra through both APIs on the A4000 is in "AliceBench on the GPU, CUDA
+against Vulkan" below: the book in 17.37 s against 29.36 s, 1.69x. The RTX
+PRO 4000 Blackwell SFF is in the pre-climb table only. It was not measured
+after the climb, nor since, and "all 5 tested GPUs" above are this table's
+five.
 
 ## 2026-12-13 — CUDA's probe: the CPU's figure Vulkan's, the verified GPUs measured
 
@@ -1753,3 +1762,69 @@ nano and 2B on the 5090 and for nano and 2B on the GB10. Windows and Linux
 give the same bytes on the same card. Across cards the words are the same
 and the bytes are not (word times, for v2, nano and 2B; Ultra's bytes are
 the same), as the SM-count choice of sk4 predicts.
+
+## 2026-12-13 — AliceBench on the GPU, CUDA against Vulkan
+
+AliceBench (AGENT_NOTES, "How fast": the twelve chapters, 10,731.4 s, to
+one `pktito-c -v`) at e977e80 on each NVIDIA GPU here, twice: by default,
+which is CUDA, and with `PKTITO_GPU_CUDA=0`, which is Vulkan. nano, 2B and
+Ultra in turn, three rounds, the best of them, in seconds and times real
+time. The CPU's row is 1.0.0-rc.1's, from AGENT_NOTES, where the machine
+has one. 522e7ca, after these runs, changes only what the probe reports,
+and nothing on these GPUs. The N1X's runs are pktito-mac's.
+
+| machine                                     | path          | nano          | 2B             | Ultra         |
+| ------------------------------------------- | ------------- | ------------- | -------------- | ------------- |
+| RTX 5090, Ryzen 9 9950X, Windows 11         | CUDA          | 6.17 (1,739x) | 11.60 (925x)   | 5.54 (1,937x) |
+| (driver 616.92, llvm-mingw clang 23.1)      | Vulkan        | 11.73 (915x)  | 23.11 (464x)   | 8.08 (1,328x) |
+|                                             | the CPU, rc.1 | 26.11 (411x)  | 99.29 (108x)   | 29.83 (360x)  |
+| the same, WSL2 (gcc 15.2)                   | CUDA          | 6.06 (1,771x) | 11.15 (962x)   | 5.32 (2,017x) |
+| DGX Spark GB10, Linux                       | CUDA          | 12.47 (861x)  | 28.33 (379x)   | 10.92 (983x)  |
+| (580.178, gcc 13.3)                         | Vulkan        | 14.06 (763x)  | 38.60 (278x)   | 16.72 (642x)  |
+|                                             | the CPU, rc.1 | 37.99 (282x)  | 141.09 (76.1x) | 49.09 (219x)  |
+| RTX Spark N1X, Windows 11                   | CUDA          | 14.03 (765x)  | 28.40 (378x)   | 16.24 (661x)  |
+| (617.42, llvm-mingw clang 23.1.4)           | Vulkan        | 23.90 (449x)  | 50.89 (211x)   | 23.13 (464x)  |
+|                                             | the CPU, rc.1 | 39.88 (269x)  | 147.34 (72.8x) | 51.92 (207x)  |
+| RTX A4000, Ryzen 7 5700X, Linux             | CUDA          | 19.86 (540x)  | 35.08 (306x)   | 17.37 (618x)  |
+| (580.196, gcc 11.4)                         | Vulkan        | 31.43 (341x)  | 72.97 (147x)   | 29.36 (366x)  |
+| RTX 3060 Laptop, Core i7-12800H, Windows 11 | CUDA          | 21.23 (505x)  | 62.06 (173x)   | 25.92 (414x)  |
+| (610.62, the 9950X's Windows build)         | Vulkan        | 41.66 (258x)  | 132.02 (81.3x) | 46.94 (229x)  |
+
+CUDA against Vulkan, nano / 2B / Ultra: the 5090 1.90 / 1.99 / 1.46, the
+GB10 1.13 / 1.36 / 1.53, the N1X 1.70 / 1.79 / 1.42, the A4000 1.58 /
+2.08 / 1.69, the 3060 1.96 / 2.13 / 1.81. Against rc.1's CPU: the 5090
+4.2 / 8.6 / 5.4, the GB10 3.0 / 5.0 / 4.5, the N1X 2.8 / 5.2 / 3.2.
+
+Vulkan's figures are rc.1's GPU rows within 2% on the 5090 (11.99 /
+23.47 / 8.21) and the GB10 (13.99 / 38.03 / 16.71): the branch did not move
+Vulkan. The N1X's are slower than its rc.1 row (18.09 / 47.12 / 19.13),
+and main (cb27769) was as slow there on the same day, interleaved with the
+branch: nano 22.57 to 25.25 s on main against 23.63 to 24.80 s, Ultra
+21.71 to 23.29 s against 21.13 to 23.52 s. That is the board, not the
+change, and its rc.1 row is to be measured again for 1.0. Its Windows
+Vulkan driver calls the GPU discrete, so Vulkan races it against the CPU
+(3.0x) instead of taking its unified row, as on main.
+
+The rounds are within 2% of the best on the 5090 (both systems), the
+GB10's CUDA and the A4000's Vulkan; within 6.2% on the A4000's CUDA (the
+2B); within 12% on the N1X, both paths, as its waits in the 2026-12-12
+entry; and within 22% on the 3060 laptop (CUDA's nano, 21.23 to 25.90 s;
+Vulkan's Ultra 46.94 to 52.27 s), a laptop warming through its run. The
+GB10's third Vulkan round of the 2B and Ultra took 74.31 and 41.54 s,
+twice the first two: the box serves an LLM (vLLM holds 98 GB of its
+memory), which took work in that round. Its best is of the first two.
+
+Threads: CUDA took every core for all three models (16 on the 9950X, 20
+on the GB10 and the N1X, 8 on the 5700X, 14 on the i7-12800H). Vulkan took
+as many for Ultra and, for Cohere, the big cores alone where the CPU has
+two kinds (10 of 20 on the GB10 and the N1X, 6 of 14 on the i7-12800H).
+
+Transcripts: each path gave the same bytes in its three rounds. CUDA's 2B
+and Ultra are the same bytes on the 5090 (Windows and WSL alike, once the
+file names are written the same), the GB10, the A4000 and the 3060. Its
+nano is the same on the 5090 and the GB10, and different on the A4000 and
+the 3060, as sk4's choice by SM count allows ("CUDA against the CPU",
+above).
+
+The same tip passed check-c on the 5090 (Windows and WSL), the GB10, the
+N1X and the 3060 laptop, and cucheck (161/161) on all five GPUs.

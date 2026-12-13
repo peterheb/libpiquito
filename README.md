@@ -79,12 +79,13 @@ Snapdragon's NPU gives one within about a word in a thousand of it.
 ## How fast
 
 The twelve chapters of LibriVox's _Alice's Adventures in Wonderland_, 2
-hours 59 minutes, in seconds and times real time, at 1.0.0-rc.1:
+hours 59 minutes, in seconds and times real time, at 1.0.0-rc.1, and the
+RTX 5090 through CUDA since (2026-12-13):
 
 |                             | nano         | 2B           | Ultra        |
 | --------------------------- | ------------ | ------------ | ------------ |
 | Apple M4 Pro, Neural Engine | 16.1 (667x)  | 55.5 (193x)  | 23.3 (460x)  |
-| Ryzen 9 9950X, RTX 5090     | 12.0 (895x)  | 23.5 (457x)  | 8.2 (1,307x) |
+| Ryzen 9 9950X, RTX 5090     | 6.2 (1,739x) | 11.6 (925x)  | 5.5 (1,937x) |
 | Core i7-1185G7 laptop, CPU  | 132 (81x)    | 575 (19x)    | 211 (51x)    |
 | Raspberry Pi 5, CPU         | 479 (22x)    | 1,985 (5.4x) | 683 (16x)    |
 | Raspberry Pi 3B+, 1 GB, CPU | 5,695 (1.9x) |              | 9,060 (1.2x) |

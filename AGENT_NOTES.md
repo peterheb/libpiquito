@@ -168,6 +168,20 @@ whose CPU path is rc.1's; the 2B does not fit in its 1 GB. The CPU's
 transcript is the same bytes on all fourteen machines, model by model (nano
 `af661622ee69`, 2B `cc349e4ccb85`, Ultra `45c5e167c819`).
 
+Since rc.1 an NVIDIA GPU from Ampere on runs through CUDA by default
+(gpu/cu\_\*.c). The GPU rows above for the 5090, the GB10 and the N1X are
+Vulkan's, which `PKTITO_GPU_CUDA=0` still gives. Through CUDA at e977e80,
+2026-12-13 (gpu/CLIMB.md has the rounds, with Vulkan beside them; the
+N1X's Vulkan was slower that day than its row above, on main as well):
+
+|                                 | nano          | 2B           | Ultra         |
+| ------------------------------- | ------------- | ------------ | ------------- |
+| RTX 5090, Ryzen 9 9950X, Win 11 | 6.17 (1,739x) | 11.60 (925x) | 5.54 (1,937x) |
+| DGX Spark GB10, Linux           | 12.47 (861x)  | 28.33 (379x) | 10.92 (983x)  |
+| RTX Spark N1X, Windows 11       | 14.03 (765x)  | 28.40 (378x) | 16.24 (661x)  |
+| RTX A4000, Ryzen 7 5700X, Linux | 19.86 (540x)  | 35.08 (306x) | 17.37 (618x)  |
+| RTX 3060 Laptop, i7-12800H      | 21.23 (505x)  | 62.06 (173x) | 25.92 (414x)  |
+
 On the Neural Engine through the iOS app's debug bench, the iPhone 16e ran
 nano at 255x, the 2B at 50.0x and Ultra at 247x, its transcripts the M4
 Pro's Neural Engine's to the character, and the M1 iPad Pro at 303x, 21.5x
