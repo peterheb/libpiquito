@@ -206,63 +206,32 @@ static int load_ptx_module(pk_cu_ctx *c, const unsigned char *lz4, size_t lz4_le
     return cr == CUDA_SUCCESS ? 0 : -1;
 }
 
+/* The one PTX bundle's kernels, every one required: a driver that cannot
+ * compile it, or a bundle missing a kernel, leaves the GPU to Vulkan. */
 static int load_modules(pk_cu_ctx *c) {
     if (c->fn.ready) return 0;
-    if (load_ptx_module(c, pk_ptx_sm61_lz4, sizeof pk_ptx_sm61_lz4,
-                        pk_ptx_sm61_raw_len, &c->fn.mod_sm61) != 0)
+    if (load_ptx_module(c, pk_ptx_sm80_lz4, sizeof pk_ptx_sm80_lz4,
+                        pk_ptx_sm80_raw_len, &c->fn.mod) != 0)
         return -1;
-
-    CUmodule m61 = c->fn.mod_sm61;
-    int ok = 1;
-    ok &= c->cuModuleGetFunction(&c->fn.gemm_q8_dp4a,       m61, "gemm_q8_dp4a")       == CUDA_SUCCESS;
-    ok &= c->cuModuleGetFunction(&c->fn.quant_q8,           m61, "quant_q8")           == CUDA_SUCCESS;
-    ok &= c->cuModuleGetFunction(&c->fn.layernorm,          m61, "layernorm")          == CUDA_SUCCESS;
-    ok &= c->cuModuleGetFunction(&c->fn.conv3x3s2,          m61, "conv3x3s2")          == CUDA_SUCCESS;
-    ok &= c->cuModuleGetFunction(&c->fn.conv_glu_dw,        m61, "conv_glu_dw")        == CUDA_SUCCESS;
-    ok &= c->cuModuleGetFunction(&c->fn.pos_emb,            m61, "pos_emb")            == CUDA_SUCCESS;
-    ok &= c->cuModuleGetFunction(&c->fn.diar_ops,           m61, "diar_ops")           == CUDA_SUCCESS;
-    ok &= c->cuModuleGetFunction(&c->fn.cohere_swiglu,      m61, "cohere_swiglu")      == CUDA_SUCCESS;
-    ok &= c->cuModuleGetFunction(&c->fn.cohere_qknorm_rope, m61, "cohere_qknorm_rope") == CUDA_SUCCESS;
-    ok &= c->cuModuleGetFunction(&c->fn.rope_qk,            m61, "rope_qk")            == CUDA_SUCCESS;
-    ok &= c->cuModuleGetFunction(&c->fn.rel_attn,           m61, "rel_attn")           == CUDA_SUCCESS;
-    ok &= c->cuModuleGetFunction(&c->fn.rope_attn,          m61, "rope_attn")          == CUDA_SUCCESS;
-    ok &= c->cuModuleGetFunction(&c->fn.cohere_attn,        m61, "cohere_attn")        == CUDA_SUCCESS;
-    if (!ok) {
-        c->cuModuleUnload(c->fn.mod_sm61);
-        c->fn.mod_sm61 = NULL;
-        return -1;
-    }
-
-    /* Optional Cohere decoder kernels in mod_sm61 */
-    c->cuModuleGetFunction(&c->fn.dec_embed_step,    m61, "dec_embed_step");
-    c->cuModuleGetFunction(&c->fn.dec_gemm_q8,       m61, "dec_gemm_q8");
-    c->cuModuleGetFunction(&c->fn.dec_gemm_q8_qkv,   m61, "dec_gemm_q8_qkv");
-    c->cuModuleGetFunction(&c->fn.dec_gemm_q8_pair,  m61, "dec_gemm_q8_pair");
-    c->cuModuleGetFunction(&c->fn.dec_self_kv_store, m61, "dec_self_kv_store");
-    c->cuModuleGetFunction(&c->fn.dec_self_attn,     m61, "dec_self_attn");
-    c->cuModuleGetFunction(&c->fn.dec_cross_kv_pack, m61, "dec_cross_kv_pack");
-    c->cuModuleGetFunction(&c->fn.dec_cross_attn_q8, m61, "dec_cross_attn_q8");
-    c->cuModuleGetFunction(&c->fn.dec_argmax,        m61, "dec_argmax");
-
-    /* Load sm_80 INT8 Tensor Core module on Ampere / Ada / Hopper / Blackwell */
-    if (c->cc_major >= 8) {
-        if (load_ptx_module(c, pk_ptx_sm80_lz4, sizeof pk_ptx_sm80_lz4,
-                            pk_ptx_sm80_raw_len, &c->fn.mod_sm80) == 0) {
-            if (c->cuModuleGetFunction(&c->fn.gemm_q8_mma_128x64, c->fn.mod_sm80, "gemm_q8_mma_128x64") != CUDA_SUCCESS
-                || c->cuModuleGetFunction(&c->fn.gemm_q8_mma_64x32, c->fn.mod_sm80, "gemm_q8_mma_64x32") != CUDA_SUCCESS) {
-                c->cuModuleUnload(c->fn.mod_sm80);
-                c->fn.mod_sm80 = NULL;
-                c->fn.gemm_q8_mma_128x64 = NULL;
-                c->fn.gemm_q8_mma_64x32 = NULL;
-            } else {
-                c->cuModuleGetFunction(&c->fn.gemm_q8_mma_16x16_sk4,     c->fn.mod_sm80, "gemm_q8_mma_16x16_sk4");
-                c->cuModuleGetFunction(&c->fn.rope_attn_tf32_dk64,       c->fn.mod_sm80, "rope_attn_tf32_dk64");
-                c->cuModuleGetFunction(&c->fn.cohere_attn_tf32_dk96,     c->fn.mod_sm80, "cohere_attn_tf32_dk96");
-                c->cuModuleGetFunction(&c->fn.cohere_attn_tf32_dk128,    c->fn.mod_sm80, "cohere_attn_tf32_dk128");
-                c->cuModuleGetFunction(&c->fn.dec_gemm_q8_mma,           c->fn.mod_sm80, "dec_gemm_q8_mma");
-                c->cuModuleGetFunction(&c->fn.dec_gemm_q8_qkv_mma,       c->fn.mod_sm80, "dec_gemm_q8_qkv_mma");
-                c->cuModuleGetFunction(&c->fn.dec_gemm_q8_pair_mma,      c->fn.mod_sm80, "dec_gemm_q8_pair_mma");
-            }
+    static const struct { size_t off; const char *name; } k[] = {
+#define K(f) { offsetof(pk_cu_funcs, f), #f }
+        K(gemm_q8_mma_128x64), K(gemm_q8_mma_64x32), K(gemm_q8_mma_16x16_sk4),
+        K(rope_attn_tf32_dk64), K(cohere_attn_tf32_dk96), K(cohere_attn_tf32_dk128),
+        K(quant_q8), K(layernorm), K(conv3x3s2), K(conv_glu_dw), K(pos_emb), K(diar_ops),
+        K(cohere_swiglu), K(cohere_qknorm_rope), K(rope_qk), K(rel_attn), K(rope_attn),
+        K(cohere_attn),
+        K(dec_embed_step), K(dec_gemm_q8), K(dec_gemm_q8_qkv), K(dec_gemm_q8_pair),
+        K(dec_gemm_q8_mma), K(dec_gemm_q8_qkv_mma), K(dec_gemm_q8_pair_mma),
+        K(dec_self_kv_store), K(dec_self_attn), K(dec_cross_kv_pack), K(dec_cross_attn_q8),
+        K(dec_argmax),
+#undef K
+    };
+    for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
+        CUfunction *f = (CUfunction *)((char *)&c->fn + k[i].off);
+        if (c->cuModuleGetFunction(f, c->fn.mod, k[i].name) != CUDA_SUCCESS) {
+            c->cuModuleUnload(c->fn.mod);
+            memset(&c->fn, 0, sizeof c->fn);
+            return -1;
         }
     }
     c->fn.ready = 1;
@@ -271,8 +240,7 @@ static int load_modules(pk_cu_ctx *c) {
 
 static void unload_modules(pk_cu_ctx *c) {
     if (!c->fn.ready || atomic_load(&c->lost)) return;
-    if (c->fn.mod_sm80) c->cuModuleUnload(c->fn.mod_sm80);
-    if (c->fn.mod_sm61) c->cuModuleUnload(c->fn.mod_sm61);
+    if (c->fn.mod) c->cuModuleUnload(c->fn.mod);
     memset(&c->fn, 0, sizeof c->fn);
 }
 
@@ -442,7 +410,7 @@ CUresult pk_cu_launch_gemm(pk_cu_ctx *c, CUstream st, int tier,
         &R, &K, &T, &os,
         &w_off, &ws_off, &bias_off, &flags
     };
-    if (tier == PK_CU_TIER_1_Q8_MMA && c->fn.gemm_q8_mma_128x64) {
+    if (tier == PK_CU_TIER_1_Q8_MMA) {
         uint32_t sm    = (uint32_t)(c->sm_count > 0 ? c->sm_count : 64);
         uint32_t gx128 = (R + 127u) / 128u;
         uint32_t gy64  = (T + 63u) / 64u;
@@ -461,10 +429,7 @@ CUresult pk_cu_launch_gemm(pk_cu_ctx *c, CUstream st, int tier,
         return c->cuLaunchKernel(c->fn.gemm_q8_mma_128x64,
                                  gx128, gy64, 1u, 128u, 1u, 1u, 0u, st, params, NULL);
     }
-    uint32_t gx = (R + 63u) / 64u;
-    uint32_t gy = (T + 63u) / 64u;
-    return c->cuLaunchKernel(c->fn.gemm_q8_dp4a,
-                             gx, gy, 1u, 256u, 1u, 1u, 0u, st, params, NULL);
+    return CUDA_ERROR_INVALID_VALUE;
 }
 
 /* ------------------------------------------- CPU reference throughput --- */
@@ -544,9 +509,7 @@ static double measure_cpu_gmac(void) {
 /* ------------------------------------------- GPU sanity & timing probe --- */
 
 static double probe_tier(pk_cu_ctx *c, int tier, int sanity_only) {
-    if (tier == PK_CU_TIER_1_Q8_MMA && !c->fn.gemm_q8_mma_128x64)
-        return 0.0;
-    if (tier == PK_CU_TIER_2_Q8_DP4A && !c->fn.gemm_q8_dp4a)
+    if (tier != PK_CU_TIER_1_Q8_MMA)
         return 0.0;
 
     const uint32_t R = 4096u, K = 1024u, T = 256u;
@@ -655,7 +618,6 @@ static double probe_tier(pk_cu_ctx *c, int tier, int sanity_only) {
 
 static const char *tier_label(int tier) {
     if (tier == PK_CU_TIER_1_Q8_MMA)  return "tier1-q8-tc (mma.sync, exact)";
-    if (tier == PK_CU_TIER_2_Q8_DP4A) return "tier2-q8 (dp4a, exact)";
     return "";
 }
 
@@ -671,12 +633,10 @@ static pk_cu_ctx  g_ctx0;
 static pk_cu_ctx *g_cur        = &g_ctx0;
 static pk_cu_ctx *g_retired    = NULL;
 
+/* PKTITO_GPU_TIER=1 pins CUDA's one tier; 2 and 3 are Vulkan's tiers, so
+ * they leave an NVIDIA GPU to Vulkan (run_probe_body_locked) */
 static int env_want_tier(void) {
-    switch (pk_env_int("PKTITO_GPU_TIER", 0)) {
-    case 1: return PK_CU_TIER_1_Q8_MMA;
-    case 2: return PK_CU_TIER_2_Q8_DP4A;
-    }
-    return 0;
+    return pk_env_int("PKTITO_GPU_TIER", 0) == 1 ? PK_CU_TIER_1_Q8_MMA : 0;
 }
 
 static int open_device_ctx(pk_cu_ctx *c, CUdevice dev) {
@@ -688,7 +648,10 @@ static int open_device_ctx(pk_cu_ctx *c, CUdevice dev) {
         || c->cuDeviceTotalMem(&vram, dev) != CUDA_SUCCESS)
         return -1;
     c->cuDeviceGetAttribute(&integ, CU_DEVICE_ATTRIBUTE_INTEGRATED, dev);
-    if (maj < 6 || (maj == 6 && min < 1) || vram < PK_CU_MIN_VRAM)
+    /* sm_80 (Ampere) and later: the int8 tensor-core GEMMs, cp.async and the
+     * TF32 attention all need it, and no older GPU was measured; Pascal,
+     * Volta and Turing are Vulkan's */
+    if (maj < 8 || vram < PK_CU_MIN_VRAM)
         return -1;
 
     CUcontext ctx = NULL;
@@ -754,6 +717,11 @@ static void run_probe_body_locked(void) {
     pk_gpu_info *info = &g_cur->info;
     info->status = PK_GPU_NONE;
 
+    const int tier_env = pk_env_int("PKTITO_GPU_TIER", 0);
+    if (tier_env >= 2) {
+        snprintf(info->reason, sizeof info->reason, "PKTITO_GPU_TIER=%d is a Vulkan tier", tier_env);
+        return;
+    }
     g_cur->lib = dl_open_cuda();
     if (!g_cur->lib) {
 #ifdef _WIN32
@@ -811,22 +779,15 @@ static void run_probe_body_locked(void) {
         int    pick_t = PK_CU_TIER_NONE;
         double pick_g = 0.0;
 
-        if (!want_tier && is_gb && g_cur->fn.gemm_q8_mma_128x64) {
+        if (!want_tier && is_gb) {
             if (probe_tier(g_cur, PK_CU_TIER_1_Q8_MMA, 1) > 0.0) {
                 pick_t = PK_CU_TIER_1_Q8_MMA;
                 pick_g = 24000.0;
             }
         }
         if (pick_t == PK_CU_TIER_NONE) {
-            double g1 = 0.0, g2 = 0.0;
-            if ((!want_tier || want_tier == PK_CU_TIER_1_Q8_MMA) && g_cur->fn.gemm_q8_mma_128x64)
-                g1 = probe_tier(g_cur, PK_CU_TIER_1_Q8_MMA, 0);
-            if ((!want_tier && g1 <= 0.0 && !atomic_load(&g_cur->lost))
-                || want_tier == PK_CU_TIER_2_Q8_DP4A)
-                g2 = probe_tier(g_cur, PK_CU_TIER_2_Q8_DP4A, 0);
-
-            if (g1 > 0.0)      { pick_t = PK_CU_TIER_1_Q8_MMA;  pick_g = g1; }
-            else if (g2 > 0.0) { pick_t = PK_CU_TIER_2_Q8_DP4A; pick_g = g2; }
+            double g1 = probe_tier(g_cur, PK_CU_TIER_1_Q8_MMA, 0);
+            if (g1 > 0.0) { pick_t = PK_CU_TIER_1_Q8_MMA; pick_g = g1; }
         }
 
         if (atomic_load(&g_cur->lost)) {
@@ -857,7 +818,7 @@ static void run_probe_body_locked(void) {
     if (best_idx < 0 || best_tier == PK_CU_TIER_NONE) {
         close_device_ctx(g_cur);
         dl_close(g_cur->lib); g_cur->lib = NULL;
-        snprintf(info->reason, sizeof info->reason, "no compatible CUDA GPU (requires sm_61+)");
+        snprintf(info->reason, sizeof info->reason, "no CUDA GPU of sm_80 or later (older ones are Vulkan's)");
         return;
     }
 

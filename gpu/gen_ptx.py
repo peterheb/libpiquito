@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Compile gpu/cuda/*.cu to PTX 7.0 via clang + llc and emit gpu/kernels_ptx.h.
 
-Zero CUDA Toolkit is needed to compile or check: clang (with -nocudainc
--nocudalib) + llc emit portable PTX ISA 7.0 targeting:
-  - sm_61 (Pascal..Blackwell): dp4a GEMM, encoder/diarizer/decoder ops & attention
-  - sm_80 (Ampere..Blackwell): INT8 Tensor Core mma.sync.m16n8k32 GEMMs
-
-PTX bundles are stored as LZ4-block compressed byte arrays (~65 KB total in the
-compiled binary, keeping pktito well under its 20 MB footprint) and decompressed
-in ~50 us at runtime with a 30-line zero-dependency C11 decoder in cu_device.c.
+No CUDA toolkit is needed to compile or check: clang (with -nocudainc
+-nocudalib) and llc emit one PTX ISA 7.0 bundle for sm_80, which the driver
+compiles for the GPU it runs on (Ampere and every later NVIDIA GPU; older
+ones are left to Vulkan, gpu/cu_device.c). The bundle is stored as an LZ4
+block and decompressed at run time by the bounds-checked C11 decoder in
+gpu/cu_device.c; its size is in the generated header's comment. --check
+compares bytes, so it holds only for the clang that wrote the header (named
+in its first line).
 
 Usage:
   python3 gpu/gen_ptx.py            # write gpu/kernels_ptx.h
@@ -22,13 +22,14 @@ import shutil
 import subprocess
 
 BUNDLES = [
-    ("sm61", "sm_61", ["gemm_q8_dp4a.cu", "enc_ops.cu", "enc_attn.cu"]),
-    ("sm80", "sm_80", ["gemm_q8_mma.cu"]),
+    ("sm80", "sm_80", ["enc_ops.cu", "enc_attn.cu", "cohere_dec.cu", "gemm_q8_mma.cu"]),
 ]
 
 
 def clang_version():
-    out = subprocess.check_output(["clang", "--version"], text=True, stderr=subprocess.STDOUT)
+    out = subprocess.check_output(
+        ["clang", "--version"], text=True, stderr=subprocess.STDOUT
+    )
     return out.splitlines()[0].strip() if out.strip() else "unknown"
 
 
@@ -52,7 +53,7 @@ def lz4_block_compress(src: bytes) -> bytes:
     n = len(src)
     out = bytearray()
     if n < 13:
-        tok = (min(n, 15) << 4)
+        tok = min(n, 15) << 4
         out.append(tok)
         if n >= 15:
             rem = n - 15
@@ -207,7 +208,9 @@ def compile_bundle(cuda_dir, arch, files):
         capture_output=True,
     )
     if p1.returncode != 0:
-        raise RuntimeError(f"clang failed for {arch}:\n{p1.stderr.decode('utf-8', 'replace')}")
+        raise RuntimeError(
+            f"clang failed for {arch}:\n{p1.stderr.decode('utf-8', 'replace')}"
+        )
 
     p2 = subprocess.run(
         ["llc", "-march=nvptx64", f"-mcpu={arch}", "-mattr=+ptx70", "-o", "-"],
@@ -215,20 +218,21 @@ def compile_bundle(cuda_dir, arch, files):
         capture_output=True,
     )
     if p2.returncode != 0:
-        raise RuntimeError(f"llc failed for {arch}:\n{p2.stderr.decode('utf-8', 'replace')}")
+        raise RuntimeError(
+            f"llc failed for {arch}:\n{p2.stderr.decode('utf-8', 'replace')}"
+        )
 
     ptx = strip_ptx(p2.stdout.decode("utf-8"))
 
     # Optional sanity check via ptxas if installed on the developer's machine.
-    # Pass -arch=sm_80 (CUDA 13 ptxas dropped offline sm_61 SASS output, while
-    # forward-compiling .target sm_61 PTX -> sm_80 validates every instruction).
     ptxas = shutil.which("ptxas") or (
-        "/usr/local/cuda/bin/ptxas" if os.path.exists("/usr/local/cuda/bin/ptxas") else None
+        "/usr/local/cuda/bin/ptxas"
+        if os.path.exists("/usr/local/cuda/bin/ptxas")
+        else None
     )
     if ptxas:
-        val_arch = "sm_80" if arch in ("sm_61", "sm_75") else arch
         p3 = subprocess.run(
-            [ptxas, f"-arch={val_arch}", "-", "-o", "/dev/null"],
+            [ptxas, f"-arch={arch}", "-", "-o", "/dev/null"],
             input=ptx.encode("utf-8"),
             capture_output=True,
         )
@@ -259,12 +263,7 @@ def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cuda_dir = os.path.join(root, "gpu", "cuda")
 
-    bundles = []
-    for name, arch, files in BUNDLES:
-        flist = list(files)
-        if name == "sm61" and os.path.exists(os.path.join(cuda_dir, "cohere_dec.cu")):
-            flist.append("cohere_dec.cu")
-        bundles.append((name, arch, flist))
+    bundles = BUNDLES
 
     ver = clang_version()
     lines = [
@@ -319,9 +318,13 @@ def main():
             )
             return
         if was != ver:
-            print(f"CANNOT CHECK: {args.out} written by {was}; differs under {ver}: {', '.join(differ)}")
+            print(
+                f"CANNOT CHECK: {args.out} written by {was}; differs under {ver}: {', '.join(differ)}"
+            )
             raise SystemExit(2)
-        raise SystemExit(f"FAIL: {args.out} out of date ({', '.join(differ)}); rerun gpu/gen_ptx.py")
+        raise SystemExit(
+            f"FAIL: {args.out} out of date ({', '.join(differ)}); rerun gpu/gen_ptx.py"
+        )
 
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(rendered)

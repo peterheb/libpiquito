@@ -12,10 +12,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* One tier: int8 tensor-core GEMMs (mma.sync.m16n8k32) on sm_80 and later.
+ * Older NVIDIA GPUs are left to Vulkan (cu_device.c, open_device_ctx). */
 enum {
     PK_CU_TIER_NONE        = 0,
-    PK_CU_TIER_1_Q8_MMA    = 1, /* sm_80+ INT8 Tensor Core mma.sync.m16n8k32, exact qb=32 */
-    PK_CU_TIER_2_Q8_DP4A   = 2  /* sm_61+ dp4a 64x64, exact qb=32 */
+    PK_CU_TIER_1_Q8_MMA    = 1
 };
 
 enum {
@@ -33,10 +34,8 @@ typedef struct {
 
 typedef struct {
     int        ready;
-    CUmodule   mod_sm61;
-    CUmodule   mod_sm80;
+    CUmodule   mod;
 
-    CUfunction gemm_q8_dp4a;
     CUfunction gemm_q8_mma_128x64;
     CUfunction gemm_q8_mma_64x32;
     CUfunction gemm_q8_mma_16x16_sk4;
@@ -56,7 +55,7 @@ typedef struct {
     CUfunction rope_attn;
     CUfunction cohere_attn;
 
-    /* Cohere decoder kernels (loaded when present in mod_sm61 / mod_sm80) */
+    /* Cohere decoder kernels */
     CUfunction dec_embed_step;
     CUfunction dec_gemm_q8;
     CUfunction dec_gemm_q8_qkv;
@@ -168,7 +167,7 @@ void       pk_cu_stager_init(pk_cu_ctx *c, pk_cu_stager *s, size_t cap);
 int        pk_cu_stager_put(pk_cu_ctx *c, pk_cu_stager *s, CUdeviceptr dst, const void *src, size_t size);
 void       pk_cu_stager_free(pk_cu_ctx *c, pk_cu_stager *s);
 
-/* GEMM dispatch helper (chooses MMA 128x64 / MMA 64x32 / dp4a automatically) */
+/* GEMM dispatch helper (chooses MMA 128x64, 64x32 or 16x16 split-K by shape) */
 CUresult   pk_cu_launch_gemm(pk_cu_ctx *c, CUstream st, int tier,
                              CUdeviceptr W, CUdeviceptr F, CUdeviceptr Aq, CUdeviceptr Ad,
                              CUdeviceptr Out, uint32_t R, uint32_t K, uint32_t T, uint32_t os,

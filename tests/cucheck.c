@@ -155,12 +155,10 @@ static void test_gemm(pk_cu_ctx *c) {
         pk_cu_upload(c, bad.ptr, ad, (size_t)T * nb * sizeof(float));
 
         const struct { const char *name; CUfunction fn; uint32_t gx, gy, bs; } variants[] = {
-            { "gemm_dp4a",      c->fn.gemm_q8_dp4a,       (R + 63u) / 64u,  (T + 63u) / 64u, 256u },
             { "gemm_mma_64x32", c->fn.gemm_q8_mma_64x32,  (R + 63u) / 64u,  (T + 31u) / 32u, 128u },
             { "gemm_mma_128x64",c->fn.gemm_q8_mma_128x64, (R + 127u) / 128u,(T + 63u) / 64u, 128u },
         };
-        for (size_t vi = 0; vi < 3; vi++) {
-            if (!variants[vi].fn) continue;
+        for (size_t vi = 0; vi < sizeof variants / sizeof variants[0]; vi++) {
             pk_cu_upload(c, bout.ptr, init, (size_t)T * os * sizeof(float));
             uint32_t w_off = 0, ws_off = 0, b_off = R;
             void *params[13] = {
@@ -1237,7 +1235,7 @@ int main(void) {
         printf("cucheck: FAILED (%d/%d)\n", g_fail, g_cases);
         return 1;
     }
-    printf("cucheck: %d/%d ok (0 bit-diffs on GEMM MMA, dp4a, quant, conv3x3s2, pos_emb, dec_embed, dec_argmax)\n",
+    printf("cucheck: %d/%d ok (0 bit-diffs on GEMM MMA, quant, conv3x3s2, pos_emb, dec_embed, dec_argmax)\n",
            g_cases, g_cases);
     return 0;
 }

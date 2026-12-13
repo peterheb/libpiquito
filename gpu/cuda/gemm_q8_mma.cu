@@ -10,7 +10,6 @@
  *   gemm_q8_mma_128x64 : 128x64 output tile, 4 warps (128 threads), large R*T
  *   gemm_q8_mma_64x32  :  64x32 output tile, 4 warps (128 threads), small/medium T
  */
-#define PK_CU_SM80 1
 #include "cu_defs.cuh"
 
 extern "C" __global__ void gemm_q8_mma_128x64(

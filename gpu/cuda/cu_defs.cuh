@@ -1,12 +1,13 @@
 /* Self-contained, zero-CUDA-SDK PTX 7.0 device header for pktito CUDA kernels.
  *
- * Compiled offline by gpu/gen_ptx.py via:
- *   clang -x cuda --cuda-device-only --cuda-gpu-arch=sm_61|sm_80 -nocudainc -nocudalib
- *         -ffp-contract=off -emit-llvm -S -O3 ... | llc -march=nvptx64 -mcpu=... -mattr=+ptx70
+ * Compiled offline by gpu/gen_ptx.py, as one translation unit of every
+ * gpu/cuda/*.cu, via:
+ *   clang -x cuda --cuda-device-only --cuda-gpu-arch=sm_80 -nocudainc -nocudalib
+ *         -ffp-contract=off -emit-llvm -S -O3 ... | llc -march=nvptx64 -mcpu=sm_80 -mattr=+ptx70
  *
  * Every rounding-sensitive arithmetic op uses explicit PTX rounding modifiers
- * (fma.rn.f32, mul.rn.f32, add.rn.f32, div.rn.f32, sqrt.rn.f32, cvt.rni.s32.f32)
- * so GEMM and quantization match backend/ref bit for bit across Pascal..Blackwell.
+ * (fma.rn.f32, mul.rn.f32, add.rn.f32, div.rn.f32, sqrt.rn.f32, cvt.rni.s32.f32),
+ * so that one kernel gives the same bits on every GPU it runs on.
  */
 #ifndef PK_CU_DEFS_CUH
 #define PK_CU_DEFS_CUH
@@ -316,7 +317,6 @@ static __device__ inline void cu_quant8_group(
            | (((u32)q3 & 0xFFu) << 24u);
 }
 
-#ifdef PK_CU_SM80
 static __device__ inline u32 cvta_shared_u32(const void *p) {
     u64 r;
     asm("cvta.to.shared.u64 %0, %1;" : "=l"(r) : "l"(p));
@@ -354,6 +354,5 @@ static __device__ inline float ex2_approx(float x) {
     asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(r) : "f"(x));
     return r;
 }
-#endif
 
 #endif /* PK_CU_DEFS_CUH */
