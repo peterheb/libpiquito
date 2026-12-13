@@ -263,6 +263,32 @@ if [ "$gpu_runs" = 1 ]; then
     && [ "$gdiff" -le 8 ] \
     && echo "test.wav: --gpu stable 3/3 and within CPU ref ($gdiff word lines)" \
     || { rm -f $g-*; echo "test.wav: FAIL - --gpu transcript unstable or diverged from CPU"; exit 1; }
+  # A device that is lost (gpu/vk_device.c): Windows resets a GPU that does not answer, and a
+  # driver may never return from destroying what the device held. PKTITO_GPU_STALL=n gives up on
+  # the process's nth wait at once, wherever it falls - the probe's timing, a weight's upload, an
+  # encode - which is the same path. Each run must end, and with a whole transcript where it has
+  # one: unasked, the CPU takes the encoder and the run ends 0; under --gpu it ends 1 and says
+  # either that the CPU ran the rest or that no GPU runs the encoder here. Past the last wait
+  # the run is the GPU's.
+  st_cpu=0 st_none=0 st_gpu=0
+  for n in 1 2 3 5 8 13 21 34 55 89 144 233 377 610 987; do
+    PKTITO_GPU_STALL=$n ./pktito-c -m "$MODEL" tests/data/test.wav 2> $g-st.err | tr -s ' \t\r\n' '\n' > $g-st.w \
+      && [ "$(diff -u $g-cpu.w $g-st.w | grep -c '^[+-][^+-]' || true)" -le 8 ] \
+      || { cat $g-st.err >&2; rm -f $g-*; echo "test.wav: FAIL - PKTITO_GPU_STALL=$n, unasked: no whole transcript"; exit 1; }
+    if PKTITO_GPU_STALL=$n ./pktito-c --gpu -m "$MODEL" tests/data/test.wav > $g-st.out 2> $g-st.err; then
+      st_gpu=$((st_gpu + 1))
+    elif grep -q 'the CPU ran the rest' $g-st.err; then
+      st_cpu=$((st_cpu + 1))
+      tr -s ' \t\r\n' '\n' < $g-st.out > $g-st.w
+      [ "$(diff -u $g-cpu.w $g-st.w | grep -c '^[+-][^+-]' || true)" -le 8 ] \
+        || { rm -f $g-*; echo "test.wav: FAIL - PKTITO_GPU_STALL=$n --gpu: the CPU's rest is not whole"; exit 1; }
+    elif grep -q 'no GPU runs the encoder here' $g-st.err; then
+      st_none=$((st_none + 1))
+    else
+      cat $g-st.err >&2; rm -f $g-*; echo "test.wav: FAIL - PKTITO_GPU_STALL=$n --gpu ended another way"; exit 1
+    fi
+  done
+  echo "test.wav: a GPU lost at any wait leaves the run whole (--gpu: $st_none before the model, $st_cpu the CPU ran the rest, $st_gpu past the last wait)"
   cf=models/cohere-transcribe-2.0-nano.pkf
   if [ -f "$cf" ]; then
     ./pktito-c --cpu -m "$cf" tests/data/test.wav | tr -s ' \t\r\n' '\n' > $g-ccpu.w \

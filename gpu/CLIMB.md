@@ -1191,3 +1191,184 @@ commands on both Intel hosts. Little change on Iris Xe. On
 the N1X the second saved is per process. The first open
 remains expensive and repeated transcriptions on the same
 loaded engine do not pay it again.
+
+## 2026-12-12 — a lost device, the storage bit, and the device's features
+
+### The stall on the N1X: Windows resets the GPU, and a destroy never returns
+
+AliceBench on 1.0.0-rc.1 (`deaf857`): Cohere 2B on the RTX Spark N1X's
+GPU (Windows 11 on Arm, driver 32.0.16.1742, Vulkan 1.4.351, tier 1)
+stopped mid-chapter and never finished, the process at 11% CPU and the GPU
+idle, for 8,331 s until stopped by hand. Passes over the twelve chapters
+(10,731 s of audio, 48 to 70 s a pass) were then run until it happened
+again, with lldb writing the main thread's stack words when a pass went
+past 150 s:
+
+| build                                      | passes | resets by Windows | stalls |
+| ------------------------------------------ | -----: | ----------------: | -----: |
+| rc.1 as it is                              |     78 |                 3 |      3 |
+| rc.1 with the storage bit corrected, below |     21 |                 1 |      1 |
+| this change                                |     22 |                 1 |      0 |
+
+Both captured stacks are the same. The main thread is in
+`pk_vk_cohere_free`, returning to vk_cohere.c:981: the call above it is
+`vkDestroyCommandPool`. It was called from `pk_cohere_drop_gpu`, from
+`co_run_chunks_gpu` at cohere.c:1445: a batch had failed and the encoder
+was being freed so the CPU could finish. Inside nvogla64.dll the thread
+spins (SwitchToThread, NtDelayExecution) and a driver thread polls a
+timer. The pool's workers are all parked.
+
+Windows's logs hold the reason the batch failed. At each stall, within the
+minute: `nvlddmkm` event 153 in System, and in Application a
+LiveKernelEvent 141, bucket `LKD_0x141_Tdr:6_IMAGE_nvlddmkm.sys_Blackwell`.
+Windows found the GPU not answering and reset it, and the Vulkan device was
+lost. Five resets on 2026-12-12 (18:19:57, 20:57:44, 22:34:19, 22:37:19
+and 22:43:39), one for each stall and one in a pass of this change. All
+five fell 40 to 50 s into a pass, in chapters 9 to 12.
+
+What resets the GPU is not known, and is not this program's use of Vulkan
+as far as the validation layer sees (below): the pass that was reset with
+this change ran a build the layer reports nothing for. Nothing else was
+using the GPU (`\GPU Engine` counters: this process alone), the machine
+had 51 of 64 GB free, and TdrDelay is Windows's default. The storage bit is
+not the cause: the build with only that corrected stalled the same way one
+pass after the unmodified one.
+
+**Kept: a device one submission failed on is not touched again**
+(`c->lost`, vk_device.c). No later submission, no destroy of anything it
+holds, no model opened on it for the rest of the process; the encoder's
+caller falls back to the CPU as it did for any failed encode. Every
+submission now goes through one function, `pk_vk_submit_locked`, which
+also bounds the wait at 120 s (longer for a GPU measured slower than the
+CPU), so a submission that never finishes cannot hold a transcript either.
+`PKTITO_GPU_STALL=n` gives up on the nth wait at once; tests/check-c.sh
+runs fifteen values of n over test.wav, unasked and under `--gpu`.
+
+On the N1X, the pass of this change that Windows reset ended by itself:
+82.07 s against the GPU's 48 to 52, exit 0, 27,120 words. On the GB10,
+with the wait given up on mid-chapter (chapter 10, 1,368 s, 2B):
+
+| wait given up on | unasked               | `--gpu`                                       |
+| ---------------: | --------------------- | --------------------------------------------- |
+|              2nd | exit 0, 23.0 s, whole | exit 1, 22.1 s, whole, "the CPU ran the rest" |
+|              6th | exit 0, 19.7 s, whole | exit 1, 18.9 s, whole, "the CPU ran the rest" |
+|             12th | exit 0, 10.7 s, whole | exit 1, 9.8 s, whole, "the CPU ran the rest"  |
+|             none | exit 0, 5.3 s         | exit 0, 4.4 s                                 |
+
+Whole is 2,072 words, the CPU's count. A lost device's memory stays until
+the process ends, and a process that lost its GPU stays on the CPU: a new
+device after a reset is not attempted.
+
+### The submission's size
+
+**Kept: `PK_VK_PART_S` 0.1, from 0.4.** With `PKTITO_GPU_PROFILE=1` now
+printing a batch's longest submission, 2B's batches of four on the N1X run
+0.38 s at the median, and now and then one wait is 0.5 to 0.9 s longer
+than the work. Six passes over the book at each size, in turn, the same
+transcript every pass (`75f89e946f14`) and no reset in the eighteen:
+
+| `PK_VK_PART_S` | pass, s (six)                            | median | submissions a pass | a batch's longest: median | the five longest, ms        |
+| -------------: | ---------------------------------------- | -----: | -----------------: | ------------------------: | --------------------------- |
+|            0.4 | 51.89, 47.65, 51.43, 54.86, 47.94, 63.26 |  51.66 |                145 |                    377 ms | 994, 1014, 2190, 2993, 3106 |
+|            0.1 | 49.48, 48.24, 52.75, 51.76, 49.00, 56.07 |  50.62 |                434 |                    113 ms | 836, 846, 920, 942, 961     |
+|           0.05 | 48.53, 48.33, 56.23, 49.48, 50.63, 56.98 |  50.05 |                865 |                     58 ms | 647, 649, 658, 697, 738     |
+
+Three submissions of 869 at 0.4 ran past Windows's 2 s, and none of 2,606
+at 0.1 reached 1 s. None of the three was reset, so this is not shown to
+be what resets the GPU; it is the one thing measured here that crosses the
+delay Windows documents, and the smaller size takes it away for no time
+on this machine. The 0.5 to 0.9 s waits are there at every size; they are
+most of why this machine's GPU rounds vary more than any other's, and what
+they are is open.
+
+The same two sizes elsewhere, three rounds each in turn, the same
+transcript at both:
+
+| machine, input                      | model | 0.4, s              | 0.1, s              | submissions | longest, ms |
+| ----------------------------------- | ----- | ------------------- | ------------------- | ----------- | ----------- |
+| GB10, the book                      | nano  | 13.96, 14.11, 14.23 | 14.00, 14.18, 14.21 | 113, 116    | 90, 89      |
+|                                     | 2B    | 38.13, 38.20, 38.23 | 38.32, 38.17, 38.29 | 115, 391    | 356, 121    |
+|                                     | Ultra | 16.70, 16.64, 16.59 | 16.78, 16.64, 16.80 | 108, 201    | 136, 115    |
+|                                     | v2    | 16.75, 16.71, 16.74 | 16.75, 16.77, 16.80 | 121, 216    | 135, 117    |
+| 12900HK Iris Xe, `--gpu`, chapter 1 | nano  | 4.24, 4.21, 4.18    | 4.24, 4.22, 4.22    | 25, 48      | 204, 162    |
+|                                     | 2B    | 14.96, 14.97, 14.95 | 15.00, 15.01, 15.06 | 47, 164     | 545, 158    |
+|                                     | Ultra | 6.09, 6.09, 6.09    | 6.13, 6.14, 6.14    | 26, 72      | 260, 131    |
+
+At most 0.8% slower (Ultra on the Iris Xe, where the GPU is not the
+default), and inside the rounds' spread on the GB10 but for Ultra's 0.6%.
+
+### The storage bit
+
+`VK_LAYER_KHRONOS_validation` 1.4.328 on the GB10, rc.1, every message:
+`VUID-VkWriteDescriptorSet-descriptorType-00331`, a buffer created with
+TRANSFER_SRC | TRANSFER_DST | VERTEX_BUFFER bound as a storage buffer.
+gpu/vk_min.h had `VK_BUFFER_USAGE_STORAGE_BUFFER_BIT = 0x80`, which is the
+vertex buffer's bit; storage is 0x20. Every buffer a shader reads or writes
+was created without the usage it was bound with. No driver here objected
+or computed anything else for it: the transcripts below are the same bytes
+with it corrected.
+
+vk_min.h was then compared with Khronos's `vulkan_core.h` (header 371) by
+compiling both: 89 constants, the one above wrong; 48 structs and 236
+fields at Khronos's offsets on 64-bit targets, with
+`VkPhysicalDeviceProperties` aligned to 4 for Khronos's 8 (now 8); 60
+function-pointer types the same. On a 32-bit target 14 to 25 of the
+layouts differ, so the header now refuses to compile there and the
+Makefile's `VULKAN` default is 0 for one. After this change: 90 constants,
+none wrong, and no layout difference.
+
+### The device's features
+
+`open_physical_device` handed back to `vkCreateDevice` the feature structs
+the driver had filled, which enabled everything the device has. It now
+enables what the shaders' SPIR-V declares and no more: 16-bit storage and
+float16, the 4x8 integer dot product, the subgroup size control and
+cooperative matrices of tier 1, and the Vulkan memory model, which
+`gemm_w8a16_t1` alone is compiled to (the layer named it when the first
+narrowing left it out: `VUID-VkShaderModuleCreateInfo-pCode-08740`). The
+1.3 structs are chained only where the instance was created at 1.3: the
+loader's fallback to 1.2 used to leave them in the chain on a 1.3 device.
+
+### Checks
+
+GB10 (Vulkan 1.4.312, tier 1), this change: `make check-c` passes, with
+the new line "a GPU lost at any wait leaves the run whole (--gpu: 1 before
+the model, 3 the CPU ran the rest, 11 past the last wait)". The validation
+layer with thread safety, synchronization and no message limit reports
+nothing for tests/vkcheck, v2 (default and tiers 1, 2 and 3 forced), v3,
+Ultra, nano (default and tiers 1, 2 and 3), 2B, the diarizer, and a run
+with a wait given up on.
+
+AliceBench's book on the GB10's GPU, rc.1 against this change before the
+submission's size changed (the table above has it after), seconds:
+
+| model | rc.1 (three)        | this change (three) | transcript           |
+| ----- | ------------------- | ------------------- | -------------------- |
+| nano  | 14.38, 14.22, 14.19 | 14.25, 14.25, 14.34 | `d1f00a9720b2`, both |
+| 2B    | 38.63, 38.22, 38.27 | 38.20, 38.27, 38.17 | `f7818b96eea0`, both |
+| Ultra | 16.77, 16.65, 16.63 | 16.74, 16.73, 16.69 | `ebdc3aee4b4e`, both |
+
+The 12900HK's Iris Xe (Vulkan 1.4.354): `make check-c FORCED_GPU=1`
+passes ("--gpu: 1 before the model, 4 the CPU ran the rest, 10 past the
+last wait"). The RTX Spark N1X (Windows 11 on Arm, llvm-mingw clang):
+tests\check-c.ps1 passes with the same check ("9 before the model, 0 the
+CPU ran the rest, 6 past the last wait": the timing of a GPU that is not
+listed takes the first waits there, and v2's test.wav has few after it;
+the pass Windows reset is this machine's run of that path).
+
+### Iris Xe stays on the CPU
+
+Unlisted, an Iris Xe was timed against the CPU at every start, and the
+timing moves across the 1.50x bar, so one laptop's diarizer ran on either
+device from run to run (AliceBench chapter 1, 640 s, rc.1, `speakers`):
+
+| machine                   | probes, GPU over CPU    | at or over 1.50x | default runs on the GPU | CPU, s           | `--gpu`, s       |
+| ------------------------- | ----------------------- | ---------------: | ----------------------: | ---------------- | ---------------- |
+| 12900HK, Linux (ADL GT2)  | 0.67 to 1.5x, 20 probes |          2 of 20 |                  2 of 6 | 3.98, 3.99, 3.99 | 3.69, 3.68, 3.68 |
+| 1185G7, Windows (TGL GT2) | 1.31 to 2.4x, 12 probes |         10 of 12 |                  6 of 6 | 4.42, 4.48, 4.53 | 4.22, 4.22, 4.22 |
+
+The GPU's output is the same from run to run and is not the CPU's. For
+1.06 to 1.08x that is not worth a default that changes between runs or
+leaves `ref`'s bits, so `k_unified_devs` lists "Xe Graphics" with no model:
+the CPU, by the list, with no timing run. `--gpu` takes it as before, on
+tier 2. The reason line reads "measured no faster than the CPU".

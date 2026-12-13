@@ -25,6 +25,7 @@ static const struct {
     { "PKTITO_GPU_BATCH", 1, 4, NULL, "the chunks encoded together, 1 to 4" },
     { "PKTITO_GPU_CHECK", 1, 1, NULL, "1" },
     { "PKTITO_GPU_PROFILE", 1, 1, NULL, "1" },
+    { "PKTITO_GPU_STALL", 1, 1000000, NULL, "the wait to give up on, counted from 1" },
     { "PKTITO_ANE_INFLIGHT", 1, 4, NULL, "the predictions in flight, 1 to 4" },
     { "PKTITO_ANE_LOG", 1, 1, NULL, "1" },
     { "PKTITO_COHERE_BATCH", 1, 16, NULL, "the chunks decoded together, 1 to 16" },

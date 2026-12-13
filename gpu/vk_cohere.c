@@ -2,7 +2,7 @@
  * Runs 2D subsampling (conv0+SiLU -> dw1 -> pw1+SiLU -> dw2 -> pw2+SiLU -> sub_out),
  * all FastConformer layers (FF1 SwiGLU, per-head QK-RMSNorm + RoPE FlashAttention,
  * fused GLU+DWConv+BN+SiLU, FF2 SwiGLU, with optional alignment tap copies hc/hb),
- * and final RMSNorm in submissions capped at PK_VK_PART_S (~0.4 s).
+ * and final RMSNorm in submissions capped at PK_VK_PART_S (~0.1 s).
  *
  * Weights are cached read-only per (pk_model*, tier) and released when
  * pk_model_free() calls pk_vk_cohere_release().
@@ -350,14 +350,7 @@ static vk_co_model *upload_co_model(pk_vk_ctx *c, const pk_model *m, int tier) {
             VkBufferCopy reg = { 0, 0, bsz };
             c->vkCmdCopyBuffer(c->xfer_cmd, stg.buf, cm->w_bufs[bi].buf, 1, &reg);
             c->vkEndCommandBuffer(c->xfer_cmd);
-            c->vkResetFences(c->dev, 1, &c->xfer_fen);
-            VkSubmitInfo si = {0};
-            si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-            si.commandBufferCount = 1;
-            si.pCommandBuffers = &c->xfer_cmd;
-            VkResult vr = c->vkQueueSubmit(c->queue, 1, &si, c->xfer_fen);
-            if (vr == VK_SUCCESS)
-                vr = c->vkWaitForFences(c->dev, 1, &c->xfer_fen, VK_TRUE, UINT64_MAX);
+            VkResult vr = pk_vk_submit_locked(c, c->xfer_cmd, c->xfer_fen);
             pk_lock_give(c->q_lock);
             pk_vk_buf_free(c, &stg);
             if (vr != VK_SUCCESS) ok = 0;
@@ -495,7 +488,8 @@ struct pk_vk_cohere {
     double layer_s;
 };
 
-#define PK_VK_PART_S 0.4
+/* gpu/vk_parakeet.c's, and its reasons */
+#define PK_VK_PART_S 0.1
 
 static uint32_t part_layers(const pk_vk_cohere *g, uint32_t Ttot, uint32_t left) {
     if (g->layer_s <= 0.0)
@@ -504,7 +498,8 @@ static uint32_t part_layers(const pk_vk_cohere *g, uint32_t Ttot, uint32_t left)
     return n < 1.0 ? 1u : n >= (double)left ? left : (uint32_t)n;
 }
 
-static int run_part(pk_vk_cohere *g, VkCommandBuffer cmd, uint32_t layers, uint32_t Ttot, double *spent) {
+static int run_part(pk_vk_cohere *g, VkCommandBuffer cmd, uint32_t layers, uint32_t Ttot, double *spent,
+                    double *longest) {
     pk_vk_ctx *c = g->c;
     if (pk_vk_cmd_done(c, cmd) != 0)
         return -1;
@@ -515,6 +510,8 @@ static int run_part(pk_vk_cohere *g, VkCommandBuffer cmd, uint32_t layers, uint3
     const double s = pk_os_now() - t0;
     g->layer_s = s / ((double)layers * (double)Ttot);
     *spent += s;
+    if (s > *longest)
+        *longest = s;
     return 0;
 }
 
@@ -974,9 +971,11 @@ void pk_vk_cohere_free(pk_vk_cohere *g) {
     pk_vk_ctx *c = g->c;
     if (c && c->dev) {
         free_ws(g);
-        if (g->fen) c->vkDestroyFence(c->dev, g->fen, NULL);
-        if (g->dp)  c->vkDestroyDescriptorPool(c->dev, g->dp, NULL);
-        if (g->cp)  c->vkDestroyCommandPool(c->dev, g->cp, NULL);
+        if (!c->lost) {             /* a lost device's objects are left alone (vk_device.c) */
+            if (g->fen) c->vkDestroyFence(c->dev, g->fen, NULL);
+            if (g->dp)  c->vkDestroyDescriptorPool(c->dev, g->dp, NULL);
+            if (g->cp)  c->vkDestroyCommandPool(c->dev, g->cp, NULL);
+        }
     }
     put_co_model(g->cm);
     free(g);
@@ -1004,6 +1003,8 @@ int pk_vk_cohere_encode_batch(pk_vk_cohere *g, uint32_t B, const float *const *f
                               float *const *hc_outs, float *const *hb_outs,
                               uint32_t *T3_outs) {
     if (!g || !feats || !T0s || !x_outs || B == 0 || B > PK_VK_ASR_MAX_BATCH)
+        return -1;
+    if (g->c->lost)                 /* nothing of a lost device's is touched again (vk_device.c) */
         return -1;
     uint32_t T0_max = 0, T3_lens[4] = {0, 0, 0, 0}, T3_max = 0;
     int need_hc = 0, need_hb = 0;
@@ -1100,7 +1101,7 @@ int pk_vk_cohere_encode_batch(pk_vk_cohere *g, uint32_t B, const float *const *f
     }
 
     /* 2. All FastConformer layers in lockstep over Ttot = B * T3_max frames */
-    double   spent = 0.0;
+    double   spent = 0.0, longest = 0.0;
     uint32_t part_first = 0, parts = 1;
     uint32_t part_end = part_layers(g, Ttot, cm->n_layers);
     for (uint32_t l = 0; l < cm->n_layers; l++) {
@@ -1191,7 +1192,7 @@ int pk_vk_cohere_encode_batch(pk_vk_cohere *g, uint32_t B, const float *const *f
         }
 
         if (l + 1u == part_end && l + 1u < cm->n_layers) {
-            if (run_part(g, cmd, l + 1u - part_first, Ttot, &spent) != 0)
+            if (run_part(g, cmd, l + 1u - part_first, Ttot, &spent, &longest) != 0)
                 return -1;
             part_first = l + 1u;
             part_end = part_first + part_layers(g, Ttot, cm->n_layers - part_first);
@@ -1215,11 +1216,12 @@ int pk_vk_cohere_encode_batch(pk_vk_cohere *g, uint32_t B, const float *const *f
             pk_vk_barrier_xfer_to_host(c, cmd);
     }
 
-    if (run_part(g, cmd, cm->n_layers - part_first, Ttot, &spent) != 0)
+    if (run_part(g, cmd, cm->n_layers - part_first, Ttot, &spent, &longest) != 0)
         return -1;
     if (pk_env_on("PKTITO_GPU_PROFILE")) {
-        fprintf(stderr, "vk cohere batch B=%u T3_max=%u (tier %d): %.2f ms (%.2f ms/chunk) in %u submission%s\n",
-                B, T3_max, tier, spent * 1000.0, spent * 1000.0 / (double)B, parts, parts == 1u ? "" : "s");
+        fprintf(stderr, "vk cohere batch B=%u T3_max=%u (tier %d): %.2f ms (%.2f ms/chunk) in %u submission%s, the longest %.2f ms\n",
+                B, T3_max, tier, spent * 1000.0, spent * 1000.0 / (double)B, parts, parts == 1u ? "" : "s",
+                longest * 1000.0);
     }
 
     pk_vk_buf *rd = g->b_x.mapped ? &g->b_x : &g->b_out;

@@ -2,6 +2,7 @@
 #ifndef PK_VK_INTERNAL_H
 #define PK_VK_INTERNAL_H
 
+#include <stdatomic.h>
 #include "gpu.h"
 #include "pool.h"
 #include "vk_min.h"
@@ -166,6 +167,9 @@ typedef struct {
     pk_lock         *q_lock;     /* serializes queue submits across threads */
     uint32_t         qfam;
     uint32_t         api_version;
+    uint32_t         inst_api;   /* what the instance was created at: 1.3, or 1.2 where the loader refused 1.3 */
+    _Atomic int      lost;       /* a submission failed (pk_vk_submit_locked): nothing more is submitted or
+                                  * destroyed. Set on the thread that submitted, read on any */
     uint32_t         dev_type;
     uint32_t         device_id;
     uint32_t         vendor_id;  /* PCI's: 0x8086 Intel, 0x1002 AMD, 0x10de NVIDIA, 0x5143 Qualcomm */
@@ -221,6 +225,11 @@ int  pk_vk_buf_download(pk_vk_ctx *c, void *dst, pk_vk_buf *src, VkDeviceSize si
 int  pk_vk_pipe_create(pk_vk_ctx *c, pk_vk_pipe *p, const uint32_t *spv, size_t spv_bytes,
                        uint32_t n_bindings, uint32_t pc_size, uint32_t req_subg);
 void pk_vk_pipe_free(pk_vk_ctx *c, pk_vk_pipe *p);
+
+/* cmd submitted and waited for, for at most a time no submission should
+ * take, the queue's lock held by the caller. Anything but VK_SUCCESS sets
+ * c->lost (vk_device.c, "A device that is lost"). */
+VkResult pk_vk_submit_locked(pk_vk_ctx *c, VkCommandBuffer cmd, VkFence fen);
 
 void pk_vk_write_ds(pk_vk_ctx *c, VkDescriptorSet ds, uint32_t n, const VkBuffer *bufs);
 int  pk_vk_submit_sync(pk_vk_ctx *c, VkCommandBuffer cmd, VkFence fen);

@@ -324,14 +324,7 @@ static vk_asr_model *upload_asr_model(pk_vk_ctx *c, const pk_model *m, int tier)
             VkBufferCopy reg = { 0, 0, bsz };
             c->vkCmdCopyBuffer(c->xfer_cmd, stg.buf, am->w_bufs[bi].buf, 1, &reg);
             c->vkEndCommandBuffer(c->xfer_cmd);
-            c->vkResetFences(c->dev, 1, &c->xfer_fen);
-            VkSubmitInfo si = {0};
-            si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-            si.commandBufferCount = 1;
-            si.pCommandBuffers = &c->xfer_cmd;
-            VkResult vr = c->vkQueueSubmit(c->queue, 1, &si, c->xfer_fen);
-            if (vr == VK_SUCCESS)
-                vr = c->vkWaitForFences(c->dev, 1, &c->xfer_fen, VK_TRUE, UINT64_MAX);
+            VkResult vr = pk_vk_submit_locked(c, c->xfer_cmd, c->xfer_fen);
             pk_lock_give(c->q_lock);
             pk_vk_buf_free(c, &stg);
             if (vr != VK_SUCCESS) ok = 0;
@@ -476,11 +469,13 @@ struct pk_vk_asr {
  * driver stops one at 2.5 s and calls it done (pk_vk_submit_done). One
  * 30 s chunk there is 0.75 s of work that takes 1.8 to 2.6 s when the CPU
  * sleeps through the wait (gpu/CLIMB.md, 2026-12-03, "A submission cut
- * off"), so the size leaves that factor of three and as much again: 0.4 s.
- * A GPU that encodes a batch in less still sends one submission, after the
- * first encode's two, at under 1 ms an encode for the proof and 2 ms for
- * that first one (N1X, same entry). */
-#define PK_VK_PART_S 0.4
+ * off"), and on an RTX Spark N1X three submissions of 0.4 s in 869 took 2.2
+ * to 3.1 s where none of 0.1 s in 2,606 took 1 s, for the same time over a
+ * three-hour book there and on a GB10 (gpu/CLIMB.md, 2026-12-12, "The
+ * submission's size"): 0.1 s. A GPU that encodes a batch in less still
+ * sends one submission, after the first encode's two, at under 1 ms an
+ * encode for the proof and 2 ms for that first one (N1X, 2026-12-03). */
+#define PK_VK_PART_S 0.1
 
 /* How many of the `left` layers the next submission holds, over Ttot
  * frames: what PK_VK_PART_S has room for at the last measured pace, and one
@@ -496,7 +491,8 @@ static uint32_t part_layers(const pk_vk_asr *g, uint32_t Ttot, uint32_t left) {
  * run and waited for. The seconds it ran over `layers` layers of Ttot
  * frames are the pace the next is sized by; the first of an encode also
  * holds the subsampling and reads slow by that much, which errs short. */
-static int run_part(pk_vk_asr *g, VkCommandBuffer cmd, uint32_t layers, uint32_t Ttot, double *spent) {
+static int run_part(pk_vk_asr *g, VkCommandBuffer cmd, uint32_t layers, uint32_t Ttot, double *spent,
+                    double *longest) {
     pk_vk_ctx *c = g->c;
     if (pk_vk_cmd_done(c, cmd) != 0)
         return -1;
@@ -507,6 +503,8 @@ static int run_part(pk_vk_asr *g, VkCommandBuffer cmd, uint32_t layers, uint32_t
     const double s = pk_os_now() - t0;
     g->layer_s = s / ((double)layers * (double)Ttot);
     *spent += s;
+    if (s > *longest)
+        *longest = s;
     return 0;
 }
 
@@ -898,9 +896,11 @@ void pk_vk_asr_free(pk_vk_asr *g) {
     pk_vk_ctx *c = g->c;
     if (c && c->dev) {
         free_ws(g);
-        if (g->fen) c->vkDestroyFence(c->dev, g->fen, NULL);
-        if (g->dp)  c->vkDestroyDescriptorPool(c->dev, g->dp, NULL);
-        if (g->cp)  c->vkDestroyCommandPool(c->dev, g->cp, NULL);
+        if (!c->lost) {             /* a lost device's objects are left alone (vk_device.c) */
+            if (g->fen) c->vkDestroyFence(c->dev, g->fen, NULL);
+            if (g->dp)  c->vkDestroyDescriptorPool(c->dev, g->dp, NULL);
+            if (g->cp)  c->vkDestroyCommandPool(c->dev, g->cp, NULL);
+        }
     }
     put_asr_model(g->am);
     free(g);
@@ -915,6 +915,8 @@ int pk_vk_asr_info(const pk_vk_asr *g, pk_gpu_info *out) {
 int pk_vk_asr_encode_batch(pk_vk_asr *g, uint32_t B, const float *const *feats,
                            const uint32_t *T0s, float *const *x_outs, uint32_t *T3_outs) {
     if (!g || !feats || !T0s || !x_outs || B == 0 || B > PK_VK_ASR_MAX_BATCH)
+        return -1;
+    if (g->c->lost)                 /* nothing of a lost device's is touched again (vk_device.c) */
         return -1;
     uint32_t T0_max = 0, T3_lens[4] = {0, 0, 0, 0}, T3_max = 0;
     for (uint32_t b = 0; b < B; b++) {
@@ -1016,7 +1018,7 @@ int pk_vk_asr_encode_batch(pk_vk_asr *g, uint32_t B, const float *const *feats,
 
     /* 3. All Conformer layers over Ttot = B * T3_max frames in lockstep, a
      * submission ending after layer part_end - 1 (PK_VK_PART_S) */
-    double   spent = 0.0;
+    double   spent = 0.0, longest = 0.0;
     uint32_t part_first = 0, parts = 1;
     uint32_t part_end = part_layers(g, Ttot, am->n_layers);
     for (uint32_t l = 0; l < am->n_layers; l++) {
@@ -1089,7 +1091,7 @@ int pk_vk_asr_encode_batch(pk_vk_asr *g, uint32_t B, const float *const *feats,
         if (l + 1u < am->n_layers)
             pk_vk_barrier_compute(c, cmd);
         if (l + 1u == part_end && l + 1u < am->n_layers) {
-            if (run_part(g, cmd, l + 1u - part_first, Ttot, &spent) != 0)
+            if (run_part(g, cmd, l + 1u - part_first, Ttot, &spent, &longest) != 0)
                 return -1;
             part_first = l + 1u;
             part_end = part_first + part_layers(g, Ttot, am->n_layers - part_first);
@@ -1108,11 +1110,12 @@ int pk_vk_asr_encode_batch(pk_vk_asr *g, uint32_t B, const float *const *feats,
     } else {
         pk_vk_barrier_compute_to_host(c, cmd);
     }
-    if (run_part(g, cmd, am->n_layers - part_first, Ttot, &spent) != 0)
+    if (run_part(g, cmd, am->n_layers - part_first, Ttot, &spent, &longest) != 0)
         return -1;
     if (pk_env_on("PKTITO_GPU_PROFILE")) {
-        fprintf(stderr, "vk batch B=%u T3_max=%u (tier %d): %.2f ms (%.2f ms/chunk) in %u submission%s\n",
-                B, T3_max, tier, spent * 1000.0, spent * 1000.0 / (double)B, parts, parts == 1u ? "" : "s");
+        fprintf(stderr, "vk batch B=%u T3_max=%u (tier %d): %.2f ms (%.2f ms/chunk) in %u submission%s, the longest %.2f ms\n",
+                B, T3_max, tier, spent * 1000.0, spent * 1000.0 / (double)B, parts, parts == 1u ? "" : "s",
+                longest * 1000.0);
     }
 
     pk_vk_buf *rd = g->b_x.mapped ? &g->b_x : &g->b_out;

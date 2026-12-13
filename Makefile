@@ -202,9 +202,12 @@ npu/qnn.pic.o: npu/qnn.c
 # Opportunistic Vulkan GPU acceleration (gpu/): on by default on Linux and
 # Windows, off by default on macOS (ANE + SME2) and Android cross-builds.
 # Zero build-time Vulkan SDK dependencies (uses gpu/vk_min.h) and lazy runtime
-# dlopen/LoadLibraryA loading. Override with VULKAN=0 or VULKAN=1.
+# dlopen/LoadLibraryA loading. Override with VULKAN=0 or VULKAN=1. Off as
+# well on a 32-bit target: gpu/vk_min.h's structs are Khronos's layouts on
+# 64-bit targets only, and it refuses to compile elsewhere.
 IS_ANDROID := $(findstring android,$(shell $(CC) -dumpmachine 2>/dev/null))
-VULKAN ?= $(if $(or $(filter Darwin,$(UNAME_S)),$(IS_ANDROID)),0,1)
+IS_64BIT := $(filter aarch64 arm64 x86_64 amd64,$(UNAME_M))
+VULKAN ?= $(if $(or $(filter Darwin,$(UNAME_S)),$(IS_ANDROID),$(if $(IS_64BIT),,32)),0,1)
 ifeq ($(VULKAN),1)
   LIB_OBJ += gpu/vk_device.o gpu/vk_parakeet.o gpu/vk_diar.o gpu/vk_cohere.o
   CFLAGS  += -DPK_VULKAN

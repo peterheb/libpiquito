@@ -534,15 +534,19 @@ per-model so a GPU is only used where it wins on speed for the model it runs:
 - **Unified iGPUs:** verified unified chips recorded in `gpu/CLIMB.md` run a
   ~2 ms 64×64×64 correctness check on their verified tier and adopt each model
   they beat the host CPU on. NVIDIA GB10 / N1X runs ASR and diarization.
-  AMD Strix Halo and Vega 8 run the diarizer only. These choices are stable
-  across runs. Unlisted unified iGPUs auto-adopt the diarizer when GPU
-  beats CPU by ≥1.50× and stay on CPU for Parakeet and Cohere.
+  AMD Strix Halo and Vega 8 run the diarizer only. Intel Iris Xe is listed
+  to stay on the CPU: its diarizer measured 1.06 to 1.08× on the GPU, and
+  its timing fell either side of the bar from one run to the next. These
+  choices are stable across runs. Unlisted unified iGPUs auto-adopt the
+  diarizer when GPU beats CPU by ≥1.50× and stay on CPU for Parakeet and
+  Cohere.
 
 On **Intel Iris Xe**, try `--gpu` for long recordings or repeated use of a
 loaded model. On a 12900HK (Linux) and an 1185G7 (Windows), a 640 s chapter
 took 6.4 and 7.6 s with Parakeet v3, 4.8 and 4.5 s with Cohere nano, and
 16.2 and 16.3 s with Cohere 2B, including startup. The decoder still runs
-on the CPU. Both machines default to CPU for speech recognition. It was
+on the CPU. Both machines default to CPU for speech recognition and for
+the diarizer. It was
 quicker for a single 12 s clip and gives exact results. GPU output can
 differ in punctuation, words and word times ([measurements and accuracy
 checks](gpu/CLIMB.md#2026-12-11--results-on-the-two-iris-xe-drivers),
@@ -550,11 +554,15 @@ checks](gpu/CLIMB.md#2026-12-11--results-on-the-two-iris-xe-drivers),
 
 The encoders run end-to-end on the GPU, with read-only GPU weight caching
 per `pk_model`. A diarizer's step is one `vkQueueSubmit`. A Parakeet encode
-is one where the GPU finishes it in about 0.4 s and several of that size
+is one where the GPU finishes it in about 0.1 s and several of that size
 where it does not, because a driver may stop a submission that runs for
 seconds; each submission's last command is a four-byte copy the host reads
 back, and one that never made it is a failed encode, which the CPU then
-runs (`gpu/CLIMB.md`, 2026-12-03, "A submission cut off"):
+runs (`gpu/CLIMB.md`, 2026-12-03, "A submission cut off"). A device that
+failed a submission is treated as lost: nothing more is sent to it or
+destroyed on it, and the process stays on the CPU. Windows resets a GPU it
+finds not answering, and a driver may never return from a destroy on the
+device it lost (`gpu/CLIMB.md`, 2026-12-12):
 
 - **Parakeet TDT 0.6B (`gpu/vk_parakeet.c`):** 2D subsampling, shared
   sinusoidal positions, and all 24 Conformer layers, with multi-chunk batching
@@ -636,6 +644,7 @@ They are for a check or a measurement, and may change between versions:
 | `PKTITO_GPU_BATCH=N`                          | the chunks encoded together, 1 to 4                                                                                                         |
 | `PKTITO_GPU_CHECK=1`                          | the CPU's encoder run beside the GPU's, and how far apart they are, on stderr                                                               |
 | `PKTITO_GPU_PROFILE=1`                        | each encode's time on the GPU on stderr                                                                                                     |
+| `PKTITO_GPU_STALL=N`                          | the Nth wait for the GPU given up on at once, as where the GPU is lost, so the CPU takes over (a check's)                                   |
 | `PKTITO_ANE_INFLIGHT=N`                       | the Neural Engine's predictions in flight, 1 to 4 (2)                                                                                       |
 | `PKTITO_ANE_LOG=1`                            | each step of opening and loading a Core ML encoder on stderr, with its time                                                                 |
 | `PKTITO_QNN_CHECK=1`                          | the CPU's encoder run beside the NPU's, and how far apart they are                                                                          |

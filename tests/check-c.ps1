@@ -311,6 +311,39 @@ if ($gpuRuns) {
     }
     if (-not $gok) { Remove-Item "$g-*" -ErrorAction SilentlyContinue; 'test.wav: FAIL - --gpu transcript unstable or diverged from CPU'; exit 1 }
     "test.wav: --gpu stable 3/3 and within CPU ref ($gdiff word diffs)"
+    # A device that is lost (gpu\vk_device.c): Windows resets a GPU that does not answer, and a
+    # driver may never return from destroying what the device held. PKTITO_GPU_STALL=n gives up on
+    # the process's nth wait at once, wherever it falls, which is the same path. Each run must
+    # end, and with a whole transcript where it has one: unasked, the CPU takes the encoder and
+    # the run ends 0; under --gpu it ends 1 and says either that the CPU ran the rest or that no
+    # GPU runs the encoder here. Past the last wait the run is the GPU's.
+    $stCpu = 0; $stNone = 0; $stGpu = 0
+    foreach ($n in 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987) {
+        cmd /c "set PKTITO_GPU_STALL=$n&& pktito-c.exe -m `"$Model`" tests\data\test.wav > $g-st.txt 2> $g-st.err"
+        $sw = if (-not $LASTEXITCODE) { ((Get-Content "$g-st.txt" -Raw) -split '\s+') | Where-Object { $_ } } else { @() }
+        if ($LASTEXITCODE -or (Compare-Object $cw $sw).Count -gt 8) {
+            Get-Content "$g-st.err"; Remove-Item "$g-*" -ErrorAction SilentlyContinue
+            "test.wav: FAIL - PKTITO_GPU_STALL=$n, unasked: no whole transcript"; exit 1
+        }
+        cmd /c "set PKTITO_GPU_STALL=$n&& pktito-c.exe --gpu -m `"$Model`" tests\data\test.wav > $g-st.txt 2> $g-st.err"
+        $src = $LASTEXITCODE
+        $serr = Get-Content "$g-st.err" -Raw
+        if (-not $src) { $stGpu++ }
+        elseif ($serr -match 'the CPU ran the rest') {
+            $stCpu++
+            $sw = ((Get-Content "$g-st.txt" -Raw) -split '\s+') | Where-Object { $_ }
+            if ((Compare-Object $cw $sw).Count -gt 8) {
+                Remove-Item "$g-*" -ErrorAction SilentlyContinue
+                "test.wav: FAIL - PKTITO_GPU_STALL=$n --gpu: the CPU's rest is not whole"; exit 1
+            }
+        }
+        elseif ($serr -match 'no GPU runs the encoder here') { $stNone++ }
+        else {
+            $serr; Remove-Item "$g-*" -ErrorAction SilentlyContinue
+            "test.wav: FAIL - PKTITO_GPU_STALL=$n --gpu ended another way"; exit 1
+        }
+    }
+    "test.wav: a GPU lost at any wait leaves the run whole (--gpu: $stNone before the model, $stCpu the CPU ran the rest, $stGpu past the last wait)"
     if (Test-Path $nano) {
         # Even where twelve workers could take three CPU lanes,
         # check all three GPU chunks and keep the GPU's word times.

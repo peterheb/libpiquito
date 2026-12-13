@@ -10,6 +10,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The pads below stand for Khronos's fields at their 64-bit offsets; on a
+ * 32-bit target 14 to 25 of the layouts differ (checked against
+ * vulkan_core.h 371 on 13 targets, gpu/CLIMB.md, 2026-12-12). */
+_Static_assert(sizeof(void *) == 8, "gpu/vk_min.h's struct layouts are Khronos's on 64-bit targets only");
+
 #if defined(_WIN32) && !defined(_WIN64)
 #define VKAPI_ATTR
 #define VKAPI_CALL __stdcall
@@ -30,6 +35,7 @@ typedef int32_t  VkResult;
 #define VK_INCOMPLETE 5
 #define VK_ERROR_OUT_OF_HOST_MEMORY   (-1)
 #define VK_ERROR_OUT_OF_DEVICE_MEMORY (-2)
+#define VK_ERROR_DEVICE_LOST          (-4)
 #define VK_ERROR_INCOMPATIBLE_DRIVER  (-9)
 #define VK_WHOLE_SIZE (~(uint64_t)0)
 #define VK_MAKE_API_VERSION(v, maj, min, pat) \
@@ -132,7 +138,7 @@ enum {
     VK_MEMORY_HEAP_DEVICE_LOCAL_BIT                          = 0x00000001u,
     VK_BUFFER_USAGE_TRANSFER_SRC_BIT                         = 0x00000001u,
     VK_BUFFER_USAGE_TRANSFER_DST_BIT                         = 0x00000002u,
-    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT                       = 0x00000080u,
+    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT                       = 0x00000020u,
     VK_SHARING_MODE_EXCLUSIVE                                = 0,
     VK_SHADER_STAGE_COMPUTE_BIT                              = 0x00000020u,
     VK_PIPELINE_BIND_POINT_COMPUTE                           = 1,
@@ -182,7 +188,7 @@ typedef struct {
 } VkExtensionProperties;
 
 typedef struct {
-    uint32_t apiVersion;
+    _Alignas(8) uint32_t apiVersion;    /* limits holds VkDeviceSize: Khronos's struct aligns to 8 */
     uint32_t driverVersion;
     uint32_t vendorID;
     uint32_t deviceID;
@@ -254,7 +260,9 @@ typedef struct {
     uint8_t  pad1[16];
     VkBool32 shaderFloat16;
     VkBool32 shaderInt8;
-    uint8_t  pad2[156];
+    uint8_t  pad2[128];
+    VkBool32 vulkanMemoryModel;
+    uint8_t  pad3[24];
 } VkPhysicalDeviceVulkan12Features;
 
 typedef struct {
