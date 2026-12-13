@@ -1689,3 +1689,28 @@ or SSH) and awake NPU is only ~`1.29×` faster than CPU (`57.4×` vs `44.4×`) f
 a 2.055 GB graph, `models.json` marks `cohere-transcribe-2.0`'s `qnn-x1e80100`
 edition `preview` so X Elite laptops default to CPU for 2B (`--encoder` still
 runs the `.qnn` file explicitly).
+
+## 2026-12-13 — the 2B's phone graphs, chosen on the S24, S25 and S26
+
+The 2B (`cohere-transcribe-2.0`) had no phone edition: the S24, S25 and S26 ran
+it on the CPU. pktito-9950x compiled its encoder for SM8650 (V75), SM8750 (V79)
+and SM8850 (V81) with pktito-c deaf857 (1.0.0-rc.1, `QNN=1`, QAIRT
+2.51.0.260929), each through `PKTITO_QNN_TARGET` and `PKTITO_QNN_CACHE` from the
+catalog's CPU file (`472947c2...`); about 2.06 GB a graph. npu/ has changed
+since deaf857 only in 5091752, the cache read's 64-bit file size, which leaves
+the graph alone. AliceBench through Android's pktito-c, `--npu --encoder`:
+
+| phone             | NPU, AliceBench            | CPU, AliceBench | words from CPU | NPU transcript |
+| ----------------- | -------------------------- | --------------- | -------------- | -------------- |
+| S24 Ultra, SM8650 | 54.4×, 50.7× (two rounds)  | 7.9×            | 9 of 27,106    | `e4678f86df0c` |
+| S25 Ultra, SM8750 | 67.3×, 43.0× (hot, second) | 10.0×           | 9 of 27,106    | `89592981beb0` |
+
+The S25's NPU transcript is the X2 Elite's (V81) to the byte; the S24's
+differs from it in a handful of characters (41 character edits from the CPU's
+against the S25's 38). Unlike Windows' X Elite (above), a phone runs the NPU
+four to seven times faster than its CPU, and Android has no 2 s submission
+watchdog, so `models.json` makes the three editions the 2B's on those phones
+(stable, as nano's and Ultra's are) and `tests/editions.tsv` gives the S24, S25,
+S26 and SM8845 rows `qnn-sm*` for the 2B. The SM8850 graph has not run on an
+S26, as nano's had not when it shipped; where QNN will not open a graph, the
+app deletes it, records the refusal and offers the CPU's model instead.
