@@ -1714,3 +1714,42 @@ watchdog, so `models.json` makes the three editions the 2B's on those phones
 S26 and SM8845 rows `qnn-sm*` for the 2B. The SM8850 graph has not run on an
 S26, as nano's had not when it shipped; where QNN will not open a graph, the
 app deletes it, records the refusal and offers the CPU's model instead.
+
+## 2026-12-13 — the SM8850 graphs on an S26 Ultra and an S26+, and one graph on two V81 chips
+
+Measured by pktito-9950x in Samsung's Remote Test Lab: an S26 Ultra (SM-S948U,
+SM8850, Android 16) and, in an earlier session, an S26+ (SM-S947U, SM8850,
+Android 16). Android's pktito-c is deaf857 (1.0.0-rc.1, NDK r30, `QNN=1`,
+QAIRT 2.51.0.260929) from adb's shell, `--npu --encoder` with the whole model
+and the catalog's `*-sm8850.qnn`. The audio is AliceBench's chapter 12 alone
+(772.3 s): one chapter and one or two runs each, on a lab phone whose setup
+was installing apps the whole time, so these are not AliceBench rows. The
+lab's adb bridge moves 3.6 MB/s and a session is an hour; the book did not fit.
+
+| phone     | model | NPU, chapter 12              | CPU, chapter 12 | words from CPU | NPU transcript |
+| --------- | ----- | ---------------------------- | --------------- | -------------- | -------------- |
+| S26 Ultra | 2B    | 96.3×, 97.0× (8.02 s, 7.96 s) | 17.3× (44.73 s) | 1 of 2,173     | `37ee4a9de765` |
+| S26 Ultra | Ultra | 285.6× (2.70 s)              | 60.4× (12.79 s) | 1 of 2,170     | `53632840bab6` |
+| S26 Ultra | nano  | 395.0× (1.96 s)              | not run         |                | `7903419cf69d` |
+| S26+      | nano  | 363.9× (2.12 s)              | not run         |                | `7903419cf69d` |
+
+So the three SM8850 graphs the catalog names for nano, Ultra and the 2B
+(`9c3b60cc...`, `39e0774b...`, `7d85e994...`) have each run on a real SM8850;
+before this, nano's and Ultra's had run only in QAIRT's emulation and the 2B's
+not at all (the entry above). The app (app-1.0 afa775c, libpktito 66d95fa)
+on the same S26 Ultra chose `qnn-sm8850` for each, downloaded the three
+editions and transcribed a chapter with each on the NPU.
+
+**One graph, two chips of one Hexagon version.** On the X2 Elite (SC8480XP,
+V81, Windows on Arm, the same deaf857), nano given the phone's graph,
+`cohere-transcribe-2.0-nano-sm8850.qnn`, in place of its own
+`...-sc8480xp.qnn`: QNN opens it and chapter 12 takes 1.48 s (520.5×) against
+1.53 s (506.0×) with its own, one run each, and the two transcripts are the
+same bytes (`fc /b`), `7903419cf69d`, which is also what both S26s give. A
+graph compiled for one V81 chip therefore runs on another, across Android and
+Windows, for this model.
+
+Not tried: the X2 Elite's graph on an S26 (the reverse direction); Ultra or
+the 2B across chips; any pair of V73, V75 or V79 chips (the homelab's two V73
+machines are both X1E80100). Until the reverse direction and a V73 pair are
+measured, the catalog keeps one graph per chip.
