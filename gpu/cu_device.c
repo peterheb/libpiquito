@@ -107,6 +107,7 @@ static int load_driver_procs(pk_cu_ctx *c) {
     LOAD_SYM(c, cuCtxDestroy,           "cuCtxDestroy_v2");
     LOAD_SYM(c, cuCtxSetCurrent,        "cuCtxSetCurrent");
     LOAD_SYM(c, cuCtxGetCurrent,        "cuCtxGetCurrent");
+    LOAD_SYM(c, cuCtxPopCurrent,        "cuCtxPopCurrent_v2");
     LOAD_SYM(c, cuMemGetInfo,           "cuMemGetInfo_v2");
     LOAD_SYM(c, cuMemAlloc,             "cuMemAlloc_v2");
     LOAD_SYM(c, cuMemFree,              "cuMemFree_v2");
@@ -139,7 +140,8 @@ static int load_driver_procs(pk_cu_ctx *c) {
 
     return c->cuInit && c->cuDriverGetVersion && c->cuDeviceGetCount && c->cuDeviceGet
         && c->cuDeviceGetName && c->cuDeviceGetAttribute && c->cuDeviceTotalMem
-        && c->cuCtxCreate && c->cuCtxDestroy && c->cuCtxSetCurrent
+        && c->cuCtxCreate && c->cuCtxDestroy && c->cuCtxSetCurrent && c->cuCtxGetCurrent
+        && c->cuCtxPopCurrent
         && c->cuMemGetInfo && c->cuMemAlloc && c->cuMemFree
         && c->cuMemcpyHtoDAsync && c->cuMemcpyDtoHAsync && c->cuMemcpyDtoDAsync
         && c->cuMemsetD8Async && c->cuMemsetD32Async
@@ -243,12 +245,61 @@ static void unload_modules(pk_cu_ctx *c) {
 
 /* ------------------------------------------- context & memory helpers --- */
 
+/* A host program may use CUDA itself on the thread that calls pktito
+ * (PyTorch, ONNX Runtime), and the driver has one current context a thread.
+ * pktito's is current only inside a call into this backend: gpu/gpu.c
+ * brackets each with pk_cu_enter and pk_cu_leave, and the outermost leave
+ * puts back the context the caller had, read at the call's first bind. The
+ * thread's stack of contexts is as deep after a call as before, its top the
+ * caller's, because
+ *   - a context is made current only by cuCtxSetCurrent (pk_cu_bind), which
+ *     replaces the top of the stack;
+ *   - cuCtxCreate pushes the context it makes, and is followed at once by
+ *     cuCtxPopCurrent (open_device_ctx);
+ *   - cuCtxDestroy pops a context that is current, so none is destroyed
+ *     while it is (cu_unbind).
+ * A call not bracketed (tests/cucheck's own) leaves pktito's current. */
+static _Thread_local int                 tl_depth;
+static _Thread_local int                 tl_saved;
+static _Thread_local CUcontext           tl_prev;
+static _Thread_local PFN_cuCtxSetCurrent tl_set;
+
+void pk_cu_enter(void) { tl_depth++; }
+
+/* the caller's context current again: at the outermost leave, and before
+ * the probe closes the library its procs are in */
+static void cu_restore_caller(void) {
+    if (tl_saved) {
+        tl_set(tl_prev);
+        tl_saved = 0;
+    }
+}
+
+void pk_cu_leave(void) {
+    if (tl_depth > 0 && --tl_depth == 0)
+        cu_restore_caller();
+}
+
 int pk_cu_bind(pk_cu_ctx *c) {
     if (!c || !c->ctx || atomic_load(&c->lost)) return -1;
     CUcontext cur = NULL;
-    if (c->cuCtxGetCurrent && c->cuCtxGetCurrent(&cur) == CUDA_SUCCESS && cur == c->ctx)
+    if (c->cuCtxGetCurrent(&cur) != CUDA_SUCCESS)
+        return -1;
+    if (cur == c->ctx)
         return 0;
+    if (tl_depth > 0 && !tl_saved) {
+        tl_prev  = cur;
+        tl_set   = c->cuCtxSetCurrent;
+        tl_saved = 1;
+    }
     return c->cuCtxSetCurrent(c->ctx) == CUDA_SUCCESS ? 0 : -1;
+}
+
+/* ctx not current on this thread, so that destroying it pops nothing */
+static void cu_unbind(pk_cu_ctx *c, CUcontext ctx) {
+    CUcontext cur = NULL;
+    if (c->cuCtxGetCurrent(&cur) == CUDA_SUCCESS && cur == ctx)
+        c->cuCtxSetCurrent(tl_saved ? tl_prev : NULL);
 }
 
 /* A wait is bounded, as Vulkan's is (vk_device.c, wait_ns), and for the same
@@ -631,26 +682,30 @@ static int open_device_ctx(pk_cu_ctx *c, CUdevice dev) {
     if (maj < 8 || vram < PK_CU_MIN_VRAM)
         return -1;
 
-    CUcontext ctx = NULL;
+    CUcontext ctx = NULL, popped = NULL;
     if (c->cuCtxCreate(&ctx, CU_CTX_SCHED_AUTO, dev) != CUDA_SUCCESS)
         return -1;
+    c->cuCtxPopCurrent(&popped);  /* made current by a push (pk_cu_bind's note) */
+    c->ctx = ctx;
+    atomic_store(&c->lost, 0);
     CUstream st = NULL;
-    if (c->cuStreamCreate(&st, CU_STREAM_NON_BLOCKING) != CUDA_SUCCESS) {
+    if (pk_cu_bind(c) != 0 || c->cuStreamCreate(&st, CU_STREAM_NON_BLOCKING) != CUDA_SUCCESS) {
+        cu_unbind(c, ctx);
         c->cuCtxDestroy(ctx);
+        c->ctx = NULL;
         return -1;
     }
     c->dev         = dev;
-    c->ctx         = ctx;
     c->xfer_stream = st;
     c->cc_major    = maj;
     c->cc_minor    = min;
     c->sm_count    = sm;
     c->is_unified  = integ != 0;
     c->vram_total  = vram;
-    atomic_store(&c->lost, 0);
 
     if (load_modules(c) != 0) {
         c->cuStreamDestroy(st);
+        cu_unbind(c, ctx);
         c->cuCtxDestroy(ctx);
         c->ctx = NULL;
         c->xfer_stream = NULL;
@@ -666,6 +721,7 @@ static void close_device_ctx(pk_cu_ctx *c) {
             unload_modules(c);
             if (c->xfer_stream) c->cuStreamDestroy(c->xfer_stream);
         }
+        cu_unbind(c, c->ctx);
         c->cuCtxDestroy(c->ctx);
     }
     c->ctx = NULL;
@@ -733,11 +789,13 @@ static void run_probe_body_locked(void) {
         return;
     }
     if (load_driver_procs(g_cur) != 0) {
+        cu_restore_caller();
         dl_close(g_cur->lib); g_cur->lib = NULL;
         snprintf(info->reason, sizeof info->reason, "incomplete CUDA driver");
         return;
     }
     if (g_cur->cuInit(0) != CUDA_SUCCESS) {
+        cu_restore_caller();
         dl_close(g_cur->lib); g_cur->lib = NULL;
         snprintf(info->reason, sizeof info->reason, "no NVIDIA CUDA driver");
         return;
@@ -746,6 +804,7 @@ static void run_probe_body_locked(void) {
     g_cur->cuDriverGetVersion(&drv_ver);
     g_cur->drv_ver = drv_ver;
     if (g_cur->cuDeviceGetCount(&nd) != CUDA_SUCCESS || nd <= 0) {
+        cu_restore_caller();
         dl_close(g_cur->lib); g_cur->lib = NULL;
         snprintf(info->reason, sizeof info->reason, "no CUDA devices");
         return;
@@ -822,6 +881,7 @@ static void run_probe_body_locked(void) {
 
     if (best_idx < 0 || best_tier == PK_CU_TIER_NONE) {
         close_device_ctx(g_cur);
+        cu_restore_caller();
         dl_close(g_cur->lib); g_cur->lib = NULL;
         snprintf(info->reason, sizeof info->reason, "no CUDA GPU of sm_80 or later (older ones are Vulkan's)");
         return;

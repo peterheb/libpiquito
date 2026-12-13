@@ -86,6 +86,7 @@ typedef struct pk_cu_ctx {
     PFN_cuCtxDestroy_v2             cuCtxDestroy;
     PFN_cuCtxSetCurrent             cuCtxSetCurrent;
     PFN_cuCtxGetCurrent             cuCtxGetCurrent;
+    PFN_cuCtxPopCurrent_v2          cuCtxPopCurrent;
 
     PFN_cuMemGetInfo_v2             cuMemGetInfo;
     PFN_cuMemAlloc_v2               cuMemAlloc;
@@ -144,6 +145,11 @@ pk_cu_ctx *pk_cu_acquire(int force, pk_gpu_info *info_out);
 int        pk_cu_bind(pk_cu_ctx *c);
 int        pk_cu_context_info(const pk_cu_ctx *c, const pk_gpu_info *info, pk_gpu_info *out);
 void       pk_cu_mark_lost(pk_cu_ctx *c, const char *why);
+/* Around each call into this backend from gpu/gpu.c: the caller's context
+ * is current again after it (cu_device.c) */
+void       pk_cu_enter(void);
+void       pk_cu_leave(void);
+
 /* Everything queued on st finished, within a bound; -1, the device lost,
  * where it did not (cu_device.c) */
 int        pk_cu_stream_sync(pk_cu_ctx *c, CUstream st);

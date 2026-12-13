@@ -31,6 +31,11 @@ enum {
     PK_GPU_BE_VULKAN = 2
 };
 
+/* Each call into CUDA that can reach the driver is bracketed by pk_cu_enter
+ * and pk_cu_leave, so that the caller's own CUDA context, if it has one, is
+ * current again when it returns (cu_device.c, pk_cu_bind). The info calls
+ * only read what the open recorded. */
+
 struct pk_gpu_asr    { int be; void *impl; };
 struct pk_gpu_diar   { int be; void *impl; };
 struct pk_gpu_cohere { int be; void *impl; };
@@ -176,7 +181,10 @@ void pk_gpu_probe(pk_gpu_info *out) {
 #if defined(PK_CUDA) && defined(PK_VULKAN)
     pk_gpu_info ci, vi;
     /* lost and still to be reopened: the next open is CUDA's again */
-    if (pk_cu_probe(&ci) || ci.status == PK_GPU_ACTIVE) {
+    pk_cu_enter();
+    const int again = pk_cu_probe(&ci);
+    pk_cu_leave();
+    if (again || ci.status == PK_GPU_ACTIVE) {
         *out = ci;
         return;
     }
@@ -186,7 +194,9 @@ void pk_gpu_probe(pk_gpu_info *out) {
     else
         tell(out, &ci, &vi);
 #elif defined(PK_CUDA)
+    pk_cu_enter();
     (void)pk_cu_probe(out);
+    pk_cu_leave();
 #elif defined(PK_VULKAN)
     pk_vk_probe(out);
 #else
@@ -199,7 +209,9 @@ void pk_gpu_describe(pk_gpu_info *out) { pk_gpu_probe(out); }
 
 void pk_gpu_model_release(const pk_model *m) {
 #ifdef PK_CUDA
+    pk_cu_enter();
     pk_cu_model_release(m);
+    pk_cu_leave();
 #endif
 #ifdef PK_VULKAN
     pk_vk_model_release(m);
@@ -230,7 +242,10 @@ pk_gpu_asr *pk_gpu_asr_open(const pk_model *m, int mode, pk_gpu_info *info_out) 
 #ifdef PK_CUDA
     pk_gpu_info ci;
     memset(&ci, 0, sizeof ci);
-    if ((g->impl = pk_cu_asr_open(m, mode, &ci))) {
+    pk_cu_enter();
+    g->impl = pk_cu_asr_open(m, mode, &ci);
+    pk_cu_leave();
+    if (g->impl) {
         g->be = PK_GPU_BE_CUDA;
         if (info_out) *info_out = ci;
         return g;
@@ -267,7 +282,11 @@ pk_gpu_asr *pk_gpu_asr_open(const pk_model *m, int mode, pk_gpu_info *info_out) 
 void pk_gpu_asr_free(pk_gpu_asr *g) {
     if (!g) return;
 #ifdef PK_CUDA
-    if (g->be == PK_GPU_BE_CUDA) pk_cu_asr_free((pk_cu_asr *)g->impl);
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        pk_cu_asr_free((pk_cu_asr *)g->impl);
+        pk_cu_leave();
+    }
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) pk_vk_asr_free((pk_vk_asr *)g->impl);
@@ -292,7 +311,12 @@ int pk_gpu_asr_info(const pk_gpu_asr *g, pk_gpu_info *out) {
 uint32_t pk_gpu_asr_encode(pk_gpu_asr *g, const float *feat, uint32_t T0, float *x_out) {
     if (!g) return 0;
 #ifdef PK_CUDA
-    if (g->be == PK_GPU_BE_CUDA) return pk_cu_asr_encode((pk_cu_asr *)g->impl, feat, T0, x_out);
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const uint32_t r = pk_cu_asr_encode((pk_cu_asr *)g->impl, feat, T0, x_out);
+        pk_cu_leave();
+        return r;
+    }
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) return pk_vk_asr_encode((pk_vk_asr *)g->impl, feat, T0, x_out);
@@ -305,8 +329,12 @@ int pk_gpu_asr_encode_batch(pk_gpu_asr *g, uint32_t B, const float *const *feats
                             const uint32_t *T0s, float *const *x_outs, uint32_t *T3_outs) {
     if (!g) return -1;
 #ifdef PK_CUDA
-    if (g->be == PK_GPU_BE_CUDA)
-        return pk_cu_asr_encode_batch((pk_cu_asr *)g->impl, B, feats, T0s, x_outs, T3_outs);
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const int r = pk_cu_asr_encode_batch((pk_cu_asr *)g->impl, B, feats, T0s, x_outs, T3_outs);
+        pk_cu_leave();
+        return r;
+    }
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
@@ -337,7 +365,10 @@ pk_gpu_diar *pk_gpu_diar_open(const pk_model *m, int mode, pk_gpu_info *info_out
 #ifdef PK_CUDA
     pk_gpu_info ci;
     memset(&ci, 0, sizeof ci);
-    if ((g->impl = pk_cu_diar_open(m, mode, &ci))) {
+    pk_cu_enter();
+    g->impl = pk_cu_diar_open(m, mode, &ci);
+    pk_cu_leave();
+    if (g->impl) {
         g->be = PK_GPU_BE_CUDA;
         if (info_out) *info_out = ci;
         return g;
@@ -374,7 +405,11 @@ pk_gpu_diar *pk_gpu_diar_open(const pk_model *m, int mode, pk_gpu_info *info_out
 void pk_gpu_diar_free(pk_gpu_diar *g) {
     if (!g) return;
 #ifdef PK_CUDA
-    if (g->be == PK_GPU_BE_CUDA) pk_cu_diar_free((pk_cu_diar *)g->impl);
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        pk_cu_diar_free((pk_cu_diar *)g->impl);
+        pk_cu_leave();
+    }
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) pk_vk_diar_free((pk_vk_diar *)g->impl);
@@ -388,7 +423,12 @@ int pk_gpu_diar_info(const pk_gpu_diar *g, pk_gpu_info *out) {
         return 0;
     }
 #ifdef PK_CUDA
-    if (g->be == PK_GPU_BE_CUDA) return pk_cu_diar_info((const pk_cu_diar *)g->impl, out);
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const int r = pk_cu_diar_info((const pk_cu_diar *)g->impl, out);
+        pk_cu_leave();
+        return r;
+    }
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) return pk_vk_diar_info((const pk_vk_diar *)g->impl, out);
@@ -399,7 +439,12 @@ int pk_gpu_diar_info(const pk_gpu_diar *g, pk_gpu_info *out) {
 int pk_gpu_diar_step(pk_gpu_diar *g, const float *in, uint32_t T, float *prob_out) {
     if (!g) return -1;
 #ifdef PK_CUDA
-    if (g->be == PK_GPU_BE_CUDA) return pk_cu_diar_step((pk_cu_diar *)g->impl, in, T, prob_out);
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const int r = pk_cu_diar_step((pk_cu_diar *)g->impl, in, T, prob_out);
+        pk_cu_leave();
+        return r;
+    }
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) return pk_vk_diar_step((pk_vk_diar *)g->impl, in, T, prob_out);
@@ -429,7 +474,10 @@ pk_gpu_cohere *pk_gpu_cohere_open(const pk_model *m, int mode, pk_gpu_info *info
 #ifdef PK_CUDA
     pk_gpu_info ci;
     memset(&ci, 0, sizeof ci);
-    if ((g->impl = pk_cu_cohere_open(m, mode, &ci))) {
+    pk_cu_enter();
+    g->impl = pk_cu_cohere_open(m, mode, &ci);
+    pk_cu_leave();
+    if (g->impl) {
         g->be = PK_GPU_BE_CUDA;
         if (info_out) *info_out = ci;
         return g;
@@ -466,7 +514,11 @@ pk_gpu_cohere *pk_gpu_cohere_open(const pk_model *m, int mode, pk_gpu_info *info
 void pk_gpu_cohere_free(pk_gpu_cohere *g) {
     if (!g) return;
 #ifdef PK_CUDA
-    if (g->be == PK_GPU_BE_CUDA) pk_cu_cohere_free((pk_cu_cohere *)g->impl);
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        pk_cu_cohere_free((pk_cu_cohere *)g->impl);
+        pk_cu_leave();
+    }
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) pk_vk_cohere_free((pk_vk_cohere *)g->impl);
@@ -504,8 +556,12 @@ uint32_t pk_gpu_cohere_encode(pk_gpu_cohere *g, const float *feat, uint32_t T0,
                               float *x_out, float *hc_out, float *hb_out) {
     if (!g) return 0;
 #ifdef PK_CUDA
-    if (g->be == PK_GPU_BE_CUDA)
-        return pk_cu_cohere_encode((pk_cu_cohere *)g->impl, feat, T0, x_out, hc_out, hb_out);
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const uint32_t r = pk_cu_cohere_encode((pk_cu_cohere *)g->impl, feat, T0, x_out, hc_out, hb_out);
+        pk_cu_leave();
+        return r;
+    }
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
@@ -521,8 +577,12 @@ int pk_gpu_cohere_encode_batch(pk_gpu_cohere *g, uint32_t B, const float *const 
                                uint32_t *T3_outs) {
     if (!g) return -1;
 #ifdef PK_CUDA
-    if (g->be == PK_GPU_BE_CUDA)
-        return pk_cu_cohere_encode_batch((pk_cu_cohere *)g->impl, B, feats, T0s, x_outs, hc_outs, hb_outs, T3_outs);
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const int r = pk_cu_cohere_encode_batch((pk_cu_cohere *)g->impl, B, feats, T0s, x_outs, hc_outs, hb_outs, T3_outs);
+        pk_cu_leave();
+        return r;
+    }
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
@@ -543,7 +603,12 @@ int pk_gpu_cohere_has_decoder(const pk_gpu_cohere *g) {
 int pk_gpu_cohere_decode_setup(pk_gpu_cohere *g, uint32_t n_slots, uint32_t max_A) {
     if (!g) return -1;
 #ifdef PK_CUDA
-    if (g->be == PK_GPU_BE_CUDA) return pk_cu_cohere_decode_setup((pk_cu_cohere *)g->impl, n_slots, max_A);
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const int r = pk_cu_cohere_decode_setup((pk_cu_cohere *)g->impl, n_slots, max_A);
+        pk_cu_leave();
+        return r;
+    }
 #endif
     (void)n_slots; (void)max_A;
     return -1;
@@ -555,8 +620,12 @@ int pk_gpu_cohere_decode_admit(pk_gpu_cohere *g, uint32_t slot,
                                uint32_t *first_tok_out) {
     if (!g) return -1;
 #ifdef PK_CUDA
-    if (g->be == PK_GPU_BE_CUDA)
-        return pk_cu_cohere_decode_admit((pk_cu_cohere *)g->impl, slot, enc_x, A, prompt, P, first_tok_out);
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const int r = pk_cu_cohere_decode_admit((pk_cu_cohere *)g->impl, slot, enc_x, A, prompt, P, first_tok_out);
+        pk_cu_leave();
+        return r;
+    }
 #endif
     (void)slot; (void)enc_x; (void)A; (void)prompt; (void)P; (void)first_tok_out;
     return -1;
@@ -567,8 +636,12 @@ int pk_gpu_cohere_decode_step(pk_gpu_cohere *g, uint32_t n_run,
                               const uint32_t *pos, uint32_t *out_toks) {
     if (!g) return -1;
 #ifdef PK_CUDA
-    if (g->be == PK_GPU_BE_CUDA)
-        return pk_cu_cohere_decode_step((pk_cu_cohere *)g->impl, n_run, slots, in_toks, pos, out_toks);
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const int r = pk_cu_cohere_decode_step((pk_cu_cohere *)g->impl, n_run, slots, in_toks, pos, out_toks);
+        pk_cu_leave();
+        return r;
+    }
 #endif
     (void)n_run; (void)slots; (void)in_toks; (void)pos; (void)out_toks;
     return -1;

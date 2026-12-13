@@ -97,6 +97,7 @@ typedef CUresult (PK_CU_API *PFN_cuCtxCreate_v2)(CUcontext *pctx, unsigned int f
 typedef CUresult (PK_CU_API *PFN_cuCtxDestroy_v2)(CUcontext ctx);
 typedef CUresult (PK_CU_API *PFN_cuCtxSetCurrent)(CUcontext ctx);
 typedef CUresult (PK_CU_API *PFN_cuCtxGetCurrent)(CUcontext *pctx);
+typedef CUresult (PK_CU_API *PFN_cuCtxPopCurrent_v2)(CUcontext *pctx);
 
 typedef CUresult (PK_CU_API *PFN_cuMemGetInfo_v2)(size_t *free_bytes, size_t *total_bytes);
 typedef CUresult (PK_CU_API *PFN_cuMemAlloc_v2)(CUdeviceptr *dptr, size_t bytesize);

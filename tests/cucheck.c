@@ -1213,6 +1213,66 @@ static void test_cohere_dec(pk_cu_ctx *c) {
     }
 }
 
+static void check_that(const char *what, int ok) {
+    g_cases++;
+    if (!ok) {
+        g_fail++;
+        printf("FAIL %s\n", what);
+    }
+}
+
+/* A host program's own context, current on the thread (as PyTorch's would
+ * be), is current again after each call into the backend, and the thread's
+ * stack as deep (gpu/cu_device.c, pk_cu_bind's note): a call that binds,
+ * uploads and waits; the same with no context on the thread; and one that
+ * opens a context of its own, a reopening after a loss. Last, as it loses
+ * c. */
+static void test_caller_context(pk_cu_ctx *c) {
+    CUcontext before = NULL, host = NULL, cur = NULL, popped = NULL;
+    float x[64] = {0};
+    pk_cu_buf b;
+    c->cuCtxGetCurrent(&before);
+    if (c->cuCtxCreate(&host, CU_CTX_SCHED_AUTO, c->dev) != CUDA_SUCCESS) {
+        check_that("a host context to hold", 0);
+        return;
+    }
+    pk_cu_enter();
+    int ok = pk_cu_buf_alloc(c, &b, sizeof x) == 0 && pk_cu_upload(c, b.ptr, x, sizeof x) == 0;
+    pk_cu_buf_free(c, &b);
+    pk_cu_leave();
+    check_that("a call that binds, uploads and waits", ok);
+    c->cuCtxGetCurrent(&cur);
+    check_that("after it, the host's context current", cur == host);
+
+    pk_cu_enter();
+    pk_gpu_info info;
+    pk_cu_mark_lost(c, "cucheck's loss");
+    pk_cu_ctx *nc = pk_cu_acquire(1, &info);
+    ok = nc && nc != c && pk_cu_buf_alloc(nc, &b, sizeof x) == 0 && pk_cu_upload(nc, b.ptr, x, sizeof x) == 0;
+    if (nc) pk_cu_buf_free(nc, &b);
+    pk_cu_leave();
+    check_that("a call that reopens after a loss, and uploads", ok);
+    c->cuCtxGetCurrent(&cur);
+    check_that("after it, the host's context current", cur == host);
+
+    c->cuCtxPopCurrent(&popped);
+    c->cuCtxGetCurrent(&cur);
+    check_that("the stack as deep: the host's popped, what was under it current", popped == host && cur == before);
+    c->cuCtxDestroy(host);
+
+    /* nothing current on the thread */
+    while (c->cuCtxGetCurrent(&cur) == CUDA_SUCCESS && cur)
+        c->cuCtxPopCurrent(&popped);
+    if (nc) {
+        pk_cu_enter();
+        ok = pk_cu_buf_alloc(nc, &b, sizeof x) == 0 && pk_cu_upload(nc, b.ptr, x, sizeof x) == 0;
+        pk_cu_buf_free(nc, &b);
+        pk_cu_leave();
+        c->cuCtxGetCurrent(&cur);
+        check_that("with no context on the thread, none after a call", ok && cur == NULL);
+    }
+}
+
 int main(void) {
     pk_kernels_pick(NULL, 0);
     kr = &pk_kernels_ref;
@@ -1230,12 +1290,13 @@ int main(void) {
     test_layernorm(c);
     test_conv_pos_diar(c);
     test_cohere_dec(c);
+    test_caller_context(c);
 
     if (g_fail) {
         printf("cucheck: FAILED (%d/%d)\n", g_fail, g_cases);
         return 1;
     }
-    printf("cucheck: %d/%d ok (0 bit-diffs on GEMM MMA, quant, conv3x3s2, pos_emb, dec_embed, dec_argmax)\n",
+    printf("cucheck: %d/%d ok (0 bit-diffs on GEMM MMA, quant, conv3x3s2, pos_emb, dec_embed, dec_argmax; the caller's context kept)\n",
            g_cases, g_cases);
     return 0;
 }
