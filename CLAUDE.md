@@ -37,12 +37,12 @@ the code.
 
    Paths that are faster or use less power but aren't exact are strongly
    encouraged, like the fast mode (`--fast`), the NPU encoders (`npu/`, built
-   with `ANE=1` or `QNN=1`), and the Vulkan GPU encoders (`gpu/`, on by default
-   on Linux and Windows via `VULKAN=1`). An accelerated path may be the default
-   where its distance from the CPU is measured and recorded, it is stable run
-   to run, and it does not lose on speed for the model it runs (AGENT_NOTES.md,
-   "Why int8", "Vulkan GPU acceleration"; `gpu/CLIMB.md`; `tools/ane/CLIMB.md`;
-   `tools/qnn/CLIMB.md`).
+   with `ANE=1` or `QNN=1`), and the GPU encoders (`gpu/`, CUDA and Vulkan, on
+   by default on Linux and Windows via `CUDA=1` and `VULKAN=1`). An accelerated
+   path may be the default where its distance from the CPU is measured and
+   recorded, it is stable run to run, and it does not lose on speed for the
+   model it runs (AGENT_NOTES.md, "Why int8", "GPU acceleration";
+   `gpu/CLIMB.md`; `tools/ane/CLIMB.md`; `tools/qnn/CLIMB.md`).
 
 2. **Can a learner follow it?** The tree reads top down: core/encoder.c and
    core/decoder.c are the model, core/mel.c the features, backend/ref the
@@ -59,13 +59,15 @@ the code.
    language's model.
 5. **Does it need anything?** The C library, libm and pthreads. No network,
    no allocation the caller cannot bound. Conversion is offline Python whose
-   only dependency is numpy. On Linux and Windows, `gpu/` loads the system
-   Vulkan loader (`libvulkan.so.1` / `vulkan-1.dll`) lazily at run time with
-   no build-time Vulkan SDK and falls back quietly to CPU if absent, broken,
-   or not faster for the model (`VULKAN=0` compiles it out; off by default on
-   macOS and Android). An NPU's runtime (Core ML with ANE=1, QNN, loaded at
-   run time, with QNN=1) is opt-in twice over: a build asks for it, and a run
-   is given an encoder.
+   only dependency is numpy. On Linux and Windows, `gpu/` opens the NVIDIA
+   driver's library (`libcuda.so.1` / `nvcuda.dll`) and the system Vulkan
+   loader (`libvulkan.so.1` / `vulkan-1.dll`) lazily at run time, Windows's
+   from System32 alone, with no CUDA toolkit or Vulkan SDK at build time; it
+   falls back quietly from CUDA to Vulkan and from Vulkan to the CPU when one
+   is absent, broken, or not faster for the model (`CUDA=0` and `VULKAN=0`
+   compile them out; both are off on macOS and Android). An NPU's runtime
+   (Core ML with ANE=1, QNN, loaded at run time, with QNN=1) is opt-in twice
+   over: a build asks for it, and a run is given an encoder.
 
 ## Code
 
@@ -85,11 +87,13 @@ the code.
   float kernels in zmm - each to ref's bits, like every kernel.
 - npu/ is the encoder on an NPU, not a backend: Core ML's (ane.m) and
   QNN's (qnn.c), compiled only with ANE=1 or QNN=1, and reached from core/
-  only under `#ifdef PK_ANE` and `PK_QNN`. gpu/ is the encoder on a GPU
-  (Vulkan today via `vk_device.c`, `vk_parakeet.c`, `vk_cohere.c`, `vk_diar.c`, behind
-  `gpu/gpu.h`), compiled by default on Linux and Windows (`VULKAN=1`, `0` on
-  macOS and Android), lazily opening the system Vulkan loader at run time.
-  models.json is the catalog of
+  only under `#ifdef PK_ANE` and `PK_QNN`. gpu/ is the encoder on a GPU,
+  behind `gpu/gpu.h`, which tries CUDA first: CUDA through `cu_device.c`,
+  `cu_parakeet.c`, `cu_cohere.c` and `cu_diar.c`, its kernels in `gpu/cuda/`
+  compiled to PTX in `gpu/kernels_ptx.h` by `gpu/gen_ptx.py`, and Vulkan
+  through `vk_device.c`, `vk_parakeet.c`, `vk_cohere.c` and `vk_diar.c`. Both
+  are compiled by default on Linux and Windows (`CUDA=1`, `VULKAN=1`; `0` on
+  macOS and Android). models.json is the catalog of
   model files and the hardware each edition runs on, pktito-app's as well
   as pktito-c's: tools/catalog.py writes core/catalog.c from it, and
   tests/editions.tsv holds core/editions.c's choice to the app's.
@@ -129,9 +133,12 @@ the code.
 - `make check-sanitize` for any change to core/model.c or core/wav.c.
 - A change to npu/ runs check-c with ANE=1 or QNN=1, and
   `make check-ffi ENCODER=`, on a machine with that NPU.
-- A change to gpu/ runs `make check-c` (including `tests/vkcheck` and the
-  GPU stability/distance checks) on a machine with Vulkan, and verifies
-  `python3 gpu/gen_spv.py --check` when any `gpu/shaders/*.comp` changes.
+- A change to gpu/ runs `make check-c` (including `tests/vkcheck`,
+  `tests/cucheck` and the GPU stability/distance checks) on a machine with
+  Vulkan, and on an NVIDIA GPU of sm_80 or later when it touches CUDA; it
+  verifies `python3 gpu/gen_spv.py --check` when any `gpu/shaders/*.comp`
+  changes and `python3 gpu/gen_ptx.py --check`, with the clang the header
+  names, when any `gpu/cuda/*` changes.
   Where a machine's default declines its GPU, check-c skips the runs forced
   onto it; `make check-c FORCED_GPU=1` (`-ForcedGpu` on Windows) runs them.
 - `scripts/fmt.sh --check` before every commit: prettier, ruff, cargo fmt
