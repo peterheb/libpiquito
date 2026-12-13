@@ -1,8 +1,7 @@
-/* Internal GPU accelerator facade for core/ (Vulkan today, optional direct
- * CUDA in the future). core/ includes only this header and never depends on
- * a specific GPU API. When built without any GPU backend (e.g. macOS or
- * VULKAN=0), core/ still compiles cleanly against the stub implementations
- * or #ifdef PK_GPU guards. */
+/* Internal GPU accelerator facade for core/ (CUDA Driver API and Vulkan).
+ * core/ includes only this header and never depends on a specific GPU API.
+ * When built without any GPU backend (e.g. macOS or CUDA=0 VULKAN=0), core/
+ * still compiles cleanly against the stub implementations. */
 #ifndef PK_GPU_H
 #define PK_GPU_H
 
@@ -55,8 +54,7 @@ int          pk_gpu_diar_info(const pk_gpu_diar *g, pk_gpu_info *out);
  * Returns 0 on success, -1 on fallback (caller runs CPU diarizer). */
 int          pk_gpu_diar_step(pk_gpu_diar *g, const float *in, uint32_t T, float *prob_out);
 
-/* Cohere Transcribe 2 FastConformer encoder on GPU (subsampling + all layers +
- * optional alignment taps hc/hb + final RMSNorm). */
+/* Cohere Transcribe 2 FastConformer encoder (+ optional GPU Transformer decoder). */
 pk_gpu_cohere *pk_gpu_cohere_open(const pk_model *m, int mode, pk_gpu_info *info_out);
 void           pk_gpu_cohere_free(pk_gpu_cohere *g);
 int            pk_gpu_cohere_info(const pk_gpu_cohere *g, pk_gpu_info *out);
@@ -73,5 +71,16 @@ int            pk_gpu_cohere_encode_batch(pk_gpu_cohere *g, uint32_t B, const fl
                                           const uint32_t *T0s, float *const *x_outs,
                                           float *const *hc_outs, float *const *hb_outs,
                                           uint32_t *T3_outs);
+
+/* Optional GPU-resident Cohere autoregressive decoder (CUDA). */
+int            pk_gpu_cohere_has_decoder(const pk_gpu_cohere *g);
+int            pk_gpu_cohere_decode_setup(pk_gpu_cohere *g, uint32_t n_slots, uint32_t max_A);
+int            pk_gpu_cohere_decode_admit(pk_gpu_cohere *g, uint32_t slot,
+                                          const float *enc_x, uint32_t A,
+                                          const uint32_t *prompt, uint32_t P,
+                                          uint32_t *first_tok_out);
+int            pk_gpu_cohere_decode_step(pk_gpu_cohere *g, uint32_t n_run,
+                                         const uint32_t *slots, const uint32_t *in_toks,
+                                         const uint32_t *pos, uint32_t *out_toks);
 
 #endif /* PK_GPU_H */

@@ -168,7 +168,7 @@ static const char *usage_options =
     "                      an NPU's edition that is all here, else a GPU its probe\n"
     "                      finds faster than the CPU, else the CPU (-v says which)\n"
     "                        --cpu  the CPU: the same transcript on every machine\n"
-    "                        --gpu  a GPU, through Vulkan (Linux and Windows)\n"
+    "                        --gpu  a GPU, through CUDA or Vulkan (Linux and Windows)\n"
     "                        --npu  the Neural Engine (a build with ANE=1) or a\n"
     "                               Snapdragon's NPU (QNN=1), its encoder the one\n"
     "                               beside the model (pktito-c models); with QNN=1\n"

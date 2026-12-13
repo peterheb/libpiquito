@@ -23,6 +23,7 @@ run ./tests/mathcheck
 run ./tests/kcheck "$MODEL"
 run ./tests/poolcheck
 run ./tests/vkcheck
+run ./tests/cucheck
 run ./tests/q8check
 run ./tests/pkfcheck $TINY tests/pkfcheck.wav
 run ./tests/pkfcheck $TINY_DIAR

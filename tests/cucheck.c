@@ -1,0 +1,1244 @@
+/* CUDA compute kernel unit test suite: verifies every PTX 7.0 kernel in
+ * gpu/cuda/ directly against backend/ref on normal and edge shapes.
+ *
+ * Skips cleanly when built without PK_CUDA or on a host without a compatible
+ * NVIDIA CUDA driver. Exits non-zero if any kernel check fails.
+ */
+#include "kernels.h"
+#include "pkf.h"
+#include "vmath.h"
+
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifndef PK_CUDA
+int main(void) {
+    printf("cucheck: built without CUDA support - skipped\n");
+    return 0;
+}
+#else
+
+#include "cu_internal.h"
+
+static uint64_t g_rng = 0x9e3779b97f4a7c15ull;
+
+static uint32_t rnd32(void) {
+    g_rng ^= g_rng >> 12;
+    g_rng ^= g_rng << 25;
+    g_rng ^= g_rng >> 27;
+    return (uint32_t)((g_rng * 0x2545f4914f6cdd1dull) >> 32);
+}
+
+static float frand(float scale) {
+    return ((float)(rnd32() & 0x00ffffffu) / (float)0x00800000u - 1.0f) * scale;
+}
+
+static void *xmalloc(size_t n) {
+    void *p = calloc(1, n ? n : 1);
+    if (!p) { fprintf(stderr, "cucheck: OOM (%zu)\n", n); exit(2); }
+    return p;
+}
+
+static int g_fail  = 0;
+static int g_cases = 0;
+static const pk_kernels *kr;
+
+static void check_exact(const char *what, const void *got, const void *ref, size_t bytes) {
+    g_cases++;
+    if (memcmp(got, ref, bytes) != 0) {
+        g_fail++;
+        const unsigned char *a = got, *b = ref;
+        size_t pos = 0;
+        while (pos < bytes && a[pos] == b[pos]) pos++;
+        printf("FAIL %s: first byte diff at %zu (got 0x%02x ref 0x%02x)\n", what, pos, a[pos], b[pos]);
+    }
+}
+
+static void check_close(const char *what, const float *got, const float *ref, size_t n,
+                        float abs_tol, float rel_tol) {
+    g_cases++;
+    float max_abs = 0.0f, max_rel = 0.0f;
+    size_t worst = 0, bad_nan = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (!isfinite(got[i])) { bad_nan++; continue; }
+        float d = fabsf(got[i] - ref[i]);
+        float r = d / (fabsf(ref[i]) + 1e-6f);
+        if (d > max_abs) { max_abs = d; worst = i; }
+        if (r > max_rel) max_rel = r;
+    }
+    int ok = (bad_nan == 0);
+    if (ok) {
+        for (size_t i = 0; i < n; i++) {
+            float d = fabsf(got[i] - ref[i]);
+            float lim = abs_tol + rel_tol * fabsf(ref[i]);
+            if (d > lim) { ok = 0; worst = i; break; }
+        }
+    }
+    if (!ok) {
+        g_fail++;
+        printf("FAIL %s: worst[%zu] got=%.7g ref=%.7g max_abs=%.4g max_rel=%.4g nan=%zu\n",
+               what, worst, got[worst], ref[worst], max_abs, max_rel, bad_nan);
+    }
+}
+
+static float ref_act(float x, uint32_t act) {
+    if (act == 1u) return x > 0.0f ? x : 0.0f;
+    if (act == 2u) return x * pk_sigmoidf(x);
+    if (act == 3u) return x * 0.5f * (1.0f + pk_erff(x * PK_SQRT1_2F));
+    return x;
+}
+
+/* ----------------------------------------------------- GEMM (T1 & T2) --- */
+
+static void test_gemm(pk_cu_ctx *c) {
+    const struct { uint32_t R, K, T, os_extra, flags; } cases[] = {
+        { 16,   32,   1,  0, 0 },
+        { 48,   64,  17,  0, 1 },
+        { 64,   64,  64, 16, 3 },
+        { 80,  128,  65,  0, 1 | 4 },
+        { 192, 576,  33,  0, 1 | 8 },
+        { 128, 256,  19,  0, 1 | 16 },
+        { 512, 1024, 37,  0, 2 },
+        { 144,  32,  41, 16, 3 },
+        { 256, 128,  73,  0, 1 },
+        { 64,  4096, 17,  0, 1 },
+    };
+    const size_t nc = sizeof cases / sizeof cases[0];
+
+    for (size_t ci = 0; ci < nc; ci++) {
+        uint32_t R = cases[ci].R, K = cases[ci].K, T = cases[ci].T;
+        uint32_t os = R + cases[ci].os_extra, flags = cases[ci].flags;
+        uint32_t nb = K / 32u;
+
+        int8_t *wq   = xmalloc((size_t)R * K);
+        float  *ws   = xmalloc(R * sizeof(float));
+        float  *bias = xmalloc(R * sizeof(float));
+        float  *F    = xmalloc((size_t)R * 2u * sizeof(float));
+        float  *x    = xmalloc((size_t)T * K * sizeof(float));
+        int8_t *aq   = xmalloc((size_t)T * K);
+        float  *ad   = xmalloc((size_t)T * nb * sizeof(float));
+        float  *init = xmalloc((size_t)T * os * sizeof(float));
+        float  *ref  = xmalloc((size_t)T * os * sizeof(float));
+        float  *got  = xmalloc((size_t)T * os * sizeof(float));
+
+        for (size_t i = 0; i < (size_t)R * K; i++) wq[i] = (int8_t)((int)(rnd32() % 255u) - 127);
+        for (uint32_t i = 0; i < R; i++) { ws[i] = frand(0.05f); bias[i] = frand(0.5f); }
+        memcpy(F, ws, R * sizeof(float));
+        memcpy(F + R, bias, R * sizeof(float));
+        for (size_t i = 0; i < (size_t)T * K; i++) x[i] = frand(2.0f);
+        for (size_t i = 0; i < (size_t)T * os; i++) init[i] = frand(1.0f);
+
+        pk_act act = { aq, ad, K, 32u, T };
+        kr->quantize(&act, x, K);
+
+        memcpy(ref, init, (size_t)T * os * sizeof(float));
+        kr->gemm_q8(ref, os, wq, ws, (flags & 1u) ? bias : NULL, R, &act, (flags & 2u) != 0);
+        uint32_t amode = (flags & 4u) ? 1u : (flags & 8u) ? 2u : (flags & 16u) ? 3u : 0u;
+        if (amode) {
+            for (uint32_t t = 0; t < T; t++)
+                for (uint32_t r = 0; r < R; r++)
+                    ref[t * os + r] = ref_act(ref[t * os + r], amode);
+        }
+
+        pk_cu_buf bw, bf, baq, bad, bout;
+        pk_cu_buf_alloc(c, &bw,   (size_t)R * K);
+        pk_cu_buf_alloc(c, &bf,   (size_t)R * 2u * sizeof(float));
+        pk_cu_buf_alloc(c, &baq,  (size_t)T * K);
+        pk_cu_buf_alloc(c, &bad,  (size_t)T * nb * sizeof(float));
+        pk_cu_buf_alloc(c, &bout, (size_t)T * os * sizeof(float));
+        pk_cu_upload(c, bw.ptr,  wq, (size_t)R * K);
+        pk_cu_upload(c, bf.ptr,  F,  (size_t)R * 2u * sizeof(float));
+        pk_cu_upload(c, baq.ptr, aq, (size_t)T * K);
+        pk_cu_upload(c, bad.ptr, ad, (size_t)T * nb * sizeof(float));
+
+        const struct { const char *name; CUfunction fn; uint32_t gx, gy, bs; } variants[] = {
+            { "gemm_dp4a",      c->fn.gemm_q8_dp4a,       (R + 63u) / 64u,  (T + 63u) / 64u, 256u },
+            { "gemm_mma_64x32", c->fn.gemm_q8_mma_64x32,  (R + 63u) / 64u,  (T + 31u) / 32u, 128u },
+            { "gemm_mma_128x64",c->fn.gemm_q8_mma_128x64, (R + 127u) / 128u,(T + 63u) / 64u, 128u },
+        };
+        for (size_t vi = 0; vi < 3; vi++) {
+            if (!variants[vi].fn) continue;
+            pk_cu_upload(c, bout.ptr, init, (size_t)T * os * sizeof(float));
+            uint32_t w_off = 0, ws_off = 0, b_off = R;
+            void *params[13] = {
+                &bw.ptr, &bf.ptr, &baq.ptr, &bad.ptr, &bout.ptr,
+                &R, &K, &T, &os, &w_off, &ws_off, &b_off, &flags
+            };
+            CUresult cr = c->cuLaunchKernel(variants[vi].fn,
+                                            variants[vi].gx, variants[vi].gy, 1,
+                                            variants[vi].bs, 1, 1, 0, c->xfer_stream, params, NULL);
+            if (cr != CUDA_SUCCESS || pk_cu_stream_sync(c, c->xfer_stream) != 0) {
+                printf("FAIL %s[%zu]: launch/sync failed (%d)\n", variants[vi].name, ci, (int)cr);
+                g_fail++;
+                continue;
+            }
+            pk_cu_download(c, got, bout.ptr, (size_t)T * os * sizeof(float));
+            char lbl[96];
+            snprintf(lbl, sizeof lbl, "%s[%zu] %ux%ux%u f=%u", variants[vi].name, ci, R, K, T, flags);
+            check_exact(lbl, got, ref, (size_t)T * os * sizeof(float));
+        }
+        if (c->fn.gemm_q8_mma_16x16_sk4 && K >= 128u && (R & 15u) == 0u) {
+            pk_cu_upload(c, bout.ptr, init, (size_t)T * os * sizeof(float));
+            uint32_t w_off = 0, ws_off = 0, b_off = R;
+            void *params[13] = {
+                &bw.ptr, &bf.ptr, &baq.ptr, &bad.ptr, &bout.ptr,
+                &R, &K, &T, &os, &w_off, &ws_off, &b_off, &flags
+            };
+            CUresult cr = c->cuLaunchKernel(c->fn.gemm_q8_mma_16x16_sk4,
+                                            R / 16u, (T + 15u) / 16u, 1,
+                                            128, 1, 1, 0, c->xfer_stream, params, NULL);
+            if (cr != CUDA_SUCCESS || pk_cu_stream_sync(c, c->xfer_stream) != 0) {
+                printf("FAIL gemm_mma_16x16_sk4[%zu]: launch/sync failed (%d)\n", ci, (int)cr);
+                g_fail++;
+            } else {
+                pk_cu_download(c, got, bout.ptr, (size_t)T * os * sizeof(float));
+                char lbl[96];
+                snprintf(lbl, sizeof lbl, "gemm_mma_16x16_sk4[%zu] %ux%ux%u f=%u", ci, R, K, T, flags);
+                check_close(lbl, got, ref, (size_t)T * os, 5e-4f, 2e-3f);
+            }
+        }
+
+        pk_cu_buf_free(c, &bw); pk_cu_buf_free(c, &bf);
+        pk_cu_buf_free(c, &baq); pk_cu_buf_free(c, &bad); pk_cu_buf_free(c, &bout);
+        free(wq); free(ws); free(bias); free(F); free(x);
+        free(aq); free(ad); free(init); free(ref); free(got);
+    }
+}
+
+/* ----------------------------------------------------- quant_q8 --- */
+
+static void test_quant(pk_cu_ctx *c) {
+    const uint32_t T = 37, N = 512, nb = N / 32u;
+    float  *x    = xmalloc((size_t)T * N * sizeof(float));
+    float  *xa   = xmalloc((size_t)T * N * sizeof(float));
+    int8_t *refq = xmalloc((size_t)T * N);
+    float  *refd = xmalloc((size_t)T * nb * sizeof(float));
+    int8_t *gotq = xmalloc((size_t)T * N);
+    float  *gotd = xmalloc((size_t)T * nb * sizeof(float));
+
+    for (size_t i = 0; i < (size_t)T * N; i++) x[i] = frand(5.0f);
+    /* Edge blocks: all-zero, subnormal < 2^-121, NaN, +Inf */
+    memset(x + 0, 0, 32 * sizeof(float));
+    for (int i = 0; i < 32; i++) x[32 + i] = 0x1p-125f;
+    x[64 + 7] = NAN;
+    x[96 + 3] = INFINITY;
+
+    pk_cu_buf bx, bq, bd;
+    pk_cu_buf_alloc(c, &bx, (size_t)T * N * sizeof(float));
+    pk_cu_buf_alloc(c, &bq, (size_t)T * N);
+    pk_cu_buf_alloc(c, &bd, (size_t)T * nb * sizeof(float));
+    pk_cu_upload(c, bx.ptr, x, (size_t)T * N * sizeof(float));
+
+    for (uint32_t act = 0; act <= 3; act++) {
+        for (size_t i = 0; i < (size_t)T * N; i++)
+            xa[i] = isfinite(x[i]) ? ref_act(x[i], act) : x[i];
+        pk_act a = { refq, refd, N, 32u, T };
+        kr->quantize(&a, xa, N);
+
+        uint32_t gx = (T * nb + 31u) / 32u;
+        uint32_t t_ = T, n_ = N, ac_ = act;
+        void *params[6] = { &bx.ptr, &bq.ptr, &bd.ptr, &t_, &n_, &ac_ };
+        c->cuLaunchKernel(c->fn.quant_q8, gx, 1, 1, 256, 1, 1, 0, c->xfer_stream, params, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, gotq, bq.ptr, (size_t)T * N);
+        pk_cu_download(c, gotd, bd.ptr, (size_t)T * nb * sizeof(float));
+
+        char lbl[64];
+        snprintf(lbl, sizeof lbl, "quant_q8 act=%u q", act);
+        check_exact(lbl, gotq, refq, (size_t)T * N);
+        snprintf(lbl, sizeof lbl, "quant_q8 act=%u d", act);
+        check_exact(lbl, gotd, refd, (size_t)T * nb * sizeof(float));
+    }
+
+    pk_cu_buf_free(c, &bx); pk_cu_buf_free(c, &bq); pk_cu_buf_free(c, &bd);
+    free(x); free(xa); free(refq); free(refd); free(gotq); free(gotd);
+}
+
+/* ----------------------------------------------------- layernorm / rms --- */
+
+static void test_layernorm(pk_cu_ctx *c) {
+    const struct { uint32_t T, D, mode; } cases[] = {
+        { 19,  512, 0 },
+        { 19,  512, 1 },
+        { 17, 1024, 0 },
+        { 17, 1024, 1 },
+        { 13,  768, 4 }, /* RMSNorm FP32 */
+        { 13,  768, 5 }, /* RMSNorm Q8 */
+        { 11, 1280, 4 }, /* Cohere 2B D=1280 RMSNorm FP32 */
+        { 11, 1280, 5 }, /* Cohere 2B D=1280 RMSNorm Q8 */
+    };
+    for (size_t ci = 0; ci < sizeof cases / sizeof cases[0]; ci++) {
+        uint32_t T = cases[ci].T, D = cases[ci].D, mode = cases[ci].mode;
+        uint32_t nb = D / 32u;
+        float eps = 1e-5f;
+        float *x  = xmalloc((size_t)T * D * sizeof(float));
+        float *p  = xmalloc((size_t)D * 2u * sizeof(float));
+        float *rf = xmalloc((size_t)T * D * sizeof(float));
+        float *gf = xmalloc((size_t)T * D * sizeof(float));
+        int8_t *rq = xmalloc((size_t)T * D), *gq = xmalloc((size_t)T * D);
+        float  *rd = xmalloc((size_t)T * nb * sizeof(float)), *gd = xmalloc((size_t)T * nb * sizeof(float));
+
+        for (size_t i = 0; i < (size_t)T * D; i++) x[i] = frand(3.0f);
+        for (uint32_t i = 0; i < D * 2u; i++) p[i] = frand(1.0f);
+
+        if (mode & 4u) kr->rmsnorm(rf, D, x, D, T, D, p, eps);
+        else           kr->layernorm(rf, D, x, D, T, D, p, p + D, eps);
+        if (mode & 1u) {
+            pk_act a = { rq, rd, D, 32u, T };
+            kr->quantize(&a, rf, D);
+        }
+
+        pk_cu_buf bx, bp, bof, bou, bod;
+        pk_cu_buf_alloc(c, &bx,  (size_t)T * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bp,  (size_t)D * 2u * sizeof(float));
+        pk_cu_buf_alloc(c, &bof, (size_t)T * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bou, (size_t)T * D);
+        pk_cu_buf_alloc(c, &bod, (size_t)T * nb * sizeof(float));
+        pk_cu_upload(c, bx.ptr, x, (size_t)T * D * sizeof(float));
+        pk_cu_upload(c, bp.ptr, p, (size_t)D * 2u * sizeof(float));
+
+        uint32_t w_off = 0, b_off = D;
+        void *params[11] = { &bx.ptr, &bp.ptr, &bof.ptr, &bou.ptr, &bod.ptr,
+                             &T, &D, &w_off, &b_off, &mode, &eps };
+        c->cuLaunchKernel(c->fn.layernorm, T, 1, 1, 256, 1, 1, 0, c->xfer_stream, params, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+
+        char lbl[64];
+        if ((mode & 3u) == 0u) {
+            pk_cu_download(c, gf, bof.ptr, (size_t)T * D * sizeof(float));
+            snprintf(lbl, sizeof lbl, "layernorm D=%u mode=%u", D, mode);
+            check_close(lbl, gf, rf, (size_t)T * D, 1e-5f, 1e-5f);
+        } else {
+            pk_cu_download(c, gq, bou.ptr, (size_t)T * D);
+            pk_cu_download(c, gd, bod.ptr, (size_t)T * nb * sizeof(float));
+            /* Reconstruct dequantized floats to compare (reduction order can differ by 1 ULP) */
+            for (uint32_t t = 0; t < T; t++)
+                for (uint32_t b = 0; b < nb; b++)
+                    for (uint32_t k = 0; k < 32u; k++) {
+                        gf[t * D + b * 32u + k] = (float)gq[t * D + b * 32u + k] * gd[t * nb + b];
+                        rf[t * D + b * 32u + k] = (float)rq[t * D + b * 32u + k] * rd[t * nb + b];
+                    }
+            snprintf(lbl, sizeof lbl, "layernorm_q8 D=%u mode=%u", D, mode);
+            check_close(lbl, gf, rf, (size_t)T * D, 1e-3f, 2e-2f);
+        }
+
+        pk_cu_buf_free(c, &bx); pk_cu_buf_free(c, &bp);
+        pk_cu_buf_free(c, &bof); pk_cu_buf_free(c, &bou); pk_cu_buf_free(c, &bod);
+        free(x); free(p); free(rf); free(gf); free(rq); free(gq); free(rd); free(gd);
+    }
+}
+
+/* ------------------------------------------- conv3x3s2, pos_emb, diar --- */
+
+static void test_conv_pos_diar(pk_cu_ctx *c) {
+    /* conv3x3s2: conv0 (ReLU + SiLU) and depthwise */
+    const uint32_t Ti = 23, Fi = 16, C = 64;
+    const uint32_t To = (Ti + 1u) / 2u, Fo = (Fi + 1u) / 2u;
+    for (uint32_t fl = 0; fl < 3; fl++) {
+        uint32_t flags = (fl == 0) ? 2u : (fl == 1) ? 4u : 1u; /* conv0+relu, conv0+silu, dw */
+        uint32_t cin = (flags & 1u) ? C : 1u;
+        float *in  = xmalloc((size_t)Ti * Fi * cin * sizeof(float));
+        float *par = xmalloc((size_t)(C * 9u + C) * sizeof(float));
+        float *ref = xmalloc((size_t)To * Fo * C * sizeof(float));
+        float *got = xmalloc((size_t)To * Fo * C * sizeof(float));
+        for (size_t i = 0; i < (size_t)Ti * Fi * cin; i++) in[i] = frand(2.0f);
+        for (size_t i = 0; i < C * 10u; i++) par[i] = frand(0.5f);
+
+        for (uint32_t t = 0; t < To; t++)
+            for (uint32_t f = 0; f < Fo; f++)
+                for (uint32_t ch = 0; ch < C; ch++) {
+                    float acc = 0.0f;
+                    uint32_t lane = (flags & 1u) ? ch : 0u;
+                    for (int di = 0; di < 3; di++)
+                        for (int dj = 0; dj < 3; dj++) {
+                            int ti = (int)(2 * t) + di - 1, fi = (int)(2 * f) + dj - 1;
+                            if (ti >= 0 && ti < (int)Ti && fi >= 0 && fi < (int)Fi)
+                                acc = pk_fmaf(par[ch * 9u + (uint32_t)(di * 3 + dj)],
+                                              in[((uint32_t)ti * Fi + (uint32_t)fi) * cin + lane], acc);
+                        }
+                    float v = acc + par[C * 9u + ch];
+                    if (flags & 2u) v = v > 0.0f ? v : 0.0f;
+                    else if (flags & 4u) v = v * pk_sigmoidf(v);
+                    ref[(t * Fo + f) * C + ch] = v;
+                }
+
+        pk_cu_buf bin, bpar, bout;
+        pk_cu_buf_alloc(c, &bin,  (size_t)Ti * Fi * cin * sizeof(float));
+        pk_cu_buf_alloc(c, &bpar, (size_t)C * 10u * sizeof(float));
+        pk_cu_buf_alloc(c, &bout, (size_t)To * Fo * C * sizeof(float));
+        pk_cu_upload(c, bin.ptr,  in,  (size_t)Ti * Fi * cin * sizeof(float));
+        pk_cu_upload(c, bpar.ptr, par, (size_t)C * 10u * sizeof(float));
+
+        uint32_t ti_ = Ti, fi_ = Fi, c_ = C, wo = 0, bo = C * 9u, fl_ = flags;
+        void *params[9] = { &bin.ptr, &bpar.ptr, &bout.ptr, &ti_, &fi_, &c_, &wo, &bo, &fl_ };
+        c->cuLaunchKernel(c->fn.conv3x3s2, (C + 63u) / 64u, Fo, (To + 3u) / 4u,
+                          64, 1, 1, 0, c->xfer_stream, params, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, got, bout.ptr, (size_t)To * Fo * C * sizeof(float));
+        char lbl[48];
+        snprintf(lbl, sizeof lbl, "conv3x3s2 flags=%u", flags);
+        check_exact(lbl, got, ref, (size_t)To * Fo * C * sizeof(float));
+        pk_cu_buf_free(c, &bin); pk_cu_buf_free(c, &bpar); pk_cu_buf_free(c, &bout);
+        free(in); free(par); free(ref); free(got);
+    }
+
+    /* pos_emb: exact 0 bit-diff vs pk_sincosf! */
+    {
+        uint32_t T = 71, D = 128, R = 2u * T - 1u, foff = 0;
+        float *freq = xmalloc((D / 2u) * sizeof(float));
+        float *ref  = xmalloc((size_t)R * D * sizeof(float));
+        float *got  = xmalloc((size_t)R * D * sizeof(float));
+        for (uint32_t k = 0; k < D / 2u; k++) freq[k] = powf(10000.0f, -2.0f * (float)k / (float)D);
+        for (uint32_t r = 0; r < R; r++) {
+            float pos = (float)((int32_t)T - 1 - (int32_t)r);
+            for (uint32_t k = 0; k < D / 2u; k++)
+                pk_sincosf(pos * freq[k], &ref[r * D + 2u * k], &ref[r * D + 2u * k + 1u]);
+        }
+        pk_cu_buf bp, bo;
+        pk_cu_buf_alloc(c, &bp, (D / 2u) * sizeof(float));
+        pk_cu_buf_alloc(c, &bo, (size_t)R * D * sizeof(float));
+        pk_cu_upload(c, bp.ptr, freq, (D / 2u) * sizeof(float));
+        void *params[5] = { &bp.ptr, &bo.ptr, &T, &D, &foff };
+        c->cuLaunchKernel(c->fn.pos_emb, (R * (D / 2u) + 255u) / 256u, 1, 1,
+                          256, 1, 1, 0, c->xfer_stream, params, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, got, bo.ptr, (size_t)R * D * sizeof(float));
+        check_exact("pos_emb", got, ref, (size_t)R * D * sizeof(float));
+        pk_cu_buf_free(c, &bp); pk_cu_buf_free(c, &bo);
+        free(freq); free(ref); free(got);
+    }
+
+    /* diar_ops (mode 0 taps3, mode 1 sigmoid+strip) */
+    {
+        uint32_t A = 37, B = 16, C = 16;
+        float *in  = xmalloc((size_t)A * B * sizeof(float));
+        float *ref = xmalloc((size_t)A * 3u * B * sizeof(float));
+        float *got = xmalloc((size_t)A * 3u * B * sizeof(float));
+        for (size_t i = 0; i < (size_t)A * B; i++) in[i] = frand(2.0f);
+        for (uint32_t t = 0; t < A; t++)
+            for (int k = 0; k < 3; k++) {
+                int src = (int)t + k - 1;
+                for (uint32_t ch = 0; ch < B; ch++)
+                    ref[(t * 3u + (uint32_t)k) * B + ch] = (src >= 0 && src < (int)A) ? in[(uint32_t)src * B + ch] : 0.0f;
+            }
+        pk_cu_buf bi, bo;
+        pk_cu_buf_alloc(c, &bi, (size_t)A * B * sizeof(float));
+        pk_cu_buf_alloc(c, &bo, (size_t)A * 3u * B * sizeof(float));
+        pk_cu_upload(c, bi.ptr, in, (size_t)A * B * sizeof(float));
+        uint32_t md = 0u;
+        void *p0[6] = { &bi.ptr, &bo.ptr, &A, &B, &C, &md };
+        c->cuLaunchKernel(c->fn.diar_ops, (A * 3u * B + 255u) / 256u, 1, 1, 256, 1, 1, 0, c->xfer_stream, p0, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, got, bo.ptr, (size_t)A * 3u * B * sizeof(float));
+        check_exact("diar_ops taps3", got, ref, (size_t)A * 3u * B * sizeof(float));
+
+        uint32_t S = 4, S16 = 16;
+        for (uint32_t r = 0; r < A; r++)
+            for (uint32_t s = 0; s < S; s++)
+                ref[r * S + s] = pk_sigmoidf(in[r * S16 + s]);
+        md = 1u;
+        void *p1[6] = { &bi.ptr, &bo.ptr, &A, &S, &S16, &md };
+        c->cuLaunchKernel(c->fn.diar_ops, (A * S + 255u) / 256u, 1, 1, 256, 1, 1, 0, c->xfer_stream, p1, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, got, bo.ptr, (size_t)A * S * sizeof(float));
+        check_exact("diar_ops sigmoid", got, ref, (size_t)A * S * sizeof(float));
+        pk_cu_buf_free(c, &bi); pk_cu_buf_free(c, &bo);
+        free(in); free(ref); free(got);
+    }
+
+    /* cohere_swiglu (mode 0 FP32 and mode 1 PK_Q8) */
+    {
+        uint32_t T = 29, N = 256, nb = N / 32u;
+        float *g = xmalloc((size_t)T * N * sizeof(float));
+        float *u = xmalloc((size_t)T * N * sizeof(float));
+        float *ref = xmalloc((size_t)T * N * sizeof(float));
+        float *got = xmalloc((size_t)T * N * sizeof(float));
+        int8_t *rq = xmalloc((size_t)T * N), *gq = xmalloc((size_t)T * N);
+        float *rd = xmalloc((size_t)T * nb * sizeof(float)), *gd = xmalloc((size_t)T * nb * sizeof(float));
+        for (size_t i = 0; i < (size_t)T * N; i++) {
+            g[i] = frand(3.0f); u[i] = frand(2.0f);
+            ref[i] = (g[i] * pk_sigmoidf(g[i])) * u[i];
+        }
+        pk_act a = { rq, rd, N, 32u, T };
+        kr->quantize(&a, ref, N);
+
+        pk_cu_buf bg, bu, bof, bou, bod;
+        pk_cu_buf_alloc(c, &bg, (size_t)T * N * sizeof(float));
+        pk_cu_buf_alloc(c, &bu, (size_t)T * N * sizeof(float));
+        pk_cu_buf_alloc(c, &bof, (size_t)T * N * sizeof(float));
+        pk_cu_buf_alloc(c, &bou, (size_t)T * N);
+        pk_cu_buf_alloc(c, &bod, (size_t)T * nb * sizeof(float));
+        pk_cu_upload(c, bg.ptr, g, (size_t)T * N * sizeof(float));
+        pk_cu_upload(c, bu.ptr, u, (size_t)T * N * sizeof(float));
+
+        uint32_t md = 0u;
+        void *p0[8] = { &bg.ptr, &bu.ptr, &bof.ptr, &bou.ptr, &bod.ptr, &T, &N, &md };
+        c->cuLaunchKernel(c->fn.cohere_swiglu, (T * N + 255u) / 256u, 1, 1, 256, 1, 1, 0, c->xfer_stream, p0, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, got, bof.ptr, (size_t)T * N * sizeof(float));
+        check_exact("cohere_swiglu f32", got, ref, (size_t)T * N * sizeof(float));
+
+        md = 1u;
+        c->cuLaunchKernel(c->fn.cohere_swiglu, (T * nb + 31u) / 32u, 1, 1, 256, 1, 1, 0, c->xfer_stream, p0, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, gq, bou.ptr, (size_t)T * N);
+        pk_cu_download(c, gd, bod.ptr, (size_t)T * nb * sizeof(float));
+        check_exact("cohere_swiglu q8_q", gq, rq, (size_t)T * N);
+        check_exact("cohere_swiglu q8_d", gd, rd, (size_t)T * nb * sizeof(float));
+        pk_cu_buf_free(c, &bg); pk_cu_buf_free(c, &bu);
+        pk_cu_buf_free(c, &bof); pk_cu_buf_free(c, &bou); pk_cu_buf_free(c, &bod);
+        free(g); free(u); free(ref); free(got); free(rq); free(gq); free(rd); free(gd);
+    }
+
+    /* conv_glu_dw (mode 0 FP32 and mode 1 PK_Q8, batched B=3 with varying lengths) */
+    {
+        uint32_t B = 3, Ts = 43, D = 128, K = 9, nb = D / 32u;
+        uint32_t lens[4] = { 43, 27, 13, 0 };
+        float *in  = xmalloc((size_t)B * Ts * 2u * D * sizeof(float));
+        float *par = xmalloc((size_t)(D * K + D) * sizeof(float));
+        float *ref = xmalloc((size_t)B * Ts * D * sizeof(float));
+        float *got = xmalloc((size_t)B * Ts * D * sizeof(float));
+        int8_t *rq = xmalloc((size_t)B * Ts * D), *gq = xmalloc((size_t)B * Ts * D);
+        float *rd = xmalloc((size_t)B * Ts * nb * sizeof(float)), *gd = xmalloc((size_t)B * Ts * nb * sizeof(float));
+        for (size_t i = 0; i < (size_t)B * Ts * 2u * D; i++) in[i] = frand(2.0f);
+        for (size_t i = 0; i < D * K + D; i++) par[i] = frand(0.5f);
+
+        memset(ref, 0, (size_t)B * Ts * D * sizeof(float));
+        float *glu_tmp = xmalloc((size_t)Ts * D * sizeof(float));
+        for (uint32_t b = 0; b < B; b++) {
+            uint32_t T = lens[b];
+            for (uint32_t t = 0; t < T; t++)
+                for (uint32_t ch = 0; ch < D; ch++) {
+                    float a = in[(b * Ts + t) * 2u * D + ch];
+                    float g = in[(b * Ts + t) * 2u * D + D + ch];
+                    glu_tmp[t * D + ch] = a * pk_sigmoidf(g);
+                }
+            for (uint32_t t = 0; t < T; t++)
+                for (uint32_t ch = 0; ch < D; ch++) {
+                    float acc = 0.0f;
+                    for (uint32_t j = 0; j < K; j++) {
+                        int tf = (int)t + (int)j - (int)(K / 2u);
+                        if (tf >= 0 && tf < (int)T)
+                            acc = pk_fmaf(par[ch * K + j], glu_tmp[(uint32_t)tf * D + ch], acc);
+                    }
+                    float v = acc + par[D * K + ch];
+                    ref[(b * Ts + t) * D + ch] = v * pk_sigmoidf(v);
+                }
+        }
+        free(glu_tmp);
+        pk_act a = { rq, rd, D, 32u, B * Ts };
+        kr->quantize(&a, ref, D);
+
+        pk_cu_buf bi, bp, bof, bou, bod, bl;
+        pk_cu_buf_alloc(c, &bi,  (size_t)B * Ts * 2u * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bp,  (size_t)(D * K + D) * sizeof(float));
+        pk_cu_buf_alloc(c, &bof, (size_t)B * Ts * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bou, (size_t)B * Ts * D);
+        pk_cu_buf_alloc(c, &bod, (size_t)B * Ts * nb * sizeof(float));
+        pk_cu_buf_alloc(c, &bl,  sizeof lens);
+        pk_cu_upload(c, bi.ptr, in,   (size_t)B * Ts * 2u * D * sizeof(float));
+        pk_cu_upload(c, bp.ptr, par,  (size_t)(D * K + D) * sizeof(float));
+        pk_cu_upload(c, bl.ptr, lens, sizeof lens);
+
+        uint32_t dwo = 0, dwbo = D * K, md = 0u;
+        void *p0[12] = { &bi.ptr, &bp.ptr, &bof.ptr, &bou.ptr, &bod.ptr,
+                         &Ts, &D, &K, &dwo, &dwbo, &md, &bl.ptr };
+        c->cuLaunchKernel(c->fn.conv_glu_dw, D / 32u, (Ts + 15u) / 16u, B, 256, 1, 1, 0, c->xfer_stream, p0, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, got, bof.ptr, (size_t)B * Ts * D * sizeof(float));
+        check_exact("conv_glu_dw f32", got, ref, (size_t)B * Ts * D * sizeof(float));
+
+        md = 1u;
+        c->cuLaunchKernel(c->fn.conv_glu_dw, D / 32u, (Ts + 15u) / 16u, B, 256, 1, 1, 0, c->xfer_stream, p0, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, gq, bou.ptr, (size_t)B * Ts * D);
+        pk_cu_download(c, gd, bod.ptr, (size_t)B * Ts * nb * sizeof(float));
+        check_exact("conv_glu_dw q8_q", gq, rq, (size_t)B * Ts * D);
+        check_exact("conv_glu_dw q8_d", gd, rd, (size_t)B * Ts * nb * sizeof(float));
+
+        pk_cu_buf_free(c, &bi); pk_cu_buf_free(c, &bp); pk_cu_buf_free(c, &bl);
+        pk_cu_buf_free(c, &bof); pk_cu_buf_free(c, &bou); pk_cu_buf_free(c, &bod);
+        free(in); free(par); free(ref); free(got); free(rq); free(gq); free(rd); free(gd);
+    }
+
+    /* cohere_qknorm_rope (dk=96 and dk=160, batched B=2) */
+    for (int ci = 0; ci < 2; ci++) {
+        uint32_t B = 2, Ts = 41, H = 2, dk = ci == 0 ? 96u : 160u, D = H * dk, h2 = dk / 2u;
+        uint32_t lens[4] = { 41, 25, 0, 0 };
+        float eps = 1e-5f;
+        float *q = xmalloc((size_t)B * Ts * D * sizeof(float));
+        float *k = xmalloc((size_t)B * Ts * D * sizeof(float));
+        float *rq = xmalloc((size_t)B * Ts * D * sizeof(float));
+        float *rk = xmalloc((size_t)B * Ts * D * sizeof(float));
+        float *par = xmalloc((size_t)2u * dk * sizeof(float));
+        float *cr = xmalloc((size_t)Ts * h2 * sizeof(float));
+        float *sr = xmalloc((size_t)Ts * h2 * sizeof(float));
+        for (size_t i = 0; i < (size_t)B * Ts * D; i++) { q[i] = frand(2.0f); k[i] = frand(2.0f); }
+        for (size_t i = 0; i < 2u * dk; i++) par[i] = frand(1.0f);
+        for (uint32_t t = 0; t < Ts; t++)
+            for (uint32_t i = 0; i < h2; i++)
+                pk_sincosf((float)t * powf(10000.0f, -2.0f * (float)i / (float)dk), &sr[t * h2 + i], &cr[t * h2 + i]);
+        memcpy(rq, q, (size_t)B * Ts * D * sizeof(float));
+        memcpy(rk, k, (size_t)B * Ts * D * sizeof(float));
+        for (uint32_t b = 0; b < B; b++)
+            for (uint32_t t = 0; t < lens[b]; t++)
+                for (uint32_t h = 0; h < H; h++) {
+                    float *qp = rq + (b * Ts + t) * D + h * dk;
+                    float *kp = rk + (b * Ts + t) * D + h * dk;
+                    kr->rmsnorm(qp, dk, qp, dk, 1, dk, par, eps);
+                    kr->rmsnorm(kp, dk, kp, dk, 1, dk, par + dk, eps);
+                    for (uint32_t i = 0; i < h2; i++) {
+                        float cv = cr[t * h2 + i], sv = sr[t * h2 + i];
+                        float a = qp[i], bb = qp[i + h2];
+                        qp[i] = a * cv - bb * sv; qp[i + h2] = bb * cv + a * sv;
+                        a = kp[i]; bb = kp[i + h2];
+                        kp[i] = a * cv - bb * sv; kp[i + h2] = bb * cv + a * sv;
+                    }
+                }
+        pk_cu_buf bq, bk, bp, bc, bs, bl;
+        pk_cu_buf_alloc(c, &bq, (size_t)B * Ts * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bk, (size_t)B * Ts * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bp, (size_t)2u * dk * sizeof(float));
+        pk_cu_buf_alloc(c, &bc, (size_t)Ts * h2 * sizeof(float));
+        pk_cu_buf_alloc(c, &bs, (size_t)Ts * h2 * sizeof(float));
+        pk_cu_buf_alloc(c, &bl, sizeof lens);
+        pk_cu_upload(c, bq.ptr, q,    (size_t)B * Ts * D * sizeof(float));
+        pk_cu_upload(c, bk.ptr, k,    (size_t)B * Ts * D * sizeof(float));
+        pk_cu_upload(c, bp.ptr, par,  (size_t)2u * dk * sizeof(float));
+        pk_cu_upload(c, bc.ptr, cr,   (size_t)Ts * h2 * sizeof(float));
+        pk_cu_upload(c, bs.ptr, sr,   (size_t)Ts * h2 * sizeof(float));
+        pk_cu_upload(c, bl.ptr, lens, sizeof lens);
+        uint32_t qno = 0, kno = dk;
+        void *p[13] = { &bq.ptr, &bk.ptr, &bp.ptr, &bc.ptr, &bs.ptr,
+                        &Ts, &D, &H, &dk, &qno, &kno, &eps, &bl.ptr };
+        c->cuLaunchKernel(c->fn.cohere_qknorm_rope, 2u * H, Ts, B, 128, 1, 1, 0, c->xfer_stream, p, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, q, bq.ptr, (size_t)B * Ts * D * sizeof(float));
+        pk_cu_download(c, k, bk.ptr, (size_t)B * Ts * D * sizeof(float));
+        char lbl[48];
+        snprintf(lbl, sizeof lbl, "cohere_qknorm_rope Q dk=%u", dk);
+        check_close(lbl, q, rq, (size_t)B * Ts * D, 1e-5f, 1e-5f);
+        snprintf(lbl, sizeof lbl, "cohere_qknorm_rope K dk=%u", dk);
+        check_close(lbl, k, rk, (size_t)B * Ts * D, 1e-5f, 1e-5f);
+        pk_cu_buf_free(c, &bq); pk_cu_buf_free(c, &bk); pk_cu_buf_free(c, &bp);
+        pk_cu_buf_free(c, &bc); pk_cu_buf_free(c, &bs); pk_cu_buf_free(c, &bl);
+        free(q); free(k); free(rq); free(rk); free(par); free(cr); free(sr);
+    }
+
+    /* cohere_attn (dk=96, 128, 160, multi-tile T=105, batched B=2) */
+    for (int ci = 0; ci < 3; ci++) {
+        static const uint32_t dks[3] = { 96u, 128u, 160u };
+        uint32_t B = 2, Ts = 105, H = 2, dk = dks[ci], D = H * dk;
+        uint32_t lens[4] = { 105, 67, 0, 0 };
+        float *q = xmalloc((size_t)B * Ts * D * sizeof(float));
+        float *k = xmalloc((size_t)B * Ts * D * sizeof(float));
+        float *v = xmalloc((size_t)B * Ts * D * sizeof(float));
+        float *ref = xmalloc((size_t)B * Ts * D * sizeof(float));
+        float *got = xmalloc((size_t)B * Ts * D * sizeof(float));
+        for (size_t i = 0; i < (size_t)B * Ts * D; i++) { q[i] = frand(1.0f); k[i] = frand(1.0f); v[i] = frand(1.0f); }
+        memset(ref, 0, (size_t)B * Ts * D * sizeof(float));
+        float scale = 1.0f / sqrtf((float)dk);
+        for (uint32_t b = 0; b < B; b++) {
+            uint32_t T = lens[b];
+            for (uint32_t h = 0; h < H; h++) {
+                float sc[128];
+                for (uint32_t i = 0; i < T; i++) {
+                    float mx = -1e30f;
+                    for (uint32_t j = 0; j < T; j++) {
+                        float s = 0.0f;
+                        for (uint32_t d = 0; d < dk; d++)
+                            s = pk_fmaf(q[(b * Ts + i) * D + h * dk + d], k[(b * Ts + j) * D + h * dk + d], s);
+                        sc[j] = s * scale;
+                        if (sc[j] > mx) mx = sc[j];
+                    }
+                    float lsum = 0.0f;
+                    for (uint32_t j = 0; j < T; j++) { sc[j] = pk_expf(sc[j] - mx); lsum += sc[j]; }
+                    for (uint32_t d = 0; d < dk; d++) {
+                        float o = 0.0f;
+                        for (uint32_t j = 0; j < T; j++) o = pk_fmaf(sc[j], v[(b * Ts + j) * D + h * dk + d], o);
+                        ref[(b * Ts + i) * D + h * dk + d] = o / lsum;
+                    }
+                }
+            }
+        }
+        pk_cu_buf bq, bk, bv, bo, bl;
+        pk_cu_buf_alloc(c, &bq, (size_t)B * Ts * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bk, (size_t)B * Ts * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bv, (size_t)B * Ts * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bo, (size_t)B * Ts * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bl, sizeof lens);
+        pk_cu_upload(c, bq.ptr, q,    (size_t)B * Ts * D * sizeof(float));
+        pk_cu_upload(c, bk.ptr, k,    (size_t)B * Ts * D * sizeof(float));
+        pk_cu_upload(c, bv.ptr, v,    (size_t)B * Ts * D * sizeof(float));
+        pk_cu_upload(c, bl.ptr, lens, sizeof lens);
+        CUdeviceptr null_p = 0;
+        uint32_t s_in = D;
+        void *params[13] = { &bq.ptr, &bk.ptr, &bv.ptr, &bo.ptr, &null_p, &null_p,
+                             &Ts, &D, &s_in, &H, &dk, &scale, &bl.ptr };
+        c->cuLaunchKernel(c->fn.cohere_attn, H, (Ts + 31u) / 32u, B,
+                          128, 1, 1, 0, c->xfer_stream, params, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, got, bo.ptr, (size_t)B * Ts * D * sizeof(float));
+        char lbl[48];
+        snprintf(lbl, sizeof lbl, "cohere_attn dk=%u B=2", dk);
+        check_close(lbl, got, ref, (size_t)B * Ts * D, 1e-5f, 1e-5f);
+        CUfunction tf32_fn = dk == 96u ? c->fn.cohere_attn_tf32_dk96
+                           : (dk == 128u ? c->fn.cohere_attn_tf32_dk128 : NULL);
+        if (tf32_fn) {
+            void *pt[12] = { &bq.ptr, &bk.ptr, &bv.ptr, &bo.ptr, &null_p, &null_p,
+                             &Ts, &D, &s_in, &H, &scale, &bl.ptr };
+            c->cuLaunchKernel(tf32_fn, H, (Ts + 15u) / 16u, B,
+                              32, 1, 1, 0, c->xfer_stream, pt, NULL);
+            pk_cu_stream_sync(c, c->xfer_stream);
+            pk_cu_download(c, got, bo.ptr, (size_t)B * Ts * D * sizeof(float));
+            snprintf(lbl, sizeof lbl, "cohere_attn_tf32 dk=%u B=2", dk);
+            check_close(lbl, got, ref, (size_t)B * Ts * D, 5e-4f, 5e-4f);
+        }
+        pk_cu_buf_free(c, &bq); pk_cu_buf_free(c, &bk); pk_cu_buf_free(c, &bv);
+        pk_cu_buf_free(c, &bo); pk_cu_buf_free(c, &bl);
+        free(q); free(k); free(v); free(ref); free(got);
+    }
+
+    /* rel_attn (dk=128, multi-tile T=105, batched B=2) */
+    {
+        uint32_t B = 2, Ts = 105, H = 2, dk = 128, D = H * dk, Rpos = 2u * Ts - 1u;
+        uint32_t lens[4] = { 105, 67, 0, 0 };
+        float *q = xmalloc((size_t)B * Ts * D * sizeof(float));
+        float *k = xmalloc((size_t)B * Ts * D * sizeof(float));
+        float *v = xmalloc((size_t)B * Ts * D * sizeof(float));
+        float *pos = xmalloc((size_t)Rpos * D * sizeof(float));
+        float *par = xmalloc((size_t)2u * D * sizeof(float));
+        float *ref = xmalloc((size_t)B * Ts * D * sizeof(float));
+        float *got = xmalloc((size_t)B * Ts * D * sizeof(float));
+        for (size_t i = 0; i < (size_t)B * Ts * D; i++) { q[i] = frand(0.5f); k[i] = frand(0.5f); v[i] = frand(0.5f); }
+        for (size_t i = 0; i < (size_t)Rpos * D; i++) pos[i] = frand(0.5f);
+        for (size_t i = 0; i < 2u * D; i++) par[i] = frand(0.5f);
+        memset(ref, 0, (size_t)B * Ts * D * sizeof(float));
+        float scale = 1.0f / sqrtf((float)dk);
+        for (uint32_t b = 0; b < B; b++) {
+            uint32_t T = lens[b];
+            for (uint32_t h = 0; h < H; h++) {
+                float sc[128];
+                for (uint32_t i = 0; i < T; i++) {
+                    float mx = -1e30f;
+                    for (uint32_t j = 0; j < T; j++) {
+                        uint32_t pr = (uint32_t)((int32_t)Ts - 1 - (int32_t)i + (int32_t)j);
+                        float s = 0.0f;
+                        for (uint32_t d = 0; d < dk; d++) {
+                            float qv = q[(b * Ts + i) * D + h * dk + d];
+                            s = pk_fmaf(qv + par[h * dk + d], k[(b * Ts + j) * D + h * dk + d], s);
+                            s = pk_fmaf(qv + par[D + h * dk + d], pos[pr * D + h * dk + d], s);
+                        }
+                        sc[j] = s * scale;
+                        if (sc[j] > mx) mx = sc[j];
+                    }
+                    float lsum = 0.0f;
+                    for (uint32_t j = 0; j < T; j++) { sc[j] = pk_expf(sc[j] - mx); lsum += sc[j]; }
+                    for (uint32_t d = 0; d < dk; d++) {
+                        float o = 0.0f;
+                        for (uint32_t j = 0; j < T; j++) o = pk_fmaf(sc[j], v[(b * Ts + j) * D + h * dk + d], o);
+                        ref[(b * Ts + i) * D + h * dk + d] = o / lsum;
+                    }
+                }
+            }
+        }
+        pk_cu_buf bq, bk, bv, bp, bpar, bo, bl;
+        pk_cu_buf_alloc(c, &bq,   (size_t)B * Ts * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bk,   (size_t)B * Ts * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bv,   (size_t)B * Ts * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bp,   (size_t)Rpos * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bpar, (size_t)2u * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bo,   (size_t)B * Ts * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bl,   sizeof lens);
+        pk_cu_upload(c, bq.ptr,   q,    (size_t)B * Ts * D * sizeof(float));
+        pk_cu_upload(c, bk.ptr,   k,    (size_t)B * Ts * D * sizeof(float));
+        pk_cu_upload(c, bv.ptr,   v,    (size_t)B * Ts * D * sizeof(float));
+        pk_cu_upload(c, bp.ptr,   pos,  (size_t)Rpos * D * sizeof(float));
+        pk_cu_upload(c, bpar.ptr, par,  (size_t)2u * D * sizeof(float));
+        pk_cu_upload(c, bl.ptr,   lens, sizeof lens);
+        uint32_t buo = 0, bvo = D, s_in = D;
+        CUdeviceptr null_p = 0;
+        void *params[17] = { &bq.ptr, &bk.ptr, &bv.ptr, &bp.ptr, &bpar.ptr, &bo.ptr, &null_p, &null_p,
+                             &Ts, &D, &s_in, &H, &dk, &buo, &bvo, &scale, &bl.ptr };
+        c->cuLaunchKernel(c->fn.rel_attn, H, (Ts + 31u) / 32u, B,
+                          128, 1, 1, 0, c->xfer_stream, params, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, got, bo.ptr, (size_t)B * Ts * D * sizeof(float));
+        check_close("rel_attn dk=128 B=2", got, ref, (size_t)B * Ts * D, 1e-5f, 1e-5f);
+        pk_cu_buf_free(c, &bq); pk_cu_buf_free(c, &bk); pk_cu_buf_free(c, &bv);
+        pk_cu_buf_free(c, &bp); pk_cu_buf_free(c, &bpar); pk_cu_buf_free(c, &bo);
+        pk_cu_buf_free(c, &bl);
+        free(q); free(k); free(v); free(pos); free(par); free(ref); free(got);
+    }
+
+    /* rope_attn (dk=64, multi-tile T=105) */
+    {
+        uint32_t T = 105, H = 2, dk = 64, D = H * dk, h2 = dk / 2u;
+        float *q = xmalloc((size_t)T * D * sizeof(float));
+        float *k = xmalloc((size_t)T * D * sizeof(float));
+        float *v = xmalloc((size_t)T * D * sizeof(float));
+        float *cr = xmalloc((size_t)T * h2 * sizeof(float));
+        float *sr = xmalloc((size_t)T * h2 * sizeof(float));
+        float *ref = xmalloc((size_t)T * D * sizeof(float));
+        float *got = xmalloc((size_t)T * D * sizeof(float));
+        for (size_t i = 0; i < (size_t)T * D; i++) { q[i] = frand(0.5f); k[i] = frand(0.5f); v[i] = frand(0.5f); }
+        for (uint32_t t = 0; t < T; t++)
+            for (uint32_t i = 0; i < h2; i++)
+                pk_sincosf((float)t * powf(10000.0f, -2.0f * (float)i / (float)dk), &sr[t * h2 + i], &cr[t * h2 + i]);
+        float scale = 1.0f / sqrtf((float)dk);
+        for (uint32_t h = 0; h < H; h++) {
+            float sc[128];
+            for (uint32_t i = 0; i < T; i++) {
+                float mx = -1e30f;
+                for (uint32_t j = 0; j < T; j++) {
+                    float s = 0.0f;
+                    for (uint32_t d = 0; d < h2; d++) {
+                        float qa = q[i * D + h * dk + d], qb = q[i * D + h * dk + d + h2];
+                        float ci_ = cr[i * h2 + d], si_ = sr[i * h2 + d];
+                        float rq0 = qa * ci_ - qb * si_, rq1 = qb * ci_ + qa * si_;
+                        float ka = k[j * D + h * dk + d], kb = k[j * D + h * dk + d + h2];
+                        float cj = cr[j * h2 + d], sj = sr[j * h2 + d];
+                        float rk0 = ka * cj - kb * sj, rk1 = kb * cj + ka * sj;
+                        s = pk_fmaf(rq1, rk1, pk_fmaf(rq0, rk0, s));
+                    }
+                    sc[j] = s * scale;
+                    if (sc[j] > mx) mx = sc[j];
+                }
+                float lsum = 0.0f;
+                for (uint32_t j = 0; j < T; j++) { sc[j] = pk_expf(sc[j] - mx); lsum += sc[j]; }
+                for (uint32_t d = 0; d < dk; d++) {
+                    float o = 0.0f;
+                    for (uint32_t j = 0; j < T; j++) o = pk_fmaf(sc[j], v[j * D + h * dk + d], o);
+                    ref[i * D + h * dk + d] = o / lsum;
+                }
+            }
+        }
+        pk_cu_buf bq, bk, bv, bc, bs, bo;
+        pk_cu_buf_alloc(c, &bq, (size_t)T * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bk, (size_t)T * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bv, (size_t)T * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bc, (size_t)T * h2 * sizeof(float));
+        pk_cu_buf_alloc(c, &bs, (size_t)T * h2 * sizeof(float));
+        pk_cu_buf_alloc(c, &bo, (size_t)T * D * sizeof(float));
+        pk_cu_upload(c, bq.ptr, q, (size_t)T * D * sizeof(float));
+        pk_cu_upload(c, bk.ptr, k, (size_t)T * D * sizeof(float));
+        pk_cu_upload(c, bv.ptr, v, (size_t)T * D * sizeof(float));
+        pk_cu_upload(c, bc.ptr, cr, (size_t)T * h2 * sizeof(float));
+        pk_cu_upload(c, bs.ptr, sr, (size_t)T * h2 * sizeof(float));
+        CUdeviceptr null_p = 0;
+        uint32_t s_in = D;
+        void *pr[8] = { &bq.ptr, &bk.ptr, &bc.ptr, &bs.ptr, &T, &s_in, &H, &dk };
+        c->cuLaunchKernel(c->fn.rope_qk, H, (T + 7u) / 8u, 1,
+                          128, 1, 1, 0, c->xfer_stream, pr, NULL);
+        void *params[12] = { &bq.ptr, &bk.ptr, &bv.ptr, &bo.ptr, &null_p, &null_p,
+                             &T, &D, &s_in, &H, &dk, &scale };
+        c->cuLaunchKernel(c->fn.rope_attn, H, (T + 15u) / 16u, 1,
+                          128, 1, 1, 0, c->xfer_stream, params, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, got, bo.ptr, (size_t)T * D * sizeof(float));
+        check_close("rope_attn dk=64", got, ref, (size_t)T * D, 1e-5f, 1e-5f);
+        if (c->fn.rope_attn_tf32_dk64) {
+            void *pt[11] = { &bq.ptr, &bk.ptr, &bv.ptr, &bo.ptr, &null_p, &null_p,
+                             &T, &D, &s_in, &H, &scale };
+            c->cuLaunchKernel(c->fn.rope_attn_tf32_dk64, H, (T + 15u) / 16u, 1,
+                              32, 1, 1, 0, c->xfer_stream, pt, NULL);
+            pk_cu_stream_sync(c, c->xfer_stream);
+            pk_cu_download(c, got, bo.ptr, (size_t)T * D * sizeof(float));
+            check_close("rope_attn_tf32 dk=64", got, ref, (size_t)T * D, 5e-4f, 5e-4f);
+        }
+        pk_cu_buf_free(c, &bq); pk_cu_buf_free(c, &bk); pk_cu_buf_free(c, &bv);
+        pk_cu_buf_free(c, &bc); pk_cu_buf_free(c, &bs); pk_cu_buf_free(c, &bo);
+        free(q); free(k); free(v); free(cr); free(sr); free(ref); free(got);
+    }
+}
+
+/* ----------------------------------------------- Cohere decoder kernels --- */
+
+static void test_cohere_dec(pk_cu_ctx *c) {
+    if (!c->fn.dec_embed_step) return;
+
+    /* 1. dec_embed_step (PK_Q8 + exact RoPE) */
+    {
+        uint32_t V = 64, H = 1024, HD = 128, n_run = 4, h2 = HD / 2u;
+        int8_t *ew = xmalloc((size_t)V * H);
+        float  *es = xmalloc(V * sizeof(float));
+        float  *rp = xmalloc(h2 * sizeof(float));
+        float  *fbuf = xmalloc((size_t)(V + h2) * sizeof(float));
+        for (size_t i = 0; i < (size_t)V * H; i++) ew[i] = (int8_t)((int)(rnd32() % 255u) - 127);
+        for (uint32_t r = 0; r < V; r++) es[r] = 0.01f * frand(1.0f);
+        for (uint32_t i = 0; i < h2; i++) rp[i] = powf(10000.0f, -2.0f * (float)i / (float)HD);
+        memcpy(fbuf, es, V * sizeof(float));
+        memcpy(fbuf + V, rp, h2 * sizeof(float));
+
+        uint32_t toks[4] = { 0, 15, 16, 63 };
+        uint32_t pos[4]  = { 0, 7, 42, 511 };
+        float *ref_h = xmalloc((size_t)n_run * H * sizeof(float));
+        float *got_h = xmalloc((size_t)n_run * H * sizeof(float));
+        float *ref_c = xmalloc((size_t)n_run * h2 * sizeof(float));
+        float *ref_s = xmalloc((size_t)n_run * h2 * sizeof(float));
+        float *got_c = xmalloc((size_t)n_run * h2 * sizeof(float));
+        float *got_s = xmalloc((size_t)n_run * h2 * sizeof(float));
+        for (uint32_t t = 0; t < n_run; t++) {
+            uint32_t r = toks[t];
+            const int8_t *panel = ew + (size_t)(r / 16u) * H * 16u;
+            for (uint32_t k = 0; k < H; k++)
+                ref_h[t * H + k] = (float)panel[((size_t)(k / 4u) * 64u) + (r % 16u) * 4u + (k % 4u)] * es[r];
+            for (uint32_t i = 0; i < h2; i++)
+                pk_sincosf((float)pos[t] * rp[i], &ref_s[t * h2 + i], &ref_c[t * h2 + i]);
+        }
+
+        pk_cu_buf bw, bf, bt, bp, bh, bc, bs;
+        pk_cu_buf_alloc(c, &bw, (size_t)V * H);
+        pk_cu_buf_alloc(c, &bf, (size_t)(V + h2) * sizeof(float));
+        pk_cu_buf_alloc(c, &bt, n_run * sizeof(uint32_t));
+        pk_cu_buf_alloc(c, &bp, n_run * sizeof(uint32_t));
+        pk_cu_buf_alloc(c, &bh, (size_t)n_run * H * sizeof(float));
+        pk_cu_buf_alloc(c, &bc, (size_t)n_run * h2 * sizeof(float));
+        pk_cu_buf_alloc(c, &bs, (size_t)n_run * h2 * sizeof(float));
+        pk_cu_upload(c, bw.ptr, ew, (size_t)V * H);
+        pk_cu_upload(c, bf.ptr, fbuf, (size_t)(V + h2) * sizeof(float));
+        pk_cu_upload(c, bt.ptr, toks, n_run * sizeof(uint32_t));
+        pk_cu_upload(c, bp.ptr, pos,  n_run * sizeof(uint32_t));
+
+        uint32_t ewo = 0, ewso = 0, ro = V, isf = 0;
+        void *p[14] = { &bw.ptr, &bf.ptr, &bt.ptr, &bp.ptr, &bh.ptr, &bc.ptr, &bs.ptr,
+                        &n_run, &H, &HD, &ewo, &ewso, &ro, &isf };
+        c->cuLaunchKernel(c->fn.dec_embed_step, n_run, 1, 1, 256, 1, 1, 0, c->xfer_stream, p, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, got_h, bh.ptr, (size_t)n_run * H * sizeof(float));
+        pk_cu_download(c, got_c, bc.ptr, (size_t)n_run * h2 * sizeof(float));
+        pk_cu_download(c, got_s, bs.ptr, (size_t)n_run * h2 * sizeof(float));
+        check_exact("dec_embed_step h",   got_h, ref_h, (size_t)n_run * H * sizeof(float));
+        check_exact("dec_embed_step cos", got_c, ref_c, (size_t)n_run * h2 * sizeof(float));
+        check_exact("dec_embed_step sin", got_s, ref_s, (size_t)n_run * h2 * sizeof(float));
+        pk_cu_buf_free(c, &bw); pk_cu_buf_free(c, &bf); pk_cu_buf_free(c, &bt);
+        pk_cu_buf_free(c, &bp); pk_cu_buf_free(c, &bh); pk_cu_buf_free(c, &bc); pk_cu_buf_free(c, &bs);
+        free(ew); free(es); free(rp); free(fbuf);
+        free(ref_h); free(got_h); free(ref_c); free(ref_s); free(got_c); free(got_s);
+    }
+
+    /* 2. dec_gemm_q8 (T=1, 2, 3, 4, 7, 16; non-residual and residual) + qkv + pair */
+    {
+        uint32_t Ts[6] = { 1, 2, 3, 4, 7, 16 };
+        uint32_t R = 256, K = 1024, nb = K / 32u;
+        int8_t *w  = xmalloc((size_t)R * K);
+        float  *ws = xmalloc(R * sizeof(float));
+        int8_t *aq = xmalloc((size_t)16u * K);
+        float  *ad = xmalloc((size_t)16u * nb * sizeof(float));
+        float  *res = xmalloc((size_t)16u * R * sizeof(float));
+        float  *ref = xmalloc((size_t)16u * R * sizeof(float));
+        float  *got = xmalloc((size_t)16u * R * sizeof(float));
+        for (size_t i = 0; i < (size_t)R * K; i++) w[i] = (int8_t)((int)(rnd32() % 255u) - 127);
+        for (uint32_t i = 0; i < R; i++) ws[i] = 0.01f * frand(1.0f);
+        for (size_t i = 0; i < (size_t)16u * K; i++) aq[i] = (int8_t)((int)(rnd32() % 255u) - 127);
+        for (size_t i = 0; i < (size_t)16u * nb; i++) ad[i] = 0.01f * fabsf(frand(1.0f)) + 1e-4f;
+        for (size_t i = 0; i < (size_t)16u * R; i++) res[i] = frand(2.0f);
+
+        pk_cu_buf bw, bf, bau, bad, bo;
+        pk_cu_buf_alloc(c, &bw,  (size_t)R * K);
+        pk_cu_buf_alloc(c, &bf,  R * sizeof(float));
+        pk_cu_buf_alloc(c, &bau, (size_t)16u * K);
+        pk_cu_buf_alloc(c, &bad, (size_t)16u * nb * sizeof(float));
+        pk_cu_buf_alloc(c, &bo,  (size_t)16u * R * sizeof(float));
+        pk_cu_upload(c, bw.ptr,  w,  (size_t)R * K);
+        pk_cu_upload(c, bf.ptr,  ws, R * sizeof(float));
+        pk_cu_upload(c, bau.ptr, aq, (size_t)16u * K);
+        pk_cu_upload(c, bad.ptr, ad, (size_t)16u * nb * sizeof(float));
+
+        for (int ti = 0; ti < 6; ti++) {
+            uint32_t T = Ts[ti], flags = (ti & 1) ? 2u : 0u, wo = 0, wso = 0;
+            memcpy(ref, res, (size_t)T * R * sizeof(float));
+            pk_act a = { aq, ad, K, 32u, T };
+            kr->gemm_q8(ref, R, w, ws, NULL, R, &a, (flags & 2u) != 0);
+            if (flags & 2u) pk_cu_upload(c, bo.ptr, res, (size_t)T * R * sizeof(float));
+            void *p[12] = { &bw.ptr, &bf.ptr, &bau.ptr, &bad.ptr, &bo.ptr,
+                            &R, &K, &T, &R, &wo, &wso, &flags };
+            c->cuLaunchKernel(c->fn.dec_gemm_q8, R / 16u, (T + 3u) / 4u, 1,
+                              256, 1, 1, 0, c->xfer_stream, p, NULL);
+            pk_cu_stream_sync(c, c->xfer_stream);
+            pk_cu_download(c, got, bo.ptr, (size_t)T * R * sizeof(float));
+            char lbl[48];
+            snprintf(lbl, sizeof lbl, "dec_gemm_q8 T=%u fl=%u", T, flags);
+            check_close(lbl, got, ref, (size_t)T * R, 1e-5f, 1e-5f);
+            if (c->fn.dec_gemm_q8_mma) {
+                if (flags & 2u) pk_cu_upload(c, bo.ptr, res, (size_t)T * R * sizeof(float));
+                c->cuLaunchKernel(c->fn.dec_gemm_q8_mma, R / 16u, 1, 1,
+                                  256, 1, 1, 0, c->xfer_stream, p, NULL);
+                pk_cu_stream_sync(c, c->xfer_stream);
+                pk_cu_download(c, got, bo.ptr, (size_t)T * R * sizeof(float));
+                snprintf(lbl, sizeof lbl, "dec_gemm_q8_mma T=%u fl=%u", T, flags);
+                check_close(lbl, got, ref, (size_t)T * R, 1e-5f, 1e-5f);
+            }
+        }
+        pk_cu_buf_free(c, &bw); pk_cu_buf_free(c, &bf);
+        pk_cu_buf_free(c, &bau); pk_cu_buf_free(c, &bad); pk_cu_buf_free(c, &bo);
+        free(w); free(ws); free(aq); free(ad); free(res); free(ref); free(got);
+    }
+
+    /* 3. dec_self_kv_store + dec_self_attn (GQA QH=8, KH=4, HD=128, fused Q8 out) */
+    {
+        uint32_t n_slots = 3, DL = 2, layer = 1, QH = 8, KH = 4, HD = 128, MT = 16;
+        uint32_t Q = QH * HD, KV = KH * HD, h2 = HD / 2u, nb = Q / 32u;
+        uint32_t n_run = 3, step_slots[3] = { 0, 2, 1 }, step_pos[3] = { 0, 3, 7 };
+        float eps = 1e-5f, scale = 1.0f / sqrtf((float)HD);
+
+        float *sk = calloc((size_t)n_slots * DL * KH * MT * HD, sizeof(float));
+        float *sv = calloc((size_t)n_slots * DL * KH * MT * HD, sizeof(float));
+        float *q  = xmalloc((size_t)n_run * Q * sizeof(float));
+        float *k  = xmalloc((size_t)n_run * KV * sizeof(float));
+        float *v  = xmalloc((size_t)n_run * KV * sizeof(float));
+        float *par = xmalloc((size_t)2u * HD * sizeof(float));
+        float *cr = xmalloc((size_t)n_run * h2 * sizeof(float));
+        float *sr = xmalloc((size_t)n_run * h2 * sizeof(float));
+        for (size_t i = 0; i < (size_t)n_slots * DL * KH * MT * HD; i++) { sk[i] = frand(0.5f); sv[i] = frand(0.5f); }
+        for (size_t i = 0; i < (size_t)n_run * Q; i++)  q[i] = frand(1.0f);
+        for (size_t i = 0; i < (size_t)n_run * KV; i++) { k[i] = frand(1.0f); v[i] = frand(1.0f); }
+        for (size_t i = 0; i < 2u * HD; i++) par[i] = frand(1.0f);
+        for (uint32_t t = 0; t < n_run; t++)
+            for (uint32_t i = 0; i < h2; i++)
+                pk_sincosf((float)step_pos[t] * powf(10000.0f, -2.0f * (float)i / (float)HD),
+                           &sr[t * h2 + i], &cr[t * h2 + i]);
+
+        /* CPU reference */
+        float *ref_q = xmalloc((size_t)n_run * Q * sizeof(float));
+        float *ref_o = xmalloc((size_t)n_run * Q * sizeof(float));
+        float *ref_sk = xmalloc((size_t)n_slots * DL * KH * MT * HD * sizeof(float));
+        float *ref_sv = xmalloc((size_t)n_slots * DL * KH * MT * HD * sizeof(float));
+        memcpy(ref_q, q, (size_t)n_run * Q * sizeof(float));
+        memcpy(ref_sk, sk, (size_t)n_slots * DL * KH * MT * HD * sizeof(float));
+        memcpy(ref_sv, sv, (size_t)n_slots * DL * KH * MT * HD * sizeof(float));
+        for (uint32_t t = 0; t < n_run; t++) {
+            uint32_t sl = step_slots[t], pos = step_pos[t];
+            for (uint32_t h = 0; h < QH; h++) {
+                float *qp = ref_q + t * Q + h * HD;
+                kr->rmsnorm(qp, HD, qp, HD, 1, HD, par, eps);
+                for (uint32_t i = 0; i < h2; i++) {
+                    float a = qp[i], b = qp[i + h2], cv = cr[t * h2 + i], sv_ = sr[t * h2 + i];
+                    qp[i] = a * cv - b * sv_; qp[i + h2] = b * cv + a * sv_;
+                }
+            }
+            for (uint32_t h = 0; h < KH; h++) {
+                float kt[128];
+                kr->rmsnorm(kt, HD, k + t * KV + h * HD, HD, 1, HD, par + HD, eps);
+                size_t cb = (((size_t)sl * DL + layer) * KH + h) * MT * HD + (size_t)pos * HD;
+                for (uint32_t i = 0; i < h2; i++) {
+                    float a = kt[i], b = kt[i + h2], cv = cr[t * h2 + i], sv_ = sr[t * h2 + i];
+                    ref_sk[cb + i] = a * cv - b * sv_; ref_sk[cb + i + h2] = b * cv + a * sv_;
+                }
+                memcpy(ref_sv + cb, v + t * KV + h * HD, HD * sizeof(float));
+            }
+            for (uint32_t h = 0; h < QH; h++) {
+                uint32_t kh = h / (QH / KH);
+                size_t cb = (((size_t)sl * DL + layer) * KH + kh) * MT * HD;
+                float sc[32], mx = -1e30f;
+                for (uint32_t j = 0; j <= pos; j++) {
+                    float d = 0.0f;
+                    for (uint32_t i = 0; i < HD; i++) d = pk_fmaf(ref_q[t * Q + h * HD + i], ref_sk[cb + j * HD + i], d);
+                    sc[j] = d * scale; if (sc[j] > mx) mx = sc[j];
+                }
+                float lsum = 0.0f;
+                for (uint32_t j = 0; j <= pos; j++) { sc[j] = pk_expf(sc[j] - mx); lsum += sc[j]; }
+                for (uint32_t i = 0; i < HD; i++) {
+                    float o = 0.0f;
+                    for (uint32_t j = 0; j <= pos; j++) o = pk_fmaf(sc[j], ref_sv[cb + j * HD + i], o);
+                    ref_o[t * Q + h * HD + i] = o / lsum;
+                }
+            }
+        }
+
+        pk_cu_buf bq, bk, bv, bsk, bsv, bpar, bc, bs, bsl, bpo, bou, bod;
+        size_t kvsz = (size_t)n_slots * DL * KH * MT * HD * sizeof(float);
+        pk_cu_buf_alloc(c, &bq, (size_t)n_run * Q * sizeof(float));
+        pk_cu_buf_alloc(c, &bk, (size_t)n_run * KV * sizeof(float));
+        pk_cu_buf_alloc(c, &bv, (size_t)n_run * KV * sizeof(float));
+        pk_cu_buf_alloc(c, &bsk, kvsz); pk_cu_buf_alloc(c, &bsv, kvsz);
+        pk_cu_buf_alloc(c, &bpar, 2u * HD * sizeof(float));
+        pk_cu_buf_alloc(c, &bc, (size_t)n_run * h2 * sizeof(float));
+        pk_cu_buf_alloc(c, &bs, (size_t)n_run * h2 * sizeof(float));
+        pk_cu_buf_alloc(c, &bsl, n_run * sizeof(uint32_t));
+        pk_cu_buf_alloc(c, &bpo, n_run * sizeof(uint32_t));
+        pk_cu_buf_alloc(c, &bou, (size_t)n_run * Q);
+        pk_cu_buf_alloc(c, &bod, (size_t)n_run * nb * sizeof(float));
+        pk_cu_upload(c, bq.ptr, q, (size_t)n_run * Q * sizeof(float));
+        pk_cu_upload(c, bk.ptr, k, (size_t)n_run * KV * sizeof(float));
+        pk_cu_upload(c, bv.ptr, v, (size_t)n_run * KV * sizeof(float));
+        pk_cu_upload(c, bsk.ptr, sk, kvsz); pk_cu_upload(c, bsv.ptr, sv, kvsz);
+        pk_cu_upload(c, bpar.ptr, par, 2u * HD * sizeof(float));
+        pk_cu_upload(c, bc.ptr, cr, (size_t)n_run * h2 * sizeof(float));
+        pk_cu_upload(c, bs.ptr, sr, (size_t)n_run * h2 * sizeof(float));
+        pk_cu_upload(c, bsl.ptr, step_slots, n_run * sizeof(uint32_t));
+        pk_cu_upload(c, bpo.ptr, step_pos,   n_run * sizeof(uint32_t));
+
+        uint32_t qno = 0, kno = HD;
+        void *p1[19] = { &bq.ptr, &bk.ptr, &bv.ptr, &bsk.ptr, &bsv.ptr, &bpar.ptr,
+                         &bc.ptr, &bs.ptr, &bsl.ptr, &bpo.ptr,
+                         &layer, &DL, &QH, &KH, &HD, &MT, &qno, &kno, &eps };
+        c->cuLaunchKernel(c->fn.dec_self_kv_store, QH + KH, n_run, 1, 128, 1, 1, 0, c->xfer_stream, p1, NULL);
+        void *p2[13] = { &bq.ptr, &bsk.ptr, &bsv.ptr, &bou.ptr, &bod.ptr, &bsl.ptr, &bpo.ptr,
+                         &layer, &DL, &QH, &KH, &MT, &scale };
+        c->cuLaunchKernel(c->fn.dec_self_attn, QH, n_run, 1, 128, 1, 1, 0, c->xfer_stream, p2, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+
+        int8_t *gq = xmalloc((size_t)n_run * Q);
+        float  *gd = xmalloc((size_t)n_run * nb * sizeof(float));
+        float  *got_o = xmalloc((size_t)n_run * Q * sizeof(float));
+        pk_cu_download(c, gq, bou.ptr, (size_t)n_run * Q);
+        pk_cu_download(c, gd, bod.ptr, (size_t)n_run * nb * sizeof(float));
+        for (uint32_t t = 0; t < n_run; t++)
+            for (uint32_t b = 0; b < nb; b++)
+                for (uint32_t i = 0; i < 32u; i++)
+                    got_o[t * Q + b * 32u + i] = (float)gq[t * Q + b * 32u + i] * gd[t * nb + b];
+        check_close("dec_self_kv+attn_q8", got_o, ref_o, (size_t)n_run * Q, 2e-2f, 2e-2f);
+        pk_cu_buf_free(c, &bq); pk_cu_buf_free(c, &bk); pk_cu_buf_free(c, &bv);
+        pk_cu_buf_free(c, &bsk); pk_cu_buf_free(c, &bsv); pk_cu_buf_free(c, &bpar);
+        pk_cu_buf_free(c, &bc); pk_cu_buf_free(c, &bs); pk_cu_buf_free(c, &bsl);
+        pk_cu_buf_free(c, &bpo); pk_cu_buf_free(c, &bou); pk_cu_buf_free(c, &bod);
+        free(sk); free(sv); free(q); free(k); free(v); free(par); free(cr); free(sr);
+        free(ref_q); free(ref_o); free(ref_sk); free(ref_sv); free(gq); free(gd); free(got_o);
+    }
+
+    /* 4. dec_cross_kv_pack + dec_cross_attn_q8 (QH=8, HD=128, A=73) */
+    {
+        uint32_t n_slots = 2, DL = 1, layer = 0, QH = 8, HD = 128, Q = QH * HD, max_A = 96, A = 73;
+        uint32_t slot = 1, n_run = 2, nb = Q / 32u;
+        float eps = 1e-5f, scale = 1.0f / sqrtf((float)HD);
+        float *xk  = xmalloc((size_t)A * Q * sizeof(float));
+        float *xv  = xmalloc((size_t)A * Q * sizeof(float));
+        float *q   = xmalloc((size_t)n_run * Q * sizeof(float));
+        float *par = xmalloc((size_t)2u * HD * sizeof(float));
+        for (size_t i = 0; i < (size_t)A * Q; i++) { xk[i] = frand(1.0f); xv[i] = frand(1.0f); }
+        for (size_t i = 0; i < (size_t)n_run * Q; i++) q[i] = frand(1.0f);
+        for (size_t i = 0; i < 2u * HD; i++) par[i] = frand(1.0f);
+
+        /* CPU FP32 reference */
+        float *ref_o = xmalloc((size_t)n_run * Q * sizeof(float));
+        float *kn_xk = xmalloc((size_t)A * Q * sizeof(float));
+        for (uint32_t a = 0; a < A; a++)
+            for (uint32_t h = 0; h < QH; h++)
+                kr->rmsnorm(kn_xk + a * Q + h * HD, HD, xk + a * Q + h * HD, HD, 1, HD, par + HD, eps);
+        for (uint32_t t = 0; t < n_run; t++) {
+            for (uint32_t h = 0; h < QH; h++) {
+                float qn[128], sc[96], mx = -1e30f;
+                kr->rmsnorm(qn, HD, q + t * Q + h * HD, HD, 1, HD, par, eps);
+                for (uint32_t a = 0; a < A; a++) {
+                    float d = 0.0f;
+                    for (uint32_t i = 0; i < HD; i++) d = pk_fmaf(qn[i], kn_xk[a * Q + h * HD + i], d);
+                    sc[a] = d * scale; if (sc[a] > mx) mx = sc[a];
+                }
+                float lsum = 0.0f;
+                for (uint32_t a = 0; a < A; a++) { sc[a] = pk_expf(sc[a] - mx); lsum += sc[a]; }
+                for (uint32_t i = 0; i < HD; i++) {
+                    float o = 0.0f;
+                    for (uint32_t a = 0; a < A; a++) o = pk_fmaf(sc[a], xv[a * Q + h * HD + i], o);
+                    ref_o[t * Q + h * HD + i] = o / lsum;
+                }
+            }
+        }
+
+        pk_cu_buf bxk, bxv, bq, bpar, bckq, bcks, bcvq, bcvs, bsl, bsa, bou, bod;
+        size_t cqsz = (size_t)n_slots * DL * QH * max_A * HD;
+        size_t cssz = (size_t)n_slots * DL * QH * max_A * sizeof(float);
+        pk_cu_buf_alloc(c, &bxk, (size_t)A * Q * sizeof(float));
+        pk_cu_buf_alloc(c, &bxv, (size_t)A * Q * sizeof(float));
+        pk_cu_buf_alloc(c, &bq,  (size_t)n_run * Q * sizeof(float));
+        pk_cu_buf_alloc(c, &bpar, 2u * HD * sizeof(float));
+        pk_cu_buf_alloc(c, &bckq, cqsz); pk_cu_buf_alloc(c, &bcks, cssz);
+        pk_cu_buf_alloc(c, &bcvq, cqsz); pk_cu_buf_alloc(c, &bcvs, cssz);
+        pk_cu_buf_alloc(c, &bsl, 2u * sizeof(uint32_t));
+        pk_cu_buf_alloc(c, &bsa, 2u * sizeof(uint32_t));
+        pk_cu_buf_alloc(c, &bou, (size_t)n_run * Q);
+        pk_cu_buf_alloc(c, &bod, (size_t)n_run * nb * sizeof(float));
+        pk_cu_upload(c, bxk.ptr, xk, (size_t)A * Q * sizeof(float));
+        pk_cu_upload(c, bxv.ptr, xv, (size_t)A * Q * sizeof(float));
+        pk_cu_upload(c, bq.ptr,  q,  (size_t)n_run * Q * sizeof(float));
+        pk_cu_upload(c, bpar.ptr, par, 2u * HD * sizeof(float));
+        uint32_t sls[2] = { slot, slot }, sas[2] = { 0, A };
+        pk_cu_upload(c, bsl.ptr, sls, sizeof sls);
+        pk_cu_upload(c, bsa.ptr, sas, sizeof sas);
+
+        uint32_t qno = 0, kno = HD;
+        void *p1[15] = { &bxk.ptr, &bxv.ptr, &bpar.ptr, &bckq.ptr, &bcks.ptr, &bcvq.ptr, &bcvs.ptr,
+                         &slot, &layer, &DL, &QH, &max_A, &A, &kno, &eps };
+        c->cuLaunchKernel(c->fn.dec_cross_kv_pack, QH, A, 1, 32, 1, 1, 0, c->xfer_stream, p1, NULL);
+        void *p2[17] = { &bq.ptr, &bpar.ptr, &bckq.ptr, &bcks.ptr, &bcvq.ptr, &bcvs.ptr,
+                         &bou.ptr, &bod.ptr, &bsl.ptr, &bsa.ptr,
+                         &layer, &DL, &QH, &max_A, &qno, &eps, &scale };
+        c->cuLaunchKernel(c->fn.dec_cross_attn_q8, QH, n_run, 1, 256, 1, 1, 0, c->xfer_stream, p2, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+
+        int8_t *gq = xmalloc((size_t)n_run * Q);
+        float  *gd = xmalloc((size_t)n_run * nb * sizeof(float));
+        float  *got_o = xmalloc((size_t)n_run * Q * sizeof(float));
+        pk_cu_download(c, gq, bou.ptr, (size_t)n_run * Q);
+        pk_cu_download(c, gd, bod.ptr, (size_t)n_run * nb * sizeof(float));
+        for (uint32_t t = 0; t < n_run; t++)
+            for (uint32_t b = 0; b < nb; b++)
+                for (uint32_t i = 0; i < 32u; i++)
+                    got_o[t * Q + b * 32u + i] = (float)gq[t * Q + b * 32u + i] * gd[t * nb + b];
+        check_close("dec_cross_kv+attn_q8", got_o, ref_o, (size_t)n_run * Q, 2e-2f, 3e-2f);
+        pk_cu_buf_free(c, &bxk); pk_cu_buf_free(c, &bxv); pk_cu_buf_free(c, &bq);
+        pk_cu_buf_free(c, &bpar); pk_cu_buf_free(c, &bckq); pk_cu_buf_free(c, &bcks);
+        pk_cu_buf_free(c, &bcvq); pk_cu_buf_free(c, &bcvs); pk_cu_buf_free(c, &bsl);
+        pk_cu_buf_free(c, &bsa); pk_cu_buf_free(c, &bou); pk_cu_buf_free(c, &bod);
+        free(xk); free(xv); free(q); free(par); free(kn_xk); free(ref_o); free(gq); free(gd); free(got_o);
+    }
+
+    /* 5. dec_argmax (V=16384, n_run=4, exact first-maximum including ties & negatives) */
+    {
+        uint32_t V = 16384, n_run = 4;
+        float *logits = xmalloc((size_t)n_run * V * sizeof(float));
+        uint32_t ref[4], got[4];
+        for (size_t i = 0; i < (size_t)n_run * V; i++) logits[i] = frand(10.0f) - 20.0f;
+        /* Inject exact tie in row 1 and all-negative max in row 2 */
+        logits[1 * V + 1234] = 9.5f; logits[1 * V + 9876] = 9.5f;
+        logits[2 * V + 16383] = -0.01f;
+        for (uint32_t t = 0; t < n_run; t++) {
+            uint32_t best = 0; float bv = logits[t * V];
+            for (uint32_t i = 1; i < V; i++)
+                if (logits[t * V + i] > bv) { bv = logits[t * V + i]; best = i; }
+            ref[t] = best;
+        }
+        pk_cu_buf bl, bo;
+        pk_cu_buf_alloc(c, &bl, (size_t)n_run * V * sizeof(float));
+        pk_cu_buf_alloc(c, &bo, n_run * sizeof(uint32_t));
+        pk_cu_upload(c, bl.ptr, logits, (size_t)n_run * V * sizeof(float));
+        void *p[4] = { &bl.ptr, &bo.ptr, &n_run, &V };
+        c->cuLaunchKernel(c->fn.dec_argmax, n_run, 1, 1, 256, 1, 1, 0, c->xfer_stream, p, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, got, bo.ptr, sizeof got);
+        check_exact("dec_argmax V=16384", got, ref, sizeof ref);
+        pk_cu_buf_free(c, &bl); pk_cu_buf_free(c, &bo);
+        free(logits);
+    }
+}
+
+int main(void) {
+    pk_kernels_pick(NULL, 0);
+    kr = &pk_kernels_ref;
+
+    pk_gpu_info info;
+    pk_cu_ctx *c = pk_cu_acquire(1, &info);
+    if (!c) {
+        printf("cucheck: no CUDA GPU (%s) - skipped\n", info.reason);
+        return 0;
+    }
+    printf("cucheck: %s | %s | %s | %s\n", info.device, info.driver, info.tier, info.reason);
+
+    test_gemm(c);
+    test_quant(c);
+    test_layernorm(c);
+    test_conv_pos_diar(c);
+    test_cohere_dec(c);
+
+    if (g_fail) {
+        printf("cucheck: FAILED (%d/%d)\n", g_fail, g_cases);
+        return 1;
+    }
+    printf("cucheck: %d/%d ok (0 bit-diffs on GEMM MMA, dp4a, quant, conv3x3s2, pos_emb, dec_embed, dec_argmax)\n",
+           g_cases, g_cases);
+    return 0;
+}
+#endif /* PK_CUDA */

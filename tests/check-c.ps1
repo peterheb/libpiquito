@@ -51,6 +51,7 @@ run 'tests\mathcheck.exe'
 run "tests\kcheck.exe `"$Model`""
 run 'tests\poolcheck.exe'
 run 'tests\vkcheck.exe'
+run 'tests\cucheck.exe'
 run 'tests\q8check.exe'
 run "tests\pkfcheck.exe $tiny tests\pkfcheck.wav"
 run "tests\pkfcheck.exe $tinydiar"

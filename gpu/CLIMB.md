@@ -1503,3 +1503,163 @@ has no `vulkan-1.dll`, that search goes on to the current folder and PATH, so a
 transcribing them, at the first automatic GPU probe. `dl_open_vulkan` now calls
 `LoadLibraryExW(L"vulkan-1.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32)`: every GPU
 driver and the Vulkan runtime install the loader there. No arithmetic changes.
+
+## 2026-12-13 — zero-dependency CUDA Driver API backend (PTX 7.0) and CUDA-Graphed Cohere decoder
+
+Built a low-dependency CUDA backend (`CUDA=1`, default on 64-bit Linux and Windows;
+`gpu/cu_min.h`, `gpu/cu_device.c`, `gpu/cu_parakeet.c`, `gpu/cu_diar.c`,
+`gpu/cu_cohere.c`, `gpu/cuda/*.cu`, `gpu/gen_ptx.py`, `gpu/kernels_ptx.h`) that
+runs directly off standard `.pkf` `PK_Q8` model files behind `gpu/gpu.h`
+(CUDA -> Vulkan -> CPU dispatch).
+
+### Design & binary footprint
+
+- **Zero build-time CUDA SDK:** `gpu/cu_min.h` declares the 64-bit CUDA Driver API
+  directly; `gpu/gen_ptx.py` compiles `gpu/cuda/*.cu` via `clang -x cuda --cuda-device-only
+-nocudainc -nocudalib -ffp-contract=off -emit-llvm | llc -march=nvptx64 -mattr=+ptx70`
+  into two LZ4-block compressed PTX ISA 7.0 bundles (`sm_61` Pascal..Blackwell and `sm_80`
+  Ampere..Blackwell INT8 Tensor Core MMA, `135,273 B` LZ4 / `464,906 B` raw) checked in as
+  `gpu/kernels_ptx.h` and decompressed at runtime by a bounds-checked C11 LZ4 decoder.
+- **Zero runtime NVIDIA library dependencies:** `libcuda.so.1` / `nvcuda.dll` is loaded
+  lazily via `dlopen` / `LoadLibraryA`. `ldd ./pktito-c` links only `libm.so.6` and `libc.so.6`.
+- **Two exact `PK_Q8` (`qb=32`) tiers:**
+  - `tier1-q8-tc (mma.sync, exact)` (`sm_80+`): `mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32`
+    - `ldmatrix.x4` + XOR-swizzled shared memory (`128x64` and `64x32` tiles), 0 bit-diffs vs
+      `backend/ref`. Peak on RTX 5090: `137.25 TMAC/s` (`274.5 TOPS`) on `5120x1280x1536` at half
+      the VRAM of Vulkan Tier 1 FP16.
+  - `tier2-q8 (dp4a, exact)` (`sm_61+`): `dp4a.s32.s32` `64x64` tile, 0 bit-diffs vs `backend/ref`.
+- **CUDA Graphs:** used for both the 31-layer Nemotron-3 Diarization RoPE Transformer (keyed on
+  frame count `T`) and the Cohere Transcribe 2 autoregressive Transformer decoder (keyed on active
+  batch size `n_run = 1..16`, with fixed GPU metadata buffers for `slots`, `in_toks`, `pos`,
+  `out_toks`, `slot_A`, Q8 per-head cross-KV cache matching `core/cohere_decoder.c`, fused
+  Q8 output quantization in `dec_self_attn` and `dec_cross_attn_q8`, and on-GPU `dec_argmax`).
+
+| Build configuration               | `pktito-c` (stripped) | `libpktito.so` (stripped) |               Delta |
+| --------------------------------- | --------------------: | ------------------------: | ------------------: |
+| `CUDA=0 VULKAN=0` (CPU only)      | 1,325,336 B (1.26 MB) |     1,216,960 B (1.16 MB) |            baseline |
+| `CUDA=0 VULKAN=1` (Vulkan)        | 1,706,280 B (1.63 MB) |     1,602,392 B (1.53 MB) |             +381 KB |
+| `CUDA=1 VULKAN=0` (CUDA)          | 1,579,304 B (1.51 MB) |     1,475,328 B (1.41 MB) |             +254 KB |
+| `CUDA=1 VULKAN=1` (CUDA + Vulkan) | 1,956,152 B (1.87 MB) |     1,860,744 B (1.77 MB) | +250 KB over Vulkan |
+
+### Verification & benchmarks on RTX 5090 (WSL2 Linux, Driver 615.71.08 / CUDA 13.4, 16-core AVX-512 VNNI host)
+
+- `tests/cucheck`: **78/78 ok** on both `tier1-q8-tc` (~60,300 GMAC/s) and `tier2-q8` (~26,900 GMAC/s);
+  0 bit-diffs vs `backend/ref` on MMA 128x64, MMA 64x32, dp4a, `quant_q8`, `conv3x3s2`, `conv_glu_dw`,
+  `pos_emb`, `diar_ops`, `cohere_swiglu`, `dec_embed_step`, and `dec_argmax`.
+- Accuracy & determinism vs `--cpu`:
+  - `test.wav` (60 s): Parakeet v2, Cohere nano, and Cohere 2B transcripts bit-identical to CPU;
+    10/10 auto and 3/3 `--gpu` identical JSON hashes.
+  - `conv2.wav` (60 s): Nemotron-3 Diarization MAE `0.00002`, 5/92,032 flips (0.005%), 3/3 identical,
+    all turn edges within 0.01 s of CPU ref.
+  - `ch01.wav` (640.5 s, 23 chunks): Cohere nano **0 word diffs of 2,187** (3/3 identical JSON);
+    Cohere 2B **0 word diffs of 2,184** (3/3 identical JSON).
+- Lost-device recovery: `tests/lostcheck` (Parakeet v2 and Cohere nano with GPU decoder),
+  `PKTITO_GPU_STALL` across `1..987` (Parakeet) and `1..377` (Cohere nano GPU decoder), and
+  `tests/gpucheck` all pass.
+- Cohere 2B decoder micro-benchmark (`bench_dec`, 8 layers, `A=360`): `admit` 1.74 ms/slot;
+  CUDA-Graphed `decode_step` 0.773 ms (`B=1`, 1,294 tok/s) -> 1.043 ms (`B=16`, **15,340 tok/s**,
+  0.065 ms/token; 1.34x faster than un-graphed 1.382 ms/step). All `cohere_dec.cu` kernels compile
+  with 0 stack bytes / 0 register spills (18–40 registers).
+
+| Model & audio                         | CPU (16-core AVX-512 VNNI) |       CUDA Encoder-Only | CUDA Full (Enc + Graphed Dec) | Speedup vs CPU |
+| ------------------------------------- | -------------------------: | ----------------------: | ----------------------------: | -------------: |
+| Parakeet Ultra, `ch01.wav` (640.5 s)  |          1.781 s (360x RT) | **0.228 s (2,809x RT)** |                             — |       **7.8x** |
+| Parakeet v3, `ch01.wav` (640.5 s)     |          1.772 s (362x RT) | **0.236 s (2,715x RT)** |                             — |       **7.5x** |
+| Parakeet v2, `test.wav` (60 s)        |          0.166 s (361x RT) | **0.038 s (1,559x RT)** |                             — |       **4.4x** |
+| Parakeet v2, `ch01.wav` (640.5 s)     |          1.712 s (374x RT) | **0.220 s (2,914x RT)** |                             — |       **7.8x** |
+| Nemotron-3 Diar, `conv2.wav` (60 s)   |          0.073 s (823x RT) | **0.027 s (2,189x RT)** |                             — |       **2.7x** |
+| Nemotron-3 Diar, `ch01.wav` (640.5 s) |          0.864 s (741x RT) | **0.275 s (2,332x RT)** |                             — |       **3.1x** |
+| Cohere Nano, `test.wav` (60 s)        |          0.209 s (288x RT) |       0.129 s (466x RT) |         **0.069 s (874x RT)** |       **3.0x** |
+| Cohere Nano, `ch01.wav` (640.5 s)     |          1.789 s (358x RT) |       0.781 s (820x RT) |       **0.452 s (1,419x RT)** |       **4.0x** |
+| Cohere 2B, `test.wav` (60 s)          |           0.724 s (83x RT) |       0.269 s (223x RT) |         **0.145 s (413x RT)** |       **5.0x** |
+| Cohere 2B, `ch01.wav` (640.5 s)       |           6.539 s (98x RT) |       1.676 s (382x RT) |         **0.839 s (763x RT)** |       **7.8x** |
+
+### Multi-host verification (Ampere & Blackwell, Linux x86_64/ARM64 & Windows x86_64/ARM64)
+
+Tested the exact same PTX 7.0 bundles across five additional NVIDIA GPUs (older drivers `580.x`/`595.x`
+and Windows `610.62`/`617.42`, `sm_86`/`sm_120`/`sm_121`, discrete & unified, native Linux/Windows builds
+plus copying prebuilt x86_64 binaries to compiler-free Linux and Windows hosts). Every host passed
+`tests/cucheck` 78/78 (0 bit-diffs) on both Tier 1 (`mma.sync`) and Tier 2 (`dp4a`), `tests/gpucheck`,
+`tests/lostcheck` (Parakeet & Cohere Nano), and matched `--cpu` on `ch01.wav` (640.5 s) with
+**0 word diffs** on Parakeet Ultra (2,193 words), Cohere Nano (2,187 words), and Cohere 2B (2,184 words;
+3/3 identical JSON), and 1 word diff on Parakeet v2 (2,194 words).
+
+| Host & GPU (driver / arch)                                       | Model (`ch01.wav`, 640.5 s) | CPU, s | Vulkan, s |   CUDA, s | CUDA vs CPU / Vulkan |
+| ---------------------------------------------------------------- | --------------------------- | -----: | --------: | --------: | -------------------: |
+| **DGX Spark GB10** (Linux aarch64, `sm_121`, drv 580.178)        | Parakeet Ultra              |  2.649 |     0.776 | **0.641** |     **4.1x / 1.21x** |
+| (20T `neon-sve`, 128 GB unified)                                 | Parakeet v2                 |  2.543 |     0.767 | **0.607** |     **4.2x / 1.26x** |
+|                                                                  | Nemotron-3 Diar             |  1.672 |     0.682 | **0.517** |     **3.2x / 1.32x** |
+|                                                                  | Cohere Nano                 |  2.413 |     0.957 | **0.912** |     **2.6x / 1.05x** |
+|                                                                  | Cohere 2B                   |  8.533 |     2.393 | **2.130** |     **4.0x / 1.12x** |
+| **RTX Spark N1X** (Win11 ARM64, `sm_121`, drv 617.42)            | Parakeet Ultra              |  2.816 |     0.757 | **0.576** |     **4.9x / 1.31x** |
+| (20T `neon-sve`, 64 GB unified, LLVM-MinGW clang 23.1.4)         | Parakeet v2                 |  2.701 |     0.730 | **0.549** |     **4.9x / 1.33x** |
+|                                                                  | Nemotron-3 Diar             |  1.764 |     0.620 | **0.515** |     **3.4x / 1.20x** |
+|                                                                  | Cohere Nano                 |  2.586 |     1.179 | **0.934** |     **2.8x / 1.26x** |
+|                                                                  | Cohere 2B                   |  9.183 |     2.798 | **2.020** |     **4.5x / 1.39x** |
+| **razer17** (Win11 x86_64, **RTX 3060 Laptop**, `sm_86`, 610.62) | Parakeet Ultra              |  9.899 |     2.164 | **1.303** |     **7.6x / 1.66x** |
+| (14T i7-12800H AVX2-VNNI, 6 GB VRAM; cross-built binary, no cc;  | Nemotron-3 Diar             |  4.656 |     1.416 | **1.087** |     **4.3x / 1.30x** |
+| CUDA 10,768 vs Vulkan 3,884 GMAC/s = 2.77x)                      | Cohere Nano                 |  7.467 |     2.305 | **1.789** |     **4.2x / 1.29x** |
+|                                                                  | Cohere 2B                   | 29.905 |     7.797 | **4.665** |     **6.4x / 1.67x** |
+| **worker1** (Linux x86_64, 2x **RTX A4000**, `sm_86`, 580.196)   | Parakeet v2                 |  9.380 |     1.052 | **0.714** |    **13.1x / 1.47x** |
+| (8C Zen 3 AVX2; CUDA 20,035 vs Vulkan 7,820 GMAC/s = 2.56x)      | Nemotron-3 Diar             |  3.761 |     0.861 | **0.639** |     **5.9x / 1.35x** |
+| (both GPUs verified via `PKTITO_GPU_DEV=0,1`)                    | Cohere Nano                 |  6.791 |     1.639 | **1.071** |     **6.3x / 1.53x** |
+|                                                                  | Cohere 2B                   | 29.947 |     4.161 | **2.336** |    **12.8x / 1.78x** |
+| **RTX PRO 4000 Blackwell SFF** (Linux x86_64, `sm_120`, 595.112) | Parakeet v2                 |  2.913 |     0.772 | **0.512** |     **5.7x / 1.51x** |
+| (6C Zen 5 AVX-512; prebuilt binary, no gcc;                      | Nemotron-3 Diar             |  1.357 |     0.594 | **0.509** |     **2.7x / 1.17x** |
+| CUDA 36,249 vs Vulkan 17,748 GMAC/s = 2.04x)                     | Cohere Nano                 |  2.446 |     0.981 | **0.697** |     **3.5x / 1.41x** |
+|                                                                  | Cohere 2B                   |  9.541 |     2.565 | **1.686** |     **5.7x / 1.52x** |
+
+Cold-start CLI wall time (`test.wav` 60 s, Parakeet v2/Ultra, full process start to exit):
+
+- **Windows x86_64 RTX 3060 Laptop (Optimus):** CUDA **0.74 s** vs Vulkan 4.05–5.64 s (**5.5x–7.6x faster**; Cohere 2B **2.09 s** vs Vulkan 6.36–7.22 s).
+- **Windows ARM64 N1X:** CUDA **0.45 s** vs Vulkan 1.91 s (**4.1x faster**; avoids Windows Vulkan ICD enumeration overhead).
+- **Linux RTX PRO 4000 Blackwell:** CUDA **0.34 s** vs Vulkan 0.72 s (**2.1x faster**).
+- **Linux ARM64 GB10:** initial direct `cuMemcpyHtoDAsync` from freshly `mmap()`'d `.pkf` pages hit a 1.58 s driver page-fault stall on driver 580; staging uploads through a 16 MiB pinned host buffer (`pk_cu_stager`, `cuMemAllocHost`) reduced weight upload from 1.576 s to 0.040 s (39x) and cold-start CLI time from 1.84 s to **0.86 s** (vs Vulkan 1.40 s under memory pressure; Cohere 2B 1.89 s vs Vulkan 2.66 s).
+- **Linux unified memory check (`pk_cu_avail_bytes`):** on Linux unified-memory GPUs (`c->is_unified`), `cuMemGetInfo` reports raw `MemFree` rather than reclaimable page cache; reading `MemAvailable` from `/proc/meminfo` prevents false `"insufficient GPU memory"` rejections when page cache is warm.
+
+### CUDA kernel hill-climb (PTX 7.0, Ampere & Blackwell)
+
+Five targeted kernel optimizations, each profiled on RTX 5090 and verified across Ampere (`sm_86`) and Blackwell (`sm_120`/`sm_121`) on Linux and Windows:
+
+1. **Vectorized FP32 encoder FlashAttention + fused `PK_Q8` epilogue (`gpu/cuda/enc_attn.cu`):**
+   hoisted `Q` into shared memory, switched to 128 threads with `float4` (`LDG.128`/`LDS.128`) 2x4 register blocking, and fused `cu_quant8_group` directly into `rel_attn`, `rope_attn`, and `cohere_attn` (eliminating separate `quant_q8` passes when `dk % 32 == 0`). Zero local stack spills.
+   RTX 5090 micro-timings: `rel_attn` (24L) 9.95 -> 3.84 ms (2.59x), `cohere_attn` (32L) 8.13 -> 5.03 ms (1.62x).
+2. **Single-pass `sm_80+` MMA decoder GEMM + CUDA-Graphed prompt prefill (`gpu/cuda/gemm_q8_mma.cu`, `gpu/cu_cohere.c`):**
+   `dec_gemm_q8_mma`, `dec_gemm_q8_qkv_mma`, and `dec_gemm_q8_pair_mma` use 8 warps split-K loading `.pkf`'s native 16-row `PK_Q8` panels directly into `mma.sync.m16n8k32` with zero shared memory and zero barriers inside the K-loop (`grid.y = 1` for `T = 2..16`, reading weights once instead of 4x at `B = 16`). Cached `dec_prompt_graphs[P]` replays the 8-layer prompt prefill as a single CUDA Graph.
+   Cohere 2B `bench_dec`: `16x admit` 28.31 -> 17.57 ms (1.61x); `decode_step(B=16)` 1.082 -> 0.909 ms/step (**17,610 tok/s**).
+3. **Encoder CUDA Graphs + 16-frame stride bucketing + `cuMemsetD8Async` (`gpu/cu_parakeet.c`, `gpu/cu_cohere.c`):**
+   replaced scalar `T0..T3` kernel args with a 16-byte GPU `Lens` buffer, cached 8-slot `CUgraphExec` entries keyed on `(B, T3_stride)`, cached Parakeet sinusoidal `pos_emb` across equal `T3_stride`, rounded `T0c >= T3_stride * 8` so workspace allocation never invalidates graphs mid-stream, and replaced per-frame `cuMemcpyDtoDAsync` tail padding with a single `cuMemsetD8Async`.
+   _(Ablated and dropped: 2D `G=8` CTA swizzling in `gemm_q8_mma.cu` regressed RTX 5090 GEMM probe `60.5 -> 56.0 TMAC/s` and Cohere 2B `+14 ms` due to integer div/mod register pressure and L2 bank camping.)_
+4. **2-stage `cp.async` pipelined MMA GEMM + `16x16` split-K4 small-`T` tile (`gpu/cuda/gemm_q8_mma.cu`, `gpu/cu_device.c`):**
+   double-buffered `shW` (`cp.async.ca`, 4 B) and `shA` (`cp.async.cg`, 16 B) in `gemm_q8_mma_128x64` and `gemm_q8_mma_64x32`, cutting barriers in half (2 -> 1 per `k=32` block) and overlapping global loads with `mma.sync.m16n8k32` (0 bit-diffs vs `backend/ref`). Added `gemm_q8_mma_16x16_sk4` for under-saturated small-`T` tiles (`gx64 * gy32 * 4 < sm * 3`).
+   GEMM probe jumped on Ampere (`A4000` 20.0 -> **24.6 TMAC/s** [+23%], `RTX 3060 Laptop` 10.8 -> **13.4 TMAC/s** [+25%]) and Blackwell (`5090` 55.6 -> **62.6 TMAC/s**).
+5. **Fused Q+K+V GEMMs + 1-warp `sm_80+` TF32 Tensor Core FlashAttention (`gpu/cuda/gemm_q8_mma.cu`, `gpu/cuda/enc_ops.cu`, `gpu/cu_diar.c`, `gpu/cu_parakeet.c`, `gpu/cu_cohere.c`):**
+   exploited contiguous `(q, k, v)` weight/scale layout (`D % 32 == 0 => D*D % 256 == 0`) to fuse Q+K+V into a single `3*D x D` GEMM with zero extra VRAM across all three model families; split Diarizer RoPE into a single-pass `rope_qk` kernel; and added 1-warp (`32` threads, zero `bar.sync`, 12–16 KB XOR-swizzled `cp.async16` double-buffered `sK`/`sV`, `ldmatrix.m8n8.x2`, `mma.sync.m16n8k8.tf32`, `ex2.approx.ftz.f32`, fused `PK_Q8` epilogue) FlashAttention for `dk=64` (Diarizer), `dk=96` (Cohere Nano), and `dk=128` (Cohere 2B).
+   Diarizer steady-state `rope_attn` (`T=684`, 31L) dropped `110.05 -> 33.09 us` (**3.33x**, `MAE = 5.3e-6` vs FP32, **0/114** segment/speaker diffs on `ch01.wav`).
+
+Verification after hill-climb: `gpu/kernels_ptx.h` is **242,242 B LZ4** (`pktito-c` stripped overhead **+364 KiB** over `CUDA=0`, still zero NVIDIA runtime libs), `sm_80` compiles with **0 `.local` stack decls**, `tests/cucheck` passes **94/94** on both Tier 1 and Tier 2 across all 5 tested GPUs (including `gemm_q8_mma_16x16_sk4`, `dec_gemm_q8_mma`, `rope_attn_tf32_dk64`, `cohere_attn_tf32_dk96`, `cohere_attn_tf32_dk128`), `tests/gpucheck`, `tests/lostcheck`, `make check-c`, and `make check-sanitize` all pass, and `ch01.wav` vs `--cpu` has **0/2,193** word diffs on Parakeet Ultra, **0/2,184** on Cohere 2B, **0/114** speaker/segment diffs on Nemotron-3 Diarization (`0/18` on `conv2.wav`), and **1/2,187** contraction diff (`she'd` -> `she had`) on Cohere Nano.
+
+| Host & GPU                                                       | Model (`ch01.wav`, 640.5 s) | CPU, s | Vulkan, s | CUDA Pre-Climb, s | **CUDA Post-Climb, s** | Speedup (Climb / Vulkan / CPU) |
+| ---------------------------------------------------------------- | --------------------------- | -----: | --------: | ----------------: | ---------------------: | -----------------------------: |
+| **RTX 5090** (WSL2 x86_64, `sm_120`, 16C AVX-512 VNNI)           | Parakeet Ultra              |  1.781 |         — |             0.228 |  **0.174** (3,686x RT) |          **1.31x / — / 10.2x** |
+|                                                                  | Parakeet v3                 |  1.772 |         — |             0.236 |  **0.180** (3,551x RT) |           **1.31x / — / 9.8x** |
+|                                                                  | Parakeet v2                 |  1.712 |         — |             0.220 |  **0.160** (3,994x RT) |          **1.38x / — / 10.7x** |
+|                                                                  | Nemotron-3 Diar             |  0.864 |         — |             0.275 |  **0.136** (4,697x RT) |           **2.02x / — / 6.4x** |
+|                                                                  | Cohere Nano                 |  1.789 |         — |             0.452 |  **0.386** (1,661x RT) |           **1.17x / — / 4.6x** |
+|                                                                  | Cohere 2B                   |  6.539 |         — |             0.839 |    **0.723** (886x RT) |           **1.16x / — / 9.0x** |
+| **DGX Spark GB10** (Linux aarch64, `sm_121`, drv 580.178)        | Parakeet Ultra              |  2.649 |     0.776 |             0.641 |  **0.476** (1,344x RT) |       **1.35x / 1.63x / 5.6x** |
+|                                                                  | Nemotron-3 Diar             |  1.672 |     0.682 |             0.517 |  **0.247** (2,593x RT) |       **2.09x / 2.76x / 6.8x** |
+|                                                                  | Cohere Nano                 |  2.413 |     0.957 |             0.912 |    **0.829** (772x RT) |       **1.10x / 1.15x / 2.9x** |
+|                                                                  | Cohere 2B                   |  8.533 |     2.393 |             2.130 |    **1.835** (349x RT) |       **1.16x / 1.30x / 4.7x** |
+| **RTX Spark N1X** (Win11 ARM64, `sm_121`, drv 617.42)            | Parakeet Ultra              |  2.816 |     0.757 |             0.576 |  **0.473** (1,355x RT) |       **1.22x / 1.60x / 6.0x** |
+|                                                                  | Nemotron-3 Diar             |  1.764 |     0.620 |             0.515 |  **0.260** (2,464x RT) |       **1.98x / 2.38x / 6.8x** |
+|                                                                  | Cohere Nano                 |  2.586 |     1.179 |             0.934 |    **0.815** (786x RT) |       **1.15x / 1.45x / 3.2x** |
+|                                                                  | Cohere 2B                   |  9.183 |     2.798 |             2.020 |    **1.722** (372x RT) |       **1.17x / 1.62x / 5.3x** |
+| **razer17** (Win11 x86_64, **RTX 3060 Laptop**, `sm_86`, 610.62) | Parakeet Ultra              |  9.899 |     2.164 |             1.303 |    **1.016** (630x RT) |       **1.28x / 2.13x / 9.7x** |
+| (6 GB VRAM, 14T AVX2-VNNI; CUDA 13.4 vs Vulkan 3.9 TMAC/s)       | Nemotron-3 Diar             |  4.656 |     1.416 |             1.087 |  **0.524** (1,223x RT) |       **2.07x / 2.70x / 8.9x** |
+|                                                                  | Cohere Nano                 |  7.467 |     2.305 |             1.789 |    **1.323** (484x RT) |       **1.35x / 1.74x / 5.6x** |
+|                                                                  | Cohere 2B                   | 29.905 |     7.797 |             4.665 |    **3.742** (171x RT) |       **1.25x / 2.08x / 8.0x** |
+| **worker1** (Linux x86_64, **RTX A4000**, `sm_86`, drv 580.196)  | Parakeet Ultra              |  9.380 |     1.052 |             0.714 |  **0.547** (1,171x RT) |      **1.31x / 1.92x / 17.1x** |
+| (8C Zen 3 AVX2; CUDA 24.6 vs Vulkan 7.8 TMAC/s = 3.14x)          | Nemotron-3 Diar             |  3.761 |     0.861 |             0.639 |  **0.307** (2,084x RT) |      **2.08x / 2.80x / 12.3x** |
+| (note: Pre-Climb / CPU / Vulkan Parakeet row is v2)              | Cohere Nano                 |  6.791 |     1.639 |             1.071 |    **0.921** (695x RT) |       **1.16x / 1.78x / 7.4x** |
+|                                                                  | Cohere 2B                   | 29.947 |     4.161 |             2.336 |    **1.922** (333x RT) |      **1.22x / 2.17x / 15.6x** |

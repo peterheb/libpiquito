@@ -216,11 +216,26 @@ ifeq ($(VULKAN),1)
   endif
 endif
 
+# Opportunistic CUDA Driver API GPU acceleration (gpu/): on by default on 64-bit
+# Linux and Windows, off on macOS, Android, and 32-bit targets. Zero build-time
+# CUDA SDK dependencies (uses gpu/cu_min.h + LZ4-compressed PTX 7.0 in
+# gpu/kernels_ptx.h) and lazy runtime dlopen("libcuda.so.1") / LoadLibraryA("nvcuda.dll").
+CUDA ?= $(if $(or $(filter Darwin,$(UNAME_S)),$(IS_ANDROID),$(if $(IS_64BIT),,32)),0,1)
+ifeq ($(CUDA),1)
+  LIB_OBJ += gpu/cu_device.o gpu/cu_parakeet.o gpu/cu_diar.o gpu/cu_cohere.o
+  CFLAGS  += -DPK_CUDA
+  ifeq ($(filter MINGW% MSYS% UCRT% CLANG% Darwin,$(UNAME_S)),)
+    ifneq ($(VULKAN),1)
+      LDLIBS += -ldl
+    endif
+  endif
+endif
+
 # The objects hold the options they were compiled with (-DPK_ANE, -DPK_QNN,
-# -DPK_VULKAN): build.opts names them, rewritten only when they change, so
+# -DPK_VULKAN, -DPK_CUDA): build.opts names them, rewritten only when they change, so
 # that a build with others compiles its objects again rather than link the
 # last build's.
-BUILD_OPTS := ANE=$(ANE) QNN=$(QNN) VULKAN=$(VULKAN)
+BUILD_OPTS := ANE=$(ANE) QNN=$(QNN) VULKAN=$(VULKAN) CUDA=$(CUDA)
 build.opts: FORCE
 	@[ "$$(cat $@ 2> /dev/null)" = "$(BUILD_OPTS)" ] || echo "$(BUILD_OPTS)" > $@
 FORCE:
@@ -296,7 +311,7 @@ TINY  := tests/data/tiny.pkf
 TINY_DIAR := tests/data/tiny-diar.pkf
 TINY_EMBED := tests/data/tiny-embed.pkf
 TINY_COHERE := tests/data/tiny-cohere.pkf
-TESTS := tests/cocheck tests/kcheck tests/vkcheck tests/q8check tests/mathcheck tests/pkfcheck tests/wavcheck tests/capcheck tests/langcheck \
+TESTS := tests/cocheck tests/kcheck tests/vkcheck tests/cucheck tests/q8check tests/mathcheck tests/pkfcheck tests/wavcheck tests/capcheck tests/langcheck \
          tests/chunkcheck tests/pathcheck tests/transcheck tests/growcheck tests/holdcheck tests/gpucheck tests/sentcheck tests/streamcheck \
          tests/editioncheck tests/voicecheck tests/markcheck tests/poolcheck tests/lostcheck
 BENCHES := tests/q8bench tests/gemmbench tests/spinbench
@@ -309,6 +324,8 @@ tests/poolcheck: tests/poolcheck.c core/pool.o core/os.o
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/poolcheck.c core/pool.o core/os.o $(LDLIBS)
 tests/vkcheck: tests/vkcheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/vkcheck.c $(LIB_OBJ) $(LDLIBS)
+tests/cucheck: tests/cucheck.c $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/cucheck.c $(LIB_OBJ) $(LDLIBS)
 # q8check the int8 product of each at its edges, every operand at a guard page
 tests/q8check: tests/q8check.c $(BACK_OBJ) core/os.o
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/q8check.c $(BACK_OBJ) core/os.o $(LDLIBS)
@@ -630,7 +647,10 @@ adb:
 shaders:
 	$(PYTHON) gpu/gen_spv.py
 
-.PHONY: FORCE models shared shaders check-c check-sanitize check-math check-ffi fuzz fuzz-corpus fuzz-smoke fuzz-run fuzz-max fuzz-replay remote adb clean benches
+ptx:
+	$(PYTHON) gpu/gen_ptx.py
+
+.PHONY: FORCE models shared shaders ptx check-c check-sanitize check-math check-ffi fuzz fuzz-corpus fuzz-smoke fuzz-run fuzz-max fuzz-replay remote adb clean benches
 
 clean:
 	rm -f pktito-c pktito libpktito.a libpktito.so libpktito.dylib libpktito.dll examples/transcribe build.opts
