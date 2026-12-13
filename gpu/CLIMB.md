@@ -1372,3 +1372,59 @@ The GPU's output is the same from run to run and is not the CPU's. For
 leaves `ref`'s bits, so `k_unified_devs` lists "Xe Graphics" with no model:
 the CPU, by the list, with no timing run. `--gpu` takes it as before, on
 tier 2. The reason line reads "measured no faster than the CPU".
+
+### A new device after a loss
+
+Above, a process that lost its GPU stayed on the CPU. That is right for one
+run of pktito-c and wrong for a program that stays up: the app makes a
+transcriber for each recording and would have run every later one on the
+CPU, 2 to 4 times slower on the machines the GPU is the default on, until
+it was restarted.
+
+**Kept: the next model to open gets a new device** (`reopen_locked`,
+vk_device.c). The lost context is left as it is, since its encoders still
+point at it, and a new context is opened on the same instance and physical
+device with the tier the probe chose; a model's weights are uploaded again,
+its cache being its context's. Three times in a process, and never after a
+loss inside the probe's own timing.
+
+tests/lostcheck loses the device with `PKTITO_GPU_STALL` as a transcriber
+encodes test.wav, then makes another, and again. The chunk whose device was
+lost is the CPU's transcript, whole; the next transcriber's is the GPU's
+from before any loss; after the fourth loss the next is told "it stopped
+answering 4 times in this run" and gives the CPU's:
+
+| machine                          | v2             | nano           | Ultra          | 2B                           |
+| -------------------------------- | -------------- | -------------- | -------------- | ---------------------------- |
+| GB10 (Vulkan 1.4.312)            | lost 4, open 3 | lost 4, open 3 | lost 4, open 3 | lost 3, open 3, then no room |
+| RTX Spark N1X (Windows, 1.4.351) | lost 4, open 3 | lost 4, open 3 | lost 4, open 3 | lost 4, open 3               |
+| 12900HK Iris Xe (1.4.354)        | lost 4, open 3 | lost 4, open 3 | lost 4, open 3 | lost 4, open 3               |
+
+The validation layer reports nothing for it on the GB10 (v2 and nano).
+The 2B's row there is what a lost device costs when the device is not in
+fact gone: `PKTITO_GPU_STALL` only gives up on a wait, so each of the
+three abandoned devices still held the 2B's weights, and on a machine with
+17 of 121 GB free the fourth open was refused for memory ("insufficient GPU
+memory") and ran on the CPU, which lostcheck takes for an end as good as
+the count's.
+
+`make check-c` passes on the GB10 with lostcheck in it for v2 and nano,
+and `make check-c FORCED_GPU=1` on the 12900HK.
+
+### The submission's size on an RTX 5090
+
+The 9950X's RTX 5090 (Windows, NVIDIA 616.92), nano over the book at the
+default, rc.1, this change, and this change with `PK_VK_PART_S` back at
+0.4, in turn, five rounds, times real time:
+
+| build         | rounds                            |  mean | submissions a run | transcript     |
+| ------------- | --------------------------------- | ----: | ----------------: | -------------- |
+| rc.1          | 891.6, 882.0, 894.0, 879.6, 887.9 | 887.0 |        111 to 112 | `2a88b469837a` |
+| this change   | 886.9, 879.7, 888.9, 885.3, 891.2 | 886.4 |        114 to 116 | `2a88b469837a` |
+| the same, 0.4 | 882.7, 884.9, 887.1, 888.6, 882.1 | 885.1 |        111 to 112 | `2a88b469837a` |
+
+The means are within 0.2% and an exe's rounds spread 1.6%. An earlier
+comparison of rc.1 and this change run hours apart read 1.9% slower for
+nano; in turn it is not there. tests\check-c.ps1 passes there, and the 2B
+and Ultra give rc.1's transcripts at rc.1's times (2B 23.58 s for 23.47,
+Ultra 8.20 s for 8.21).

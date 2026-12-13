@@ -289,6 +289,12 @@ if [ "$gpu_runs" = 1 ]; then
     fi
   done
   echo "test.wav: a GPU lost at any wait leaves the run whole (--gpu: $st_none before the model, $st_cpu the CPU ran the rest, $st_gpu past the last wait)"
+  # and in a program that stays up, the next transcriber made opens the GPU again (tests/lostcheck.c)
+  for f in "$MODEL" models/cohere-transcribe-2.0-nano.pkf; do
+    [ -f "$f" ] || continue
+    o=$(./tests/lostcheck "$f" tests/data/test.wav) || { echo "$o"; exit 1; }
+    echo "$o" | grep -v '^lostcheck: ok'
+  done
   cf=models/cohere-transcribe-2.0-nano.pkf
   if [ -f "$cf" ]; then
     ./pktito-c --cpu -m "$cf" tests/data/test.wav | tr -s ' \t\r\n' '\n' > $g-ccpu.w \

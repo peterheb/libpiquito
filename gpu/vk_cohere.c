@@ -371,7 +371,7 @@ static vk_co_model *g_co_cache = NULL;
 static vk_co_model *get_co_model(pk_vk_ctx *c, const pk_model *m, int tier) {
     cache_lock();
     for (vk_co_model *p = g_co_cache; p; p = p->next) {
-        if (p->m == m && p->tier == tier && !p->released) {
+        if (p->m == m && p->c == c && p->tier == tier && !p->released) {
             p->refs++;
             cache_unlock();
             return p;
@@ -384,7 +384,7 @@ static vk_co_model *get_co_model(pk_vk_ctx *c, const pk_model *m, int tier) {
 
     cache_lock();
     for (vk_co_model *p = g_co_cache; p; p = p->next) {
-        if (p->m == m && p->tier == tier && !p->released) {
+        if (p->m == m && p->c == c && p->tier == tier && !p->released) {
             p->refs++;
             cache_unlock();
             free_co_model(cm);

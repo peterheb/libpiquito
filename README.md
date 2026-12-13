@@ -560,9 +560,11 @@ seconds; each submission's last command is a four-byte copy the host reads
 back, and one that never made it is a failed encode, which the CPU then
 runs (`gpu/CLIMB.md`, 2026-12-03, "A submission cut off"). A device that
 failed a submission is treated as lost: nothing more is sent to it or
-destroyed on it, and the process stays on the CPU. Windows resets a GPU it
-finds not answering, and a driver may never return from a destroy on the
-device it lost (`gpu/CLIMB.md`, 2026-12-12):
+destroyed on it, and the CPU finishes what was running. Windows resets a
+GPU it finds not answering, and a driver may never return from a destroy
+on the device it lost. The next transcriber or diarizer made opens a new
+device, up to three times in a process, so a program that stays up is
+back on the GPU without a restart (`gpu/CLIMB.md`, 2026-12-12):
 
 - **Parakeet TDT 0.6B (`gpu/vk_parakeet.c`):** 2D subsampling, shared
   sinusoidal positions, and all 24 Conformer layers, with multi-chunk batching

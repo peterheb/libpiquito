@@ -358,7 +358,7 @@ static vk_diar_model *g_diar_cache = NULL;
 static vk_diar_model *get_diar_model(pk_vk_ctx *c, const pk_model *m, int tier) {
     cache_lock();
     for (vk_diar_model *p = g_diar_cache; p; p = p->next) {
-        if (p->m == m && p->tier == tier && !p->released) {
+        if (p->m == m && p->c == c && p->tier == tier && !p->released) {
             p->refs++;
             cache_unlock();
             return p;
@@ -371,7 +371,7 @@ static vk_diar_model *get_diar_model(pk_vk_ctx *c, const pk_model *m, int tier) 
 
     cache_lock();
     for (vk_diar_model *p = g_diar_cache; p; p = p->next) {
-        if (p->m == m && p->tier == tier && !p->released) {
+        if (p->m == m && p->c == c && p->tier == tier && !p->released) {
             p->refs++;
             cache_unlock();
             free_diar_model(dm);

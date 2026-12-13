@@ -512,8 +512,9 @@ void pk_vk_write_ds(pk_vk_ctx *c, VkDescriptorSet ds, uint32_t n, const VkBuffer
  *
  * So a device one submission failed on is not touched again. c->lost stops
  * every later submission and every destroy; the encoder's caller falls back
- * to the CPU as for any failed encode; no model opens on the device again;
- * and what it held is left to the process's end. Vulkan allows destroying
+ * to the CPU as for any failed encode; the next model to open gets a new
+ * device (reopen_locked); and what the lost one held is left to the
+ * process's end. Vulkan allows destroying
  * a lost device's objects. That driver does not survive it, and the memory
  * is not worth finding out which others do. The pass that lost its GPU
  * with this in place ended in 82 s for the GPU's 50, its transcript whole.
@@ -1469,7 +1470,14 @@ static int              g_probed = 0;
 static int              g_listed = 0;   /* list_devices_locked has run */
 static VkPhysicalDevice g_pds[16];      /* the GPUs it found, software renderers left out */
 static uint32_t         g_nd = 0;
-static pk_vk_ctx        g_ctx;
+/* The context models open on: the first, or the one a lost device's
+ * successor was opened in (reopen_locked). A lost context is never freed
+ * or written again, since the encoders opened on it still point at it. */
+static pk_vk_ctx        g_ctx0;
+static pk_vk_ctx       *g_cur = &g_ctx0;
+#define g_ctx (*g_cur)
+static int              g_reopens = 0;
+static int              g_probe_lost = 0;   /* the probe itself lost the device: its answer stands */
 static VkPhysicalDevice g_best_phys = NULL;
 static int              g_best_tier = PK_VK_TIER_NONE;
 static int              g_best_exact = 0;
@@ -1726,7 +1734,9 @@ static void run_probe_locked(void) {
         }
         if (g_ctx.lost) {
             /* a timing submission failed (pk_vk_submit_locked): the device is
-             * left as it is and no model is given it */
+             * left as it is and no model is given it, or one opened in its
+             * place, which no timing has chosen */
+            g_probe_lost = 1;
             info->status = PK_GPU_REJECTED;
             snprintf(info->device, sizeof info->device, "%.127s", p10.deviceName);
             snprintf(info->reason, sizeof info->reason, "it did not finish a submission");
@@ -1857,12 +1867,54 @@ void pk_vk_probe(pk_gpu_info *out) {
     vk_unlock();
 }
 
+/* A new device where the last was lost, for the next model that opens. A
+ * program that stays up (the app, a server) would otherwise run on the CPU
+ * from one reset by Windows until it was restarted. The lost context
+ * stays as it is, with everything its device held (above, "A device that
+ * is lost"), and a new one takes its place: the same loader, instance and
+ * physical device, and the tier the probe chose, with a device, queue and
+ * pipelines of its own. Weights are uploaded again, since a model's cache
+ * is its context's (vk_cohere.c, get_co_model).
+ *
+ * PK_VK_REOPENS times a process: a GPU that is lost again and again ends
+ * on the CPU, and what each lost device held is not known to be given
+ * back before the process ends. Returns 1 with g_cur the new context. */
+#define PK_VK_REOPENS 3
+static int reopen_locked(void) {
+    pk_vk_ctx *old = g_cur;
+    if (g_probe_lost || g_reopens >= PK_VK_REOPENS || !old->inst || !old->phys)
+        return 0;
+    g_reopens++;
+    pk_vk_ctx *n = malloc(sizeof *n);
+    if (!n)
+        return 0;
+    memcpy(n, old, sizeof *n);
+    n->lost = 0;
+    n->dev = NULL;
+    n->queue = NULL;
+    n->q_lock = NULL;
+    n->xfer_pool = 0;
+    n->xfer_cmd = NULL;
+    n->xfer_fen = 0;
+    n->done_seq = 0;
+    memset(&n->done_src, 0, sizeof n->done_src);
+    memset(&n->done_dst, 0, sizeof n->done_dst);
+    memset(&n->pipes, 0, sizeof n->pipes);
+    if (open_physical_device(n, old->phys) != 0) {
+        free(n);
+        return 0;
+    }
+    g_cur = n;
+    return 1;
+}
+
 pk_vk_ctx *pk_vk_acquire(int mode, pk_gpu_info *info_out) {
     vk_lock();
     run_probe_locked();
     pk_vk_ctx *ret = NULL;
-    if (g_ctx.lost) {
-        /* the device stopped answering earlier in this process: no model opens on it again */
+    const int lost = g_ctx.lost && !reopen_locked();
+    if (lost) {
+        /* no device answers: nothing opens on the GPU for the rest of the process */
     } else if (mode == PK_GPU_MODE_AUTO) {
         if (g_ctx.info.status == PK_GPU_ACTIVE && g_ctx.dev)
             ret = &g_ctx;
@@ -1879,7 +1931,11 @@ pk_vk_ctx *pk_vk_acquire(int mode, pk_gpu_info *info_out) {
     }
     if (info_out) {
         *info_out = g_ctx.info;
-        if (ret && info_out->status == PK_GPU_REJECTED) {
+        if (lost && !g_probe_lost) {
+            info_out->status = PK_GPU_REJECTED;
+            snprintf(info_out->reason, sizeof info_out->reason, "it stopped answering %d time%s in this run",
+                     g_reopens + 1, g_reopens ? "s" : "");
+        } else if (ret && info_out->status == PK_GPU_REJECTED) {
             info_out->status = PK_GPU_ACTIVE;
             if (info_out->cpu_gmac > 0.0)
                 snprintf(info_out->reason, sizeof info_out->reason,

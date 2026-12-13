@@ -298,7 +298,7 @@ TINY_EMBED := tests/data/tiny-embed.pkf
 TINY_COHERE := tests/data/tiny-cohere.pkf
 TESTS := tests/cocheck tests/kcheck tests/vkcheck tests/q8check tests/mathcheck tests/pkfcheck tests/wavcheck tests/capcheck tests/langcheck \
          tests/chunkcheck tests/pathcheck tests/transcheck tests/growcheck tests/holdcheck tests/gpucheck tests/sentcheck tests/streamcheck \
-         tests/editioncheck tests/voicecheck tests/markcheck tests/poolcheck
+         tests/editioncheck tests/voicecheck tests/markcheck tests/poolcheck tests/lostcheck
 BENCHES := tests/q8bench tests/gemmbench tests/spinbench
 
 # kcheck holds every backend of the build that this CPU can run to ref, bit
@@ -330,6 +330,8 @@ tests/holdcheck: tests/holdcheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/holdcheck.c $(LIB_OBJ) $(LDLIBS)
 tests/gpucheck: tests/gpucheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/gpucheck.c $(LIB_OBJ) $(LDLIBS)
+tests/lostcheck: tests/lostcheck.c $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/lostcheck.c $(LIB_OBJ) $(LDLIBS)
 # transcheck includes core/transcribe.c itself, for its static parts
 tests/transcheck: tests/transcheck.c core/transcribe.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/transcheck.c $(filter-out core/transcribe.o,$(LIB_OBJ)) $(LDLIBS)

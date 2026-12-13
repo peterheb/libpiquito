@@ -344,6 +344,10 @@ if ($gpuRuns) {
         }
     }
     "test.wav: a GPU lost at any wait leaves the run whole (--gpu: $stNone before the model, $stCpu the CPU ran the rest, $stGpu past the last wait)"
+    # and in a program that stays up, the next transcriber made opens the GPU again (tests\lostcheck.c)
+    foreach ($f in $Model, $nano) {
+        if (Test-Path $f) { run "tests\lostcheck.exe `"$f`" tests\data\test.wav" }
+    }
     if (Test-Path $nano) {
         # Even where twelve workers could take three CPU lanes,
         # check all three GPU chunks and keep the GPU's word times.
