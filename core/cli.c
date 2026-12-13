@@ -160,8 +160,8 @@ static const char *usage_options =
     "                      is all there: pktito-c models; a preview runs only\n"
     "                      when named)\n"
     "  -t, --threads N     threads (default: one per core)\n"
-    "      --fast          on the CPU, up to 7% faster; transcripts may differ\n"
-    "                      slightly (not with --gpu or --npu)\n"
+    "      --fast          Parakeet on the CPU, up to 7% faster; transcripts may\n"
+    "                      differ slightly (not with --gpu or --npu)\n"
     "      --cpu, --gpu, --npu\n"
     "                      where the encoder runs, and nowhere else: pktito-c says\n"
     "                      why and stops where it cannot. Without one it chooses:\n"
@@ -3414,6 +3414,13 @@ int main(int argc, char **argv) {
         rc = bench_diar(&o, dm);
     } else {
         m = load_model(o.model, argv[0]);
+        /* a fast mode is Parakeet's: asked of another recognizer, refused
+         * before any of the paths below, Cohere's bench among them (an
+         * embedder's model has its own words for it, embedder_takes) */
+        pk_model_caps fast;
+        pk_model_caps_get(m, &fast);
+        if (o.fast && !fast.fast_mode && !pk_embed_dim(m))
+            bad("%s has no fast mode: --fast is Parakeet's", pk_model_name(m));
         if (pk_model_cohere(m) && !strcmp(o.cmd, "bench")) {
             rc = cohere(&o, m);         /* its own stages' times */
         } else if (pk_embed_dim(m)) {

@@ -162,13 +162,15 @@ o=$(./pktito-c --cpu --gpu -m "$MODEL" tests/data/test.wav 2>&1) && { echo "pkti
   echo "$o" | grep -q '^pktito-c: --gpu: no GPU runs the encoder here' || { echo "pktito-c: FAIL - --gpu with no GPU said: $o"; exit 1; }; }
 echo "pktito-c: --cpu, --gpu and --npu name one device, and --gpu stops where there is no GPU$([ "$has_gpu" = 1 ] && echo " (one is here: not tried)")"
 # a command line that cannot be acted on ends 2, a run that failed 1; past -- every argument
-# is a file; --fast is the CPU's and refused beside --gpu; a variable of core/env.c holding
+# is a file; --fast is the CPU's and Parakeet's, refused beside --gpu and of a Cohere model; a variable of core/env.c holding
 # what it does not take is refused by the model's load, and PKTITO_GPU=0 keeps --gpu off the GPU
 rc() { want=$1; shift; "$@" > /dev/null 2>&1; got=$?
   [ $got = $want ] || { echo "pktito-c: FAIL - $* ended $got, not $want"; exit 1; }; }
 rc 2 ./pktito-c --nope -m "$MODEL" tests/data/test.wav
 rc 2 ./pktito-c --cpu --gpu -m "$MODEL" tests/data/test.wav
 rc 2 ./pktito-c --fast --gpu -m "$MODEL" tests/data/test.wav
+rc 2 ./pktito-c --fast --cpu -m $TINY_COHERE tests/data/test.wav
+rc 2 ./pktito-c bench --fast --cpu -m $TINY_COHERE tests/data/test.wav
 rc 2 ./pktito-c -m "$MODEL" -m "$MODEL" tests/data/test.wav
 rc 2 ./pktito-c -m "$MODEL"
 rc 1 ./pktito-c -m "$MODEL" tests/data/no-such.wav
