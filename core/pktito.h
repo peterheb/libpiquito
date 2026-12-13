@@ -550,7 +550,7 @@ typedef struct {
     char          reason[160]; /* human-readable summary for CLI & GUI About dialogs */
     double        gpu_gmac;
     double        cpu_gmac;
-    int           exact;       /* 1 if GEMM matches backend/ref, 0 if W8A16/FP16 */
+    int           exact;       /* 1 if its GEMMs match backend/ref, 0 if not (W8A16, FP16, split-K) */
     /* In pk_gpu_describe's answer, which models a run left to choose (auto)
      * puts on this GPU: a unified GPU may run the diarizer and leave
      * Parakeet's encoder to the CPU (gpu/CLIMB.md's Strix Halo and Vega 8),

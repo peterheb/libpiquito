@@ -1390,7 +1390,8 @@ int main(void) {
         printf("cucheck: FAILED (%d/%d)\n", g_fail, g_cases);
         return 1;
     }
-    printf("cucheck: %d/%d ok (0 bit-diffs on GEMM MMA, quant, attention's Q8 out, conv3x3s2, pos_emb, dec_embed, dec_argmax; the caller's context kept)\n",
+    printf("cucheck: %d/%d ok (ref's bits: the tiled GEMMs, quant, attention's Q8 out, conv3x3s2, pos_emb, dec_embed, dec_argmax;"
+           " to a tolerance: the split-K GEMMs and the attention; the caller's context kept)\n",
            g_cases, g_cases);
     return 0;
 }

@@ -644,7 +644,7 @@ static double probe_tier(pk_cu_ctx *c, int tier, int sanity_only) {
 }
 
 static const char *tier_label(int tier) {
-    if (tier == PK_CU_TIER_1_Q8_MMA)  return "tier1-q8-tc (mma.sync, exact)";
+    if (tier == PK_CU_TIER_1_Q8_MMA)  return "tier1-q8-tc (mma.sync)";
     return "";
 }
 
@@ -901,7 +901,12 @@ static void run_probe_body_locked(void) {
     snprintf(info->tier,   sizeof info->tier,   "%s", tier_label(best_tier));
     info->gpu_gmac = best_gmac;
     info->cpu_gmac = cpu_gmac;
-    info->exact    = 1;
+    /* Not ref's bits: the two tiled GEMMs are (tests/cucheck), but the
+     * split-K ones (gemm_q8_mma_16x16_sk4, chosen by the SM count, and the
+     * decoder's 8- and 16-way splits) add partial sums in another order, and
+     * the attention runs in TF32 with ex2.approx. A transcript is fixed by
+     * the file and the card; its distance from the CPU's is gpu/CLIMB.md's. */
+    info->exact    = 0;
 
     /* a CPU that could not be measured wins no race: only a listed GPU, or
      * one asked for, is taken without one */

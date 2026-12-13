@@ -1522,7 +1522,10 @@ runs directly off standard `.pkf` `PK_Q8` model files behind `gpu/gpu.h`
   `gpu/kernels_ptx.h` and decompressed at runtime by a bounds-checked C11 LZ4 decoder.
 - **Zero runtime NVIDIA library dependencies:** `libcuda.so.1` / `nvcuda.dll` is loaded
   lazily via `dlopen` / `LoadLibraryA`. `ldd ./pktito-c` links only `libm.so.6` and `libc.so.6`.
-- **Two exact `PK_Q8` (`qb=32`) tiers:**
+- **Two `PK_Q8` (`qb=32`) tiers** (corrected 2026-12-13: neither gives ref's
+  transcript bits. The split-K GEMMs and the TF32 attention below are not exact;
+  see "CUDA against the CPU: distance and stability", and the dp4a tier is
+  gone since 8dce66f):
   - `tier1-q8-tc (mma.sync, exact)` (`sm_80+`): `mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32`
     - `ldmatrix.x4` + XOR-swizzled shared memory (`128x64` and `64x32` tiles), 0 bit-diffs vs
       `backend/ref`. Peak on RTX 5090: `137.25 TMAC/s` (`274.5 TOPS`) on `5120x1280x1536` at half
@@ -1579,7 +1582,7 @@ runs directly off standard `.pkf` `PK_Q8` model files behind `gpu/gpu.h`
 Tested the exact same PTX 7.0 bundles across five additional NVIDIA GPUs (older drivers `580.x`/`595.x`
 and Windows `610.62`/`617.42`, `sm_86`/`sm_120`/`sm_121`, discrete & unified, native Linux/Windows builds
 plus copying prebuilt x86_64 binaries to compiler-free Linux and Windows hosts). Every host passed
-`tests/cucheck` 78/78 (0 bit-diffs) on both Tier 1 (`mma.sync`) and Tier 2 (`dp4a`), `tests/gpucheck`,
+`tests/cucheck` 78/78 (0 bit-diffs on the kernels it held to bits; the split-K ones to a tolerance) on both Tier 1 (`mma.sync`) and Tier 2 (`dp4a`), `tests/gpucheck`,
 `tests/lostcheck` (Parakeet & Cohere Nano), and matched `--cpu` on `ch01.wav` (640.5 s) with
 **0 word diffs** on Parakeet Ultra (2,193 words), Cohere Nano (2,187 words), and Cohere 2B (2,184 words;
 3/3 identical JSON), and 1 word diff on Parakeet v2 (2,194 words).
@@ -1707,3 +1710,46 @@ boards checked:
 - the X2 Elite's Adreno X2-85 is still rejected, GPU 139 vs CPU 2,173
   GMAC/s (0.06x). Its CPU figure is the same measurement as before, now
   in gpu.c.
+
+## 2026-12-13 — CUDA against the CPU: distance and stability
+
+The CUDA tier is not ref's bits, and `info->exact` is now 0 for it, as for
+Vulkan's w8a16 tiers. The two tiled GEMMs (128x64, 64x32) are exact
+(tests/cucheck). Two things are not:
+
+- three kernels split K and add the partial sums in another order than
+  ref's one chain: `gemm_q8_mma_16x16_sk4` (4 ways), chosen when
+  `gx64 * gy32 * 4 < sm * 3`, so it depends on the SM count; and the
+  decoder's `dec_mma_panel` (8) and `dec_gemm_q8` (16);
+- the attention runs in TF32 with `ex2.approx`.
+
+The decoder uses the 16-way split for one running stream and the 8-way one
+for 2 to 16, so a chunk's tokens can depend on how many chunks of the same
+file decode beside it. Only the transcriber's own streams count
+(core/cohere.c: the decode loop's `nrun`, and one GPU decoder per
+transcriber, `c->gpu`), so a transcript is fixed by the file and the card.
+
+Distance from the CPU on the RTX 5090 (WSL, 3c454bc), LibriSpeech 200 and
+FLEURS de/es/fr/it/pl, tools/corpus.py's sets:
+
+| model | path                      | transcripts changed | WER, CPU to CUDA | other                                                                         |
+| ----- | ------------------------- | ------------------: | ---------------- | ----------------------------------------------------------------------------- |
+| nano  | cohere_anecheck           |             9 / 498 | 2.80% to 2.81%   | dlogp/token -0.00004 (t = -0.6); word times exact 97.74%, within 10 ms 99.91% |
+| 2B    | cohere_anecheck           |             6 / 498 | 2.02% to 2.02%   | dlogp/token -0.00001 (t = -0.3); exact 97.10%, within 10 ms 99.77%            |
+| nano  | pktito-c, GPU decoder     |             5 / 500 | 2.88% to 2.87%   | 6 of 10,729 words                                                             |
+| 2B    | pktito-c, GPU decoder     |             9 / 500 | 2.02% to 2.02%   | 10 of 10,730 words                                                            |
+| Ultra | pktito-c                  |            12 / 500 | 2.87% to 2.87%   | 13 of 10,751 words                                                            |
+| v2    | pktito-c, LibriSpeech 200 |             4 / 200 | 1.51% to 1.49%   | FLEURS not counted: English only                                              |
+
+Vulkan's on the GB10 for comparison (above): nano 6/498, 2B 1/498 (T1)
+and 4/498 (T2). CUDA is in the same band.
+
+Chapter 1 (640.5 s), words against the CPU: Ultra 0, v2 1 ("Why," to
+"Why"), nano 1 ("she'd" to "she had"), 2B 0, the same on the 5090 and the
+GB10. The diarizer: 0.07% of 10 ms frames differ, at pause edges.
+
+Stability: chapter 1 three times, the same bytes each time, for Ultra, v2,
+nano and 2B on the 5090 and for nano and 2B on the GB10. Windows and Linux
+give the same bytes on the same card. Across cards the words are the same
+and the bytes are not (word times, for v2, nano and 2B; Ultra's bytes are
+the same), as the SM-count choice of sk4 predicts.
