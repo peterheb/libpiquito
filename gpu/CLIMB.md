@@ -1459,3 +1459,37 @@ whose longest submissions no longer reach Windows's 2 s), and one process
 in place of many. Which of the two, if either, stopped the resets is not
 separated here; the lost-device handling above is what keeps a reset, if
 one comes, from stopping the program.
+
+## 2026-12-13 — the failure paths, through a mock
+
+A review of 3958774 drove vk_device.c through a dispatch table of its own
+(no driver; two test programs not in the tree, run on the Mac, with
+AddressSanitizer and UBSan as well) and found that the paths after a
+failure still used the device. 9 of its 18 cases failed:
+
+| case                                        | at 3958774                                               | now                    |
+| ------------------------------------------- | -------------------------------------------------------- | ---------------------- |
+| a fence reset fails                         | submitted and waited anyway, and said it succeeded       | nothing submitted      |
+| the device lost at the wait, not coherent   | memory invalidated and read after the failure            | no host read           |
+| a wait times out                            | the next upload re-records and resubmits the same buffer | refused under the lock |
+| a transfer takes the lock just after a loss | four calls recorded on the shared command buffer         | none                   |
+| the probe's next tier after a loss          | a shader made on the lost context                        | no call                |
+| no replacement to be had                    | the open refused, the probe still said active            | both say rejected      |
+
+Its five reopen scenarios pass now, where 3958774 failed the status in
+each it reached: three replacements and the fourth refused (cap), no
+replacement after a loss inside the probe (probe), no read of a mapped
+buffer after a timed-out wait (read), three failed device creations
+counted as one loss (fail), and no reopen for an automatic open of a
+device only a forced one chose (auto).
+
+| machine                          | check                            | result                                                      |
+| -------------------------------- | -------------------------------- | ----------------------------------------------------------- |
+| M4 Pro                           | the mock's 18 cases, 5 scenarios | 0 failed                                                    |
+|                                  | `make check-c`                   | passed                                                      |
+| RTX Spark N1X (Windows, 1.4.351) | `tests\check-c.ps1`              | passed; a loss at any wait: 9 before the model, 0, 6 past   |
+|                                  | lostcheck, four models           | lost 4, open 3, then the CPU                                |
+| GB10 (Vulkan 1.4.312)            | `make check-c`                   | passed; 1 before the model, 3 the CPU ran the rest, 11 past |
+|                                  | lostcheck, four models           | lost 4, open 3; the 2B lost 3, open 3, then no room         |
+| 12900HK Iris Xe (1.4.354)        | `make check-c FORCED_GPU=1`      | passed; 1 before the model, 4 the CPU ran the rest, 10 past |
+|                                  | lostcheck, four models           | lost 4, open 3, then the CPU                                |
