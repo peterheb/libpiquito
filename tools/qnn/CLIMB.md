@@ -1753,3 +1753,40 @@ Not tried: the X2 Elite's graph on an S26 (the reverse direction); Ultra or
 the 2B across chips; any pair of V73, V75 or V79 chips (the homelab's two V73
 machines are both X1E80100). Until the reverse direction and a V73 pair are
 measured, the catalog keeps one graph per chip.
+
+## 2026-12-13 — one graph across two V73 chips: the X Elite's on an S23 Ultra
+
+Measured by pktito-9950x in Samsung's Remote Test Lab on an S23 Ultra
+(SM-S918U, SM8550, Android 16), the first SM8550 any of this has run on; its
+own words for itself are `PKTITO_QNN_TARGET=43,73,8,1,0`. Android's pktito-c
+deaf857 (as in the entry above) from adb's shell, QAIRT 2.51.0.260929's
+`libQnnHtp.so`, V73 stub and skel, `--npu --encoder` with the whole model,
+AliceBench's chapter 12 alone (772.3 s), two runs of each graph in turn. "Its
+own" graph is compiled on the 9950X for `43,73,8,1,0` by the same deaf857; the
+X Elite's is the catalog's `qnn-x1e80100` file, compiled for `60,73,8,1,1`.
+
+| model | graph                                  | chapter 12, NPU | CPU   | NPU transcript |
+| ----- | -------------------------------------- | --------------- | ----- | -------------- |
+| nano  | `...-nano-x1e80100.qnn` (`e28f2df8...`) | 153.0×, 137.7×  | 24.2× | `806e5a9bad92` |
+| nano  | its own, SM8550                        | 143.2×, 139.3×  |       | `806e5a9bad92` |
+| Ultra | `parakeet-ultra-x1e80100.qnn` (`0fc4e9a3...`) | 129.0×, 122.5× | 19.5× | `53632840bab6` |
+| Ultra | its own, SM8550                        | 131.3×, 124.3×  |       | `53632840bab6` |
+
+The X Elite's graph opens on the SM8550, though it was compiled for another
+chip number and a signed PD the phone does not report, and gives its own
+graph's transcript to the byte at its own graph's speed, for both models.
+Against the CPU's words: nano 0 of 2,172, Ultra 1 of 2,170. Ultra's NPU
+transcript here is also the S26 Ultra's (V81, above), `53632840bab6`; nano's
+differs between V73 (`806e5a9bad92`) and V81 (`7903419cf69d`).
+
+**A graph of the wrong Hexagon version is refused, not run.** The S24's
+`...-nano-sm8650.qnn` (V75) on this V73 phone: `graphCreate failed (QNN error
+1009)`, QNN having looked for `libQnnHtpPrepare.so` to compile again and not
+found it; pktito-c ends 1 with nothing on stdout and the phone carries on.
+
+With the V81 pair above that is two Hexagon versions on which a graph crosses
+chips with the same bytes out (V81: nano, one direction; V73: nano and Ultra,
+one direction). Still not tried: the 2B across chips, the reverse directions,
+any V75 or V79 pair (Samsung's V75 and V79 phones are the S24's and S25's
+chips), and a 7-series or 8s chip, whose VTCM may be smaller than the 8 MB
+these graphs were compiled for.
