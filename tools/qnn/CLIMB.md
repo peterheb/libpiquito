@@ -1834,3 +1834,38 @@ WHOLE.pkf tools/qnn/check.wav`), on the chip it was compiled for. On this
 Mac's CPU, nano gives `09a80a0f31ce...` from pktito-c and from pktito-app's
 `pktito-cli --txt` alike (byte for byte), so the apps can compute the same
 hash from their own text.
+
+## 2026-12-13 — the X Elite's 2B by default, with the display held on
+
+Peter decided that the 2B's `qnn-x1e80100` edition is not a preview: one
+reset, of a laptop driven over SSH with its screen off, is no reason to
+keep every X Elite's 2B off its NPU. The entry of 2026-12-12 stands as
+measured. What it found is a property of the V73 driver, not of snappy:
+in Modern Standby the NPU runs about 4 times slower, and of the X Elite's
+graphs only the 2B's chunk (468 ms awake) then passes the 2 s a call may
+take. What was particular to the test was how the laptop came to be in
+standby.
+
+pktito-app now keeps the display on, besides the system, while an NPU
+loads, checks and runs the encoder on Windows (its awake.rs,
+`Awake::display`; pktito-cli does too, after `--npu`). The screen's idle
+timeout, which is how Windows enters Modern Standby on its own, no longer
+comes during a run. Closing the lid or pressing the power button during a
+run still does. For the 2B on the X Elite's NPU a run lasts about a
+minute for each hour of audio. pktito-c holds nothing: it runs an NPU only
+when given `--encoder`.
+
+The same day pktito-9950x started a nano run on snappy over SSH as the
+laptop went into standby. The laptop did not reset. QNN's load waited for
+the wake and then failed: "Skel failed to process context binary", context
+errors 5005 and 1002, then pktito-c's "graphFinalize failed (QNN error
+1002): Waiting unloaded timeout! (over 2000 ms)". A load in standby reads
+as a graph this chip cannot run. So pktito-app's preload after a download,
+which can end with the screen off, leaves a graph that is yet to be
+checked to the first transcription, which a person starts with the screen
+on.
+
+Windows's QNN gives 2147483647 for the SoC (snappy's X1E, the X2 Elite).
+So on Windows no graph's chip is the device's to the letter. Every graph
+there is fit 2 and checked before its first run: each Windows edition
+needs its `check`.

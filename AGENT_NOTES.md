@@ -157,8 +157,8 @@ A machine's rounds are within 4.2% of its best, but for the M4 Pro's 2B
 (6.4%), the two Windows laptops' (4.6 to 6.7%), the N1X's GPU (23 to 34%,
 where now and then one wait for the GPU takes 0.5 to 0.9 s longer than its
 work; gpu/CLIMB.md, 2026-12-12), and the S24, which heated through its run,
-so its row is its first round. The X Elite's 2B has no NPU row: its edition
-is a preview after it reset the laptop in Modern Standby
+so its row is its first round. The X Elite's 2B has no NPU figure: its one
+AliceBench there, awake, took 189.84 s from start to end, about 57x
 (tools/qnn/CLIMB.md, 2026-12-12). The X2 Elite's CPU rows are the laptop in
 the power state it was in on 12-12, about 1.4 times slower than the same
 build on 12-03. The Windows clang is llvm-mingw's. The Pi 3B+ ran d041e42,
