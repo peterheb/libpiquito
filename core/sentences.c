@@ -32,10 +32,11 @@
  * ended, and the gap after the word's end says little; an abbreviation's
  * period lasts 1 or 2 frames, with the word it stands for said after it
  * ("M." 0.08 to 0.16 s, then "onsieur" to "Fogg" 0.16 to 0.32 s). Of the
- * 114 such words before no small letter in the README's sets, read against
- * their texts, the 76 inside a sentence had a period of 1 or 2 frames but 4,
- * and a pause of 0.48 s at most; PERIOD and PAUSE get 5 of the 114 wrong, the
- * pause alone 10 at its best (README, "Sentences"; tests/sentcheck --eval).
+ * 114 such words before no small letter in AGENT_NOTES.md's sets, read
+ * against their texts, the 76 inside a sentence had a period of 1 or 2
+ * frames but 4, and a pause of 0.48 s at most; PERIOD and PAUSE get 5 of
+ * the 114 wrong, the pause alone 10 at its best (AGENT_NOTES.md,
+ * "Sentences"; tests/sentcheck --eval).
  * A word's marks are counted from the end of its letters here, where those
  * figures took the duration of the token holding the last mark: the same
  * sentence ends on long40 with both Parakeets (2.57 h, 1288 and 1316

@@ -1,0 +1,127 @@
+# libpktito
+
+The speech recognition library behind Piquito: Cohere Transcribe 2 and
+NVIDIA's Parakeet in C11, with nothing beyond the C library, libm and
+pthreads. It is for putting speech-to-text on a small device, such as a
+Raspberry Pi, an old laptop or a board with no network, and for reading how
+a speech recognizer runs from end to end. It turns a recording into
+punctuated text with a time for every word, cuts long recordings at their
+pauses, writes subtitles, and can say who said what, all on the device.
+
+`pktito-c` is its command-line program, and the Piquito apps for desktop
+and phone are built on the same library.
+
+## Try it
+
+```sh
+make                        # pktito-c, with every CPU backend of this machine's family
+./pktito-c models           # the commands that fetch the models this machine runs
+curl -fL --create-dirs -o models/cohere-transcribe-2.0-nano.pkf \
+    https://models.pktito.net/964822bbf938/cohere-transcribe-2.0-nano.pkf
+./pktito-c talk.wav         # the transcript, a sentence a line
+```
+
+`./pktito-c models` prints a `curl` line for each model, in the edition for
+this machine's CPU or NPU; pktito-c finds a model in models/, and `-m` picks
+one where models/ holds several. Parakeet v2 and v3 can also be converted
+from NVIDIA's checkpoints and Silero's VAD, by a converter in Python whose
+only dependency is numpy:
+
+```sh
+uv venv .venv && uv pip install --python .venv/bin/python numpy huggingface_hub
+.venv/bin/hf download nvidia/parakeet-tdt-0.6b-v2 parakeet-tdt-0.6b-v2.nemo README.md \
+    --local-dir models/src/parakeet-tdt-0.6b-v2          # and -v3 for the multilingual one
+git clone --depth 1 --branch v6.2.3 https://github.com/snakers4/silero-vad models/src/silero-vad
+make models                 # models/parakeet-tdt-0.6b-v2.pkf, the file models.pktito.net serves
+```
+
+Then:
+
+```sh
+./pktito-c --json talk.wav               # the transcript as JSON, every word with its time
+./pktito-c --srt talk.wav > talk.srt     # subtitles (--vtt for WebVTT)
+./pktito-c --speakers talk.wav           # who said what, with nemotron-3-diarization.pkf in models/
+./pktito-c --language de talk.wav        # tell a Cohere model the language
+ffmpeg -i talk.mp4 -f wav - | ./pktito-c -                          # any format ffmpeg reads
+arecord -f S16_LE -r 16000 -c 1 -t wav | ./pktito-c --stream -      # live, a line at each pause
+./pktito-c bench talk.wav                # this machine's speed
+./pktito-c --help                        # everything else
+```
+
+pktito-c reads WAV and AIFF at any sample rate and channel count. On
+Linux and Windows it uses a Vulkan GPU when the GPU is faster for the model,
+and `--cpu` keeps it on the CPU.
+
+On Windows, build in an [MSYS2](https://www.msys2.org) UCRT64 shell
+(`pacman -S make diffutils mingw-w64-ucrt-x86_64-gcc`), or CLANGARM64 on
+Windows on Arm (`pacman -S make diffutils mingw-w64-clang-aarch64-clang`);
+pktito-c.exe then runs from cmd or PowerShell. Neither shell expands
+`*.wav` for a program, so in PowerShell give the names with
+`.\pktito-c (Get-ChildItem *.wav).FullName`.
+
+## The models
+
+| model                       | languages                                                    | size           |
+| --------------------------- | ------------------------------------------------------------ | -------------- |
+| Cohere Transcribe 2 nano    | 14, Chinese, Japanese, Korean and Arabic among them          | 502 MB         |
+| Cohere Transcribe 2 (2B)    | the same 14, larger and more accurate than nano              | 2,225 MB       |
+| Parakeet Ultra              | 25 European languages                                        | 648 MB         |
+| Parakeet TDT 0.6B v2 and v3 | English (v2), or 25 European languages (v3); still supported | 624 and 648 MB |
+| Nemotron 3 Diarization      | who speaks when, up to 8 speakers                            | 100 MB         |
+
+Start with nano, or with Parakeet Ultra for a European language nano does
+not cover; the 2B is more accurate than nano and three to four times
+slower. The models run in int8, and the CPU gives the same transcript, to
+the byte, on every machine and backend; a GPU, Apple's Neural Engine or a
+Snapdragon's NPU gives one within about a word in a thousand of it.
+
+## How fast
+
+The twelve chapters of LibriVox's _Alice's Adventures in Wonderland_, 2
+hours 59 minutes, in seconds and times real time, at 1.0.0-rc.1:
+
+|                             | nano         | 2B           | Ultra        |
+| --------------------------- | ------------ | ------------ | ------------ |
+| Apple M4 Pro, Neural Engine | 16.1 (667x)  | 55.5 (193x)  | 23.3 (460x)  |
+| Ryzen 9 9950X, RTX 5090     | 12.0 (895x)  | 23.5 (457x)  | 8.2 (1,307x) |
+| Core i7-1185G7 laptop, CPU  | 132 (81x)    | 575 (19x)    | 211 (51x)    |
+| Raspberry Pi 5, CPU         | 479 (22x)    | 1,985 (5.4x) | 683 (16x)    |
+| Raspberry Pi 3B+, 1 GB, CPU | 5,695 (1.9x) |              | 9,060 (1.2x) |
+
+AGENT_NOTES.md, "How fast", has the full table, fourteen machines and their
+GPUs and NPUs.
+
+## The library
+
+```c
+#include "pktito.h"
+
+pk_model *m = pk_model_load("models/cohere-transcribe-2.0-nano.pkf", err, sizeof err);
+pk_asr *a = pk_asr_new(m, 0);                     /* 0: a thread for each core */
+pk_audio x = pk_audio_floats(samples, n);         /* 16 kHz mono float */
+pk_asr_transcribe(a, &x, NULL, show, arg);        /* show(arg, chunk) gets each chunk's words */
+```
+
+`make libpktito.a` builds the library and `make shared` a shared one.
+core/pktito.h is its whole interface, and docs/API-1.0.md explains it.
+examples/ has a complete program in C, and the same program in Python, Go,
+Rust and Node.
+
+## More
+
+- [AGENT_NOTES.md](AGENT_NOTES.md): the measurements and design history
+  behind the code, written for agents and contributors.
+- [docs/](docs/): the Cohere port, the diarizer, the model file's safety
+  rules and the subtitle method.
+- [models.json](models.json): every model file, its source and licence,
+  and the hardware each edition runs on.
+
+## License
+
+The code is MIT (LICENSE). Each model file carries its own licence and its
+notices in its metadata (`pktito-c info`): Cohere Transcribe 2 is Cohere's,
+under Apache-2.0; Parakeet Ultra (Moondream's) and Parakeet v2 and v3
+(NVIDIA's) are under CC-BY-4.0; Nemotron 3 Diarization is NVIDIA's, under
+OpenMDW-1.1; ReDimNet2 B4, which tells voices apart across recordings, is
+Palabra.ai's, under MIT; and Silero VAD, inside each recognizer's file, is
+MIT.

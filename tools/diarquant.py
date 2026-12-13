@@ -483,7 +483,7 @@ def load_words(path):
         return None
     with open(path, encoding="utf-8") as f:
         j = json.load(f)
-    # pktito/1 and piquito/1: the sentences' words, in order (README, "JSON"); "chunks" is
+    # pktito/1 and piquito/1: the sentences' words, in order (AGENT_NOTES.md, "JSON"); "chunks" is
     # the layout before it, which the study's word files of 2026-11-08 have
     return [
         (w["start"], w["end"], w["word"])

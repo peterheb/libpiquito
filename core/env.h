@@ -1,7 +1,7 @@
 /* The environment variables the library reads for itself, in one table
  * (env.c): what each takes, in one spelling. One that holds anything else
  * is refused by pk_model_load, so that a switch misspelt is not a run
- * believed switched. README, "Environment variables". */
+ * believed switched. AGENT_NOTES.md, "Environment variables". */
 #ifndef PK_ENV_H
 #define PK_ENV_H
 

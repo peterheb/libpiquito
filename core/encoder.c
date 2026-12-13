@@ -49,7 +49,7 @@
 #include "qnn.h"
 #endif
 
-/* The encoder's activation blocks for an input of n: 32 (README, "Why
+/* The encoder's activation blocks for an input of n: 32 (AGENT_NOTES.md, "Why
  * int8"), or 64 in the caller's fast mode where n is whole blocks of 64,
  * which every input of Parakeet's is and the tiny model's 32 subsampling
  * channels are not (pk_asr_set_fast_mode; backend/avx2/CLIMB.md,

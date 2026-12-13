@@ -7,7 +7,7 @@ NeMo it can be held, what it costs on the boards, how its output meets
 Parakeet's words, and in what order to build it. It was written on
 2026-11-08 on a Ryzen 9 9950X under WSL2, which is not one of the lab
 boards. The engine's C came after it (core/diar.c, core/speakers.c;
-README, "Who said what"); the study's prototype is Python:
+AGENT_NOTES.md, "Who said what"); the study's prototype is Python:
 
 - `tools/pktito_tools/nemotron3.py`: NVIDIA's Nemotron 3 Diarization in
   float64 numpy, NeMo's arithmetic at a pinned commit, what reference.py is
@@ -523,7 +523,7 @@ out. The second half is canon.py's: int8 panels, a scale a row.
 
 ### Why int8
 
-Measured as README's "Why int8" measured Parakeet's: tools/diarquant.py is
+Measured as AGENT_NOTES.md's "Why int8" measured Parakeet's: tools/diarquant.py is
 tools/quantcheck.py's experiment for the diarizer. It runs nemotron3.py in
 float32, what NeMo computes in, with the matrices and the activations
 entering them rounded one way, and reports against the unrounded float32
@@ -942,11 +942,11 @@ minute for Nemotron 3, 0.46 of Parakeet's; v2's 0.12 s, 0.54. By this
 study's count of multiply-adds, Nemotron 3 is 182 billion a minute, 0.36 of
 Parakeet's 507, v2 202, 0.40. For the boards (inferred from here on):
 
-|                  | Parakeet v2 (README) | Nemotron 3        | both                                      |
-| ---------------- | -------------------- | ----------------- | ----------------------------------------- |
-| Ryzen 9 9950X    | 0.217 s a minute     | 0.10 s (measured) | 0.32 s: about 190x real time              |
-| Raspberry Pi 5   | 3.71 s               | 1.3 to 1.7 s      | 5.0 to 5.4 s: an hour in 5 to 5.5 minutes |
-| Raspberry Pi 3B+ | 44.6 s               | 16 to 21 s        | 61 to 66 s: an hour in 61 to 66 minutes   |
+|                  | Parakeet v2 (AGENT_NOTES.md) | Nemotron 3        | both                                      |
+| ---------------- | ---------------------------- | ----------------- | ----------------------------------------- |
+| Ryzen 9 9950X    | 0.217 s a minute             | 0.10 s (measured) | 0.32 s: about 190x real time              |
+| Raspberry Pi 5   | 3.71 s                       | 1.3 to 1.7 s      | 5.0 to 5.4 s: an hour in 5 to 5.5 minutes |
+| Raspberry Pi 3B+ | 44.6 s                       | 16 to 21 s        | 61 to 66 s: an hour in 61 to 66 minutes   |
 
 Measured on 2026-11-09, with the GELU kernels: a Pi 5 (four cores,
 neon-dp-a76, gcc 14.2) took 387 s over the hour-long conv2h for both,
@@ -1020,7 +1020,7 @@ Inferred, from sizes:
   floats, 1.6 MB), the cache and the FIFO (0.6 MB); and the probabilities,
   eight floats every 10 ms (11.5 MB an hour; their 80 ms means, 1.4 MB). 20
   to 40 MB, with the threads'.
-- A Pi 3B+ peaks at 652 MB with v2 alone (README); with the diarizer's 130
+- A Pi 3B+ peaks at 652 MB with v2 alone (AGENT_NOTES.md); with the diarizer's 130
   MB or so beside it, about 780 of its 905. Diarizing the recording first
   and transcribing it after lets the kernel drop one model's pages for the
   other's, both being clean mappings of their files. To measure on the
@@ -1306,7 +1306,7 @@ holds it there.
 check-python` and skipped where they are not installed; nemotron3.py's
    `_erfc` against the C library's. The quantcheck of section 6 over a
    corpus of real conversations (done: AMI's evaluation meetings and the
-   synthetic set; Parakeet's rule holds), its table in the README beside
+   synthetic set; Parakeet's rule holds), its figures in AGENT_NOTES.md beside
    "Why int8". The converter (numpy alone) and the .pkf, in one change: the
    validator, the binder, docs/MEMORY_SAFETY.md, a tiny diarizer for
    pkfcheck's corpus, `make check-sanitize`. Done when the file loads with

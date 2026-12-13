@@ -27,7 +27,7 @@
  *
  * The prediction network only moves when a token is emitted, so g and its
  * half of the joint are computed once a token, not once a step. Every
- * matrix is int8 with its activation quantized a row at a time (README,
+ * matrix is int8 with its activation quantized a row at a time (AGENT_NOTES.md,
  * "Why int8": that costs nothing measurable here). An argmax takes the
  * first of equal values, as torch's does.
  */

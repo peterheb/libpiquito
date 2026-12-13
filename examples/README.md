@@ -44,7 +44,7 @@ way. What every one has to get right:
   transcriber's, and lasts until its next call. `pk_asr_run_chunks`, which takes a recording's
   chunks at once and runs each one's decoder beside the next one's
   encoder, and `pk_asr_transcribe`, the high-level call that does a whole
-  recording's VAD, chunks and retries (README, "Transcribing a
+  recording's VAD, chunks and retries (AGENT_NOTES.md, "Transcribing a
   recording"), hand each chunk's to a callback instead, which these
   examples leave out: they show the low-level blocks.
 - **A recording is a `pk_audio`**, its length and a function the library
@@ -76,7 +76,7 @@ with a line. It is not part of
 Each example takes a third argument, an NPU's encoder, and hands it to
 `pk_asr_use_encoder`: a compiled Core ML model (a `.mlmodelc` folder) for
 Apple's Neural Engine, or a QNN graph (`.qnn`) for a Snapdragon's Hexagon
-NPU (README, "The Neural Engine and NPUs"). The library is built for it,
+NPU (AGENT_NOTES.md, "The Neural Engine and NPUs"). The library is built for it,
 `make ANE=1` or `make QNN=1`, and the model is the slim file, which leaves
 its encoder to the NPU; `./pktito-c models` names both for this machine
 and prints the commands that fetch them. On a Mac, with Apple's Command
@@ -125,7 +125,7 @@ on 2026-11-08: Apple's python3 3.9.6, Go 1.27.3, Rust 1.99.1, and Node
 
 On Windows on a Snapdragon, in MSYS2's CLANGARM64 shell, with QAIRT's
 headers in ~/qairt and QNN's four files at the top of the tree, as the
-README's lines put them ("The Neural Engine and NPUs"):
+AGENT_NOTES.md's lines put them ("The Neural Engine and NPUs"):
 
 ```sh
 make QNN=1 QNN_SDK=~/qairt/2.51.0.260929 pktito-c libpktito.a shared examples/transcribe
@@ -155,7 +155,7 @@ What differs from the Mac's:
   the graph onto the NPU, 1.2 s for v2's 0.7 GB, and test.wav's minute
   then takes 0.52 s.
 - **stderr** carries the driver's `DSP_INFO UNSUPPORTED_KEY` lines on an
-  X Elite, once a process (README): the examples leave their stderr as it
+  X Elite, once a process (AGENT_NOTES.md): the examples leave their stderr as it
   is, where pktito-c turns its own to NUL. stdout, the transcript,
   doesn't.
 

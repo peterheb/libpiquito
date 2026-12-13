@@ -1464,8 +1464,8 @@ void pk_audio_turns_free(pk_turns *t) { pk_lock_free(t->lock); }
  * rather than words: singing, and speech over music, are not speech to it.
  * But not in a piece shorter than PK_GAP_MIN, where the recognizer makes
  * words of anything: of 28 one-second pieces of instrumental music, v2
- * heard "Yeah." or the like in 27, and from 3 s up in none (README, "Long
- * recordings"). Nor in a silent piece, which holds nothing to hear. */
+ * heard "Yeah." or the like in 27, and from 3 s up in none (AGENT_NOTES.md,
+ * "Between the speech"). Nor in a silent piece, which holds nothing to hear. */
 #define PK_GAP_MIN    48000      /* 3 s */
 /* A shorter piece heard on into speech is one too, from PK_GAP_SHORT up:
  * under it no word fits (test.wav at 30.72 s has a 16-sample gap) */
@@ -1513,7 +1513,7 @@ int64_t pk_gap_pieces(int64_t a, int64_t b, int64_t max_len, int64_t ctx) {
  * chunk's window, or of the recording), as a speech chunk is at a short
  * pause; and a piece of PK_GAP_SHORT to PK_GAP_MIN is a chunk where it is
  * audible and has the whole ctx past it to hear: on its own it would be
- * made words of, heard on into speech it is not (README, "Between the
+ * made words of, heard on into speech it is not (AGENT_NOTES.md, "Between the
  * speech"). 0, or -1 if a read fails or memory runs out. */
 int pk_gap_chunks(const pk_audio *x, int64_t a, int64_t b, int64_t max_len, int64_t ctx, int64_t lim,
                   pk_seg *out, pk_seg *win, size_t *k) {

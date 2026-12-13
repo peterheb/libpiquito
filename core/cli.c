@@ -15,9 +15,9 @@
  * recording that fits in --max-chunk is heard whole, as NeMo's
  * model.transcribe() hears a file, a longer one is cut at its silences,
  * which Silero's VAD finds, its silence left out, a cut in mid-sentence
- * heard past, and speech the model wrote no word for heard again (README,
- * "Transcribing a recording"). --no-context and --no-retry leave those
- * out: each chunk NeMo's transcript of it.
+ * heard past, and speech the model wrote no word for heard again
+ * (AGENT_NOTES.md, "Transcribing a recording"). --no-context and
+ * --no-retry leave those out: each chunk NeMo's transcript of it.
  *
  * With --speakers (--diarizer, which names the diarizer's model, says so
  * too) the diarizer (core/diar.c) hears the whole file first, and each
@@ -208,8 +208,8 @@ static const char *usage_options =
     "\n"
     "pktito-c ends 0, or 1 where the run failed (a file, a model or a device\n"
     "that is not there), or 2 where the command line cannot be acted on.\n"
-    "PKTITO_GPU=0 in the environment keeps every model off the GPU (README,\n"
-    "\"Environment variables\", has the others).\n";
+    "PKTITO_GPU=0 in the environment keeps every model off the GPU\n"
+    "(AGENT_NOTES.md, \"Environment variables\", has the others).\n";
 
 enum { SUBS_SRT = 1, SUBS_VTT = 2 };
 
@@ -718,7 +718,7 @@ static pk_model *find_diarizer(const char *what, const char *argv0) {
     }
     if (!found[0])
         die("%s needs a diarizer's model: --diarizer FILE.pkf, or one in models/, such as nemotron-3-diarization.pkf "
-            "(pktito-c models says where to get it; README, \"Who said what\", makes it)", what);
+            "(pktito-c models says where to get it; AGENT_NOTES.md, \"Who said what\", makes it)", what);
     pk_model *m = open_model(found);
     if (!pk_model_speakers(m))
         die("%s is not a diarizer's model", found);
@@ -2368,9 +2368,10 @@ static int transcribe(const opts *o, pk_model *m, const pk_model *dm) {
  * stretch is heard with less context. Over tools/corpus.py's long-form set
  * (12 recordings, 45 minutes) WER fell from 3.10% at Silero's own 100 ms to
  * 1.66% at 1000 ms for v2 (4.02% to 1.89% for v3), and no further at 1500
- * (README, "Streaming"). Speech that runs past --max-chunk without a pause
- * is cut at the quietest frame of its last third. The audio is kept only
- * from the start of the current stretch, so a stream may run for days. */
+ * (AGENT_NOTES.md, "Streaming"). Speech that runs past --max-chunk without
+ * a pause is cut at the quietest frame of its last third. The audio is kept
+ * only from the start of the current stretch, so a stream may run for
+ * days. */
 static int stream(const opts *o, pk_model *m) {
     char err[256];
     const int rate = pk_model_rate(m);
@@ -2954,7 +2955,7 @@ static int models(const opts *o, const char *argv0) {
 #if defined(__aarch64__) || defined(_M_ARM64)
     if (!qnn && (!strcmp(d->system, "windows") || !strcmp(d->system, "android")))
         printf("On a Snapdragon, a build with QNN=1 asks QNN for the NPU's chip, and runs its edition\n"
-               "(README, \"The Neural Engine and NPUs\").\n");
+               "(AGENT_NOTES.md, \"The Neural Engine and NPUs\").\n");
 #endif
     for (int i = 0; i < ed_n_models; i++) {
         const ed_model *m = &ed_catalog[i];

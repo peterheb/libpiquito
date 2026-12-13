@@ -1,7 +1,7 @@
 /* sentcheck: pk_sentences, core/sentences.c.
  *
  *   tests/sentcheck MODEL WAV                the checks: exit 0 if every one holds
- *   tests/sentcheck --eval MODEL LANG WAV... the measurement (README, "Sentences")
+ *   tests/sentcheck --eval MODEL LANG WAV... the measurement (AGENT_NOTES.md, "Sentences")
  *
  * The checks: its rules on words built from the model's own pieces, and on
  * WAV's transcript that the sentences tile the tokens and are the same

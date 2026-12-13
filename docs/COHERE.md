@@ -392,7 +392,7 @@ before the Arabic ends at 634.9 s and the Arabic starts at 647.4 s, with
 11.4 s of speech between.
 
 Heard alone, such a stretch is one language, and the model writes it, so
-pk_asr_transcribe's retry (README, "Transcribing a recording") hears it
+pk_asr_transcribe's retry (AGENT_NOTES.md, "Transcribing a recording") hears it
 again. Its rule for Cohere is its own: a stretch with 4 s or more of
 Silero's speech and no word, with no test of its level, inside the same
 budget of a fifth of the recording. Parakeet's level test missed these

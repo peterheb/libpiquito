@@ -216,18 +216,18 @@ void    pk_asr_free(pk_asr *a);
 int     pk_asr_threads(const pk_asr *a);
 const pk_model *pk_asr_model(const pk_asr *a);      /* the model it was made for */
 
-/* The fast mode, off until asked for: the encoder's activations in blocks
- * of 64 inputs, not 32, wherever an input is whole blocks of 64 (every one
- * of Parakeet's). For a caller who wants the speed more than the
- * transcript nearest float32's: WER is level, a few more transcripts differ
- * from float32's (49 of FLEURS' 360 against 45), and on the boards
- * measured a run is 3.9 to 7.3% faster where the int8 product is a dot
- * product (SDOT, VPDPBUSD), 5.5% on a Pi 4 and 3.2 to 3.4% on a Pi 3 with
- * the ARMv8.0 loop, and 1 to 3% with x86's VPMADDUBSW (README, "Why int8";
- * backend/avx2/CLIMB.md and backend/neon/CLIMB.md, 2026-10-29). AMX's
- * pipeline takes blocks of 32 alone, and in the mode the amx-int8 build
- * runs its zmm tile, unmeasured. From the next call on; every backend
- * computes the same bits in either mode. */
+/* The fast mode, off until asked for: the encoder's activations in blocks of
+ * 64 inputs, not 32, wherever an input is whole blocks of 64 (every one of
+ * Parakeet's). For a caller who wants the speed more than the transcript
+ * nearest float32's: WER is level, a few more transcripts differ from
+ * float32's (49 of FLEURS' 360 against 45), and on the boards measured a run
+ * is 3.9 to 7.3% faster where the int8 product is a dot product (SDOT,
+ * VPDPBUSD), 5.5% on a Pi 4 and 3.2 to 3.4% on a Pi 3 with the ARMv8.0 loop,
+ * and 1 to 3% with x86's VPMADDUBSW (AGENT_NOTES.md, "Why int8";
+ * backend/avx2/CLIMB.md and backend/neon/CLIMB.md, 2026-10-29). AMX's pipeline
+ * takes blocks of 32 alone, and in the mode the amx-int8 build runs its zmm
+ * tile, unmeasured. From the next call on; every backend computes the same
+ * bits in either mode. */
 void    pk_asr_set_fast_mode(pk_asr *a, int on);
 
 /* The encoder in path on the accelerator it was made for, by its suffix: a
@@ -385,8 +385,8 @@ typedef int (*pk_chunk_fn)(void *arg, const pk_chunk_out *c);
  * takes as many as its chunks' lengths say end it soonest, and one where
  * none would; fn has the chunks in order as before. AliceBench's chapters
  * ran 1.22 times as fast this way on a 9950X's 16 threads and 2.03 times on
- * an M5 Ultra's 36, and a Pi's four threads keep one lane (README, "How
- * fast"). A transcriber with the Neural Engine (pk_asr_use_ane) keeps one
+ * an M5 Ultra's 36, and a Pi's four threads keep one lane (AGENT_NOTES.md,
+ * "How fast"). A transcriber with the Neural Engine (pk_asr_use_ane) keeps one
  * lane, its chunks on the Neural Engine two at a time (core/asr.c,
  * ane_chunks). The working memory is the longest chunk's, and a second
  * chunk's joint half, 1 MB at 30 s, for each lane: about 45 MB a lane at
@@ -408,8 +408,8 @@ int pk_asr_run_chunks(pk_asr *a, const pk_audio *x, const pk_seg *c, size_t n, c
  * a chunk that Silero heard speech in but the model wrote no word for,
  * transcribed again on its own - where the model drops speech, as NeMo's
  * own float32 transcription does, a whole chunk of it at times
- * (core/transcribe.c; README, "Transcribing a recording", has why and the
- * measurements). Without the context and the retry each chunk is
+ * (core/transcribe.c; AGENT_NOTES.md, "Transcribing a recording", has why
+ * and the measurements). Without the context and the retry each chunk is
  * pk_asr_run's transcript of it.
  *
  * fn has each chunk as soon as it is done, and o NULL is
@@ -438,7 +438,7 @@ int pk_asr_run_chunks(pk_asr *a, const pk_audio *x, const pk_seg *c, size_t n, c
  * chunk once the recording has been heard two chunks past it, or has
  * ended. */
 typedef struct {
-    double max_chunk_s;         /* 30.72: the most the encoder hears at once (README, "Long recordings") */
+    double max_chunk_s;         /* 30.72: the most the encoder hears at once (AGENT_NOTES.md, "Long recordings") */
     int    retry;               /* 1: speech the model wrote nothing for heard again */
     int    context;             /* 1: a cut in mid-sentence heard with the speech past it */
     pk_ask ask;                 /* the language, the style: nothing */
@@ -518,7 +518,8 @@ const char *pk_piece(const pk_model *m, int32_t id, size_t *len);
 const char *pk_backend(void);
 
 /* The compiler that built it, e.g. "gcc 15.2.0" or "Apple clang 21.0.0":
- * a transcript is the same from any, its speed not (README, "How fast"). */
+ * a transcript is the same from any, its speed not (AGENT_NOTES.md, "How
+ * fast"). */
 const char *pk_compiler(void);
 
 /* The library's version, PKTITO_VERSION as it was built: for a caller that
@@ -801,15 +802,14 @@ enum {
 };
 
 /* The sentences of n words in order (pk_twords', a recording's chunks one
- * after another). A sentence ends at a word
- * ending in . ? ! or an ellipsis (or Japanese's and Chinese's 。 ？ ！,
- * Arabic's ؟), unless the next word starts with a small
- * letter, or the word is shaped like an abbreviation ("Dr.", "F.", "U.S.")
- * and its times say no sentence ended there; and one that runs past 30 s is
- * broken after a comma, semicolon, colon or dash that leaves a first part of
- * 10 to 20 s, else at the longest pause there (core/sentences.c; README,
- * "Sentences", has the measurements). speaker, if not NULL, is each
- * word's speaker (pk_speakers'), and a change of speaker ends a sentence
+ * after another). A sentence ends at a word ending in . ? ! or an ellipsis (or
+ * Japanese's and Chinese's 。 ？ ！, Arabic's ؟), unless the next word starts
+ * with a small letter, or the word is shaped like an abbreviation ("Dr.",
+ * "F.", "U.S.") and its times say no sentence ended there; and one that runs
+ * past 30 s is broken after a comma, semicolon, colon or dash that leaves a
+ * first part of 10 to 20 s, else at the longest pause there (core/sentences.c;
+ * AGENT_NOTES.md, "Sentences", has the measurements). speaker, if not NULL, is
+ * each word's speaker (pk_speakers'), and a change of speaker ends a sentence
  * too. lang is the words' language as pk_language_guess names it, for the
  * rules of one language's ("en", "de"), or NULL.
  *

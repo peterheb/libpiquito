@@ -37,7 +37,7 @@
  * and the FIFO hold stacked frames, the network's input, not its output.
  *
  * Every matrix product is pk_k_gemm_q8, int8 weights against activations
- * quantized in blocks of 32, the recognizer's rule (README, "Why int8";
+ * quantized in blocks of 32, the recognizer's rule (AGENT_NOTES.md, "Why int8";
  * docs/DIARIZATION.md, "Why int8", measures it for this model), and so
  * are the attention's scores, a head's keys the weights its queries meet
  * (keys_tile). The attention's weighted sum is float, on pk_k_gemm_f32.
@@ -63,7 +63,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define QB 32                    /* the activations' blocks (README, "Why int8") */
+#define QB 32                    /* the activations' blocks, the rule above */
 #define ATT_BLOCK 16             /* queries an attention item takes */
 #define LN_HALF -0.69314718055994530942     /* log(0.5), as NeMo's Python float */
 

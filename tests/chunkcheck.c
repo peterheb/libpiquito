@@ -30,7 +30,7 @@
  *            -1, never fewer chunks
  *
  * The numbers - 3 s, 1e-5 over 32 ms, a sample that is not finite read as
- * 0 - are the README's ("Long recordings") and pktito.h's.
+ * 0 - are AGENT_NOTES.md's ("Between the speech") and pktito.h's.
  */
 #include "pktito.h"
 #include "asr.h"

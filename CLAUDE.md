@@ -1,26 +1,30 @@
 # pktito
 
-NVIDIA's Parakeet TDT speech recognizers (0.6B v2 English, v3 multilingual)
-in C11, for anything with a C compiler, written to be read. The reader is
-someone putting speech-to-text on a small device - a Pi, an old laptop, a
-board with no network - or learning how a transducer runs, with the C
-library and nothing else. NeMo already exists for everyone with Python,
-PyTorch and a GPU; pktito is the version you can read end to end, that gives
-NeMo's transcripts, and that gets as much out of the board as the silicon
-allows.
+The speech recognizers behind Piquito 1.0, in C11, for anything with a C
+compiler, written to be read: Cohere Transcribe 2 nano and 2B and Parakeet
+Ultra, the three 1.0 recommends, and NVIDIA's Parakeet TDT 0.6B v2 (English)
+and v3, still supported; beside them NVIDIA's Nemotron 3 Diarization for who
+spoke when. The reader is someone putting speech-to-text on a small device -
+a Pi, an old laptop, a board with no network - or learning how a speech
+recognizer runs, with the C library and nothing else. NeMo and transformers
+already exist for everyone with Python, PyTorch and a GPU; pktito is the
+version you can read end to end, that gives their transcripts, and that
+gets as much out of the board as the silicon allows. README.md is the page
+for people; AGENT_NOTES.md has the measurements and design history behind
+the code.
 
 ## What decides a change
 
 1. **Does NeMo agree?** The answer is NeMo's transcript. The float64
    reference (tools/pktito_tools/reference.py) gives NeMo's token ids and
    timestamps; the engine's int8 numerics were chosen by measurement against
-   float32 (README, "Why int8") and every backend computes the same bits as
+   float32 (AGENT_NOTES.md, "Why int8") and every backend computes the same bits as
    `ref` on every machine. A change that moves a transcript off that, or a
    bit between backends, is a bug, whatever it buys. This holds the low
    level (`pk_asr_run` and the blocks beside it). The high level,
    `pk_asr_transcribe`, adds processing on top - its retry of speech the
    model dropped - that leaves NeMo's transcript on purpose, measured and
-   documented (README, "Transcribing a recording"), and off with
+   documented (AGENT_NOTES.md, "Transcribing a recording"), and off with
    `--no-retry`; it never changes what the low level computes. Who said a
    word (`pk_speakers`) is NeMo's rule but for its 0.01 floor, which sent a
    word no one was heard saying to whoever spoke first: measured and
@@ -36,7 +40,7 @@ allows.
    with `ANE=1` or `QNN=1`), and the Vulkan GPU encoders (`gpu/`, on by default
    on Linux and Windows via `VULKAN=1`). An accelerated path may be the default
    where its distance from the CPU is measured and recorded, it is stable run
-   to run, and it does not lose on speed for the model it runs (README,
+   to run, and it does not lose on speed for the model it runs (AGENT_NOTES.md,
    "Why int8", "Vulkan GPU acceleration"; `gpu/CLIMB.md`; `tools/ane/CLIMB.md`;
    `tools/qnn/CLIMB.md`).
 

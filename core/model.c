@@ -1649,7 +1649,7 @@ const char *pk_model_name(const pk_model *m) { return m->name; }
 
 /* What a model is and can do. Each family's answers are here, in one
  * place, until a file says them itself (docs/API-1.0.md, "The model
- * file"); Cohere's from docs/COHERE.md, Parakeet's from the README. */
+ * file"); Cohere's from docs/COHERE.md, Parakeet's from AGENT_NOTES.md. */
 void pk_model_caps_get(const pk_model *m, pk_model_caps *out) {
     memset(out, 0, sizeof *out);
     out->family = m->arch;

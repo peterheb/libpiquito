@@ -1,6 +1,6 @@
 # The checks
 
-Each check holds one claim the README makes to the thing it is a claim
+Each check holds one claim README.md or AGENT_NOTES.md makes to the thing it is a claim
 about. `make check-c` runs the ones that need only a compiler and a model;
 `make check-python` the ones that compare with sentencepiece, Silero's
 Python, torchaudio or the corpora, each skipped with a line when what it

@@ -125,7 +125,7 @@ void       pk_cohere_drop_gpu(pk_cohere *c, const char *reason);
 
 
 /* Activations are int8 in blocks of this many inputs, as Parakeet's
- * encoder's are (README, "Why int8") */
+ * encoder's are (AGENT_NOTES.md, "Why int8") */
 #define CO_QB 32
 /* Encoder frames an item of the subsampling makes: 2. Fewer rows of the
  * first stage for a thread to hold, and more items than threads, against

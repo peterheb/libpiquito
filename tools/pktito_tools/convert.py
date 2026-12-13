@@ -9,7 +9,7 @@ layout); this lays them out as core/pkf.h says and rounds the matrices:
   - every matrix of the encoder, the subsampling's pointwise convolutions,
     the prediction network and the joint is PK_Q8, int8 with a float32
     scale a row; the engine quantizes what they multiply to int8 too
-    (README, "Why int8", has the measurements behind both);
+    (AGENT_NOTES.md, "Why int8", has the measurements behind both);
   - everything else stays float32: the norms, the biases, the depthwise
     and 3x3 convolutions, the position biases, the embedding, the mel
     filterbank and window, and the VAD, which does not survive int8

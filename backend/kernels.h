@@ -37,7 +37,8 @@
  * they multiply, quantized per column in blocks of qb inputs, each block
  * with its own scale. qb is a whole row (one scale for the column) where the
  * activations allow it and 32 where they have outliers that a row's scale
- * would crush: README, "Why int8", has the measurement for each matrix. */
+ * would crush: AGENT_NOTES.md, "Why int8", has the measurement for each
+ * matrix. */
 
 typedef struct {
     int8_t   *q;            /* [T][n], column t at q + t * n */

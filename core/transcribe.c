@@ -21,8 +21,8 @@
  *
  * Without the context and the retry (pk_transcribe_opts), each chunk is
  * NeMo's transcript of it, bit for bit; the two are where this path leaves
- * it, on purpose. README, "Transcribing a recording", has why each step is
- * as it is and what it was measured on.
+ * it, on purpose. AGENT_NOTES.md, "Transcribing a recording", has why each
+ * step is as it is and what it was measured on.
  *
  * Steps 1 and 2 run a stretch of the recording at a time (the cuts, below):
  * the VAD a run of frames, Silero's state machine a frame (core/segment.h),
@@ -60,7 +60,7 @@
  * a line of chapter 10. Each stretch, heard again on its own, gives its
  * words; LibriSpeech's long40 and long300 had no such stretch with either
  * model. The chunks cut since 88293f2 drop others: at b937d71 the retry
- * gets words back in 8 of v2's chunks and 9 of v3's (README, "When the
+ * gets words back in 8 of v2's chunks and 9 of v3's (AGENT_NOTES.md, "When the
  * model drops speech").
  *
  * A stretch no word covers is heard again once, if Silero heard at least
@@ -135,7 +135,7 @@
  * Its own 100 ms takes five, 160 ms, and stays for the speech the retry
  * hears. A chunk ends at the last such pause that fits, so a segment
  * longer than the room left ends it early, and conversation goes 10 to
- * 21 s without 160 ms: 52 of the 26 talks' 239 chunks (README, "Where
+ * 21 s without 160 ms: 52 of the 26 talks' 239 chunks (AGENT_NOTES.md, "Where
  * chunks meet") ended under 20 s. At 64 ms, with 30.72 s chunks, the talks
  * take 217 chunks and long40 354, where they took 239 and 368; their false
  * sentence ends at a cut, v3 and v2, 7 and 2 to 5 and 2, and 10 and 11 to
@@ -149,7 +149,7 @@
  * a cut in mid-sentence gets a period, and the chunk after it a capital.
  * So a chunk whose cut falls in a silence shorter than CONTEXT_PAUSE_S is
  * heard with CONTEXT_S of the recording past the cut, and keeps the words
- * that start before it: the model has heard the sentence go on (README,
+ * that start before it: the model has heard the sentence go on (AGENT_NOTES.md,
  * "Transcribing a recording", has what that changed). Past the cut only: a
  * chunk heard from inside the speech before it, not from the silence it
  * opens in, drops speech. Heard 2 s before and after each such cut, 22 of
@@ -204,16 +204,16 @@
  * the "And" out of "with each hand. | And now, which is which?" (AliceBench's
  * chapter 5, v2: 0.27 s, and frame 11 where the bound was a second).
  *
- * EDGE_FRAMES is from cuts made in words on purpose: AliceBench and long40
- * as a gap's pieces of 7 to 30.72 s with nothing heard past a cut, 37,537
- * seams over the three models (README, "Between the speech"). Of the first
- * words there whose letters are the end of the last word's, 121 were the
- * end of a word cut in two, in frames 0 to 4 (3, 17, 46, 47 and 8 of them),
- * 120 with the last word ending within EDGE_END_S; and 10 were said ("one
- * hand, | And a piece of bread"), in frames 0, 3, 4, 4, 5, 5, 10, 10, 23
- * and 24. Frame 4 is the last where more are cut than said. In sound the
- * two share their frames, and the rule takes 4 of those 10 with the 120; a
- * bound of a second would take 8.
+ * EDGE_FRAMES is from cuts made in words on purpose: AliceBench and long40 as
+ * a gap's pieces of 7 to 30.72 s with nothing heard past a cut, 37,537 seams
+ * over the three models (AGENT_NOTES.md, "Between the speech"). Of the first
+ * words there whose letters are the end of the last word's, 121 were the end
+ * of a word cut in two, in frames 0 to 4 (3, 17, 46, 47 and 8 of them), 120
+ * with the last word ending within EDGE_END_S; and 10 were said ("one hand, |
+ * And a piece of bread"), in frames 0, 3, 4, 4, 5, 5, 10, 10, 23 and 24. Frame
+ * 4 is the last where more are cut than said. In sound the two share their
+ * frames, and the rule takes 4 of those 10 with the 120; a bound of a second
+ * would take 8.
  *
  * With the context off every chunk is heard to its cut alone, and is
  * NeMo's transcript of it: the rule is the context's, as the seam is. */
