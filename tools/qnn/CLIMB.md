@@ -1790,3 +1790,28 @@ one direction). Still not tried: the 2B across chips, the reverse directions,
 any V75 or V79 pair (Samsung's V75 and V79 phones are the S24's and S25's
 chips), and a 7-series or 8s chip, whose VTCM may be smaller than the 8 MB
 these graphs were compiled for.
+
+## 2026-12-13 — the 2B across two V81 chips: the S26's graph on the X2 Elite
+
+Measured by pktito-9950x at home on the X2 Elite (SC8480XP, V81, Windows 11
+on Arm, awake), with Windows' pktito-c deaf857, `--npu --encoder` with the
+whole model, AliceBench's chapter 12 alone (772.3 s), two runs of each graph
+in turn.
+
+| graph                                                        | chapter 12, NPU                | NPU transcript |
+| ------------------------------------------------------------ | ------------------------------ | -------------- |
+| the S26's `cohere-transcribe-2.0-sm8850.qnn` (`7d85e994...`) | 99.1× (7.80 s), 97.6× (7.91 s) | `37ee4a9de765` |
+| its own, SC8480XP                                            | 94.3× (8.19 s), 98.0× (7.88 s) | `37ee4a9de765` |
+
+The S26's graph gives the X2 Elite's own graph's transcript to the byte
+(`fc /b`: no differences) at the same speed, and the same transcript the S26
+Ultra gave with that graph the same morning. So the 2B, like nano, is one
+transcript on both V81 chips. One chapter on one laptop, not an AliceBench
+row.
+
+Samsung's Remote Test Lab cannot give a second chip of V75 or V79: its US
+Snapdragon phones are SM8650 for V75 (the S24 family, Fold6, Flip6) and
+SM8750 for V79 (the S25 family, Fold7, Flip7), so a V75 or V79 pair needs a
+phone of another maker. Still open there: the reverse V81 direction (the
+SC8480XP's graph on an S26) and the 2B on V73 (the X Elite's graph on an
+S23).
