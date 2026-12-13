@@ -49,8 +49,9 @@ arecord -f S16_LE -r 16000 -c 1 -t wav | ./pktito-c --stream -      # live, a li
 ```
 
 pktito-c reads WAV and AIFF at any sample rate and channel count. On
-Linux and Windows it uses a Vulkan GPU when the GPU is faster for the model,
-and `--cpu` keeps it on the CPU.
+Linux and Windows it uses the GPU when the GPU is faster for the model:
+through CUDA on an NVIDIA GPU from the RTX 30 series (Ampere) on, through
+Vulkan on any other. `--cpu` keeps it on the CPU.
 
 On Windows, build in an [MSYS2](https://www.msys2.org) UCRT64 shell
 (`pacman -S make diffutils mingw-w64-ucrt-x86_64-gcc`), or CLANGARM64 on

@@ -37,11 +37,13 @@ recordings with ReDimNet2 B4 (docs/VOICES.md).
   RF64, streamed from a pipe) and AIFF/AIFF-C (PCM 8 to 32 bits either byte
   order, float 32/64, A-law, mu-law); any channel count; any rate, brought
   to 16 kHz.
-- **Accelerators:** a Vulkan GPU, on by default on Linux and Windows
-  ("Vulkan GPU acceleration"); Apple's Neural Engine or a Snapdragon's
-  Hexagon NPU in a build that asks for one ("The Neural Engine and NPUs").
+- **Accelerators:** a GPU, on by default on Linux and Windows: CUDA on an
+  NVIDIA GPU of compute capability 8.0 or later, Vulkan on any other ("GPU
+  acceleration"); Apple's Neural Engine or a Snapdragon's Hexagon NPU in a
+  build that asks for one ("The Neural Engine and NPUs").
 - **Dependencies:** the C library, libm and pthreads (and `libdl` on Linux
-  with `VULKAN=1`).
+  with `VULKAN=1` or `CUDA=1`); at run time, a GPU's driver where there is
+  one, opened only if present.
 - **Systems:** Linux, macOS, Windows 10 and later (MSYS2's MinGW-w64 gcc, or
   llvm-mingw's clang), Android (the NDK).
 
@@ -326,22 +328,45 @@ and the error says which is missing. An X Elite's FastRPC writes
 reaches the NPU, which pktito-c sends to NUL unless `PKTITO_QNN_LOG` asks
 for QNN's messages (core/cli.c, hush_begin).
 
-## Vulkan GPU acceleration
+## GPU acceleration
 
-On Linux and Windows, `make` builds Vulkan compute into libpktito
-(`VULKAN=1`; `VULKAN=0` leaves it out, and it is off on macOS, which has
-SME2 and the Neural Engine, and on Android). A build needs no Vulkan SDK
-(SPIR-V embedded in `gpu/shaders_spv.h`, the declarations it uses in
-`gpu/vk_min.h`), and a run opens `libvulkan.so.1` or `vulkan-1.dll` only if
-it is there; a missing driver, too little memory or a slower GPU leaves the
-work to the CPU.
+On Linux and Windows, `make` builds two GPU APIs into libpktito, CUDA and
+Vulkan, and a model's encoder runs on the first that takes the GPU
+(`gpu/gpu.c`). CUDA is tried first. It takes an NVIDIA GPU of compute
+capability 8.0 or later (Ampere, Ada, Hopper, Blackwell) that its probe
+adopts. Vulkan takes any other GPU, and an NVIDIA GPU that CUDA does not
+take: an older one, one CUDA measured slower than the CPU, one lost more
+often than CUDA reopens it, or a model CUDA does not run. Where neither
+takes the GPU, the CPU runs the model.
 
-On first use a cached micro-benchmark compares every Vulkan device with the
-CPU across three tiers: tier 1, FP16 cooperative matrices; tier 2, int8 dot
+CUDA (`CUDA=1`; `CUDA=0` leaves it out, and it is off on macOS, Android and
+32-bit targets) needs no CUDA toolkit to build or run. `gpu/gen_ptx.py`
+compiles `gpu/cuda/*.cu` with clang and llc into one PTX bundle for sm_80,
+kept LZ4-compressed in `gpu/kernels_ptx.h`. A run opens the driver's own
+`libcuda.so.1`, or System32's `nvcuda.dll`, only if it is there. The driver
+compiles the PTX for its GPU on the first run after an install or a driver
+update (about 1 s on a 9950X) and caches it. PTX alone, with no compiled
+code for each architecture, is the choice for 1.0. CUDA's one tier is int8
+tensor-core products on `PK_Q8` weights. Its transcripts are not ref's
+bits: three products split K, and the attention runs in TF32. Their
+distance from the CPU's is in Vulkan's band (`gpu/CLIMB.md`, 2026-12-13,
+"CUDA against the CPU"). A host program's own CUDA context is current
+again after every call into pktito.
+
+Vulkan (`VULKAN=1`; `VULKAN=0` leaves it out, and it is off on macOS, which
+has SME2 and the Neural Engine, and on Android) needs no Vulkan SDK (SPIR-V
+embedded in `gpu/shaders_spv.h`, the declarations it uses in
+`gpu/vk_min.h`), and a run opens `libvulkan.so.1`, or System32's
+`vulkan-1.dll`, only if it is there. On either API a missing driver, too
+little memory or a slower GPU leaves the work to the CPU.
+
+On first use a cached micro-benchmark compares the GPU with the CPU, the
+same measurement of the CPU for both APIs (`pk_gpu_cpu_gmac`). CUDA times
+its one tier; Vulkan times every device across three tiers: tier 1, FP16 cooperative matrices; tier 2, int8 dot
 products on `PK_Q8` weights, half the memory; tier 3, `f16vec2` (Vulkan
 1.2). Tier 1 is taken where it runs within 85% of tier 2, and tier 2 where
 FP16 weights would fill more than 85% of the memory. Each model is adopted
-on its own, where the GPU wins for it:
+on its own, where the GPU wins for it, by the same rules on both APIs:
 
 - **A discrete GPU** is adopted for all three when it beats the CPU by 1.35
   times or more.
@@ -373,7 +398,8 @@ not answering and a driver may never return from a destroy on the device it
 lost, and the CPU finishes what was running. The next transcriber or
 diarizer opens a new device, up to three times in a process, so a program
 that stays up is back on the GPU without a restart (`gpu/CLIMB.md`,
-2026-12-12).
+2026-12-12). CUDA bounds each wait the same way, and past its third
+reopening it leaves the GPU to Vulkan.
 
 `--cpu`, `--gpu` and `--npu` each name where the encoder runs, one at most,
 and mean that device or nothing: pktito-c says why and exits 1 where it
@@ -382,7 +408,7 @@ cannot, and never runs another quietly. A GPU that fails partway through a
 says so and ends 1. Without one it chooses (an NPU's edition that is all
 here, else a GPU the probe adopts, else the CPU) and `-v` says which.
 `PKTITO_GPU=0` keeps every model of the process off the GPU, whatever a
-program built on the library asks, for a machine whose Vulkan driver fails
+program built on the library asks, for a machine whose GPU driver fails
 under a program that has no `--cpu` to give. In the library,
 `pk_gpu_describe` reports the probe without loading a model,
 `pk_asr_set_gpu` and `pk_diar_set_gpu` choose for an instance, and
@@ -399,11 +425,11 @@ Each takes what is listed and nothing else: `pk_model_load` refuses a model
 where one holds anything other (`PKTITO_GPU=off`, say), so a switch
 misspelt is not a run believed switched (`core/env.c`).
 
-| Setting                 | Read by     |                                                                                |
-| ----------------------- | ----------- | ------------------------------------------------------------------------------ |
-| `PKTITO_MODEL=FILE`     | pktito-c    | the recognizer's model, where no `-m` names one                                |
-| `PKTITO_QNN_CACHE=FILE` | pktito-c    | where `--npu` keeps a graph it builds, and finds it the next time              |
-| `PKTITO_GPU=0`          | the library | every model off the GPU, whatever the program asks ("Vulkan GPU acceleration") |
+| Setting                 | Read by     |                                                                         |
+| ----------------------- | ----------- | ----------------------------------------------------------------------- |
+| `PKTITO_MODEL=FILE`     | pktito-c    | the recognizer's model, where no `-m` names one                         |
+| `PKTITO_QNN_CACHE=FILE` | pktito-c    | where `--npu` keeps a graph it builds, and finds it the next time       |
+| `PKTITO_GPU=0`          | the library | every model off the GPU, whatever the program asks ("GPU acceleration") |
 
 The switches pin what the library would have chosen, or show its working;
 they are for a check or a measurement, and may change between versions.
@@ -931,9 +957,11 @@ backend/     the seam (kernels.h, and kernels.c, which picks the backend that
              amx-int8/); a CLIMB.md beside each tuned backend
 npu/         the encoder on an NPU, in a build that asks for one: Core ML's
              (ane.m, make ANE=1) and QNN's (qnn.c, make QNN=1)
-gpu/         the encoders on a Vulkan GPU (vk_device.c, vk_parakeet.c, vk_cohere.c,
-             vk_diar.c, shaders/*.comp -> shaders_spv.h, vk_min.h) behind gpu.h;
-             gpu/CLIMB.md records its measurements
+gpu/         the encoders on a GPU behind gpu.h: CUDA (cu_device.c,
+             cu_parakeet.c, cu_cohere.c, cu_diar.c, cuda/*.cu -> kernels_ptx.h
+             by gen_ptx.py, cu_min.h) and Vulkan (vk_device.c, vk_parakeet.c,
+             vk_cohere.c, vk_diar.c, shaders/*.comp -> shaders_spv.h,
+             vk_min.h); gpu/CLIMB.md records their measurements
 tools/       the converters, the float64 reference, the corpora, the
              quantization experiments; ane/ and qnn/, the NPUs' makers and
              CLIMB.md records; catalog.py, models.json as core/catalog.c
