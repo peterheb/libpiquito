@@ -266,7 +266,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "57,75,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "cohere-transcribe-2.0-nano-slim.pkf",
@@ -294,7 +295,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "69,79,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "cohere-transcribe-2.0-nano-slim.pkf",
@@ -322,7 +324,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "87,81,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "cohere-transcribe-2.0-nano-slim.pkf",
@@ -350,7 +353,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "60,73,8,1,1",
-            "systems": ["android", "windows"]
+            "systems": ["android", "windows"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "cohere-transcribe-2.0-nano-slim.pkf",
@@ -378,7 +382,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "88,81,8,1,1",
-            "systems": ["windows"]
+            "systems": ["windows"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "cohere-transcribe-2.0-nano-slim.pkf",
@@ -579,7 +584,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "60,73,8,1,1",
-            "systems": ["windows"]
+            "systems": ["windows"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "cohere-transcribe-2.0-slim.pkf",
@@ -607,7 +613,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "88,81,8,1,1",
-            "systems": ["windows"]
+            "systems": ["windows"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "cohere-transcribe-2.0-slim.pkf",
@@ -635,7 +642,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "57,75,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "cohere-transcribe-2.0-slim.pkf",
@@ -663,7 +671,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "69,79,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "cohere-transcribe-2.0-slim.pkf",
@@ -691,7 +700,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "87,81,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "cohere-transcribe-2.0-slim.pkf",
@@ -904,7 +914,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "57,75,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "parakeet-ultra-slim.pkf",
@@ -932,7 +943,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "69,79,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "parakeet-ultra-slim.pkf",
@@ -960,7 +972,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "87,81,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "parakeet-ultra-slim.pkf",
@@ -988,7 +1001,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "60,73,8,1,1",
-            "systems": ["android", "windows"]
+            "systems": ["android", "windows"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "parakeet-ultra-slim.pkf",
@@ -1016,7 +1030,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "88,81,8,1,1",
-            "systems": ["windows"]
+            "systems": ["windows"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "parakeet-ultra-slim.pkf",
@@ -1169,7 +1184,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "57,75,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "parakeet-tdt-0.6b-v2-slim.pkf",
@@ -1196,7 +1212,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "69,79,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "parakeet-tdt-0.6b-v2-slim.pkf",
@@ -1223,7 +1240,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "87,81,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "parakeet-tdt-0.6b-v2-slim.pkf",
@@ -1250,7 +1268,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "60,73,8,1,1",
-            "systems": ["android", "windows"]
+            "systems": ["android", "windows"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "parakeet-tdt-0.6b-v2-slim.pkf",
@@ -1277,7 +1296,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "88,81,8,1,1",
-            "systems": ["windows"]
+            "systems": ["windows"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "parakeet-tdt-0.6b-v2-slim.pkf",
@@ -1411,7 +1431,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "57,75,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "parakeet-tdt-0.6b-v3-slim.pkf",
@@ -1438,7 +1459,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "69,79,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "parakeet-tdt-0.6b-v3-slim.pkf",
@@ -1465,7 +1487,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "87,81,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "parakeet-tdt-0.6b-v3-slim.pkf",
@@ -1492,7 +1515,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "60,73,8,1,1",
-            "systems": ["android", "windows"]
+            "systems": ["android", "windows"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "parakeet-tdt-0.6b-v3-slim.pkf",
@@ -1519,7 +1543,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "88,81,8,1,1",
-            "systems": ["windows"]
+            "systems": ["windows"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "parakeet-tdt-0.6b-v3-slim.pkf",

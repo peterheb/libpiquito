@@ -66,13 +66,13 @@ The rules:
 - An edition's id appears in its model once.
 - A file is its bytes and a SHA-256, the same wherever its name appears.
 - A QNN chip is five numbers, with the systems it runs on. A QNN edition
-  may carry a check: the SHA-256 of pktito-c's transcript of
+  carries a check: the SHA-256 of pktito-c's transcript of
   tools/qnn/check.wav (its plain output, a sentence a line) with that graph,
   on the chip it was compiled for. Another chip of the same Hexagon (ed_fit
   2) gives that graph's bytes too where it runs it well (tools/qnn/CLIMB.md,
   the V73 and V81 pairs of 2026-12-13); the apps hold such a chip to the
   check before its first run there, and run the CPU's edition where it
-  fails, crashes or hangs, or where there is no check.
+  fails, crashes or hangs.
 - A language is one core/ knows: core/langwords.h's, or one
   core/language.c tells by its script.
 - A measured row is of a language the model lists and an edition it has,
@@ -317,8 +317,10 @@ def check(d, src, langs):
                     fail(f"{where}: a QNN chip is five numbers, not {rt.get('chip')!r}")
                 if not rt.get("systems") or set(rt["systems"]) - SYSTEMS:
                     fail(f"{where}: systems {rt.get('systems')!r}")
-                if "check" in rt and not re.fullmatch(r"[0-9a-f]{64}", rt["check"]):
-                    fail(f"{where}: a check is a SHA-256, not {rt['check']!r}")
+                if not re.fullmatch(r"[0-9a-f]{64}", rt.get("check", "")):
+                    fail(
+                        f"{where}: a QNN edition's check is a SHA-256, not {rt.get('check')!r}"
+                    )
                 part(e["encoder"], where, ".qnn")
             else:
                 fail(f"{where}: runtime {rt['kind']!r}")

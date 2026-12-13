@@ -1901,13 +1901,13 @@ graph on the chip it was compiled for, each graph's file checked against the
 catalog's SHA-256 first. All twenty-five gave
 `86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba`, both runs.
 
-| edition      | device, and its `PKTITO_QNN_TARGET`                         | graphs                   |
-| ------------ | ----------------------------------------------------------- | ------------------------ |
-| qnn-sm8650   | S24 Ultra, Android, `57,75,8,1,0`                           | nano, 2B, Ultra, v2, v3  |
-| qnn-sm8750   | S25 Ultra, Android, `69,79,8,1,0`                           | nano, 2B, Ultra, v2, v3  |
-| qnn-sm8850   | Galaxy S26 (SM-S942U, Samsung's lab), Android 16, `87,81,8,1,0` | nano, 2B, Ultra, v2, v3  |
-| qnn-x1e80100 | XPS Googlebook, Android, `60,73,8,1,1`                      | nano, 2B, Ultra, v2, v3  |
-| qnn-sc8480xp | X2 Elite, Windows, `2147483647,81,8,1,1`                    | nano, 2B, Ultra, v2, v3  |
+| edition      | device, and its `PKTITO_QNN_TARGET`                             | graphs                  |
+| ------------ | --------------------------------------------------------------- | ----------------------- |
+| qnn-sm8650   | S24 Ultra, Android, `57,75,8,1,0`                               | nano, 2B, Ultra, v2, v3 |
+| qnn-sm8750   | S25 Ultra, Android, `69,79,8,1,0`                               | nano, 2B, Ultra, v2, v3 |
+| qnn-sm8850   | Galaxy S26 (SM-S942U, Samsung's lab), Android 16, `87,81,8,1,0` | nano, 2B, Ultra, v2, v3 |
+| qnn-x1e80100 | XPS Googlebook, Android, `60,73,8,1,1`                          | nano, 2B, Ultra, v2, v3 |
+| qnn-sc8480xp | X2 Elite, Windows, `2147483647,81,8,1,1`                        | nano, 2B, Ultra, v2, v3 |
 
 The 2B's `x1e80100` file, which the catalog offers to Windows alone, opens
 and runs on the Googlebook's Android, so its value is from there. snappy
@@ -1934,3 +1934,9 @@ adb link on a shell line with command substitution in it (three drops, each
 at such a line, none at `a; b; c`). A Fold8 Ultra on Android 17 (SM-F976U)
 did not complete adb's handshake through the lab's bridge, so nothing is
 measured on a Fold8. The link gives 1.6 to 3.6 MB/s.
+
+The S26's own nano graph's two pangram runs were typed at the lab's
+console after its link dropped the scripted ones: exit 0 and the value
+both times, read off the console, the transcript not pulled from the
+phone. The X2 Elite's five were run again with their outputs kept, two
+runs each, after the first runs there were not recorded.

@@ -49,7 +49,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "69,79,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "rules-preview-npu-slim.pkf",
@@ -75,7 +76,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "57,75,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "rules-preview-npu-slim.pkf",
@@ -127,7 +129,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "69,79,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "rules-too-new-npu-slim.pkf",
@@ -153,7 +156,8 @@
           "runtime": {
             "kind": "qnn",
             "chip": "57,75,8,1,0",
-            "systems": ["android"]
+            "systems": ["android"],
+            "check": "86eeaf1816d3a0185c0ea6467cff0c1fd1dfd9918043a2b1dc3c9cf0dd7121ba"
           },
           "model": {
             "file": "rules-too-new-npu-slim.pkf",
