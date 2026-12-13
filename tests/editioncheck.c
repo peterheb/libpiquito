@@ -57,7 +57,7 @@ static int versions(void) {
 }
 
 /* What naming a model lifts, on the rules' catalog: its own preview, and
- * nothing of an edition's, neither a preview nor a newer pktito's. pktito-c
+ * nothing of an edition's, neither a preview nor a newer pktito's. piquito-c
  * names a model when -m gives its file; the tables are of the unnamed. 1,
  * or 0 having said which was wrong */
 static int named(void) {

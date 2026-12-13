@@ -24,7 +24,7 @@ float32 run it reports, over all the WAVs:
   DER      against the true speakers, where NAME.rttm is beside NAME.wav:
            no collar, overlapped speech scored (float32's own on its line),
            and the mean of each WAV's difference from float32's, with its t
-  words    where NAME.json beside the WAV is pktito-c --json's (pktito/1 or piquito/1):
+  words    where NAME.json beside the WAV is piquito-c --json's (pktito/1 or piquito/1):
            words whose speaker (NeMo's rule on 80 ms means, speakers.py) is
            not float32's, and words not the true speaker's (float32's on
            its line)
@@ -77,7 +77,7 @@ a row.
 every cache cut keep the frames float32's kept, so that what is left is the
 network's own rounding. "f64" alone is the float64 reference: what rounding
 differently does with no int8 at all. "rows:DIR" is not computed: it is the
-probabilities in DIR/NAME.txt as `pktito-c probs` prints them for a
+probabilities in DIR/NAME.txt as `piquito-c probs` prints them for a
 diarizer's model, the C engine's, scored as the rest are.
 """
 

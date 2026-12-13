@@ -33,7 +33,7 @@ longest, and refuses bytes that are not UTF-8. The in-memory model loader also c
 slack fits in `size_t` before it allocates and copies.
 Counts derived while resampling a WAV saturate instead of wrapping, and the
 front ends check sample-count additions and byte multiplications before they
-grow a whole-recording buffer, which pktito-c keeps only for a pipe it can
+grow a whole-recording buffer, which piquito-c keeps only for a pipe it can
 make no scratch file for: a file, and a pipe's samples copied to one, it
 reads a stretch at a time, and the library asks a `pk_audio` only for
 stretches inside its length.

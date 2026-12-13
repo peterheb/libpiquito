@@ -13,7 +13,7 @@ are the same program in another language, and print what it prints:
 | Node   | node/transcribe.mjs  | koffi 3      | libpktito.so | Node, and `npm install` there    |
 
 Go and Rust link the archive, `make libpktito.a`, into one binary that needs
-nothing beside it but the model, as ./pktito-c does. cargo relinks for a
+nothing beside it but the model, as ./piquito-c does. cargo relinks for a
 new archive (rust/build.rs says it's an input); `go build` relinks for
 Go's own files alone, so after a new libpktito.a its binary is deleted
 first (go/transcribe, transcribe.exe on Windows), as check.sh does. Python and Node can
@@ -65,7 +65,7 @@ way. What every one has to get right:
   back with koffi's async form.
 
 `make check-ffi` runs each example whose language is here on test.wav and
-holds its transcript to that of `./pktito-c --no-context --no-retry`, word
+holds its transcript to that of `./piquito-c --no-context --no-retry`, word
 for word (the examples write a chunk a line, the CLI a sentence), as `make
 check-c` holds transcribe.c to it; one whose language is not is skipped
 with a line. It is not part of
@@ -78,13 +78,13 @@ Each example takes a third argument, an NPU's encoder, and hands it to
 Apple's Neural Engine, or a QNN graph (`.qnn`) for a Snapdragon's Hexagon
 NPU (AGENT_NOTES.md, "The Neural Engine and NPUs"). The library is built for it,
 `make ANE=1` or `make QNN=1`, and the model is the slim file, which leaves
-its encoder to the NPU; `./pktito-c models` names both for this machine
+its encoder to the NPU; `./piquito-c models` names both for this machine
 and prints the commands that fetch them. On a Mac, with Apple's Command
 Line Tools and nothing else:
 
 ```sh
-make ANE=1 pktito-c libpktito.a shared examples/transcribe
-./pktito-c models          # then the lines it prints, in models/
+make ANE=1 piquito-c libpktito.a shared examples/transcribe
+./piquito-c models          # then the lines it prints, in models/
 ./examples/transcribe models/parakeet-tdt-0.6b-v2-slim.pkf talk.wav models/parakeet-tdt-0.6b-v2-encoder.mlmodelc
 python3 examples/python/transcribe.py models/parakeet-tdt-0.6b-v2-slim.pkf talk.wav models/parakeet-tdt-0.6b-v2-encoder.mlmodelc
 ```
@@ -107,7 +107,7 @@ and the same three arguments for the others. What differs from the CPU's:
 - **The first run.** The first time a program runs the encoder, Core ML
   compiles it for the Mac's Neural Engine, 9 s on an M4 mini, and keeps
   the result, about 0.6 GB of disk for v2's, in
-  /Library/Caches/com.apple.aned, which only the system clears. pktito-c,
+  /Library/Caches/com.apple.aned, which only the system clears. piquito-c,
   python3 and node are each a program to it, and so is each example's
   binary; one rebuilt in place keeps its copy. From then on test.wav's
   minute takes 0.3 s.
@@ -119,7 +119,7 @@ and the same three arguments for the others. What differs from the CPU's:
 
 `make check-ffi ANE=1 MODEL=models/parakeet-tdt-0.6b-v2-slim.pkf
 ENCODER=models/parakeet-tdt-0.6b-v2-encoder.mlmodelc` holds every example,
-examples/transcribe with them, to `./pktito-c --encoder`'s transcript. Each
+examples/transcribe with them, to `./piquito-c --encoder`'s transcript. Each
 gave it on an M4 Mac mini (macOS 26.4, the Command Line Tools' clang 21)
 on 2026-11-08: Apple's python3 3.9.6, Go 1.27.3, Rust 1.99.1, and Node
 26.13.0 with koffi 3.3.4.
@@ -129,8 +129,8 @@ headers in ~/qairt and QNN's four files at the top of the tree, as the
 AGENT_NOTES.md's lines put them ("The Neural Engine and NPUs"):
 
 ```sh
-make QNN=1 QNN_SDK=~/qairt/2.51.0.260929 pktito-c libpktito.a shared examples/transcribe
-./pktito-c models          # then the lines it prints, in models/
+make QNN=1 QNN_SDK=~/qairt/2.51.0.260929 piquito-c libpktito.a shared examples/transcribe
+./piquito-c models          # then the lines it prints, in models/
 python examples/python/transcribe.py models/parakeet-tdt-0.6b-v2-slim.pkf talk.wav models/parakeet-tdt-0.6b-v2-x1e80100.qnn
 PATH=$PWD:$PATH ./examples/transcribe models/parakeet-tdt-0.6b-v2-slim.pkf talk.wav models/parakeet-tdt-0.6b-v2-x1e80100.qnn
 ```
@@ -151,20 +151,20 @@ What differs from the Mac's:
   (winpthreads, libunwind) by default, which only its shell finds:
   go/main.go links with `-static` on Windows, and
   rust/.cargo/config.toml asks for `crt-static`, so each binary runs from
-  cmd or PowerShell, as pktito-c.exe does.
+  cmd or PowerShell, as piquito-c.exe does.
 - **No first run.** Nothing is compiled or kept between runs: each loads
   the graph onto the NPU, 1.2 s for v2's 0.7 GB, and test.wav's minute
   then takes 0.52 s.
 - **stderr** carries the driver's `DSP_INFO UNSUPPORTED_KEY` lines on an
   X Elite, once a process (AGENT_NOTES.md): the examples leave their stderr as it
-  is, where pktito-c turns its own to NUL. stdout, the transcript,
+  is, where piquito-c turns its own to NUL. stdout, the transcript,
   doesn't.
 
 `make check-ffi QNN=1 QNN_SDK=~/qairt/2.51.0.260929
 MODEL=models/parakeet-tdt-0.6b-v2-slim.pkf
 ENCODER=models/parakeet-tdt-0.6b-v2-x1e80100.qnn` holds them the same way,
 with the top of the tree on PATH for C, Go and Rust. Each gave
-`./pktito-c --encoder`'s transcript on a Snapdragon X Elite X1E-78-100
+`./piquito-c --encoder`'s transcript on a Snapdragon X Elite X1E-78-100
 (Windows 11 build 26300, MSYS2's CLANGARM64 clang 23.1.5, QAIRT
 2.51.0.260929) on 2026-11-08: python.org's embeddable Python 3.15.2, Go
 1.27.3, Rust 1.99.1 (aarch64-pc-windows-gnullvm), and Node 26.13.0 with

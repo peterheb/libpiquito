@@ -1,14 +1,14 @@
-/* pktito-c: speech in a WAV or AIFF file to text, from the command line.
+/* piquito-c: speech in a WAV or AIFF file to text, from the command line.
  *
- *   pktito-c talk.wav                   the transcript, a sentence a line
- *   pktito-c --json talk.wav            the transcript as JSON (piquito/1), tokens and all
- *   pktito-c --srt talk.wav             subtitles, or --vtt as WebVTT: pk_captions' cues
- *   pktito-c bench talk.wav             how fast this machine transcribes it
- *   pktito-c info                       the model file: where it came from
- *   pktito-c models                     the files for this machine, and where to get them
- *   pktito-c -m DIAR.pkf talk.wav       who said what: each turn's sentences, its speaker named
- *   pktito-c speakers -m DIAR.pkf talk.wav   who speaks when, from the diarizer alone
- *   pktito-c embed -m EMBED.pkf clip.wav     whose voice: the clip's speaker embedding
+ *   piquito-c talk.wav                   the transcript, a sentence a line
+ *   piquito-c --json talk.wav            the transcript as JSON (piquito/1), tokens and all
+ *   piquito-c --srt talk.wav             subtitles, or --vtt as WebVTT: pk_captions' cues
+ *   piquito-c bench talk.wav             how fast this machine transcribes it
+ *   piquito-c info                       the model file: where it came from
+ *   piquito-c models                     the files for this machine, and where to get them
+ *   piquito-c -m DIAR.pkf talk.wav       who said what: each turn's sentences, its speaker named
+ *   piquito-c speakers -m DIAR.pkf talk.wav   who speaks when, from the diarizer alone
+ *   piquito-c embed -m EMBED.pkf clip.wav     whose voice: the clip's speaker embedding
  *
  * A file is read (mean of the channels; another rate is brought to 16 kHz)
  * and transcribed by pk_asr_transcribe, the library's high-level path: a
@@ -132,21 +132,21 @@ static const char *utf8_getenv(const char *name) {    /* the environment is the 
 #define READ_FRAMES 16384
 
 static const char *usage =
-    "usage: pktito-c [options] FILE...        transcribe, a sentence a line\n"
-    "       pktito-c bench [options] FILE     time a transcription, or with\n"
-    "                                         --speakers the diarizer alone\n"
-    "       pktito-c segments [options] FILE  speech start and end times (s)\n"
-    "       pktito-c probs [options] FILE     the speech probability every 32 ms, or\n"
-    "                                         with --speakers, each speaker's\n"
-    "                                         every 10 ms\n"
-    "       pktito-c speakers [options] FILE  each turn's start, end (s) and speaker\n"
-    "       pktito-c embed -m MODEL FILE...   each file's speaker embedding, -m a\n"
-    "                                         speaker embedder's model, which bench\n"
-    "                                         times and info describes\n"
-    "       pktito-c info [options]           describe the model, with --speakers\n"
-    "                                         the diarizer's\n"
-    "       pktito-c models [--all]           the model files for this machine, and\n"
-    "                                         where to get them; --all every one\n"
+    "usage: piquito-c [options] FILE...        transcribe, a sentence a line\n"
+    "       piquito-c bench [options] FILE     time a transcription, or with\n"
+    "                                          --speakers the diarizer alone\n"
+    "       piquito-c segments [options] FILE  speech start and end times (s)\n"
+    "       piquito-c probs [options] FILE     the speech probability every 32 ms, or\n"
+    "                                          with --speakers, each speaker's\n"
+    "                                          every 10 ms\n"
+    "       piquito-c speakers [options] FILE  each turn's start, end (s) and speaker\n"
+    "       piquito-c embed -m MODEL FILE...   each file's speaker embedding, -m a\n"
+    "                                          speaker embedder's model, which bench\n"
+    "                                          times and info describes\n"
+    "       piquito-c info [options]           describe the model, with --speakers\n"
+    "                                          the diarizer's\n"
+    "       piquito-c models [--all]           the model files for this machine, and\n"
+    "                                          where to get them; --all every one\n"
     "FILE is WAV or AIFF, or - for stdin; several print a line each: name, tab, text.\n"
     "Past --, every argument is a FILE.\n";
 
@@ -156,14 +156,14 @@ static const char *usage_options =
     "\n"
     "  -m, --model FILE    the recognizer's model (default: $PKTITO_MODEL, else\n"
     "                      the only model in ./models or in models/ beside\n"
-    "                      pktito-c, in its edition for this machine where that\n"
-    "                      is all there: pktito-c models; a preview runs only\n"
+    "                      piquito-c, in its edition for this machine where that\n"
+    "                      is all there: piquito-c models; a preview runs only\n"
     "                      when named)\n"
     "  -t, --threads N     threads (default: one per core)\n"
     "      --fast          Parakeet on the CPU, up to 7% faster; transcripts may\n"
     "                      differ slightly (not with --gpu or --npu)\n"
     "      --cpu, --gpu, --npu\n"
-    "                      where the encoder runs, and nowhere else: pktito-c says\n"
+    "                      where the encoder runs, and nowhere else: piquito-c says\n"
     "                      why and stops where it cannot. Without one it chooses:\n"
     "                      an NPU's edition that is all here, else a GPU its probe\n"
     "                      finds faster than the CPU, else the CPU (-v says which)\n"
@@ -171,7 +171,7 @@ static const char *usage_options =
     "                        --gpu  a GPU, through CUDA or Vulkan (Linux and Windows)\n"
     "                        --npu  the Neural Engine (a build with ANE=1) or a\n"
     "                               Snapdragon's NPU (QNN=1), its encoder the one\n"
-    "                               beside the model (pktito-c models); with QNN=1\n"
+    "                               beside the model (piquito-c models); with QNN=1\n"
     "                               and none there, the graph is built here from\n"
     "                               the whole model, in a minute or two, and kept\n"
     "                               in $PKTITO_QNN_CACHE\n"
@@ -180,9 +180,9 @@ static const char *usage_options =
     "      --max-chunk S   longest chunk, in seconds (the model's own: 30.72 for\n"
     "                      Parakeet); longer audio is cut at pauses\n"
     "      --language CODE the language spoken, such as en, for a model that is\n"
-    "                      told it (pktito-c info); without it the model tells.\n"
+    "                      told it (piquito-c info); without it the model tells.\n"
     "                      With several models in models/ and no -m, it picks\n"
-    "                      the one measured best for it (pktito-c models --all)\n"
+    "                      the one measured best for it (piquito-c models --all)\n"
     "      --clean         leave out fillers and repeats, for a model that can\n"
     "                      An option a model cannot take is refused.\n"
     "      --no-retry      don't retranscribe speech that gave no words\n"
@@ -206,7 +206,7 @@ static const char *usage_options =
     "                      -t, -v and --cpu, and refuses the rest.\n"
     "  -v, --verbose       report the input and timings on stderr (and in --json)\n"
     "\n"
-    "pktito-c ends 0, or 1 where the run failed (a file, a model or a device\n"
+    "piquito-c ends 0, or 1 where the run failed (a file, a model or a device\n"
     "that is not there), or 2 where the command line cannot be acted on.\n"
     "PKTITO_GPU=0 in the environment keeps every model off the GPU\n"
     "(AGENT_NOTES.md, \"Environment variables\", has the others).\n";
@@ -214,7 +214,7 @@ static const char *usage_options =
 enum { SUBS_SRT = 1, SUBS_VTT = 2 };
 
 /* Where the encoder runs when the command line says: --cpu, --gpu, --npu.
- * One at most, and it is that or pktito-c stops, never another quietly. */
+ * One at most, and it is that or piquito-c stops, never another quietly. */
 enum { DEV_CPU = 1, DEV_GPU, DEV_NPU };
 
 typedef struct {
@@ -224,7 +224,7 @@ typedef struct {
     const char *heard, *cut;         /* the first option a transcript or a diarizer takes and the embedder
                                       * does not; the first of --at and --seconds, the embedder's alone */
     int nin, threads, json, subs, verbose, stream, fast, no_retry, no_context, no_hold, all;   /* subs: SUBS_SRT or SUBS_VTT */
-    int speakers, dev;               /* dev: 0, pktito-c's choice, or DEV_CPU, DEV_GPU, DEV_NPU */
+    int speakers, dev;               /* dev: 0, piquito-c's choice, or DEV_CPU, DEV_GPU, DEV_NPU */
     int cosine;
     const char *language;            /* --language's code, for a Cohere model */
     int clean;                       /* --clean */
@@ -246,7 +246,7 @@ static struct {
 static void die(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    fprintf(stderr, "pktito-c: ");
+    fprintf(stderr, "piquito-c: ");
     vfprintf(stderr, fmt, ap);
     fputc('\n', stderr);
     va_end(ap);
@@ -264,7 +264,7 @@ static void die(const char *fmt, ...) {
 static void bad(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    fprintf(stderr, "pktito-c: ");
+    fprintf(stderr, "piquito-c: ");
     vfprintf(stderr, fmt, ap);
     fputc('\n', stderr);
     va_end(ap);
@@ -304,7 +304,7 @@ static int not_embedders(const char *a) {
     return 0;
 }
 
-/* The speaker embedder's part of the command line, for `what` (pktito-c
+/* The speaker embedder's part of the command line, for `what` (piquito-c
  * embed, or bench once -m's model is seen to be an embedder's): its model,
  * -t, -v, the excerpt and --cpu. Nothing else is taken and dropped: an
  * option it has no use for is refused, and so are --gpu and --npu, the
@@ -334,7 +334,7 @@ static void parse(int argc, char **argv, opts *o) {
         if (names) o->ins[o->nin++] = a;
         else if (!strcmp(a, "--")) names = 1;
         else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { fputs(usage, stdout); fputs(usage_options, stdout); exit(0); }
-        else if (!strcmp(a, "--version")) { puts("pktito-c " PKTITO_VERSION); exit(0); }
+        else if (!strcmp(a, "--version")) { puts("piquito-c " PKTITO_VERSION); exit(0); }
         else if (!strcmp(a, "-m") || !strcmp(a, "--model")) {
             if (!v) bad("%s wants a file", a);
             if (o->model) bad("one -m, the recognizer's model; the diarizer's is --diarizer's");
@@ -395,21 +395,21 @@ static void parse(int argc, char **argv, opts *o) {
     const char *subs = o->subs == SUBS_VTT ? "--vtt" : "--srt";
     if (o->json && o->subs)
         bad("--json or %s, not both", subs);
-    /* pktito-c embed's options, held before any file is opened; bench's
+    /* piquito-c embed's options, held before any file is opened; bench's
      * with an embedder's model once main has seen what -m's is */
     const int emb = !strcmp(o->cmd, "embed");
     if (emb)
-        embedder_takes(o, "pktito-c embed");
+        embedder_takes(o, "piquito-c embed");
     if (o->nin > 1 && (o->subs || o->stream || (strcmp(o->cmd, "text") && !emb)))
         bad("one input file for %s", o->subs ? subs : o->stream ? "--stream" : o->cmd);
     if (o->stream && o->subs)
         bad("--stream or %s, not both", subs);
     if (o->all && strcmp(o->cmd, "models"))
-        bad("--all is for pktito-c models");
+        bad("--all is for piquito-c models");
     if (o->cosine && (!emb || o->nin < 2))
-        bad("--cosine is for pktito-c embed, with two files or more");
+        bad("--cosine is for piquito-c embed, with two files or more");
     if (o->cut && !emb && (o->speakers || strcmp(o->cmd, "bench")))
-        bad("%s is for pktito-c embed, and bench with a speaker embedder's model; not %s", o->cut,
+        bad("%s is for piquito-c embed, and bench with a speaker embedder's model; not %s", o->cut,
             o->speakers ? "the diarizer" : strcmp(o->cmd, "text") ? o->cmd : "a transcript");
     if (o->speakers && o->stream)
         bad("--speakers with --stream: not yet");
@@ -419,7 +419,7 @@ static void parse(int argc, char **argv, opts *o) {
      * but in the transcript, and in info, which describes both. */
     const int text = !strcmp(o->cmd, "text"), spk = !strcmp(o->cmd, "speakers");
     if (o->speakers && (!strcmp(o->cmd, "segments") || !strcmp(o->cmd, "models")))
-        bad("--speakers is for a transcript, pktito-c speakers, probs, bench and info; not %s", o->cmd);
+        bad("--speakers is for a transcript, piquito-c speakers, probs, bench and info; not %s", o->cmd);
     if (o->model && (spk || (o->speakers && !text && strcmp(o->cmd, "info"))))
         bad("-m is a recognizer's model, and %s%s hears the diarizer alone: --diarizer names its model", o->cmd,
             spk ? "" : " --speakers");
@@ -445,13 +445,13 @@ static int can_run(const ed_edition *e) {
     return e->kind == ED_CPU;
 }
 
-static char qnn_why[256];    /* why QNN named no chip, for pktito-c models */
+static char qnn_why[256];    /* why QNN named no chip, for piquito-c models */
 
 /* Windows on Snapdragon: the FastRPC under QNN's stub writes lines of its
  * own to stderr, past QNN's log, the first time a process reaches the DSP:
  * "DSP_INFO UNSUPPORTED_KEY: 49" to 51, twice, on snappy's X1E78100 and
  * none on the X2E84100 (2026-12-03). A program's stderr is its own, so
- * pktito-c, not the library, turns it to NUL for that first reach, unless
+ * piquito-c, not the library, turns it to NUL for that first reach, unless
  * PKTITO_QNN_LOG asks for what QNN says: the descriptor and the process's
  * handle, as pktito-app's model.rs (hushed) turns them. One thread runs
  * here; the library's reasons come back in err, printed after. */
@@ -559,7 +559,7 @@ static const char *last_slash(const char *path) {
     return slash;
 }
 
-/* models/ in the working directory, then models/ beside pktito-c */
+/* models/ in the working directory, then models/ beside piquito-c */
 static void models_dir(int i, const char *argv0, char *out, size_t cap) {
     const char *slash = last_slash(argv0);
     if (i == 0 || !slash)
@@ -583,12 +583,12 @@ static int edition_here(const ed_edition *e, const char *dir) {
 
 static const char *model_path;    /* the model file, as loaded */
 
-/* why pktito-c doesn't take the transcriber m unasked, in why: 1, or 0
- * where it does, m stable and no newer than this pktito-c */
+/* why piquito-c doesn't take the transcriber m unasked, in why: 1, or 0
+ * where it does, m stable and no newer than this piquito-c */
 static int named_only(const ed_model *m, char *why, size_t cap) {
     const ed_edition *cpu = ed_cpu(m);
     if (cpu->needs && ed_version_cmp(cpu->needs, PKTITO_VERSION) > 0)
-        snprintf(why, cap, "needs pktito-c %s or later", cpu->needs);
+        snprintf(why, cap, "needs piquito-c %s or later", cpu->needs);
     else if (!ed_may(m, cpu, 0))
         snprintf(why, cap, "is a preview, which runs where -m names it");
     else
@@ -597,13 +597,13 @@ static int named_only(const ed_model *m, char *why, size_t cap) {
 }
 
 /* The model where neither -m nor $PKTITO_MODEL names one: in ./models,
- * else models/ beside pktito-c, each of models.json's transcribers that
- * pktito-c takes unasked in its edition for this machine where that
+ * else models/ beside piquito-c, each of models.json's transcribers that
+ * piquito-c takes unasked in its edition for this machine where that
  * edition is all there (a slim file and its encoder), else its whole .pkf,
  * the CPU's; one model, or -m says which, or --language does: of two or
  * more there, the catalog's best for that language (ed_best: models.json's
  * pick, PickBench's, where that model is there, else the lowest measured
- * error rate, as pktito-c models --all prints them) */
+ * error rate, as piquito-c models --all prints them) */
 static int want_dev;    /* the command line's --cpu, --gpu or --npu, for find_model */
 static const char *want_language;   /* its --language, or NULL */
 /* --language chose the model, and the model is not told one (Parakeet
@@ -662,11 +662,11 @@ static const char *find_model(const char *argv0, char *found, size_t cap) {
         }
     }
     if (slim_alone[0])
-        die("%s runs only with its NPU's encoder beside it, in a build with that NPU: pktito-c models says "
+        die("%s runs only with its NPU's encoder beside it, in a build with that NPU: piquito-c models says "
             "what runs here, and where to get it", slim_alone);
     if (skipped[0])
-        die("no model pktito-c takes unasked: %s", skipped);
-    die("no model: -m FILE.pkf, or one in models/ (pktito-c models says where to get one; README, \"Try it\", "
+        die("no model piquito-c takes unasked: %s", skipped);
+    die("no model: -m FILE.pkf, or one in models/ (piquito-c models says where to get one; README, \"Try it\", "
         "makes one)");
     return NULL;
 }
@@ -675,7 +675,7 @@ static pk_model *open_model(const char *path) {
     char err[512];
     pk_model *m = pk_model_load(path, err, sizeof err);
     if (!m)
-        die("%s%s", err, strstr(err, "slim model file") ? " (pktito-c models says what runs here)" : "");
+        die("%s%s", err, strstr(err, "slim model file") ? " (piquito-c models says what runs here)" : "");
     return m;
 }
 
@@ -695,9 +695,9 @@ static pk_model *load_model(const char *flag, const char *argv0) {
     return m;
 }
 
-/* The diarizer where --speakers or pktito-c speakers has no --diarizer: in
- * ./models, else models/ beside pktito-c, the .pkf of each of models.json's
- * diarizers that pktito-c takes unasked (stable, and no newer than it), as
+/* The diarizer where --speakers or piquito-c speakers has no --diarizer: in
+ * ./models, else models/ beside piquito-c, the .pkf of each of models.json's
+ * diarizers that piquito-c takes unasked (stable, and no newer than it), as
  * find_model finds a recognizer; one, or --diarizer says which. A recording
  * is diarized only where --speakers, or --diarizer, asks. */
 static pk_model *find_diarizer(const char *what, const char *argv0) {
@@ -718,7 +718,7 @@ static pk_model *find_diarizer(const char *what, const char *argv0) {
     }
     if (!found[0])
         die("%s needs a diarizer's model: --diarizer FILE.pkf, or one in models/, such as nemotron-3-diarization.pkf "
-            "(pktito-c models says where to get it; AGENT_NOTES.md, \"Who said what\", makes it)", what);
+            "(piquito-c models says where to get it; AGENT_NOTES.md, \"Who said what\", makes it)", what);
     pk_model *m = open_model(found);
     if (!pk_model_speakers(m))
         die("%s is not a diarizer's model", found);
@@ -732,7 +732,7 @@ static char npu_file[4608];
 
 /* The NPU's encoder for m beside it, by its edition's name for this
  * machine: 1 and its path in out where it is there, 0 where it is not or
- * this pktito-c runs no NPU here (*e then NULL or the CPU's edition) */
+ * this piquito-c runs no NPU here (*e then NULL or the CPU's edition) */
 static int edition_encoder(const pk_model *m, char *out, size_t cap, const ed_edition **e) {
     const ed_model *cm = ed_find(pk_model_name(m));
     *e = cm ? ed_choose(cm, device(), can_run, 1) : NULL;
@@ -746,8 +746,8 @@ static int edition_encoder(const pk_model *m, char *out, size_t cap, const ed_ed
 }
 
 /* A transcriber for m, its encoder where the command line says (--cpu,
- * --gpu, --npu: there, or pktito-c stops with the reason), else where
- * pktito-c chooses: on the NPU where its edition's encoder for this
+ * --gpu, --npu: there, or piquito-c stops with the reason), else where
+ * piquito-c chooses: on the NPU where its edition's encoder for this
  * machine is beside the model, a slim file or a whole one (as pktito-app
  * leaves a whole model it has added the NPU's encoder to), else on a GPU
  * the library's probe adopts, else on the CPU. The VAD alone (encodes 0)
@@ -763,7 +763,7 @@ static void gpu_held(const opts *o, int on, const pk_gpu_info *gi) {
     if (o->dev != DEV_GPU || on || gpu_left)
         return;
     gpu_left = 1;
-    fprintf(stderr, "pktito-c: --gpu: %s: the CPU ran the rest\n", gi->reason[0] ? gi->reason : "the GPU stopped");
+    fprintf(stderr, "piquito-c: --gpu: %s: the CPU ran the rest\n", gi->reason[0] ? gi->reason : "the GPU stopped");
 }
 
 static void asr_device(pk_asr *a, const opts *o, const pk_model *m, int encodes) {
@@ -774,7 +774,7 @@ static void asr_device(pk_asr *a, const opts *o, const pk_model *m, int encodes)
         const char *flag = o->dev == DEV_CPU ? "--cpu" : "--gpu";
         if (encodes && !whole)
             die("%s: %s is a slim model file, whose only encoder is an NPU's: the whole model runs on the CPU "
-                "and a GPU (pktito-c models)", flag, model_path);
+                "and a GPU (piquito-c models)", flag, model_path);
         pk_asr_set_gpu(a, o->dev == DEV_CPU ? 0 : 2);
         pk_gpu_info gi;
         if (encodes && o->dev == DEV_GPU && !pk_asr_gpu_open(a, &gi))
@@ -797,12 +797,12 @@ static void asr_device(pk_asr *a, const opts *o, const pk_model *m, int encodes)
 #endif
         if (!e || e->kind == ED_CPU) {
             if (o->dev == DEV_NPU)
-                die("--npu: this pktito-c runs no NPU here for %s (a build with ANE=1 on a Mac, QNN=1 on a "
-                    "Snapdragon; pktito-c models)", model_path);
-            die("%s is a slim model file, which runs only on an NPU, and this pktito-c runs none here: the "
-                "whole model runs on the CPU (pktito-c models)", model_path);
+                die("--npu: this piquito-c runs no NPU here for %s (a build with ANE=1 on a Mac, QNN=1 on a "
+                    "Snapdragon; piquito-c models)", model_path);
+            die("%s is a slim model file, which runs only on an NPU, and this piquito-c runs none here: the "
+                "whole model runs on the CPU (piquito-c models)", model_path);
         } else
-            die("%s runs on %s with its encoder, %s, beside it, or one named with --encoder (pktito-c models "
+            die("%s runs on %s with its encoder, %s, beside it, or one named with --encoder (piquito-c models "
                 "says where to get it)", model_path, e->about, last_slash(here) ? last_slash(here) + 1 : here);
     }
     if (npu) {
@@ -838,7 +838,7 @@ static pk_asr *asr_new(const opts *o, const pk_model *m, int encodes) {
 }
 
 /* The diarizer where the command line says: --cpu its CPU, --gpu a GPU or
- * pktito-c stops. It has no NPU's encoder: with --npu it is the CPU's, so
+ * piquito-c stops. It has no NPU's encoder: with --npu it is the CPU's, so
  * that a named device leaves nothing to a probe. */
 static pk_diar *diar_new(const opts *o, const pk_model *dm) {
     pk_diar *dz = pk_diar_new(dm, o->threads);
@@ -1017,7 +1017,7 @@ static pk_audio open_audio(const char *path, int rate, const opts *o, file_audio
         if (!f->in || (f->rs && !f->out) || !(f->lock = pk_lock_new()))
             die("out of memory");
         if (o->verbose)
-            fprintf(stderr, "pktito-c: %s: %u Hz, %u channel%s, transcribed as it is read%s\n", path,
+            fprintf(stderr, "piquito-c: %s: %u Hz, %u channel%s, transcribed as it is read%s\n", path,
                     (unsigned)info.rate, (unsigned)info.channels, info.channels == 1 ? "" : "s",
                     f->rs ? ", resampled to 16 kHz" : "");
         return (pk_audio){ -1, growing_read, f, growing_wait };
@@ -1034,11 +1034,11 @@ static pk_audio open_audio(const char *path, int rate, const opts *o, file_audio
         f->all = read_all(w, &info, path, rate, &n);
         x = pk_audio_floats(f->all, n);
         if (pk_wav_status(w, err, sizeof err))
-            fprintf(stderr, "pktito-c: %s: %s\n", path, err);
+            fprintf(stderr, "piquito-c: %s: %s\n", path, err);
         pk_wav_close(w);
     } else {
         if (pk_wav_status(w, err, sizeof err))  /* cut short, as a read to its end would find it */
-            fprintf(stderr, "pktito-c: %s: %s\n", path, err);
+            fprintf(stderr, "piquito-c: %s: %s\n", path, err);
         f->w = w;
         x = (pk_audio){ (int64_t)frames, file_read, f, NULL };
         if (info.rate != (uint32_t)rate) {
@@ -1054,7 +1054,7 @@ static pk_audio open_audio(const char *path, int rate, const opts *o, file_audio
         }
     }
     if (o->verbose)
-        fprintf(stderr, "pktito-c: %s: %u Hz, %u channel%s, %.1f s%s%s\n", path, (unsigned)info.rate,
+        fprintf(stderr, "piquito-c: %s: %u Hz, %u channel%s, %.1f s%s%s\n", path, (unsigned)info.rate,
                 (unsigned)info.channels, info.channels == 1 ? "" : "s", (double)x.n / rate,
                 info.rate != (uint32_t)rate ? ", resampled to 16 kHz" : "",
                 f->scratch ? ", by way of a scratch file" : "");
@@ -1179,7 +1179,7 @@ static void sb_printf(sbuf *b, const char *fmt, ...) {
     free(big);
 }
 
-/* s as a JSON string, with the escapes serde_json writes, so that pktito-c
+/* s as a JSON string, with the escapes serde_json writes, so that piquito-c
  * and the apps' format.rs write the same bytes */
 static void sb_str(sbuf *b, const char *s) {
     sb_put(b, "\"", 1);
@@ -1204,7 +1204,7 @@ static void sb_str(sbuf *b, const char *s) {
 /* A file's name as a JSON string. A name is bytes, and need not be UTF-8
  * where the system does not ask it to be: each run of bytes that is not
  * becomes U+FFFD, one for each maximal part of a sequence, as Rust's
- * to_string_lossy writes it for pktito-cli, so the document stays JSON. */
+ * to_string_lossy writes it for piquito-cli, so the document stays JSON. */
 static void sb_name(sbuf *b, const char *name) {
     const unsigned char *s = (const unsigned char *)name;
     sbuf t = { 0 };
@@ -2046,7 +2046,7 @@ static double diarize(pk_diar *dz, const pk_model *dm, const pk_audio *x, const 
     return pk_os_now() - t0;
 }
 
-/* A path's file name, as pktito-cli (Rust's file_name) names a file: what
+/* A path's file name, as piquito-cli (Rust's file_name) names a file: what
  * follows its last separator, and on Windows a drive's letter and colon
  * are part of the path too ("C:talk.wav" is talk.wav) */
 static const char *base_name(const char *path) {
@@ -2095,7 +2095,7 @@ static void json_marks(sbuf *b, const chunk_out *p, const capwords *c, const cha
 }
 
 /* A file's transcript as one document, piquito/1 (docs/API-1.0.md; the
- * apps' format.rs writes pktito/1 until they move), with what pktito-c
+ * apps' format.rs writes pktito/1 until they move), with what piquito-c
  * adds: each chunk's tokens, and "run" with -v. In it: the engine and the
  * models that made it, each with its file's digest; the file's name and
  * length; what was asked; the language, the one asked for or the words'
@@ -2209,7 +2209,7 @@ static void json_doc(const opts *o, chunk_out *p, const pk_asr *a, const char *p
  * it, and each word goes to a speaker. --json writes the file's document
  * once the file is done, after those before it (*written). A file with no
  * samples is no recording: it is said, nothing is written for it, and 0
- * comes back, as pktito-cli and the apps refuse one. */
+ * comes back, as piquito-cli and the apps refuse one. */
 static int transcribe_file(const opts *o, const char *path, pk_model *m, pk_asr *a,
                            const pk_model *dm, int many, double *audio_s, double *asr_total,
                            double *diar_total, int *written) {
@@ -2223,7 +2223,7 @@ static int transcribe_file(const opts *o, const char *path, pk_model *m, pk_asr 
     const int growing = x.n < 0;
     size_t n = growing ? 0 : (size_t)x.n;
     if (!n && !growing) {
-        fprintf(stderr, "pktito-c: %s: no audio in it\n", path);
+        fprintf(stderr, "piquito-c: %s: no audio in it\n", path);
         close_audio(&f);
         return 0;
     }
@@ -2270,11 +2270,11 @@ static int transcribe_file(const opts *o, const char *path, pk_model *m, pk_asr 
     if (growing) {
         char err[256];
         if (pk_wav_status(f.w, err, sizeof err))
-            fprintf(stderr, "pktito-c: %s: %s\n", path, err);
+            fprintf(stderr, "piquito-c: %s: %s\n", path, err);
         n = (size_t)f.count;
     }
     if (!n) {
-        fprintf(stderr, "pktito-c: %s: no audio in it\n", path);
+        fprintf(stderr, "piquito-c: %s: no audio in it\n", path);
         free(out.text);
         close_audio(&f);
         return 0;
@@ -2351,7 +2351,7 @@ static int transcribe(const opts *o, pk_model *m, const pk_model *dm) {
         }
         if (dm)
             snprintf(who, sizeof who, "; who spoke, %.2f s more (%.1fx)", diar_s, diar_s > 0 ? audio_s / diar_s : 0.0);
-        fprintf(stderr, "pktito-c: %.1f s of audio: transcribed in %.2f s with its VAD (%.1fx "
+        fprintf(stderr, "piquito-c: %.1f s of audio: transcribed in %.2f s with its VAD (%.1fx "
                 "real time)%s, %s, %d threads%s%s\n", audio_s, asr_s, asr_s > 0 ? audio_s / asr_s : 0.0, who,
                 pk_backend(), pk_asr_threads(a), (o->fast && !on_gpu && !npu_name) ? ", fast mode" : "", on);
     }
@@ -2683,7 +2683,7 @@ static int bench_diar(const opts *o, const pk_model *dm) {
         best = took[rep] < best ? took[rep] : best;
     }
     if (o->verbose)
-        fprintf(stderr, "pktito-c: the 5 runs took %.3f %.3f %.3f %.3f %.3f s\n", took[0], took[1], took[2], took[3],
+        fprintf(stderr, "piquito-c: the 5 runs took %.3f %.3f %.3f %.3f %.3f s\n", took[0], took[1], took[2], took[3],
                 took[4]);
     const double audio = (double)n / rate;
 #ifdef PK_PROFILE
@@ -2709,7 +2709,7 @@ static int bench_diar(const opts *o, const pk_model *dm) {
     return 0;
 }
 
-/* pktito-c probs on a diarizer's model: a line a row, its start in seconds
+/* piquito-c probs on a diarizer's model: a line a row, its start in seconds
  * and each speaker's probability, as the VAD's are printed (vad, below).
  * The rows --speakers goes by: pk_diar_run_held's, or with --no-hold the
  * model's own, as they come. */
@@ -2752,7 +2752,7 @@ static int diar_probs(const opts *o, const pk_model *dm) {
     return 0;
 }
 
-/* pktito-c speakers: who speaks when, from the diarizer alone. Each
+/* piquito-c speakers: who speaks when, from the diarizer alone. Each
  * speaker's stretches of speech (pk_speaker_segments), a line each, start
  * and end in seconds and the speaker, numbered from 1 in the order they
  * first speak. --json: a piquito-speakers/1 document, no transcript in it, the
@@ -2827,7 +2827,7 @@ static int speakers(const opts *o, const pk_model *dm) {
         char on[320] = "";
         if (pk_diar_gpu(dz, &gi))
             snprintf(on, sizeof on, ", GPU %.127s (%.63s, %.63s)", gi.device, gi.driver, gi.tier);
-        fprintf(stderr, "pktito-c: %.1f s of audio: %d speakers heard in %.2f s (%.1fx real time), %s, %d "
+        fprintf(stderr, "piquito-c: %.1f s of audio: %d speakers heard in %.2f s (%.1fx real time), %s, %d "
                 "threads%s\n", (double)n / rate, heard, secs, secs > 0 ? (double)n / rate / secs : 0.0,
                 pk_backend(), pk_diar_threads(dz), on);
     }
@@ -2909,15 +2909,15 @@ static void check_size(const char *dir, const ed_part *f) {
                (unsigned long long)f->bytes);
 }
 
-/* what --all says of a preview, or of what needs a newer pktito-c */
+/* what --all says of a preview, or of what needs a newer piquito-c */
 static void caveats(int preview, const char *needs, const char *named) {
     if (preview)
         printf("; a preview, which runs only where %s", named);
     if (needs && ed_version_cmp(needs, PKTITO_VERSION) > 0)
-        printf("; needs pktito-c %s or later", needs);
+        printf("; needs piquito-c %s or later", needs);
 }
 
-/* pktito-c models: for each model pktito-c takes unasked, the edition this
+/* piquito-c models: for each model piquito-c takes unasked, the edition this
  * machine runs with this build (models.json's fit and choose), the
  * commands that fetch it into models/, and how much of it is there; with
  * --all every model and edition, previews too, what each runs on, and its
@@ -2939,7 +2939,7 @@ static int models(const opts *o, const char *argv0) {
         printf(", its NPU a Hexagon V%u (QNN's %s)", arch, d->qnn);
     else if (d->qnn[0])
         printf(", its NPU %s to QNN", d->qnn);
-    printf(". This pktito-c runs the CPU's editions%s%s.\n", ane ? " and Apple's Neural Engine's (ANE=1)" : "",
+    printf(". This piquito-c runs the CPU's editions%s%s.\n", ane ? " and Apple's Neural Engine's (ANE=1)" : "",
            qnn ? " and Snapdragon NPUs' (QNN=1)" : "");
     if (qnn && !d->qnn[0])
         printf("QNN finds no NPU here: %s\n", qnn_why);
@@ -2991,7 +2991,7 @@ static int models(const opts *o, const char *argv0) {
         }
         const ed_edition *e = ed_choose(m, d, can_run, 0);
         if (!e)
-            continue;    /* a preview, or newer than this pktito-c: --all lists it */
+            continue;    /* a preview, or newer than this piquito-c: --all lists it */
         const uint64_t bytes = e->model.bytes + (e->encoder.file ? e->encoder.bytes : 0);
         printf("\n%s (%s): the %s edition, for %s, %.0f MB\n", m->name, m->about, e->id, e->about, bytes / 1e6);
         fetch(&e->model);
@@ -3024,9 +3024,9 @@ static int models(const opts *o, const char *argv0) {
             check_size(dir, &e->encoder);
     }
     if (!o->all)
-        printf("\nRun each model's lines in models/, where you run pktito-c or beside it, and\n"
-               "pktito-c finds it there. Every model and edition, previews too, and each file's\n"
-               "SHA-256: pktito-c models --all\n");
+        printf("\nRun each model's lines in models/, where you run piquito-c or beside it, and\n"
+               "piquito-c finds it there. Every model and edition, previews too, and each file's\n"
+               "SHA-256: piquito-c models --all\n");
     return 0;
 }
 
@@ -3041,7 +3041,7 @@ static const float *excerpt(const opts *o, const float *x, int rate, size_t *n) 
     return x + at;
 }
 
-/* pktito-c embed: each file's speaker embedding, its numbers on a line
+/* piquito-c embed: each file's speaker embedding, its numbers on a line
  * (%.9g, a float's every digit), after its name and a tab where there are
  * several; or with --cosine each later file's cosine with the first */
 static int embed(const opts *o, const pk_model *em) {
@@ -3078,7 +3078,7 @@ static int embed(const opts *o, const pk_model *em) {
     return 0;
 }
 
-/* pktito-c bench with an embedder's model: the clip's embedding, best of
+/* piquito-c bench with an embedder's model: the clip's embedding, best of
  * 20 after one to warm */
 static int bench_embed(const opts *o, const pk_model *em) {
     size_t n;
@@ -3202,7 +3202,7 @@ static int cohere_chunk(void *arg, const pk_cohere_chunk *c) {
     return 0;
 }
 
-/* pktito-c bench with a Cohere Transcribe 2 model: the run's time and its
+/* piquito-c bench with a Cohere Transcribe 2 model: the run's time and its
  * stages' (docs/COHERE.md). Everything else such a model does is the
  * transcriber's, as any recognizer's. */
 static int cohere(const opts *o, pk_model *m) {
@@ -3377,7 +3377,7 @@ int main(int argc, char **argv) {
     /* --diarizer's model, or with --speakers alone models/'s; the
      * recognizer's is opened where a command hears one (load_model) */
     pk_model *m = NULL, *dm = NULL;
-    const char *what = !strcmp(o.cmd, "speakers") ? "pktito-c speakers" : "--speakers";
+    const char *what = !strcmp(o.cmd, "speakers") ? "piquito-c speakers" : "--speakers";
     if (o.diarizer) {
         dm = open_model(o.diarizer);
         if (!pk_model_speakers(dm))
@@ -3391,8 +3391,8 @@ int main(int argc, char **argv) {
          * not searched for it */
         const char *p = o.model ? o.model : utf8_getenv("PKTITO_MODEL");
         if (!p)
-            die("pktito-c embed needs a speaker embedder's model: -m FILE.pkf, such as redimnet2-b4-vox2-lm.pkf "
-                "(pktito-c models --all says where to get it)");
+            die("piquito-c embed needs a speaker embedder's model: -m FILE.pkf, such as redimnet2-b4-vox2-lm.pkf "
+                "(piquito-c models --all says where to get it)");
         m = open_model(p);
         if (!pk_embed_dim(m))
             die("%s is not a speaker embedder's model", p);
@@ -3428,12 +3428,12 @@ int main(int argc, char **argv) {
              * open: bench times it, and nothing else here hears one */
             if (strcmp(o.cmd, "bench"))
                 die("%s is a speaker embedder's model, which says whose voice a clip is, not what is said: "
-                    "pktito-c embed takes it", model_path);
-            embedder_takes(&o, "pktito-c bench with a speaker embedder's model");
+                    "piquito-c embed takes it", model_path);
+            embedder_takes(&o, "piquito-c bench with a speaker embedder's model");
             rc = bench_embed(&o, m);
         } else {
             if (o.cut)
-                bad("%s is for pktito-c embed, and bench with a speaker embedder's model; %s is a recognizer's",
+                bad("%s is for piquito-c embed, and bench with a speaker embedder's model; %s is a recognizer's",
                     o.cut, model_path);
             /* what the model cannot do is said, not passed over */
             pk_model_caps caps;

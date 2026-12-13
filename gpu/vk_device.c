@@ -1454,7 +1454,7 @@ static int env_want_dev(void) { return pk_env_int("PKTITO_GPU_DEV", -1); }
  * both secondary tier probes and the CPU race) so the same machine always picks
  * the same tier, batch size, and backend regardless of transient load. Unlisted
  * unified GPUs auto-adopt the diarizer at >= 1.50x and keep Parakeet on CPU
- * (pk_asr_set_gpu(a, 2), pktito-c's --gpu, to put it there). */
+ * (pk_asr_set_gpu(a, 2), piquito-c's --gpu, to put it there). */
 typedef struct {
     uint32_t    vendor_id;
     const char *name_sub;

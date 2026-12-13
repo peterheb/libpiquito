@@ -21,7 +21,7 @@
 
 /* ------------------------------------------------- Cohere Transcribe 2 --- */
 
-/* The engine as it is run on its own: by pk_asr (core/asr.c), by pktito-c
+/* The engine as it is run on its own: by pk_asr (core/asr.c), by piquito-c
  * bench for its stages' times, and by the checks. Not the library's API,
  * which is pk_asr for every recognizer.
  *
@@ -130,7 +130,7 @@ void       pk_cohere_drop_gpu(pk_cohere *c, const char *reason);
 /* Encoder frames an item of the subsampling makes: 2. Fewer rows of the
  * first stage for a thread to hold, and more items than threads, against
  * an item's edge rows being made again by its neighbour. Cohere nano,
- * test.wav, pktito-c bench, 8 frames an item against 2, 2026-12-08: a Pi 5
+ * test.wav, piquito-c bench, 8 frames an item against 2, 2026-12-08: a Pi 5
  * at 4 threads 3.760 to 3.774 s and 3.712 to 3.735; a 9950X at 16 threads
  * 0.369 to 0.374 and 0.362 to 0.369 (its encoder 0.127 to 0.129 and 0.121
  * to 0.123); a 12900HK at 6 threads and an M4 Pro at 8 level (0.855 to

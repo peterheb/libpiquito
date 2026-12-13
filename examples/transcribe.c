@@ -5,7 +5,7 @@
  *     ./examples/transcribe models/parakeet-tdt-0.6b-v2.pkf talk.wav
  *
  * prints each chunk as "start end text", the times in seconds. A 16 kHz
- * file only: resampling is core/resample.h's, which ./pktito-c uses.
+ * file only: resampling is core/resample.h's, which ./piquito-c uses.
  *
  * A third argument runs the encoder on an NPU (pk_asr_use_encoder): a Core
  * ML model on the Neural Engine, or a QNN graph on a Snapdragon, with the
@@ -14,7 +14,7 @@
  *
  * The library takes paths in UTF-8 on every system. argv is UTF-8 on
  * Linux and macOS; on Windows it is the ANSI code page's, so a name past
- * it does not arrive here whole. ./pktito-c asks Windows for the command
+ * it does not arrive here whole. ./piquito-c asks Windows for the command
  * line in UTF-16 instead (core/cli.c's utf8_args); a program can do the
  * same, or set its code page to UTF-8 in its manifest. */
 #include "pktito.h"
@@ -69,7 +69,7 @@ int main(int argc, char **argv) {
 
     /* Silero's speech segments, ended at a pause of 64 ms, then chunks of
      * at most 30.72 s cut between them, the silence left out; a recording
-     * that fits is one chunk. ./pktito-c cuts so (core/transcribe.c) */
+     * that fits is one chunk. ./piquito-c cuts so (core/transcribe.c) */
     size_t frames = (n + PK_VAD_SAMPLES - 1) / PK_VAD_SAMPLES;
     float *padded = calloc(frames * PK_VAD_SAMPLES, sizeof *padded);
     float *probs = malloc(frames * sizeof *probs);

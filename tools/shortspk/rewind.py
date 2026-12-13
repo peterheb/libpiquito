@@ -14,7 +14,7 @@ alone, one speaker after another; two numbers whose clips it puts in one
 column are then heard as a pair TRIALS times, on three other clips of each,
 twice in each order, and joined only if it says one speaker every time.
 
-Here the diarizer is pktito-c probs, which starts from the beginning each
+Here the diarizer is piquito-c probs, which starts from the beginning each
 time: going back to a step's state and hearing the cut audio from there is
 the same computation as hearing the cut audio from the start, so each rewind
 is one whole run here, and the cost reported is what the real one would pay
@@ -28,7 +28,7 @@ usage: PKTITO_DIARIZER=nemotron-3-diarization.pkf [NEED=7] rewind.py FILE.wav OU
 import sys, os, json, subprocess, wave, tempfile
 import numpy as np
 
-PK = os.environ.get("PKTITO_C", "./pktito-c")
+PK = os.environ.get("PKTITO_C", "./piquito-c")
 DIAR = os.environ["PKTITO_DIARIZER"]  # nemotron-3-diarization.pkf
 SR, HOP, STEP = 16000, 160, 2720  # 10 ms frames; a step is 27.2 s
 CTX = 320  # a step's chunk hears this far past its end: 3.2 s

@@ -1286,7 +1286,7 @@ void q8_tile(float *out, size_t os, const int8_t *w, uint32_t n, const float *ws
 /* The offset copy, taken as q8_zmm's is and for its reason: gcc would make
  * 4 calls to __tls_get_addr here in libpktito.so, and taken once, its
  * shared library's avx2-vnni runs 2.4% faster on one thread and 3.8% on
- * sixteen, level with ./pktito-c (the 9950X, CLIMB.md, 2026-10-27). */
+ * sixteen, level with ./piquito-c (the 9950X, CLIMB.md, 2026-10-27). */
 static __attribute__((noinline)) uint8_t *ymm_xoff(void) {
     static _Thread_local _Alignas(64) uint8_t xoff[PK_Q8_BLOCK_BYTES + 3 * 32 * PK_MAX_BLOCKS];
     return xoff;

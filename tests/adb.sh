@@ -24,17 +24,17 @@ b=build/android-$arch
 
 mkdir -p $b
 rsync -a --delete --exclude /build --exclude .git --exclude .venv --exclude .venv-nemo \
-  --exclude '*.o' --exclude '*.d' --exclude /pktito-c --exclude /pktito --exclude /models \
+  --exclude '*.o' --exclude '*.d' --exclude /piquito-c --exclude /pktito --exclude /models \
   --exclude '/tests/*check' ./ $b/
 cross="CC=$bin/$arch-linux-android$API-clang AR=$bin/llvm-ar UNAME_M=$arch UNAME_S=Linux CPU_PART="
 make -s -C $b $cross clean      # as remote does: nothing of this machine's build is taken as current
-make -s -C $b -j8 $cross ${BACKEND:+BACKEND=$BACKEND} pktito-c $TESTS examples/transcribe
+make -s -C $b -j8 $cross ${BACKEND:+BACKEND=$BACKEND} piquito-c $TESTS examples/transcribe
 
 # what the device runs, laid out as the tree is, in one push
 s=$b/push
 rm -rf $s
 mkdir -p $s/tests/data $s/examples
-cp $b/pktito-c $s/
+cp $b/piquito-c $s/
 cp $b/examples/transcribe $s/examples/
 for t in $TESTS; do cp $b/$t $s/tests/; done
 cp tests/check-c.sh tests/editions.tsv tests/editions-rules.tsv tests/best.tsv tests/best-rules.tsv $s/tests/   # editioncheck's tables
@@ -47,4 +47,4 @@ for f in models/*.pkf $BENCH; do      # --sync: a model already there is not sen
   src=$f; [ -L "$f" ] && src=$(readlink -f "$f")    # the file, not a link adb would copy as one
   $ADB push --sync "$src" "$ADIR/$f" | tail -1
 done
-$ADB shell "cd $ADIR && MODEL=$MODEL sh tests/check-c.sh && ./pktito-c bench -m $MODEL $BENCH"
+$ADB shell "cd $ADIR && MODEL=$MODEL sh tests/check-c.sh && ./piquito-c bench -m $MODEL $BENCH"

@@ -1,6 +1,6 @@
 # pktito
 #
-#   make                          ./pktito-c for this machine's family, every backend in it:
+#   make                          ./piquito-c for this machine's family, every backend in it:
 #                                 neon-sve, neon-i8mm, neon-dp-a76, neon-dp and neon on AArch64
 #                                 (and neon-sme on macOS);
 #                                 amx-int8, avx512-vnni, avx2-vnni and avx2 on x86-64; and ref.
@@ -17,14 +17,14 @@
 #                                 avx512-vnni  and AVX512-VNNI in zmm: Ice Lake, Zen 4 and 5
 #                                 amx-int8     and AMX's int8 tiles: Sapphire and Granite Rapids
 #                                 ref      scalar C, any host
-#   PKTITO_KERNELS=<name> ./pktito-c  runs that backend, of those built, to compare them
+#   PKTITO_KERNELS=<name> ./piquito-c  runs that backend, of those built, to compare them
 #   make libpktito.a               the library alone (examples/transcribe.c uses it)
 #   make shared                   the library as libpktito.so (.dylib on macOS, .dll on
 #                                 Windows), for other languages: examples/README.md
 #   make models                   models/*.pkf from the checkpoints (Python with numpy)
 #   make check                    the C half and, where it can run, the Python half
 #   make check-c                  what needs only a compiler and a model: runs on any board
-#   make check-sanitize           the two file parsers, and pktito-c down a pipe, under ASan and UBSan
+#   make check-sanitize           the two file parsers, and piquito-c down a pipe, under ASan and UBSan
 #   make check-math               every float through exp, sigmoid, tanh and log
 #   make check-ffi                the examples in other languages, where they are installed;
 #                                 ENCODER=<an NPU's>, on it
@@ -116,7 +116,7 @@ BACKENDS := $(filter-out ref,$(if $(BACKEND),$(BACKEND),$(foreach b,$(FAMILY),$(
 # it gone a build on Ubuntu 26.04 needs GLIBC_2.34 (check-c there, v2 and v3
 # transcripts unchanged).
 # Windows builds under MSYS2 (UCRT64) or another MinGW-w64: pthreads from
-# winpthreads, linked in, so that pktito-c.exe runs outside the shell it was
+# winpthreads, linked in, so that piquito-c.exe runs outside the shell it was
 # built in with nothing beside it; and MinGW's own printf, since a
 # toolchain on the old msvcrt runtime has none that knows %zu (UCRT's does,
 # and its output is the same bytes either way: check-c on the Core 3 304).
@@ -142,7 +142,7 @@ OPT     ?= -O3
 CFLAGS  ?= $(OPT) $(TUNE) -std=c11 -ffp-contract=off -fno-math-errno -Wall -Wextra -Wpedantic
 LDLIBS  ?= -lm $(PTHREAD) $(PLATLIBS)
 
-# make PROFILE=1: `pktito-c bench` also prints what each stage costs. Timing a
+# make PROFILE=1: `piquito-c bench` also prints what each stage costs. Timing a
 # stage at a time costs a little; quote bench without it.
 ifeq ($(PROFILE),1)
   CFLAGS += -DPK_PROFILE
@@ -241,10 +241,10 @@ build.opts: FORCE
 	@[ "$$(cat $@ 2> /dev/null)" = "$(BUILD_OPTS)" ] || echo "$(BUILD_OPTS)" > $@
 FORCE:
 
-.DEFAULT_GOAL := pktito-c
+.DEFAULT_GOAL := piquito-c
 
-# pktito-c's own beside the library: models.json's editions (core/editions.h)
-pktito-c: core/cli.o core/editions.o core/catalog.o $(LIB_OBJ)
+# piquito-c's own beside the library: models.json's editions (core/editions.h)
+piquito-c: core/cli.o core/editions.o core/catalog.o $(LIB_OBJ)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
 libpktito.a: $(LIB_OBJ)
@@ -252,13 +252,13 @@ libpktito.a: $(LIB_OBJ)
 
 # The library as a shared object, for a language that loads one: Python's
 # ctypes, Node's koffi, C#'s P/Invoke (examples/README.md). Its objects are
-# compiled again, beside the others as *.pic.o, so that ./pktito-c and
+# compiled again, beside the others as *.pic.o, so that ./piquito-c and
 # libpktito.a stay what they were: with -fPIC, which ELF needs and macOS has
 # by default, and without it for a DLL, which Windows relocates as it loads
-# and which takes in winpthreads as pktito-c.exe does. Every name in the
+# and which takes in winpthreads as piquito-c.exe does. Every name in the
 # library is pk_'s, so it exports them all, as libpktito.a does; core/pktito.h,
 # wav.h and resample.h say which are the interface. It runs level with
-# ./pktito-c under gcc and clang on the 9950X, once the int8 products take
+# ./piquito-c under gcc and clang on the 9950X, once the int8 products take
 # their thread-local copies' addresses once a call (backend/avx2/kernels.c,
 # zmm_xoff; CLIMB.md, 2026-10-27).
 ifeq ($(UNAME_S),Darwin)
@@ -396,7 +396,7 @@ benches: $(BENCHES)
 # WAV reader on its own; a WAV and a model under a name past ASCII, through
 # the library and through the CLI's arguments (a path is UTF-8 everywhere);
 # the CLI on the tiny models' 35 s recording, which it cuts into chunks,
-# with --speakers too; and Silero's test.wav through ./pktito-c. Its VAD
+# with --speakers too; and Silero's test.wav through ./piquito-c. Its VAD
 # probabilities must be tests/data/test.probs.txt exactly - vadito's bits,
 # which vadito holds to onnxruntime - and its transcripts, every token and
 # its time, the bytes in test.v2.json and test.v3.json, which ref wrote, and
@@ -413,7 +413,7 @@ benches: $(BENCHES)
 # tests/check-c.sh, so
 # that a board without make, Android over adb, runs the same ones, and
 # tests/check-c.ps1 runs them on Windows without MSYS2.
-check-c: pktito-c $(TESTS) examples/transcribe
+check-c: piquito-c $(TESTS) examples/transcribe
 	@MODEL=$(MODEL) sh tests/check-c.sh
 
 # The half that needs Python and NeMo's checkpoints to compare with: the
@@ -433,7 +433,7 @@ tests/rscheck: tests/rscheck.c core/resample.o core/os.o $(BACK_OBJ)
 # transformers' float32 tokens for the nano checkpoint, no dither
 # (tools/cohere_golden.py --dither 0), over ls200 and five FLEURS sets
 COHERE_GOLDEN ?= models/corpus/cohere-nano-nodither.jsonl
-check-python: pktito-c $(PYTESTS) tests/cocheck
+check-python: piquito-c $(PYTESTS) tests/cocheck
 	@$(PYTHON) tools/catalog.py --check || exit 1
 	@if [ -n "$(SILERO)" ]; then SILERO=$(SILERO) $(PYNEMO) -W ignore tests/segcheck.py tests/segcheck || exit 1; \
 	else echo "segcheck: no silero-vad checkout in $(SRC) - skipped"; fi
@@ -443,11 +443,11 @@ check-python: pktito-c $(PYTESTS) tests/cocheck
 	  if [ -f $$n ] && [ -f $$f ]; then $(PYNEMO) tests/tokcheck.py tests/tokcheck $$n $$f || exit 1; \
 	  else echo "tokcheck: no $$n or $$f - skipped"; fi; done
 	@if [ -d models/corpus/ls200 ] && [ -f models/corpus/qc-v2-ls200.json ]; then \
-	  $(PYTHON) tests/wercheck.py ./pktito-c models/parakeet-tdt-0.6b-v2.pkf models/corpus/ls200 \
+	  $(PYTHON) tests/wercheck.py ./piquito-c models/parakeet-tdt-0.6b-v2.pkf models/corpus/ls200 \
 	    --against models/corpus/qc-v2-ls200.json || exit 1; \
 	else echo "wercheck: no models/corpus/ls200 - skipped"; fi
 	@if [ -d models/corpus/fleurs-de_de ] && [ -f models/corpus/qc-v3-fleurs.json ]; then \
-	  $(PYTHON) tests/wercheck.py ./pktito-c models/parakeet-tdt-0.6b-v3.pkf models/corpus/fleurs-*_* \
+	  $(PYTHON) tests/wercheck.py ./piquito-c models/parakeet-tdt-0.6b-v3.pkf models/corpus/fleurs-*_* \
 	    --against models/corpus/qc-v3-fleurs.json || exit 1; \
 	else echo "wercheck: no models/corpus/fleurs-* - skipped"; fi
 	@if [ -f $(COHERE_GOLDEN) ] && [ -f models/cohere-transcribe-2.0-nano.pkf ]; then \
@@ -484,12 +484,12 @@ check-sanitize: $(if $(filter 1,$(ANE)),tests/ane-san.o)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_EMBED)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_COHERE)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/wavcheck-san tests/wavcheck.tmp
-	# pktito-c down a pipe, transcribed as it is read: a chunk's speech and
+	# piquito-c down a pipe, transcribed as it is read: a chunk's speech and
 	# words are kept past pk_asr_transcribe's fn there (core/cli.c, keep_late)
-	$(CC) $(SAN) -std=c11 -ffp-contract=off -Wall -Wextra $(PLATFLAGS) $(INC) -o tests/pktito-c-san \
+	$(CC) $(SAN) -std=c11 -ffp-contract=off -Wall -Wextra $(PLATFLAGS) $(INC) -o tests/piquito-c-san \
 	  core/cli.c core/editions.c core/catalog.c $(LIB_SRC) backend/ref/kernels.c backend/kernels.c $(LDLIBS)
-	ASAN_OPTIONS=detect_leaks=0 ./tests/pktito-c-san --cpu --json -m $(TINY) - < tests/data/test.wav > /dev/null
-	cat tests/data/test.wav | ASAN_OPTIONS=detect_leaks=0 ./tests/pktito-c-san --cpu --json -m $(TINY) - > /dev/null
+	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --json -m $(TINY) - < tests/data/test.wav > /dev/null
+	cat tests/data/test.wav | ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --json -m $(TINY) - > /dev/null
 
 # The thread pool and every pass split over it, under ThreadSanitizer: a
 # transcription and a stream on six threads, and a transcription in chunks
@@ -536,13 +536,13 @@ check-math: tests/mathcheck
 
 # The examples in other languages (examples/README.md), through the shared
 # library or the archive: each whose language is here must print test.wav's
-# transcript as ./pktito-c --no-context --no-retry does, as check-c holds
+# transcript as ./piquito-c --no-context --no-retry does, as check-c holds
 # examples/transcribe to it, and one whose language is not is skipped with a
 # line (examples/check.sh). With ENCODER, an NPU's (--encoder), the CLI and
 # every example run on it, examples/transcribe too.
 # Apart from check, since they are examples of the wiring, not the library:
 # a language missing or changed on a board is no reason to hold up a commit.
-check-ffi: pktito-c libpktito.a $(SHLIB) $(if $(ENCODER),examples/transcribe)
+check-ffi: piquito-c libpktito.a $(SHLIB) $(if $(ENCODER),examples/transcribe)
 	@sh examples/check.sh $(MODEL) "$(PYTHON)" "$(ENCODER)"
 
 # --------------------------------------------------------------- fuzzing ----
@@ -633,9 +633,9 @@ BENCH ?= tests/data/test.wav
 remote:
 	@[ -n "$(HOST)" ] || { echo "make remote HOST=user@board"; exit 1; }
 	rsync -a --copy-dirlinks --delete --exclude .venv --exclude .venv-nemo --exclude .git \
-	  --exclude '*.o' --exclude '*.d' --exclude /pktito-c --exclude /pktito --exclude 'models/src' \
+	  --exclude '*.o' --exclude '*.d' --exclude /piquito-c --exclude /pktito --exclude 'models/src' \
 	  --exclude 'models/corpus' --exclude '/tests/*check' --exclude /build ./ $(HOST):$(RDIR)/
-	ssh $(HOST) 'cd $(RDIR) && make -s clean && make -s -j4 $(if $(BACKEND),BACKEND=$(BACKEND)) check-c MODEL=$(MODEL) && ./pktito-c bench -m $(MODEL) $(BENCH)'
+	ssh $(HOST) 'cd $(RDIR) && make -s clean && make -s -j4 $(if $(BACKEND),BACKEND=$(BACKEND)) check-c MODEL=$(MODEL) && ./piquito-c bench -m $(MODEL) $(BENCH)'
 
 # The same loop for an Android device, over adb: the tree cross-built here
 # with the NDK's clang for the device's ABI, the programs, test data and
@@ -654,7 +654,7 @@ ptx:
 .PHONY: FORCE models shared shaders ptx check-c check-sanitize check-math check-ffi fuzz fuzz-corpus fuzz-smoke fuzz-run fuzz-max fuzz-replay remote adb clean benches
 
 clean:
-	rm -f pktito-c pktito libpktito.a libpktito.so libpktito.dylib libpktito.dll examples/transcribe build.opts
+	rm -f piquito-c pktito libpktito.a libpktito.so libpktito.dylib libpktito.dll examples/transcribe build.opts
 	rm -f core/*.o core/*.d npu/*.o npu/*.d gpu/*.o gpu/*.d backend/*.o backend/*.d backend/*/*.o backend/*/*.d tests/*.o tests/*.d $(TESTS) $(PYTESTS) $(BENCHES)
 	rm -f tests/*-san tests/poolcheck-tsan tests/pktito-tsan tests/tsan-*.o tests/ane-san.o tests/*.tmp tests/pkfcheck.wav tests/pkfcheck.json
 	rm -rf tests/*.dSYM tests/pathcheck-* build/android-*

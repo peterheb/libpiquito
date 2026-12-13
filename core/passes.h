@@ -11,7 +11,7 @@
 
 /* make PROFILE=1: wall time in each stage of a transcription, a
  * diarization or an embedding, read on the calling thread around whole
- * passes, never inside a kernel, and printed by `pktito-c bench`. The
+ * passes, never inside a kernel, and printed by `piquito-c bench`. The
  * diarizer's stages are the recognizer's where the work is the same; the
  * head and the cache are its own. The speaker embedder's (core/embed.c)
  * are a kernel each, so that a stage's time is a kernel's to tune: its

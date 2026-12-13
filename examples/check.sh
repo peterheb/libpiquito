@@ -1,6 +1,6 @@
 #!/bin/sh
 # make check-ffi: each example whose language is here, built and run on
-# test.wav, its transcript held to ./pktito-c's without the context and the
+# test.wav, its transcript held to ./piquito-c's without the context and the
 # retry, as check-c holds examples/transcribe's; one whose language is not
 # here is skipped with a line. With ENCODER, an NPU's, the CLI (--encoder) and
 # every example, examples/transcribe too, run their encoder on it. Run from
@@ -8,7 +8,7 @@
 # examples/check.sh MODEL PYTHON [ENCODER]
 model=$1 python=$2 encoder=$3 wav=tests/data/test.wav
 # the examples write a chunk a line, the CLI a sentence: the words held in order
-want=$(./pktito-c --no-context --no-retry -m "$model" ${encoder:+--encoder "$encoder"} "$wav") || exit 1
+want=$(./piquito-c --no-context --no-retry -m "$model" ${encoder:+--encoder "$encoder"} "$wav") || exit 1
 want=$(printf '%s\n' "$want" | tr -s '\n' ' ')
 status=0
 
@@ -27,7 +27,7 @@ skip() { echo "examples/$1: $2 - skipped"; }
 fail() { echo "examples/$1: FAIL - $2"; status=1; }
 
 if [ -n "$encoder" ]; then
-    # Windows: QNN's files beside pktito-c and libpktito.dll reach the
+    # Windows: QNN's files beside piquito-c and libpktito.dll reach the
     # programs of C, Go and Rust, in folders of their own, on PATH
     case $(uname -s) in MINGW* | MSYS* | UCRT* | CLANG*) PATH=$PWD:$PATH ;; esac
     check transcribe "the library alone" ./examples/transcribe

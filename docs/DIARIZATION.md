@@ -576,7 +576,7 @@ scores "AMI Test MHM" against, and BUT's, from AMI's manual annotations
 (BUTSpeechFIT/AMI-diarization-setup at 2509d89, only_words, Apache-2.0).
 And the nine synthetic conversations of section 8, rebuilt from the same
 LibriSpeech chapters at the same seeds: the same lengths and, from
-pktito-c, the same word counts as before.
+piquito-c, the same word counts as before.
 
 Float32 itself first. Against NTT's references, no collar, overlap scored,
 it makes 9.19% DER on AMI's 16 meetings, where the card gives 9.25% for
@@ -692,7 +692,7 @@ out. DiPCo's evaluation set, which the card's training data also leaves
 out (it lists DiPCo's development set), was not fetched; its licence is
 unchecked.
 
-The recordings, both references, pktito-c's words, every run's
+The recordings, both references, piquito-c's words, every run's
 probabilities and the scripts that fetched and made them are on the 9950X
 in ~/diar-int8 (ami/ and synth/, asr/, corpus/ with a directory per set of
 references, cache/ with one per configuration, results/ with
@@ -713,7 +713,7 @@ recordings with float32's cuts, 2 min in two processes (2.8 GB).
 ### The C, measured the same way (2026-11-09)
 
 The engine's C (core/diar.c and the kernels as 897d54c left them; its rows
-as `pktito-c probs` prints them for a diarizer's model, avx512-vnni on the
+as `piquito-c probs` prints them for a diarizer's model, avx512-vnni on the
 9950X, which are ref's bits; `probs --no-hold` since 19ad40b, which has
 `probs` print pk_diar_run_held's rows without it), scored by diarquant.py
 (`--configs rows:DIR`) against the same float32 runs, beside the rule's
@@ -817,7 +817,7 @@ key a float32 sum over the step's frames in their order, the queries and
 the keys through `pk_k_quantize`, the product `pk_k_gemm_q8`, the same
 bits on every backend. It changes ref's bits, every board's with them, so
 it was taken on the boards' times: the diarizer with float scores and
-with these, `pktito-c bench` by turns, medians in seconds, on 2026-11-24
+with these, `piquito-c bench` by turns, medians in seconds, on 2026-11-24
 (backend/neon-dp/CLIMB.md has the rounds):
 
 | float scores to int8            | backend, threads     | the ten minutes                                        | test.wav on one thread |
@@ -853,7 +853,7 @@ are off the unit and one thread alone is 1 to 2% slower.
 The tables above are diarquant.py's rounding, which the C's differs from
 at float32's own rounding (the mean's order of summing, a reciprocal where
 numpy divides). So the C's rows were scored as the rule's were in "The C,
-measured the same way": the model's own rows, `pktito-c probs --no-hold`,
+measured the same way": the model's own rows, `piquito-c probs --no-hold`,
 before the scores were int8 (299d03a) and with them (3276708),
 `avx512-vnni` on the 9950X at 16 threads (gcc 15.2), under
 `--configs rows:DIR` against the same float32 runs, on 2026-11-24. Under
@@ -900,7 +900,7 @@ att-synth.json, scripts/run_att.sh. The 100 runs took 3,831 s at five
 jobs. The C's own rows are `rows-299d03a-nohold/` and
 `rows-3276708-nohold/` there, scored in `results/nohold-*.json`; the held
 ones `rows-299d03a/` and `rows-3276708/`, in `results/before-*.json` and
-`results/qk8c-*.json`, 81 s of `pktito-c probs` for the 25 recordings.
+`results/qk8c-*.json`, 81 s of `piquito-c probs` for the 25 recordings.
 
 ## 7. What it costs
 
@@ -915,7 +915,7 @@ as encoder.c's att_item does it without the position half,
 `pk_k_layernorm`, `pk_k_softmax`, the rotation as a plain loop, and
 `pk_k_silu` timed where `pk_k_gelu` would be. Its
 stages run at the encoder's own rates: the feed-forward at 3.0 trillion
-multiply-adds a second and the attention at 1.3, where `pktito-c bench`'s
+multiply-adds a second and the attention at 1.3, where `piquito-c bench`'s
 profile of pktito's encoder at v2's shapes gives 2.6 to 3.2 and 1.2.
 
 | a step (the run of 44.6 ms)           | ms   |     |
@@ -932,7 +932,7 @@ profile of pktito's encoder at v2's shapes gives 2.6 to 3.2 and 1.2.
 
 The cache is 264 of the step's 684 frames, so every step pays to attend to
 it again, and the attention's share grows with it. v2, measured the same
-way: pktito's encoder at its shapes over 609 frames, 47 ms (`pktito-c
+way: pktito's encoder at its shapes over 609 frames, 47 ms (`piquito-c
 bench`, features and subsampling included), and its Transformer and head in
 the scratch program, 7.8 to 8.2 ms: 55 ms a step. Parakeet v2 takes 225 ms
 for test.wav's minute in the same session.
@@ -985,7 +985,7 @@ Snapdragon X Elite laptop under Windows, whose first run of a process is
 one process of two with the turns in alternation, 40% slower, and its
 twelve in 7 of 7 with them so.
 Measured on 2026-11-24 over ten minutes of sound (test.wav ten times over,
-`pktito-c bench`): an M5 Ultra keeps its twelve fast cores, 1.25 s where
+`piquito-c bench`): an M5 Ultra keeps its twelve fast cores, 1.25 s where
 its 36 cores take 1.81; a GB10 its ten X925s, 1.93 s against its twenty's
 2.50; a Galaxy S24 six of its eight, 7.69 s against 8.67; a base M4 keeps
 all ten, 2.17 s against its four fast cores' 2.81, and an M4 Pro all
@@ -997,7 +997,7 @@ The turns are run once a diarizer, and the recording they are run in pays
 for the side that loses: 0.03 s on the base M4 and 0.08 to 0.09 s on the M5
 Ultra, one recording against the same with its count given; on a Galaxy
 S24 0.06 to 0.15 s by a bench's first run, and 0.3 to 0.4 s by one
-recording a process, whose rounds differ by as much. `pktito-c bench -v`
+recording a process, whose rounds differ by as much. `piquito-c bench -v`
 prints each of its five runs, the first with the turns in it; and
 `pk_diar_settled` says when the count is the diarizer's choice made, for a
 program that makes a diarizer a recording and would keep the count.
@@ -1040,7 +1040,7 @@ takes the recording as one float array, so the fix is an API decision - a
 libpktito has put it to Peter as its own card, outside this plan's stages.
 
 On main since (2026-11-16, the merge of this branch): the fix is pk_audio,
-a recording read a stretch at a time, and pktito-c reads a file that way
+a recording read a stretch at a time, and piquito-c reads a file that way
 for the transcriber and, with --speakers, for the diarizer too, 4 s at a
 time through pk_diar_feed (core/cli.c's `hear`), whose rows are those of
 the whole recording at once: on a 37-minute podcast on a 9950X the same
@@ -1058,7 +1058,7 @@ floats 220:
   and the recognizer's work, 49.
 - `--speakers` adds the diarizer's file, 96 MB, and its rows, 11 MB an
   hour. Its state, 34 MB at four threads, stayed beside the recognizer's
-  through the transcription until pktito-c freed it first: 978 MB at the
+  through the transcription until piquito-c freed it first: 978 MB at the
   peak on the 9950X and 971 on a Pi 5, from 1,012 and 1,005, the
   transcript the same bytes.
 - A Pi 3B+ has 757 MB free, and its swap is zram, memory compressed with
@@ -1138,7 +1138,7 @@ conversations go - and Nemotron 3 was trained on mixtures made from
 LibriSpeech's 960 training hours (its card), other readers but this kind of
 recording, so this measures the pipeline, not the model. NeMo's output in
 the 30.4 s configuration (Nemotron 3 at cd61689, v2 at 3.0.0), DER on a 10
-ms grid, pktito-c's transcripts (Parakeet v2):
+ms grid, piquito-c's transcripts (Parakeet v2):
 
 Nemotron 3:
 
@@ -1212,7 +1212,7 @@ and then in C):
 The 5 are the episodes' unheard words ("The", "you", "you", "on.", "it."
 in one, each a one-word turn of the first speaker inside another's
 sentence), and each goes to the speaker around it, the right one. In C,
-pktito-c with core/speakers.c's change against 149c726's own transcripts:
+piquito-c with core/speakers.c's change against 149c726's own transcripts:
 the same 5 words, no other, 146 turns to 137 and 13 changes inside a
 sentence to 6 (numpy recomputes NeMo's rule to all but 2 of the words, so
 its counts above are 2 lower). Of the
@@ -1236,7 +1236,7 @@ pktito takes that part alone (speakers.py's "pktito"; core/speakers.c).
 
 ### Without the floor, on the synthetic conversations (2026-11-16)
 
-The nine conversations above again, in C: pktito-c --speakers --json with
+The nine conversations above again, in C: piquito-c --speakers --json with
 v2 and the int8 diarizer on a 9950X, diar 149c726's build (NeMo's rule)
 against the merge's (no floor). A word's true speaker is the reference
 turn it overlaps most, else the nearest, and each heard speaker is the

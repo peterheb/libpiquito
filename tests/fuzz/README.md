@@ -63,7 +63,7 @@ is reproduced with `build/fuzz/<target> findings/<id>/input`.
   `pk_wav_seekable` takes: its frames and status must be the front to back
   read's, and a read from each of five frames that read's samples there. And
   the `fmemopen` stream, which can't seek, has its samples copied into an
-  empty memfd (`pk_wav_spool`, as pktito-c copies a pipe's), which must give
+  empty memfd (`pk_wav_spool`, as piquito-c copies a pipe's), which must give
   the same.
 - `resample` makes bounded rate pairs and arbitrary float bit patterns. The
   output sent in one call and in fuzz-selected pieces must have the same bits,

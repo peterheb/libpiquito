@@ -1,4 +1,4 @@
-"""models.json as core/catalog.c, the table pktito-c reads (core/editions.h).
+"""models.json as core/catalog.c, the table piquito-c reads (core/editions.h).
 
 models.json catalogs the model files models.pktito.net serves, and the
 hardware each edition of a model runs on. pktito-app builds its own
@@ -18,9 +18,9 @@ holds choose()'s rules to:
 A model has:
 - a name;
 - its task: transcribe, diarize or embed (a speaker embedder: a voice as
-  numbers, pktito-c embed);
-- its status: stable, offered by default, or preview, which pktito-c
-  models --all lists and pktito-c runs only when it is named;
+  numbers, piquito-c embed);
+- its status: stable, offered by default, or preview, which piquito-c
+  models --all lists and piquito-c runs only when it is named;
 - a transcriber's pick, how a first run may choose it for a language
   picks (below) name no model for (core/editions.h, ed_best): default (absent), fill, where no default model
   lists the language or the fill measures lower than it, or manual, only when named
@@ -66,7 +66,7 @@ The rules:
 - An edition's id appears in its model once.
 - A file is its bytes and a SHA-256, the same wherever its name appears.
 - A QNN chip is five numbers, with the systems it runs on. A QNN edition
-  carries a check: the SHA-256 of pktito-c's transcript of
+  carries a check: the SHA-256 of piquito-c's transcript of
   tools/qnn/check.wav (its plain output, a sentence a line) with that graph,
   on the chip it was compiled for. Another chip of the same Hexagon (ed_fit
   2) gives that graph's bytes too where it runs it well (tools/qnn/CLIMB.md,
@@ -401,7 +401,7 @@ def picked(d, m, cls):
 
 def write(d, src, prefix):
     out = [
-        f"/* {src} as C, for pktito-c (core/editions.h): written by",
+        f"/* {src} as C, for piquito-c (core/editions.h): written by",
         " * tools/catalog.py, which make check-python holds this file to. Edit",
         f" * {src} and run python3 tools/catalog.py, not this. */",
         '#include "editions.h"',

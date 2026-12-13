@@ -657,7 +657,7 @@ void q8_blocks4_qb32(float32x4_t f[4][2], const int8_t *g, const int8_t *const *
          * alignment inside a function that saves registers: "Failed to
          * evaluate function length in SEH unwind info", from this or from
          * its own -falign-loops=16. There the loop lands where the linker
-         * puts it: 16 bytes into a line in pktito-c.exe, on one in
+         * puts it: 16 bytes into a line in piquito-c.exe, on one in
          * tests/kcheck.exe. */
 #ifndef _WIN32
         ".p2align 6\n"

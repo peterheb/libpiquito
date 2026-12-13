@@ -2,7 +2,7 @@
 *.d
 /build.opts
 /pktito
-/pktito-c
+/piquito-c
 /build/
 /models/
 /tests/kcheck
@@ -22,7 +22,7 @@
 /tests/pkfcheck.json
 /tests/wavcheck
 /tests/wavcheck-san
-/tests/pktito-c-san
+/tests/piquito-c-san
 /tests/capcheck
 /tests/langcheck
 /tests/markcheck
@@ -65,7 +65,7 @@ CLAUDE.local.md
 /examples/rust/target/
 /examples/node/node_modules/
 *.exe
-# QNN's runtime, staged beside pktito-c.exe: Qualcomm's to distribute, not this tree's
+# QNN's runtime, staged beside piquito-c.exe: Qualcomm's to distribute, not this tree's
 /Qnn*.dll
 /libQnn*.so
 /libqnn*.cat

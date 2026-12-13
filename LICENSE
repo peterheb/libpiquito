@@ -47,7 +47,7 @@ Commons Attribution 4.0 International license
 Whoever shares one shares those weights, modified, and owes their maker
 what its license asks: CC-BY-4.0's attribution, or Apache-2.0's notice that
 the files were changed. Every such file carries it in its "notice" metadata
-(`pktito-c info` prints it). The Parakeet architectures core/ implements are
+(`piquito-c info` prints it). The Parakeet architectures core/ implements are
 NeMo's (https://github.com/NVIDIA-NeMo/NeMo, Apache-2.0), reimplemented from
 their descriptions and their code's arithmetic, without NeMo's code.
 

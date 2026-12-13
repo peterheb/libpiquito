@@ -75,7 +75,7 @@ const pk_kernels *const pk_kernels_built[] = {
 /* The choice, made once and kept: by the first pk_model_load, on its
  * thread, before a transcriber's threads run a kernel (core/model.c), or by
  * the first kernel called in a program that loads no model. Its probes run
- * once a process, where a pktito-c run on the M4 mini had run neon-i8mm's
+ * once a process, where a piquito-c run on the M4 mini had run neon-i8mm's
  * eleven times, ten at once on its first job's threads
  * (backend/neon-dp/CLIMB.md, 2026-11-07); a thread that asks while another
  * makes it waits for that one's. A PKTITO_KERNELS that cannot be had is

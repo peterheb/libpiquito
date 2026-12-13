@@ -11,7 +11,7 @@ guest who arrives late, and puts them on someone else's.
 speech out of the eight, and joins two numbers that are one voice. It has
 two parts: a rewind while the recording plays, and a join check at its end.
 On those 100 episodes it hears 9.9% more audio than the recording on
-average and 44% at most. pktito-c's speakers go by it, and `--no-hold`
+average and 44% at most. piquito-c's speakers go by it, and `--no-hold`
 gives the model's own rows; nothing here changes what `pk_diar_run`
 computes. tools/shortspk/rewind.py is the reference for the rule, as
 tools/pktito_tools/reference.py is for the model: on the 100 episodes the
@@ -148,7 +148,7 @@ splits for twice the cost.
   a speaker under a minute not yet settled, and no further than the budget
   allows, so the states before both are dropped (core/hold.c, `keep`).
   Keeping every state was 83 MB an hour. On the 100 episodes the peak
-  memory of `pktito-c probs`, model included, went from 149-280 MB to
+  memory of `piquito-c probs`, model included, went from 149-280 MB to
   141-210 MB, the rows the same bits, and no rewind reached a dropped
   state. One that did would go back to the last state kept and hear the
   stream from there: the same rows, later.
@@ -160,13 +160,13 @@ splits for twice the cost.
   however the recording comes and the rows are asked for (on conv2.wav in
   check-c; on a Pivot episode with 13 held stretches, by hand).
 - The audio is read again: where the diarizer goes back, and for the
-  clips. pktito-c copies a pipe to a scratch file as it already did.
+  clips. piquito-c copies a pipe to a scratch file as it already did.
 - A held speaker's words are still transcribed. One that lands on no
   speaker has no number: its rows are 0 in every column, where
   `pk_speakers`, NeMo's rule, gives a word to the first of equals, column
   0, the first speaker heard. `pk_held_others` takes those words back: a
   word whose middle is in a held stretch with no number is no one's.
-  pktito-c names their turns `Other: ` and writes them `"speaker": 0` in
+  piquito-c names their turns `Other: ` and writes them `"speaker": 0` in
   its JSON, with `{"id": 0, "name": "Other", "other": true}` last in
   `speakers` (2026-12-06; before, a turn with no name and no `speaker`,
   which read as a fault in the apps and could not be told from a

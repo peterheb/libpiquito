@@ -1,6 +1,6 @@
-"""pktito-c's speaker embeddings against the official PyTorch ReDimNet2's.
+"""piquito-c's speaker embeddings against the official PyTorch ReDimNet2's.
 
-    python tests/embedcheck.py ./pktito-c model.pkf UPSTREAM clip.wav...
+    python tests/embedcheck.py ./piquito-c model.pkf UPSTREAM clip.wav...
         [--save out.npz]
 
 UPSTREAM is a checkout of github.com/PalabraAI/redimnet2 at v1.0.0 (its
@@ -10,7 +10,7 @@ weights (tools/pktito_tools/redimnet2.py, read_state: a q8 kernel expanded
 to float32 as the engine expands it), so the two run the same numbers and
 differ only in arithmetic: float32 both, in different orders, with
 different exp, log and tanh. Each clip is a 16 kHz mono WAV, embedded by
-`pktito-c embed` and by PyTorch, the latter's scaled to length 1 as the
+`piquito-c embed` and by PyTorch, the latter's scaled to length 1 as the
 engine's is. Prints the least and median cosine between the two, and the
 largest difference in any coordinate; --save writes both sets of
 embeddings (they are derived from the clips: keep them where the clips

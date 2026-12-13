@@ -8,21 +8,21 @@ a speech recognizer runs from end to end. It turns a recording into
 punctuated text with a time for every word, cuts long recordings at their
 pauses, writes subtitles, and can say who said what, all on the device.
 
-`pktito-c` is its command-line program, and the Piquito apps for desktop
+`piquito-c` is its command-line program, and the Piquito apps for desktop
 and phone are built on the same library.
 
 ## Try it
 
 ```sh
-make                        # pktito-c, with every CPU backend of this machine's family
-./pktito-c models           # the commands that fetch the models this machine runs
+make                        # piquito-c, with every CPU backend of this machine's family
+./piquito-c models           # the commands that fetch the models this machine runs
 curl -fL --create-dirs -o models/cohere-transcribe-2.0-nano.pkf \
     https://models.pktito.net/964822bbf938/cohere-transcribe-2.0-nano.pkf
-./pktito-c talk.wav         # the transcript, a sentence a line
+./piquito-c talk.wav         # the transcript, a sentence a line
 ```
 
-`./pktito-c models` prints a `curl` line for each model, in the edition for
-this machine's CPU or NPU; pktito-c finds a model in models/, and `-m` picks
+`./piquito-c models` prints a `curl` line for each model, in the edition for
+this machine's CPU or NPU; piquito-c finds a model in models/, and `-m` picks
 one where models/ holds several. Parakeet v2 and v3 can also be converted
 from NVIDIA's checkpoints and Silero's VAD, by a converter in Python whose
 only dependency is numpy:
@@ -38,17 +38,17 @@ make models                 # models/parakeet-tdt-0.6b-v2.pkf, the file models.p
 Then:
 
 ```sh
-./pktito-c --json talk.wav               # the transcript as JSON, every word with its time
-./pktito-c --srt talk.wav > talk.srt     # subtitles (--vtt for WebVTT)
-./pktito-c --speakers talk.wav           # who said what, with nemotron-3-diarization.pkf in models/
-./pktito-c --language de talk.wav        # tell a Cohere model the language
-ffmpeg -i talk.mp4 -f wav - | ./pktito-c -                          # any format ffmpeg reads
-arecord -f S16_LE -r 16000 -c 1 -t wav | ./pktito-c --stream -      # live, a line at each pause
-./pktito-c bench talk.wav                # this machine's speed
-./pktito-c --help                        # everything else
+./piquito-c --json talk.wav               # the transcript as JSON, every word with its time
+./piquito-c --srt talk.wav > talk.srt     # subtitles (--vtt for WebVTT)
+./piquito-c --speakers talk.wav           # who said what, with nemotron-3-diarization.pkf in models/
+./piquito-c --language de talk.wav        # tell a Cohere model the language
+ffmpeg -i talk.mp4 -f wav - | ./piquito-c -                          # any format ffmpeg reads
+arecord -f S16_LE -r 16000 -c 1 -t wav | ./piquito-c --stream -      # live, a line at each pause
+./piquito-c bench talk.wav                # this machine's speed
+./piquito-c --help                        # everything else
 ```
 
-pktito-c reads WAV and AIFF at any sample rate and channel count. On
+piquito-c reads WAV and AIFF at any sample rate and channel count. On
 Linux and Windows it uses the GPU when the GPU is faster for the model:
 through CUDA on an NVIDIA GPU from the RTX 30 series (Ampere) on, through
 Vulkan on any other. `--cpu` keeps it on the CPU.
@@ -56,9 +56,9 @@ Vulkan on any other. `--cpu` keeps it on the CPU.
 On Windows, build in an [MSYS2](https://www.msys2.org) UCRT64 shell
 (`pacman -S make diffutils mingw-w64-ucrt-x86_64-gcc`), or CLANGARM64 on
 Windows on Arm (`pacman -S make diffutils mingw-w64-clang-aarch64-clang`);
-pktito-c.exe then runs from cmd or PowerShell. Neither shell expands
+piquito-c.exe then runs from cmd or PowerShell. Neither shell expands
 `*.wav` for a program, so in PowerShell give the names with
-`.\pktito-c (Get-ChildItem *.wav).FullName`.
+`.\piquito-c (Get-ChildItem *.wav).FullName`.
 
 ## The models
 
@@ -121,7 +121,7 @@ Rust and Node.
 ## License
 
 The code is MIT (LICENSE). Each model file carries its own licence and its
-notices in its metadata (`pktito-c info`): Cohere Transcribe 2 is Cohere's,
+notices in its metadata (`piquito-c info`): Cohere Transcribe 2 is Cohere's,
 under Apache-2.0; Parakeet Ultra (Moondream's) and Parakeet v2 and v3
 (NVIDIA's) are under CC-BY-4.0; Nemotron 3 Diarization is NVIDIA's, under
 OpenMDW-1.1; ReDimNet2 B4, which tells voices apart across recordings, is

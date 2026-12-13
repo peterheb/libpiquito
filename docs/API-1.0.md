@@ -134,7 +134,7 @@ const char *pk_language_guess(const char *text, const pk_word *w, size_t n);   /
 Gone: `pk_text` and `pk_words` (a chunk has its text and words),
 `pk_model_frame_seconds` for a recognizer (`time_step_s`),
 `pk_chunk_out.at_frame`, `pk_model_info`'s transducer fields from the
-public header (`pktito-c info` prints from the file), every `pk_cohere_*`
+public header (`piquito-c info` prints from the file), every `pk_cohere_*`
 and `pk_qwen_*` name, `pk_model_cohere`, `pk_model_speakers` and
 `pk_embed_dim` as the way to tell a task (`caps.task`). `pk_piece` stays
 for printing a token, as bytes with a length.
@@ -202,7 +202,7 @@ where they came from, with `"from": null` and no `start`/`end` where a
 model has none; a chunk's `tokens` under -v alone, each `{"id", "start",
 "end"}` with `"bytes"` in hex where a piece is not UTF-8 alone. `--stream
 --json` begins with a line `{"format": "piquito-stream/1", "models": ...,
-"asked": ...}` before its stretches. `pktito-c speakers --json` is
+"asked": ...}` before its stretches. `piquito-c speakers --json` is
 "piquito-speakers/1", its own name for its own shape.
 
 ## Text that is not European
@@ -267,7 +267,7 @@ published models go ("What of it is built" below). The shape:
   most languages that lists it, then the later released, then the
   smaller download. core/editions.c holds the rule and
   tests/editioncheck holds it to a table, as it does `ed_choose`, so
-  pktito-c and the apps pick the same model:
+  piquito-c and the apps pick the same model:
 
 ```c
 const ed_model *ed_best(const char *language, const ed_device *d, int (*can_run)(const ed_edition *));
@@ -289,7 +289,7 @@ lists; on a computer, the 2B for Greek, Arabic, Polish, Portuguese and
 Chinese and nano for the other nine; Parakeet Ultra everywhere for the
 fifteen European languages only Parakeet lists. `ed_best` takes the pick
 for the device's class (a phone is Android or iOS) where that model can
-run there and, in pktito-c, is in models/; any other language, or a pick
+run there and, in piquito-c, is in models/; any other language, or a pick
 that cannot run, falls back to the rule above unchanged.
 
 A model may withhold some of the languages its file lists (models.json's
@@ -337,10 +337,10 @@ EDITION` writes a row. A rate is a fraction (0.0192), not the 0.0 of the
   and the other sixteen, which have none, by its release, the two listing
   the same 25 languages in files 128 bytes apart. Before Ultra had rows
   the rule gave v3 for each, the one model measured, where pktito-app
-  offers Ultra in v3's place. `pktito-c models --all` prints each model's
+  offers Ultra in v3's place. `piquito-c models --all` prints each model's
   vendor and rows.
 
-- pktito-c with several recognizers in models/ and no -m takes
+- piquito-c with several recognizers in models/ and no -m takes
   `--language`'s best of them (`ed_best` over the ones found): v2 for
   `--language en`, v3 for `--language de`, where it stopped and asked for
   -m. A Parakeet is not told a language, so there the flag has chosen
@@ -374,7 +374,7 @@ ask, &heard)`, `pk_asr_run_chunks`, `pk_steps_put` and each
   engine (`pk_ftok`).
 - `pk_sentences`, `pk_captions` and `pk_language_guess` on words;
   `pk_speakers` without a frame.
-- "piquito/1", "piquito-stream/1" and "piquito-speakers/1" from pktito-c.
+- "piquito/1", "piquito-stream/1" and "piquito-speakers/1" from piquito-c.
 
 Against the sketch above, as built:
 
@@ -392,9 +392,9 @@ Against the sketch above, as built:
 - `takes_language` is 0 or 1 (no model must be told), `word_times` 0 or 1
   until an aligner's file exists, so `times.from` is "recognizer" or
   null, and `models` has no `aligner` or `embedder` yet. `streams` is 1
-  for Cohere, since pktito-c's stream is `pk_asr_run` on each stretch
+  for Cohere, since piquito-c's stream is `pk_asr_run` on each stretch
   between pauses and asks nothing more of a model.
-- pktito-c writes each chunk's `tokens` always, not under -v alone:
+- piquito-c writes each chunk's `tokens` always, not under -v alone:
   tests/data's documents hold every backend to ref's token ids and times
   through them. Each is `{"id", "piece", "start", "end"}`, or with
   `"bytes"`, in hex, for `"piece"` where a piece is a byte of a character

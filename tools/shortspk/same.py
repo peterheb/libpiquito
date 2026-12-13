@@ -6,7 +6,7 @@ import os, subprocess, sys, numpy as np
 
 ref = np.load(sys.argv[1])["rows"]
 out = subprocess.run(
-    [os.environ.get("PKTITO_C", "./pktito-c"), "probs", "--diarizer"]
+    [os.environ.get("PKTITO_C", "./piquito-c"), "probs", "--diarizer"]
     + [os.environ["PKTITO_DIARIZER"], sys.argv[2]],
     capture_output=True,
     text=True,

@@ -1,7 +1,7 @@
 # libpktito: notes for agents and contributors
 
 These are the measurements and design history behind Piquito's library and
-its CLI, `pktito-c`, written for agents and contributors; README.md is the
+its CLI, `piquito-c`, written for agents and contributors; README.md is the
 page for people. Each section gives a rule as the code has it, the number
 that justified it, and where that number came from (a CLIMB.md row, a
 check, a commit). Rounds that a later one replaced are in git history and
@@ -21,7 +21,7 @@ recordings with ReDimNet2 B4 (docs/VOICES.md).
 - **Models:** Cohere Transcribe 2 nano (502 MB) and 2B (2,225 MB), Parakeet
   Ultra (648 MB), Parakeet TDT 0.6B v2 (624 MB) and v3 (648 MB); Nemotron 3
   Diarization (100 MB); ReDimNet2 B4 (9 MB). models.json is the catalog;
-  `./pktito-c models --all` lists it.
+  `./piquito-c models --all` lists it.
 - **Backends:** `neon-sme` (SME2's SMOPA, and FMOPA for the attention's
   float products: Apple's M4 and M5, on macOS), `neon-sve` (SVE and I8MM's
   SMMLA: the GB10's X925 and A725), `neon-i8mm` (SMMLA without SVE:
@@ -56,14 +56,14 @@ the CPU picks the first it can run, `neon-sme`, `neon-i8mm` and
 `neon-dp-a76` only where their int8 product times faster on its fastest
 cores; so a binary copied to another machine of the family runs at that
 machine's best (one built on an Alder Lake runs on a Zen 4, one built on a
-Pi 5 on a Pi 3). `./pktito-c info` says what the probe timed, and
+Pi 5 on a Pi 3). `./piquito-c info` says what the probe timed, and
 `PKTITO_KERNELS=neon` runs a given backend, to compare.
 
-On Windows, pktito-c.exe is linked statically and runs from cmd or
+On Windows, piquito-c.exe is linked statically and runs from cmd or
 PowerShell. It reads its arguments in UTF-16 and opens files by those
 names, so a name past the code page opens, and it writes UTF-8 to the
 console. Neither cmd nor PowerShell expands `*.wav` for a program, and
-pktito-c.exe doesn't either, so it says so (core/cli.c, cannot_open).
+piquito-c.exe doesn't either, so it says so (core/cli.c, cannot_open).
 Windows PowerShell 5.1's `>` decodes a program's output in the console's
 code page, so first `[Console]::OutputEncoding = [Text.Encoding]::UTF8`.
 
@@ -80,7 +80,7 @@ samples are kept in a scratch file ($TMPDIR, else /var/tmp): holding an
 hour whole, a Pi 3B+ paged 12,200 times a minute and had not finished after
 100 minutes, and read this way it transcribes the hour with v2 in 61.
 
-pktito-c ends 0, or 1 where the run failed (a file, a model or a device
+piquito-c ends 0, or 1 where the run failed (a file, a model or a device
 that is not there), or 2 where the command line cannot be acted on.
 
 ## How close to the reference
@@ -121,7 +121,7 @@ machine's CPU ("How fast").
 
 AliceBench is the figure for a whole recording: the twelve chapters of
 LibriVox's _Alice's Adventures in Wonderland_ (10,731 s, 2:58:51, as 16 kHz
-WAVs) given to one `./pktito-c -v`, and the time its last line reports, the
+WAVs) given to one `./piquito-c -v`, and the time its last line reports, the
 VAD and the reading of the files in it and the model's load out of it. At
 1.0.0-rc.1 (deaf857), 2026-12-12, each machine's own compiler, through the
 three models 1.0 recommends (Cohere Transcribe 2 nano and 2B, and Parakeet
@@ -298,7 +298,7 @@ unless a run is given an encoder, or a slim model, which has none of its
 own.
 
 An NPU's edition of a model is its slim file, which leaves the encoder out,
-and the encoder made for that hardware. `./pktito-c models` says which
+and the encoder made for that hardware. `./piquito-c models` says which
 edition this machine and this build run, and prints the commands that fetch
 it; `--all` lists every edition, from models.json, the catalog pktito-app
 builds from too. An edition models.json calls a preview is never chosen,
@@ -310,7 +310,7 @@ another of the same Hexagon with at least its VTCM. In the library,
 Node.
 
 On a Mac the Command Line Tools are enough: `make ANE=1`, then
-`./pktito-c models`. The first time a program runs the encoder, Core ML
+`./piquito-c models`. The first time a program runs the encoder, Core ML
 compiles it for the Mac's Neural Engine, 9 s on an M4 mini, and keeps that
 in /Library/Caches/com.apple.aned, about 0.6 GB a program, which only the
 system clears.
@@ -328,18 +328,18 @@ q=qairt/2.51.0.260929
 bsdtar -xf v2.51.0.260929.zip -C ~ $q/include/QNN $q/lib/aarch64-windows-msvc/{QnnHtp,QnnHtpV73Stub}.dll $q/lib/hexagon-v73/unsigned/{libQnnHtpV73Skel.so,libqnnhtpv73.cat}
 make QNN=1 QNN_SDK=~/$q
 cp ~/$q/lib/aarch64-windows-msvc/{QnnHtp,QnnHtpV73Stub}.dll ~/$q/lib/hexagon-v73/unsigned/{libQnnHtpV73Skel.so,libqnnhtpv73.cat} .
-./pktito-c models             # the X Elite's edition: in models/, the lines it prints
-./pktito-c -v talk.wav        # "... the encoder on the Hexagon NPU (models/...x1e80100.qnn)"
+./piquito-c models             # the X Elite's edition: in models/, the lines it prints
+./piquito-c -v talk.wav        # "... the encoder on the Hexagon NPU (models/...x1e80100.qnn)"
 ```
 
 V73's files are the X Elite's; the X2 Elite takes V81's. The four go
-together: beside pktito-c.exe, beside a program that links libpktito.a, or
+together: beside piquito-c.exe, beside a program that links libpktito.a, or
 beside libpktito.dll, or in a folder on PATH, but never in the current
 folder. Without the skel and its .cat beside QnnHtp.dll the NPU runs its
 driver's own older QNN, which refuses the graph ("Can't read future blob"),
 and the error says which is missing. An X Elite's FastRPC writes
 `DSP_INFO UNSUPPORTED_KEY` lines to stderr the first time a process
-reaches the NPU, which pktito-c sends to NUL unless `PKTITO_QNN_LOG` asks
+reaches the NPU, which piquito-c sends to NUL unless `PKTITO_QNN_LOG` asks
 for QNN's messages (core/cli.c, hush_begin).
 
 ## GPU acceleration
@@ -416,7 +416,7 @@ that stays up is back on the GPU without a restart (`gpu/CLIMB.md`,
 reopening it leaves the GPU to Vulkan.
 
 `--cpu`, `--gpu` and `--npu` each name where the encoder runs, one at most,
-and mean that device or nothing: pktito-c says why and exits 1 where it
+and mean that device or nothing: piquito-c says why and exits 1 where it
 cannot, and never runs another quietly. A GPU that fails partway through a
 `--gpu` run leaves the rest to the CPU, so the output is whole, and the run
 says so and ends 1. Without one it chooses (an NPU's edition that is all
@@ -441,13 +441,13 @@ misspelt is not a run believed switched (`core/env.c`).
 
 | Setting                 | Read by     |                                                                         |
 | ----------------------- | ----------- | ----------------------------------------------------------------------- |
-| `PKTITO_MODEL=FILE`     | pktito-c    | the recognizer's model, where no `-m` names one                         |
-| `PKTITO_QNN_CACHE=FILE` | pktito-c    | where `--npu` keeps a graph it builds, and finds it the next time       |
+| `PKTITO_MODEL=FILE`     | piquito-c   | the recognizer's model, where no `-m` names one                         |
+| `PKTITO_QNN_CACHE=FILE` | piquito-c   | where `--npu` keeps a graph it builds, and finds it the next time       |
 | `PKTITO_GPU=0`          | the library | every model off the GPU, whatever the program asks ("GPU acceleration") |
 
 The switches pin what the library would have chosen, or show its working;
 they are for a check or a measurement, and may change between versions.
-`PKTITO_KERNELS=NAME` picks the CPU backend, by the name `pktito-c info`
+`PKTITO_KERNELS=NAME` picks the CPU backend, by the name `piquito-c info`
 prints. `PKTITO_GPU_DEV`, `PKTITO_GPU_TIER` and `PKTITO_GPU_BATCH` pick the
 GPU, its tier and the chunks encoded together: the device's number is in
 the list of the API that opens it (CUDA's on an NVIDIA GPU CUDA takes,
@@ -612,7 +612,7 @@ that may have one is marked `provisional` when it first comes and comes
 once more after the last chunk (8 of 391 chunks on AliceBench with v2).
 tests/growcheck holds it to the whole recording's tokens. A 39.5-minute
 podcast behind a decoder at 88 times real time was done 0.3 s after the
-decoder (9950X, v2, 2026-11-19). `pktito-c` transcribes a pipe this way;
+decoder (9950X, v2, 2026-11-19). `piquito-c` transcribes a pipe this way;
 with `--speakers` it copies the pipe first, since the diarizer runs before
 the recognizer.
 
@@ -711,7 +711,7 @@ FLEURS's 707 dev transcripts in the five, none wrongly
 (`tests/langcheck --scripts`).
 
 The track is the library's `pk_captions`, which the apps' subtitles come
-from too. pktito-c gives it the language `--language` told the model, else
+from too. piquito-c gives it the language `--language` told the model, else
 "en" for v2's words and `pk_language_guess`'s answer for another model's.
 `make check-c` holds it to the spec's own cases (tests/capcheck.c) and to an
 exhaustive search over every partition of 3000 random transcripts.
@@ -768,9 +768,9 @@ ends a sentence and a cue, and each turn is named on its first line
 (`Speaker 1: `; WebVTT's `<v Speaker 1>` on every cue). A voice heard for
 under a minute takes no number where the numbers are needed for others
 (docs/SHORT_SPEAKERS.md), and the turns of such voices are named `Other`:
-one name for what may be several voices. `pktito-c speakers` prints the
+one name for what may be several voices. `piquito-c speakers` prints the
 diarizer's answer alone (with `--json`, a `piquito-speakers/1` document),
-and `pktito-c probs` with the diarizer's `-m` its probabilities.
+and `piquito-c probs` with the diarizer's `-m` its probabilities.
 
 The diarizer is NVIDIA's Nemotron 3 Diarization (99.2M parameters, up to
 eight speakers, OpenMDW-1.1), a Streaming Sortformer: 31 Transformer layers
@@ -919,7 +919,7 @@ file, or a diarizer or an embedder alone, mapped read-only and used in
 place, with a metadata table that says what it was made from: the
 Hugging Face repo, file, commit and SHA-256 of the checkpoint, its licence
 and what that licence asks to travel with the weights, the VAD's source and
-licence, the converter's version and the recipe. `pktito-c info` prints it.
+licence, the converter's version and the recipe. `piquito-c info` prints it.
 The loader holds every extent, shape, type and value of the file to what
 the architecture and docs/MEMORY_SAFETY.md say before it forms a pointer,
 and tests/pkfcheck runs its malformed corpus at it.
@@ -939,7 +939,7 @@ make check-sanitize          # the model file and WAV/AIFF parsers under ASan an
 make check-tsan              # the pool under ThreadSanitizer
 make check-math              # every float through exp, sigmoid, tanh and log
 make check-ffi               # the examples in other languages, where they are installed
-make check-ffi ANE=1 MODEL=... ENCODER=...   # and on an NPU, against ./pktito-c --encoder
+make check-ffi ANE=1 MODEL=... ENCODER=...   # and on an NPU, against ./piquito-c --encoder
 make remote HOST=user@board  # rsync, build, check-c and bench there
 scripts/fmt.sh --check       # every language but C in its formatter's form, before each commit
 ```
@@ -948,7 +948,7 @@ scripts/fmt.sh --check       # every language but C in its formatter's form, bef
 CPU can run against `ref` bit for bit (tests/kcheck), the model file's
 validator on its malformed corpus and the whole engine on the tiny models,
 the WAV and AIFF reader, a WAV and a model under a name past ASCII, test.wav
-through `./pktito-c` and through examples/transcribe (vadito's VAD bits, and
+through `./piquito-c` and through examples/transcribe (vadito's VAD bits, and
 each model's transcript byte for byte), and conv2.wav through `--speakers`.
 `check` adds the detokenizer against sentencepiece, the state machines
 against Silero's Python, the resampler against torchaudio and the corpora's
@@ -982,7 +982,7 @@ tools/       the converters, the float64 reference, the corpora, the
 tests/       the C checks, the Python ones, and test.wav with its golden files
 models.json  the model files models.pktito.net serves: each model's task,
              status, licence and source, and the hardware each edition runs
-             on (`./pktito-c models`)
+             on (`./piquito-c models`)
 examples/    the library from the outside: from C, Python, Go, Rust and Node
 docs/        API-1.0.md: the 1.0 interface; COHERE.md: Cohere Transcribe 2;
              DIARIZATION.md, SHORT_SPEAKERS.md, VOICES.md: speakers;
@@ -994,7 +994,7 @@ docs/        API-1.0.md: the 1.0 interface; COHERE.md: Cohere Transcribe 2;
 
 MIT for the code (LICENSE). Each model's `.pkf` carries its licence, and
 what that licence asks to travel with the weights, in its metadata
-(`pktito-c info`): Cohere Transcribe 2 nano and 2B are Cohere's, under
+(`piquito-c info`): Cohere Transcribe 2 nano and 2B are Cohere's, under
 Apache-2.0; Parakeet Ultra is Moondream's, from NVIDIA's v3, and Parakeet v2
 and v3 are NVIDIA's, under CC-BY-4.0, whose attribution whoever shares one
 owes; Nemotron 3 Diarization is NVIDIA's, under OpenMDW-1.1, whose

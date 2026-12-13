@@ -1,6 +1,6 @@
 /* The editions of each model, as models.json catalogs them: the files one
  * kind of hardware runs a model from, and the rule that picks one for a
- * device (fit, choose), the same as pktito-app's editions.rs. pktito-c's
+ * device (fit, choose), the same as pktito-app's editions.rs. piquito-c's
  * `models` and its slim model's encoder come from here. tests/editions.tsv
  * holds both implementations to the same answers. Not the library's:
  * core/pktito.h has none of it. */
@@ -19,7 +19,7 @@ typedef struct {
 
 enum { ED_CPU, ED_COREML, ED_QNN };
 enum { ED_TRANSCRIBE, ED_DIARIZE, ED_EMBED };
-/* stable: offered and chosen by default. preview: listed by pktito-c
+/* stable: offered and chosen by default. preview: listed by piquito-c
  * models --all, and run only when named */
 enum { ED_STABLE, ED_PREVIEW };
 /* how ed_best may pick a transcriber where models.json's picks name none
@@ -167,7 +167,7 @@ const ed_edition *ed_choose(const ed_model *m, const ed_device *d, int (*can_run
  * ro ru sk sl sv): Ultra everywhere, 0.8-5.5 points under v3 in each.
  *
  * Every other language, and one whose pick cannot run here (not among the
- * n, as pktito-c's models found; too new; no edition for d), keeps the
+ * n, as piquito-c's models found; too new; no edition for d), keeps the
  * rule PickBench replaces until it measures them. Among the models of
  * one pick (ED_PICK_*) that list the language and have an edition
  * ed_choose gives unnamed (so no preview, and none too new): the lowest

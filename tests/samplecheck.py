@@ -4,7 +4,7 @@
 A Transcribe 2 repository has tests/samples.json and tests/audio: two
 FLEURS test recordings in each of the 14 languages, and for each, in both
 styles, the transcript and the words' times that transformers gives in
-float32 with the language told. This runs pktito-c on each recording the
+float32 with the language told. This runs piquito-c on each recording the
 same way and counts what agrees: the transcripts equal to the character,
 and of their words the ones this file also has, with the same times, and
 within a frame of 10 ms.
@@ -23,7 +23,7 @@ their words:
     nano  51 exact; 1906 words, 1876 the same, 1826 same times, 1862 in 10 ms
     2B    51 exact; 1883 words, 1871 the same, 1812 same times, 1860 in 10 ms
 
-    python3 tests/samplecheck.py MODEL.pkf CHECKPOINT_DIR [pktito-c]
+    python3 tests/samplecheck.py MODEL.pkf CHECKPOINT_DIR [piquito-c]
 """
 
 import collections
@@ -43,7 +43,7 @@ def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     pkf, checkpoint = sys.argv[1:3]
-    cli = sys.argv[3] if len(sys.argv) > 3 else "./pktito-c"
+    cli = sys.argv[3] if len(sys.argv) > 3 else "./piquito-c"
     tests = os.path.join(checkpoint, "tests")
     with open(os.path.join(tests, "samples.json"), encoding="utf-8") as f:
         samples = json.load(f)["samples"]
@@ -71,7 +71,7 @@ def main():
             )
             if run.returncode:
                 sys.exit(
-                    "%s: pktito-c ended %d: %s"
+                    "%s: piquito-c ended %d: %s"
                     % (name, run.returncode, run.stderr.strip())
                 )
             segments = json.loads(run.stdout)["segments"]

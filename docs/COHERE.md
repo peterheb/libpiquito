@@ -2,18 +2,18 @@
 
 An experiment, on the branch `cohere`: Cohere's Transcribe 2 Nano
 (CohereLabs/cohere-transcribe-2.0-nano, Apache-2.0, 14 languages) converted
-to a `.pkf` and run by `pktito-c`: its text, and its words' times. What is
+to a `.pkf` and run by `piquito-c`: its text, and its words' times. What is
 here is the model, a quantization chosen by measurement, and the numbers;
 what a merge still needs is at the end. The larger model has a section of
 its own.
 
     pktito-tools cohere cohere-transcribe-2.0-nano/ silero_vad.onnx nano.pkf
-    pktito-c -m nano.pkf talk.wav                  the model tells the language
-    pktito-c -m nano.pkf --language de talk.wav    or is told it
-    pktito-c -m nano.pkf --clean talk.wav          fillers and repeats left out
-    pktito-c -m nano.pkf --srt talk.wav            subtitles (--vtt), from the words' times
-    pktito-c -m nano.pkf -v talk.wav               each word with its times, on stderr
-    pktito-c bench -m nano.pkf talk.wav
+    piquito-c -m nano.pkf talk.wav                  the model tells the language
+    piquito-c -m nano.pkf --language de talk.wav    or is told it
+    piquito-c -m nano.pkf --clean talk.wav          fillers and repeats left out
+    piquito-c -m nano.pkf --srt talk.wav            subtitles (--vtt), from the words' times
+    piquito-c -m nano.pkf -v talk.wav               each word with its times, on stderr
+    piquito-c bench -m nano.pkf talk.wav
 
 ## The model, beside Parakeet
 
@@ -195,7 +195,7 @@ and logarithms are core/vmath.h's.
 The checkpoints ship samples of their own (tests/samples.json: two FLEURS
 test recordings a language, 28, each in both styles, with transformers'
 float32 transcript and words' times), and tests/samplecheck.py runs
-pktito-c on them. 2026-12-09, the 9950X, the int8 files, 56 transcripts:
+piquito-c on them. 2026-12-09, the 9950X, the int8 files, 56 transcripts:
 
 |      | transcripts the same | their words | this file has the word | the same times | within 10 ms |
 | ---- | -------------------- | ----------- | ---------------------- | -------------- | ------------ |
@@ -305,7 +305,7 @@ with them to within a point and a half but for Chinese (6.18% of 60,
 ## LibriSpeech's test sets, whole
 
 Every recording of test-clean and test-other (tools/corpus.py
-librispeech), the int8 files, pktito-c as it runs by default (the
+librispeech), the int8 files, piquito-c as it runs by default (the
 language told to the Cohere models, Parakeet with its retry and on the
 CPU), 2026-12-08 on the 9950X. WER through tools/pktito_tools/wer.py's
 normalizer, the same for every model:
@@ -323,7 +323,7 @@ of v3, the multilingual one it would stand beside, by 0.20 and 0.10. The
 ## The language, told or not
 
 The prompt has a place for the language, and a token for "not told"
-(`<|unklang|>`), which is what pktito-c gives it without `--language`.
+(`<|unklang|>`), which is what piquito-c gives it without `--language`.
 Nano writes the same either way. FLEURS's dev sets, 60 recordings a
 language, nano's int8 file, 2026-12-08 (WER, or the characters' error
 rate where the text has no spaces); "changed" is the transcripts that
@@ -355,7 +355,7 @@ seconds here. English is not in the table
 Told the wrong language, neither model translates: it writes the
 language spoken. PickBench's read cells (LibriSpeech for English, FLEURS
 for Spanish and Chinese), the first 30 recordings of each, the int8
-files, pktito-c on the M4 Pro, 2026-12-10; WER, CER for Chinese, through
+files, piquito-c on the M4 Pro, 2026-12-10; WER, CER for Chinese, through
 PickBench's normalizer:
 
 | spoken | told | nano  | 2B    |
@@ -422,7 +422,7 @@ together as one word on the -zh splices.
 
 ## Verbatim or clean
 
-The prompt's other place is the style: `<|verbatim|>`, pktito-c's
+The prompt's other place is the style: `<|verbatim|>`, piquito-c's
 default, or `<|clean|>`, `--clean`. Nano, English told, 2026-12-08:
 
 - 28 conversational talks (1.6 hours, outside the tree): 16 351 words
@@ -447,7 +447,7 @@ tenth of a second in the last 5 s of each 35 s, and the model hears
 everything. On long recordings the two write the same, and neither has
 this model write words where there is no speech.
 
-WER against LibriSpeech's texts, English told, 2026-12-08. pktito-c is
+WER against LibriSpeech's texts, English told, 2026-12-08. piquito-c is
 this tree's int8 on the 9950X (avx512-vnni) with its own cut;
 "transformers" is the checkpoint in float32 on a GPU with the processor's
 cut and no dither, so its column differs in the numbers too, by what "The
@@ -514,7 +514,7 @@ one core multiplies a column at 164 GB/s of weights from its cache and 55
 to 60 from memory (backend/avx2/CLIMB.md, 2026-12-07, which also has the
 encoder's climb, from 0.175 s to 0.127 at 16 threads).
 
-The other boards, 2026-12-08, the same recording and `pktito-c bench`,
+The other boards, 2026-12-08, the same recording and `piquito-c bench`,
 each writing ref's document byte for byte:
 
 | board (backend)              | nano           | of it the encoder, the tokens | Parakeet v3 --cpu |
@@ -608,7 +608,7 @@ threads that came of them. Not tried:
   subtitles are the CLI's one path, and tests/data/test.cohere-nano.json
   is ref's document, which avx512-vnni (9950X), avx2-vnni (12900HK),
   neon-sme (M4 Pro) and neon-dp-a76 (Pi 5) write byte for byte,
-  2026-12-08. Still this family's alone: pktito-c bench's
+  2026-12-08. Still this family's alone: piquito-c bench's
   stage times, and the pk_cohere*\* names, which docs/API-1.0.md retires.
 - Chinese characters in byte pieces have no time of their own (above,
   "Text that is not European"): 15% of nano's Chinese words on FLEURS.

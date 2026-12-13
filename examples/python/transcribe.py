@@ -13,7 +13,7 @@ PKTITO_LIB names; Python 3.8 or later, and its standard library.
 An example of the wiring, not a package: it gives the functions it calls
 their C types, from core/pktito.h and core/wav.h, and a program of your own
 does the same for the ones it calls. `make check-ffi` holds its transcript to
-./pktito-c's.
+./piquito-c's.
 """
 
 import ctypes
@@ -198,7 +198,7 @@ def main(argv):
 
     # Silero's speech segments, ended at a pause of 64 ms, then chunks of
     # at most 30.72 s cut between them, the silence left out; a recording
-    # that fits is one chunk. ./pktito-c cuts so (core/transcribe.c)
+    # that fits is one chunk. ./piquito-c cuts so (core/transcribe.c)
     frames = (n + PK_VAD_SAMPLES - 1) // PK_VAD_SAMPLES
     padded = x + array("f", [0.0] * (frames * PK_VAD_SAMPLES - n))
     probs = (c_float * frames)()

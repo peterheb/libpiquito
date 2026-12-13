@@ -12,7 +12,7 @@
 // `make shared` leaves at the top of the tree, or the file PKTITO_LIB names.
 //
 // An example of the wiring, not a package. `make check-ffi` holds its
-// transcript to ./pktito-c's.
+// transcript to ./piquito-c's.
 import koffi from "koffi";
 import { fileURLToPath } from "node:url";
 
@@ -150,7 +150,7 @@ function main(argv) {
 
   // Silero's speech segments, ended at a pause of 64 ms, then chunks of
   // at most 30.72 s cut between them, the silence left out; a recording
-  // that fits is one chunk. ./pktito-c cuts so (core/transcribe.c)
+  // that fits is one chunk. ./piquito-c cuts so (core/transcribe.c)
   const frames = Math.ceil(n / PK_VAD_SAMPLES);
   const padded = new Float32Array(frames * PK_VAD_SAMPLES);
   padded.set(x);

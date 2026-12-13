@@ -15,7 +15,7 @@
 //! binding to keep would have bindgen write them.
 //!
 //! An example of the wiring, not a crate. `make check-ffi` holds its
-//! transcript to ./pktito-c's.
+//! transcript to ./piquito-c's.
 
 use std::ffi::{c_char, c_int, c_long, c_void, CStr, CString, OsStr};
 use std::process::ExitCode;
@@ -230,7 +230,7 @@ fn main() -> ExitCode {
 
         // Silero's speech segments, ended at a pause of 64 ms, then chunks of
         // at most 30.72 s cut between them, the silence left out; a recording
-        // that fits is one chunk. ./pktito-c cuts so (core/transcribe.c)
+        // that fits is one chunk. ./piquito-c cuts so (core/transcribe.c)
         let frames = n.div_ceil(PK_VAD_SAMPLES);
         let mut padded = x.clone();
         padded.resize(frames * PK_VAD_SAMPLES, 0.0);

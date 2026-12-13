@@ -14,7 +14,7 @@
  * has open, and it keeps one block of bytes, so a file of any length reads
  * in the same memory. A regular file can also be read from any frame
  * (pk_wav_seekable), and a pipe's samples copied into one that then can
- * (pk_wav_spool), which is how pktito-c reads a recording a stretch at a
+ * (pk_wav_spool), which is how piquito-c reads a recording a stretch at a
  * time (pk_audio).
  *
  * Samples come out as float in [-1, 1) by the conventions torchaudio.load

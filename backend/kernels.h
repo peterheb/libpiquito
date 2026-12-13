@@ -349,7 +349,7 @@ void pk_k_rmsnorm(float *out, size_t os, const float *x, size_t xs, uint32_t T, 
  * the rest of the tree with the family's baseline. */
 typedef struct {
     const char *id;                 /* "avx2-vnni", as PKTITO_KERNELS names it */
-    const char *name;               /* and what it is built for, for `pktito-c bench` */
+    const char *name;               /* and what it is built for, for `piquito-c bench` */
     const char *const *needs;       /* the CPU features its code uses, NULL-ended:
                                        "avx2", "fma", "avxvnni", "avx512vnni",
                                        "avx512vl", "asimddp" (ARMv8.2's dot product),
@@ -421,10 +421,10 @@ extern const pk_kernels *const pk_kernels_built[];
  * PKTITO_KERNELS names one the build lacks or the CPU cannot run. */
 const pk_kernels *pk_kernels_pick(char *why, size_t whylen);
 
-/* The name of the backend in use, for `pktito-c bench`. */
+/* The name of the backend in use, for `piquito-c bench`. */
 const char *pk_k_name(void);
 
-/* What the pick timed, for `pktito-c info`, into out: each competitor's
+/* What the pick timed, for `piquito-c info`, into out: each competitor's
  * time over the base's, on how many cores, and how long the timing took
  * ("neon-dp-a76 0.912 of neon-dp's time on 4 cores at once, timed in 4.6
  * ms"); 0 where nothing competed, 1 otherwise. */

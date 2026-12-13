@@ -1602,7 +1602,7 @@ static pk_model *load_bytes(const void *bytes, size_t n, char *err, size_t errle
 /* The checks run on the calling thread, and a load is the first thing a
  * program does, before any of its threads are pktito's: on Windows that
  * thread is out of power throttling for the call (core/os.h), as it is
- * for a pk_asr_run. One start of pktito-c on an i7-10875H was still
+ * for a pk_asr_run. One start of piquito-c on an i7-10875H was still
  * loading 4 s in, its thread system-managed and busy, where the checks
  * take 3.4 ms on a 9950X with the file cached (backend/avx2/CLIMB.md,
  * 2026-10-28). */
@@ -1714,9 +1714,9 @@ int pk_asr_check(const pk_model *m, const pk_ask *ask, char *err, size_t errlen)
     if (ask->language && !c.takes_language)
         return no(err, errlen, m, "is not told a language: it writes the one it hears");
     if (ask->language && (!*ask->language || strlen(ask->language) > 15 || !has_language(c.languages, ask->language)))
-        return no(err, errlen, m, "has no such language (pktito-c info lists them)");
+        return no(err, errlen, m, "has no such language (piquito-c info lists them)");
     if (ask->language && m->co && !pk_cohere_language(m, ask->language))    /* listed, with no token to say it by */
-        return no(err, errlen, m, "has no such language (pktito-c info lists them)");
+        return no(err, errlen, m, "has no such language (piquito-c info lists them)");
     if (ask->context && !c.takes_context)
         return no(err, errlen, m, "takes no words to expect");
     if (ask->style < 0 || ask->style > PK_STYLE_CLEAN || (ask->style && !(c.styles >> ask->style & 1)))

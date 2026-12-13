@@ -7,7 +7,7 @@
  *
  * WORDS is a word a line: start and end in milliseconds, a tab between
  * each, and its text; SPEECH a segment a line, start and end in seconds,
- * as pktito-c segments prints them. The second form is how the marks were
+ * as piquito-c segments prints them. The second form is how the marks were
  * held to PickBench's transcripts (core/marks.c). */
 #include "pktito.h"
 

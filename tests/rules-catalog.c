@@ -1,4 +1,4 @@
-/* tests/editions-rules.json as C, for pktito-c (core/editions.h): written by
+/* tests/editions-rules.json as C, for piquito-c (core/editions.h): written by
  * tools/catalog.py, which make check-python holds this file to. Edit
  * tests/editions-rules.json and run python3 tools/catalog.py, not this. */
 #include "editions.h"

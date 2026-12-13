@@ -1,7 +1,7 @@
 # tests/check-c.sh's commands for Windows without MSYS2, which has no make
 # or sh: a build made elsewhere and copied over (Windows' own tar.exe, from
 # Windows 10 1803, unpacks a tar of the tree). Run from anywhere with the
-# programs built (make check-c's prerequisites: pktito-c, the Makefile's
+# programs built (make check-c's prerequisites: piquito-c, the Makefile's
 # TESTS and examples/transcribe, whose transcript is the last check),
 #
 #   powershell -File tests\check-c.ps1 [-V2 v2.pkf] [-V3 v3.pkf] [-Diar d.pkf] [-Embed e.pkf] [-Model m.pkf] [-ForcedGpu]
@@ -73,36 +73,36 @@ run "tests\sentcheck.exe `"$Model`" tests\data\test.wav"
 $env:PKTITO_GPU = $wasGpu
 run "tests\voicecheck.exe"
 
-cmd /c "pktito-c.exe -m $tiny --json tests\pkfcheck.wav > tests\pkfcheck.json"
+cmd /c "piquito-c.exe -m $tiny --json tests\pkfcheck.wav > tests\pkfcheck.json"
 $r = $LASTEXITCODE
 foreach ($a in '--srt tests\pkfcheck.wav', 'tests\pkfcheck.wav tests\pkfcheck.wav', '--fast tests\pkfcheck.wav') {
-    if (-not $r) { cmd /c "pktito-c.exe -m $tiny $a > NUL"; $r = $LASTEXITCODE }
+    if (-not $r) { cmd /c "piquito-c.exe -m $tiny $a > NUL"; $r = $LASTEXITCODE }
 }
-if ($r) { 'pktito-c: FAIL on the tiny model'; exit 1 }
-'pktito-c: the tiny model through the CLI, chunked, four ways'
+if ($r) { 'piquito-c: FAIL on the tiny model'; exit 1 }
+'piquito-c: the tiny model through the CLI, chunked, four ways'
 $r = 0
 foreach ($a in "-m $tiny --diarizer $tinydiar --json tests\pkfcheck.wav", "-m $tiny --diarizer $tinydiar tests\pkfcheck.wav tests\pkfcheck.wav",
                "-m $tiny --diarizer $tinydiar --srt tests\pkfcheck.wav", "--diarizer $tinydiar speakers --json tests\pkfcheck.wav",
                "--diarizer $tinydiar probs tests\pkfcheck.wav") {
-    if (-not $r) { cmd /c "pktito-c.exe $a > NUL"; $r = $LASTEXITCODE }
+    if (-not $r) { cmd /c "piquito-c.exe $a > NUL"; $r = $LASTEXITCODE }
 }
-if ($r) { 'pktito-c: FAIL on the tiny models with --speakers'; exit 1 }
-'pktito-c --speakers: the tiny models through the CLI, five ways'
+if ($r) { 'piquito-c: FAIL on the tiny models with --speakers'; exit 1 }
+'piquito-c --speakers: the tiny models through the CLI, five ways'
 
 # check-c.sh's recording with no samples: refused, and the file beside it
 # heard (a name that is not UTF-8 is not a name Windows has)
 $e = 'tests\empty.wav'
 [IO.File]::WriteAllBytes("$PWD\$e", [byte[]](0x52,0x49,0x46,0x46,36,0,0,0,0x57,0x41,0x56,0x45,0x66,0x6D,0x74,0x20,16,0,0,0,1,0,1,0,
     0x80,0x3E,0,0,0,0x7D,0,0,2,0,16,0,0x64,0x61,0x74,0x61,0,0,0,0))
-cmd /c "pktito-c.exe --json -m $tiny $e > tests\empty.out 2> NUL"
+cmd /c "piquito-c.exe --json -m $tiny $e > tests\empty.out 2> NUL"
 $ok = $LASTEXITCODE -eq 1 -and (Get-Item tests\empty.out).Length -eq 0
 if ($ok) {
-    cmd /c "pktito-c.exe -m $tiny $e tests\pkfcheck.wav > tests\empty.out 2> NUL"
+    cmd /c "piquito-c.exe -m $tiny $e tests\pkfcheck.wav > tests\empty.out 2> NUL"
     $ok = $LASTEXITCODE -eq 1 -and (Get-Item tests\empty.out).Length -gt 0
 }
 Remove-Item $e, tests\empty.out -ErrorAction SilentlyContinue
-if (-not $ok) { 'pktito-c: FAIL on a recording with no samples'; exit 1 }
-'pktito-c: a recording with no samples refused'
+if (-not $ok) { 'piquito-c: FAIL on a recording with no samples'; exit 1 }
+'piquito-c: a recording with no samples refused'
 
 # check-c.sh's names past ASCII, made from their code points so that this
 # file means the same in every code page: Windows PowerShell 5.1 reads a
@@ -113,32 +113,32 @@ New-Item -ItemType Directory -Force $d | Out-Null
 Copy-Item $tiny "$d\tiny-$e.pkf"
 # the WAV keeps its own name, which --json writes, in a folder named past ASCII
 Copy-Item tests\pkfcheck.wav "$d\pkfcheck.wav"
-cmd /c "pktito-c.exe -m `"$d\tiny-$e.pkf`" --json `"$d\pkfcheck.wav`" > tests\pathcheck.json"
+cmd /c "piquito-c.exe -m `"$d\tiny-$e.pkf`" --json `"$d\pkfcheck.wav`" > tests\pathcheck.json"
 $ok = (-not $LASTEXITCODE) -and (same tests\pathcheck.json tests\pkfcheck.json)
 # and the model through the environment, which getenv gives in the ANSI
 # code page, as main's argv
 $was = $env:PKTITO_MODEL
 $env:PKTITO_MODEL = "$d\tiny-$e.pkf"
-cmd /c "pktito-c.exe --json `"$d\pkfcheck.wav`" > tests\pathcheck.json"
+cmd /c "piquito-c.exe --json `"$d\pkfcheck.wav`" > tests\pathcheck.json"
 $ok = $ok -and (-not $LASTEXITCODE) -and (same tests\pathcheck.json tests\pkfcheck.json)
 $env:PKTITO_MODEL = $was
 Remove-Item -Recurse -Force $d, tests\pathcheck.json
-if (-not $ok) { 'pktito-c: FAIL on a model and a WAV named past ASCII'; exit 1 }
-'pktito-c: a model and a WAV named past ASCII, from its command line and $PKTITO_MODEL'
+if (-not $ok) { 'piquito-c: FAIL on a model and a WAV named past ASCII'; exit 1 }
+'piquito-c: a model and a WAV named past ASCII, from its command line and $PKTITO_MODEL'
 Remove-Item tests\pkfcheck.wav, tests\pkfcheck.json
 
 # a voice's embedding: the tiny embedder's and B4's, ref's numbers on one
 # thread and on every core
 foreach ($t in '', '-t 1 ') {
-    cmd /c "pktito-c.exe embed $t-m $tinyembed --at 10 --seconds 2 tests\data\test.wav > tests\e.out"
+    cmd /c "piquito-c.exe embed $t-m $tinyembed --at 10 --seconds 2 tests\data\test.wav > tests\e.out"
     if (-not (same tests\e.out tests\data\test.tiny-embed.txt)) {
-        "pktito-c embed: FAIL - the tiny embedder's differ from tests\data\test.tiny-embed.txt"; exit 1
+        "piquito-c embed: FAIL - the tiny embedder's differ from tests\data\test.tiny-embed.txt"; exit 1
     }
 }
-"pktito-c embed: the tiny embedder's numbers are ref's"
+"piquito-c embed: the tiny embedder's numbers are ref's"
 if (-not $Embed -or -not (Test-Path $Embed)) { "test.wav: no $Embed - skipped" } else {
     foreach ($t in '', '-t 1 ') {
-        cmd /c "pktito-c.exe embed $t-m `"$Embed`" --at 20 --seconds 4 tests\data\test.wav > tests\e.out"
+        cmd /c "piquito-c.exe embed $t-m `"$Embed`" --at 20 --seconds 4 tests\data\test.wav > tests\e.out"
         if (-not (same tests\e.out tests\data\test.b4.txt)) {
             "test.wav: FAIL - B4's embedding differs from tests\data\test.b4.txt"; exit 1
         }
@@ -150,12 +150,12 @@ Remove-Item tests\e.out
 # a Cohere Transcribe 2 model's words and their times, in the JSON document: the tiny
 # model's, ref's bytes on one thread, every core and three encoder lanes
 foreach ($t in '', '-t 1 ', '--cpu -t 12 ') {
-    cmd /c "pktito-c.exe $t-m $tinycohere --json tests\data\test.wav > tests\c.out"
+    cmd /c "piquito-c.exe $t-m $tinycohere --json tests\data\test.wav > tests\c.out"
     if (-not (samedoc tests\c.out tests\data\test.tiny-cohere.json)) {
-        "pktito-c: FAIL - the tiny Cohere model's differ from tests\data\test.tiny-cohere.json"; exit 1
+        "piquito-c: FAIL - the tiny Cohere model's differ from tests\data\test.tiny-cohere.json"; exit 1
     }
 }
-"pktito-c: the tiny Cohere model's words and times are ref's"
+"piquito-c: the tiny Cohere model's words and times are ref's"
 Remove-Item tests\c.out
 # nano's document, ref's bytes on every thread and on one, and the words of
 # text without spaces its own tokens make (check-c.sh's, the tokens in
@@ -164,7 +164,7 @@ $nano = 'models\cohere-transcribe-2.0-nano.pkf'
 if (-not (Test-Path $nano)) { "test.wav: no $nano - skipped" }
 else {
     foreach ($t in '', '-t 1 ') {
-        cmd /c "pktito-c.exe --cpu $t-m $nano --json tests\data\test.wav > tests\c.out"
+        cmd /c "piquito-c.exe --cpu $t-m $nano --json tests\data\test.wav > tests\c.out"
         if (-not (samedoc tests\c.out tests\data\test.cohere-nano.json)) {
             "test.wav: FAIL - Cohere nano's document differs from tests\data\test.cohere-nano.json"; exit 1
         }
@@ -178,7 +178,7 @@ else {
     Remove-Item tests\c.out
 }
 
-cmd /c "pktito-c.exe probs -m `"$Model`" tests\data\test.wav > tests\probs.out"
+cmd /c "piquito-c.exe probs -m `"$Model`" tests\data\test.wav > tests\probs.out"
 if (-not (same tests\probs.out tests\data\test.probs.txt)) {
     'test.wav: FAIL - VAD probabilities differ from tests\data\test.probs.txt'; exit 1
 }
@@ -187,12 +187,12 @@ Remove-Item tests\probs.out
 foreach ($v in @(@('v2', $V2), @('v3', $V3))) {
     $name, $f = $v
     if (-not $f -or -not (Test-Path $f)) { "test.wav: no $f - skipped"; continue }
-    cmd /c "pktito-c.exe --cpu --json -m `"$f`" tests\data\test.wav > tests\t.json"
+    cmd /c "piquito-c.exe --cpu --json -m `"$f`" tests\data\test.wav > tests\t.json"
     if (-not (samedoc tests\t.json "tests\data\test.$name.json")) {
         "test.wav: FAIL - $name transcript differs from tests\data\test.$name.json"; exit 1
     }
     "test.wav: $name transcript is ref's, every token and time"
-    cmd /c "pktito-c.exe --cpu --fast --json -m `"$f`" tests\data\test.wav > tests\t.json"
+    cmd /c "piquito-c.exe --cpu --fast --json -m `"$f`" tests\data\test.wav > tests\t.json"
     if (-not (samedoc tests\t.json "tests\data\test.$name.fast.json")) {
         "test.wav: FAIL - $name --fast transcript differs from tests\data\test.$name.fast.json"; exit 1
     }
@@ -200,45 +200,45 @@ foreach ($v in @(@('v2', $V2), @('v3', $V3))) {
     Remove-Item tests\t.json
 }
 $g = 'tests\gpucheck'
-$info = cmd /c "pktito-c.exe info -m `"$Model`" 2> NUL"
+$info = cmd /c "piquito-c.exe info -m `"$Model`" 2> NUL"
 $hasGpu = [bool](($info | Where-Object { $_ -match '^gpu ' -and $_ -notmatch '^gpu\s+none' }))
 # The transcripts and speakers forced onto the GPU are run where this machine takes its GPU
 # unasked, or where -ForcedGpu asks (a change to gpu\ on a machine that declines its own):
 # a declined GPU is one no run uses unless told to, and it is declined for being slow.
 $gpuRuns = $hasGpu -and ($ForcedGpu -or -not ($info | Where-Object { $_ -match '^gpu .*not used' }))
-if ($hasGpu -and -not $gpuRuns) { "pktito-c --gpu: this machine's default does not take its GPU - its forced runs skipped (-ForcedGpu runs them)" }
+if ($hasGpu -and -not $gpuRuns) { "piquito-c --gpu: this machine's default does not take its GPU - its forced runs skipped (-ForcedGpu runs them)" }
 $defN = if ($gpuRuns) { 10 } else { 3 }
 # a command line that cannot be acted on ends 2, a run that failed 1; past -- every argument
 # is a file; --fast is refused beside --gpu; a variable of core\env.c holding what it does
 # not take is refused by the model's load, and PKTITO_GPU=0 keeps --gpu off the GPU
 function rc([int]$want, [string]$cmd) {
     cmd /c "$cmd > NUL 2>&1"
-    if ($LASTEXITCODE -ne $want) { "pktito-c: FAIL - $cmd ended $LASTEXITCODE, not $want"; exit 1 }
+    if ($LASTEXITCODE -ne $want) { "piquito-c: FAIL - $cmd ended $LASTEXITCODE, not $want"; exit 1 }
 }
-rc 2 "pktito-c.exe --nope -m `"$Model`" tests\data\test.wav"
-rc 2 "pktito-c.exe --cpu --gpu -m `"$Model`" tests\data\test.wav"
-rc 2 "pktito-c.exe --fast --gpu -m `"$Model`" tests\data\test.wav"
-rc 2 "pktito-c.exe -m `"$Model`" -m `"$Model`" tests\data\test.wav"
-rc 1 "pktito-c.exe -m `"$Model`" tests\data\no-such.wav"
-rc 1 "pktito-c.exe --cpu -m $tinycohere tests\data\no-such.wav"
-rc 1 "pktito-c.exe bench --cpu -m $tinycohere tests\data\no-such.wav"
-rc 1 "pktito-c.exe embed --cpu -m $tinyembed tests\data\no-such.wav"
-rc 1 "pktito-c.exe --encoder tests\data\no-such.qnn -m $tinycohere tests\data\test.wav"
-rc 1 "pktito-c.exe -m `"$Model`" --diarizer `"$Model`" tests\data\test.wav"
-rc 0 "pktito-c.exe --cpu -m `"$Model`" -- tests\data\test.wav"
+rc 2 "piquito-c.exe --nope -m `"$Model`" tests\data\test.wav"
+rc 2 "piquito-c.exe --cpu --gpu -m `"$Model`" tests\data\test.wav"
+rc 2 "piquito-c.exe --fast --gpu -m `"$Model`" tests\data\test.wav"
+rc 2 "piquito-c.exe -m `"$Model`" -m `"$Model`" tests\data\test.wav"
+rc 1 "piquito-c.exe -m `"$Model`" tests\data\no-such.wav"
+rc 1 "piquito-c.exe --cpu -m $tinycohere tests\data\no-such.wav"
+rc 1 "piquito-c.exe bench --cpu -m $tinycohere tests\data\no-such.wav"
+rc 1 "piquito-c.exe embed --cpu -m $tinyembed tests\data\no-such.wav"
+rc 1 "piquito-c.exe --encoder tests\data\no-such.qnn -m $tinycohere tests\data\test.wav"
+rc 1 "piquito-c.exe -m `"$Model`" --diarizer `"$Model`" tests\data\test.wav"
+rc 0 "piquito-c.exe --cpu -m `"$Model`" -- tests\data\test.wav"
 $wasGpuEnv = $env:PKTITO_GPU
 $env:PKTITO_GPU = '1'
-rc 1 "pktito-c.exe -m `"$Model`" tests\data\test.wav"
+rc 1 "piquito-c.exe -m `"$Model`" tests\data\test.wav"
 $wasCudaEnv = $env:PKTITO_GPU_CUDA
 $env:PKTITO_GPU_CUDA = '1'
-rc 1 "pktito-c.exe -m `"$Model`" tests\data\test.wav"
+rc 1 "piquito-c.exe -m `"$Model`" tests\data\test.wav"
 $env:PKTITO_GPU_CUDA = $wasCudaEnv
 $env:PKTITO_GPU = '0'
-rc 1 "pktito-c.exe --gpu -m `"$Model`" tests\data\test.wav"
-rc 1 "pktito-c.exe --gpu -m $tinycohere tests\data\test.wav"
-rc 1 "pktito-c.exe speakers --gpu --diarizer $tinydiar tests\data\conv2.wav"
+rc 1 "piquito-c.exe --gpu -m `"$Model`" tests\data\test.wav"
+rc 1 "piquito-c.exe --gpu -m $tinycohere tests\data\test.wav"
+rc 1 "piquito-c.exe speakers --gpu --diarizer $tinydiar tests\data\conv2.wav"
 $env:PKTITO_GPU = $wasGpuEnv
-'pktito-c: ends 2 for a command line it cannot act on and 1 for a run that failed; PKTITO_GPU=0 keeps --gpu off the GPU'
+'piquito-c: ends 2 for a command line it cannot act on and 1 for a run that failed; PKTITO_GPU=0 keeps --gpu off the GPU'
 
 # check-c.sh's --language picks: with both of NVIDIA's recognizers in models\
 # and no -m, the catalog's best for the language of the files found (Cohere
@@ -253,48 +253,48 @@ if ((Test-Path 'models\parakeet-tdt-0.6b-v2.pkf') -and (Test-Path 'models\parake
         $english = $german = $japanese = 'cohere-transcribe-2.0-nano'
     }
     function picked([string]$lang) {
-        $o = cmd /c "pktito-c.exe info $lang 2>nul"
+        $o = cmd /c "piquito-c.exe info $lang 2>nul"
         foreach ($l in $o) { if ($l -match '^model +([^,]*),') { return $Matches[1] } }
         ''
     }
     if ((picked '--language en') -ne $english -or (picked '--language de') -ne $german -or
         (picked '') -ne '' -or (picked '--language ja') -ne $japanese) {
-        "pktito-c: FAIL - --language does not pick the model tests\best.tsv says"; exit 1
+        "piquito-c: FAIL - --language does not pick the model tests\best.tsv says"; exit 1
     }
-    cmd /c "pktito-c.exe --language en tests\data\test.wav > nul 2>&1"
-    if ($LASTEXITCODE) { "pktito-c: FAIL - --language en, with two models: the run failed"; exit 1 }
-    'pktito-c: with two models and no -m, --language picks the one measured best for it'
-} else { "pktito-c: --language's picks need v2 and v3 in models\ and no PKTITO_MODEL - skipped" }
+    cmd /c "piquito-c.exe --language en tests\data\test.wav > nul 2>&1"
+    if ($LASTEXITCODE) { "piquito-c: FAIL - --language en, with two models: the run failed"; exit 1 }
+    'piquito-c: with two models and no -m, --language picks the one measured best for it'
+} else { "piquito-c: --language's picks need v2 and v3 in models\ and no PKTITO_MODEL - skipped" }
 # the speaker embedder has the CPU's path alone: embed, and bench with its model, take --cpu
 # and refuse --gpu and --npu, and every option that is a transcript's; --at and --seconds are
 # its own, refused of a transcript and of bench with a recognizer's model; a model of the
 # wrong kind is a run that failed
-rc 0 "pktito-c.exe embed --cpu -m $tinyembed --seconds 2 tests\data\test.wav"
-rc 0 "pktito-c.exe bench --cpu -m $tinyembed --seconds 2 tests\data\test.wav"
+rc 0 "piquito-c.exe embed --cpu -m $tinyembed --seconds 2 tests\data\test.wav"
+rc 0 "piquito-c.exe bench --cpu -m $tinyembed --seconds 2 tests\data\test.wav"
 foreach ($x in '--gpu', '--npu', '--fast', '--json', '--speakers', '--no-retry', '--max-chunk 20', '--encoder x.qnn') {
-    rc 2 "pktito-c.exe embed $x -m $tinyembed --seconds 2 tests\data\test.wav"
-    rc 2 "pktito-c.exe bench $x -m $tinyembed --seconds 2 tests\data\test.wav"
+    rc 2 "piquito-c.exe embed $x -m $tinyembed --seconds 2 tests\data\test.wav"
+    rc 2 "piquito-c.exe bench $x -m $tinyembed --seconds 2 tests\data\test.wav"
 }
-rc 2 "pktito-c.exe embed --cosine -m $tinyembed tests\data\test.wav"
-rc 2 "pktito-c.exe embed --at -m $tinyembed tests\data\test.wav"
-rc 2 "pktito-c.exe --at 0 -m `"$Model`" tests\data\test.wav"
-rc 2 "pktito-c.exe bench --seconds 2 -m `"$Model`" tests\data\test.wav"
-rc 2 "pktito-c.exe bench --speakers --seconds 2 --diarizer $tinydiar tests\data\test.wav"
-rc 1 "pktito-c.exe embed tests\data\test.wav"
-rc 1 "pktito-c.exe embed -m `"$Model`" tests\data\test.wav"
-rc 1 "pktito-c.exe -m $tinyembed tests\data\test.wav"
-rc 1 "pktito-c.exe embed -m $tinyembed --at 100 tests\data\test.wav"
-"pktito-c embed: --cpu or no device, and --gpu, --npu and a transcript's options end 2; a model of the wrong kind ends 1"
-cmd /c "pktito-c.exe --cpu -m `"$Model`" tests\data\test.wav > $g-cpu.txt"
+rc 2 "piquito-c.exe embed --cosine -m $tinyembed tests\data\test.wav"
+rc 2 "piquito-c.exe embed --at -m $tinyembed tests\data\test.wav"
+rc 2 "piquito-c.exe --at 0 -m `"$Model`" tests\data\test.wav"
+rc 2 "piquito-c.exe bench --seconds 2 -m `"$Model`" tests\data\test.wav"
+rc 2 "piquito-c.exe bench --speakers --seconds 2 --diarizer $tinydiar tests\data\test.wav"
+rc 1 "piquito-c.exe embed tests\data\test.wav"
+rc 1 "piquito-c.exe embed -m `"$Model`" tests\data\test.wav"
+rc 1 "piquito-c.exe -m $tinyembed tests\data\test.wav"
+rc 1 "piquito-c.exe embed -m $tinyembed --at 100 tests\data\test.wav"
+"piquito-c embed: --cpu or no device, and --gpu, --npu and a transcript's options end 2; a model of the wrong kind ends 1"
+cmd /c "piquito-c.exe --cpu -m `"$Model`" tests\data\test.wav > $g-cpu.txt"
 $gok = -not $LASTEXITCODE
-if ($gok) { cmd /c "pktito-c.exe --json -m `"$Model`" tests\data\test.wav > $g-def1.json"; $gok = -not $LASTEXITCODE }
+if ($gok) { cmd /c "piquito-c.exe --json -m `"$Model`" tests\data\test.wav > $g-def1.json"; $gok = -not $LASTEXITCODE }
 if ($gok) { $gok = [bool](Select-String -Path "$g-def1.json" -Pattern '"text":' -Quiet) }
 for ($i = 2; $gok -and $i -le $defN; $i++) {
-    cmd /c "pktito-c.exe --json -m `"$Model`" tests\data\test.wav > $g-defi.json"
+    cmd /c "piquito-c.exe --json -m `"$Model`" tests\data\test.wav > $g-defi.json"
     $gok = (-not $LASTEXITCODE) -and (same "$g-def1.json" "$g-defi.json")
 }
 if ($gok) {
-    cmd /c "pktito-c.exe -m `"$Model`" tests\data\test.wav > $g-def.txt"
+    cmd /c "piquito-c.exe -m `"$Model`" tests\data\test.wav > $g-def.txt"
     $cw = ((Get-Content "$g-cpu.txt" -Raw) -split '\s+') | Where-Object { $_ }
     $dw = ((Get-Content "$g-def.txt" -Raw) -split '\s+') | Where-Object { $_ }
     $wdiff = (Compare-Object $cw $dw).Count
@@ -305,11 +305,11 @@ if (-not $gok) { Remove-Item "$g-*" -ErrorAction SilentlyContinue; 'test.wav: FA
 if ($gpuRuns) {
     $gok = $true
     foreach ($i in 1, 2, 3) {
-        if ($gok) { cmd /c "pktito-c.exe --gpu --json -m `"$Model`" tests\data\test.wav > $g-g$i.json"; $gok = -not $LASTEXITCODE }
+        if ($gok) { cmd /c "piquito-c.exe --gpu --json -m `"$Model`" tests\data\test.wav > $g-g$i.json"; $gok = -not $LASTEXITCODE }
     }
     if ($gok) { $gok = (same "$g-g1.json" "$g-g2.json") -and (same "$g-g1.json" "$g-g3.json") }
     if ($gok) {
-        cmd /c "pktito-c.exe --gpu -m `"$Model`" tests\data\test.wav > $g-gpu.txt"
+        cmd /c "piquito-c.exe --gpu -m `"$Model`" tests\data\test.wav > $g-gpu.txt"
         $gw = ((Get-Content "$g-gpu.txt" -Raw) -split '\s+') | Where-Object { $_ }
         $gdiff = (Compare-Object $cw $gw).Count
         $gok = ($gdiff -le 8)
@@ -324,13 +324,13 @@ if ($gpuRuns) {
     # GPU runs the encoder here. Past the last wait the run is the GPU's.
     $stCpu = 0; $stNone = 0; $stGpu = 0
     foreach ($n in 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987) {
-        cmd /c "set PKTITO_GPU_STALL=$n&& pktito-c.exe -m `"$Model`" tests\data\test.wav > $g-st.txt 2> $g-st.err"
+        cmd /c "set PKTITO_GPU_STALL=$n&& piquito-c.exe -m `"$Model`" tests\data\test.wav > $g-st.txt 2> $g-st.err"
         $sw = if (-not $LASTEXITCODE) { ((Get-Content "$g-st.txt" -Raw) -split '\s+') | Where-Object { $_ } } else { @() }
         if ($LASTEXITCODE -or (Compare-Object $cw $sw).Count -gt 8) {
             Get-Content "$g-st.err"; Remove-Item "$g-*" -ErrorAction SilentlyContinue
             "test.wav: FAIL - PKTITO_GPU_STALL=$n, unasked: no whole transcript"; exit 1
         }
-        cmd /c "set PKTITO_GPU_STALL=$n&& pktito-c.exe --gpu -m `"$Model`" tests\data\test.wav > $g-st.txt 2> $g-st.err"
+        cmd /c "set PKTITO_GPU_STALL=$n&& piquito-c.exe --gpu -m `"$Model`" tests\data\test.wav > $g-st.txt 2> $g-st.err"
         $src = $LASTEXITCODE
         $serr = Get-Content "$g-st.err" -Raw
         if (-not $src) { $stGpu++ }
@@ -356,7 +356,7 @@ if ($gpuRuns) {
     if (Test-Path $nano) {
         # Even where twelve workers could take three CPU lanes,
         # check all three GPU chunks and keep the GPU's word times.
-        $co = "pktito-c.exe --gpu --json --no-retry -t 12 -m $nano tests\data\test.wav"
+        $co = "piquito-c.exe --gpu --json --no-retry -t 12 -m $nano tests\data\test.wav"
         cmd /c "set PKTITO_GPU_CHECK=& set PKTITO_GPU_BATCH=1&& $co > $g-c1.json"
         $ok = -not $LASTEXITCODE
         cmd /c "set PKTITO_GPU_BATCH=1&& set PKTITO_GPU_CHECK=1&& $co > $g-c2.json 2> $g-c2.err"
@@ -374,7 +374,7 @@ Remove-Item "$g-*" -ErrorAction SilentlyContinue
 # diarizer's stretches of speech, and v2's words with their speakers
 if (-not $Diar -or -not (Test-Path $Diar)) { "conv2.wav: no $Diar - skipped" }
 else {
-    cmd /c "pktito-c.exe --cpu speakers --diarizer `"$Diar`" tests\data\conv2.wav > tests\t.txt"
+    cmd /c "piquito-c.exe --cpu speakers --diarizer `"$Diar`" tests\data\conv2.wav > tests\t.txt"
     if (-not (same tests\t.txt tests\data\conv2.speakers.txt)) {
         "conv2.wav: FAIL - the diarizer's stretches differ from tests\data\conv2.speakers.txt"; exit 1
     }
@@ -383,7 +383,7 @@ else {
         $gd = 'tests\gpudiar'
         $dok = $true
         foreach ($i in 1, 2, 3) {
-            if ($dok) { cmd /c "pktito-c.exe --gpu speakers --diarizer `"$Diar`" tests\data\conv2.wav > $gd-$i.txt"; $dok = -not $LASTEXITCODE }
+            if ($dok) { cmd /c "piquito-c.exe --gpu speakers --diarizer `"$Diar`" tests\data\conv2.wav > $gd-$i.txt"; $dok = -not $LASTEXITCODE }
         }
         if ($dok) { $dok = (same "$gd-1.txt" "$gd-2.txt") -and (same "$gd-1.txt" "$gd-3.txt") }
         if ($dok) {
@@ -418,7 +418,7 @@ else {
     Remove-Item tests\t.txt
     if (-not $V2 -or -not (Test-Path $V2)) { "conv2.wav: no $V2 - skipped" }
     else {
-        cmd /c "pktito-c.exe --cpu --speakers --json -m `"$V2`" --diarizer `"$Diar`" tests\data\conv2.wav > tests\t.json"
+        cmd /c "piquito-c.exe --cpu --speakers --json -m `"$V2`" --diarizer `"$Diar`" tests\data\conv2.wav > tests\t.json"
         if (-not (samedoc tests\t.json tests\data\conv2.v2.json)) {
             "conv2.wav: FAIL - v2 --speakers transcript differs from tests\data\conv2.v2.json"; exit 1
         }
@@ -426,7 +426,7 @@ else {
         Remove-Item tests\t.json
         foreach ($x in 'txt', 'srt', 'vtt') {
             $o = if ($x -eq 'txt') { '' } else { "--$x" }
-            cmd /c "pktito-c.exe --cpu $o -m `"$V2`" --diarizer `"$Diar`" tests\data\conv2.wav > tests\t.$x"
+            cmd /c "piquito-c.exe --cpu $o -m `"$V2`" --diarizer `"$Diar`" tests\data\conv2.wav > tests\t.$x"
             if (-not (same tests\t.$x tests\data\conv2.v2.$x)) {
                 "conv2.wav: FAIL - v2 --speakers $x differs from tests\data\conv2.v2.$x"; exit 1
             }
@@ -435,9 +435,9 @@ else {
         "conv2.wav: v2 --speakers sentences, SRT and WebVTT are ref's"
         # --speakers alone finds the diarizer where it is models\'s, and without it no one is named
         if ($Diar -eq 'models\nemotron-3-diarization.pkf') {
-            cmd /c "pktito-c.exe --cpu --speakers -m `"$V2`" tests\data\conv2.wav > tests\t.txt"
+            cmd /c "piquito-c.exe --cpu --speakers -m `"$V2`" tests\data\conv2.wav > tests\t.txt"
             $found = same tests\t.txt tests\data\conv2.v2.txt
-            cmd /c "pktito-c.exe --cpu -m `"$V2`" tests\data\conv2.wav > tests\t.txt"
+            cmd /c "piquito-c.exe --cpu -m `"$V2`" tests\data\conv2.wav > tests\t.txt"
             $unasked = [bool](Select-String -Path tests\t.txt -Pattern '^Speaker ' -Quiet)
             Remove-Item tests\t.txt
             if (-not $found -or $unasked) {
@@ -449,8 +449,8 @@ else {
         cmd /c "tests\streamcheck.exe tests\data\conv2.wav 48000 $q-48k.wav $q-16k.wav"
         $ok = -not $LASTEXITCODE
         foreach ($w in 'tests\data\conv2.wav', "$q-48k.wav") {
-            if ($ok) { cmd /c "pktito-c.exe --cpu --speakers --json -m `"$V2`" --diarizer `"$Diar`" - < $w > $q-a.json"; $ok = -not $LASTEXITCODE }
-            if ($ok) { cmd /c "type $w | pktito-c.exe --cpu --speakers --json -m `"$V2`" --diarizer `"$Diar`" - > $q-b.json"; $ok = -not $LASTEXITCODE }
+            if ($ok) { cmd /c "piquito-c.exe --cpu --speakers --json -m `"$V2`" --diarizer `"$Diar`" - < $w > $q-a.json"; $ok = -not $LASTEXITCODE }
+            if ($ok) { cmd /c "type $w | piquito-c.exe --cpu --speakers --json -m `"$V2`" --diarizer `"$Diar`" - > $q-b.json"; $ok = -not $LASTEXITCODE }
             $ok = $ok -and (same "$q-a.json" "$q-b.json")
         }
         Remove-Item "$q-48k.wav", "$q-16k.wav", "$q-a.json", "$q-b.json" -ErrorAction SilentlyContinue
@@ -464,11 +464,11 @@ $s = 'tests\streamcheck'
 foreach ($hz in 8000, 48000) {
     cmd /c "tests\streamcheck.exe tests\data\test.wav $hz $s-in.wav $s-16k.wav"
     $ok = -not $LASTEXITCODE
-    if ($ok) { cmd /c "pktito-c.exe --cpu --stream --json -m `"$Model`" $s-in.wav > $s-in.json"; $ok = -not $LASTEXITCODE }
-    if ($ok) { cmd /c "pktito-c.exe --cpu --stream --json -m `"$Model`" $s-16k.wav > $s-16k.json"; $ok = -not $LASTEXITCODE }
+    if ($ok) { cmd /c "piquito-c.exe --cpu --stream --json -m `"$Model`" $s-in.wav > $s-in.json"; $ok = -not $LASTEXITCODE }
+    if ($ok) { cmd /c "piquito-c.exe --cpu --stream --json -m `"$Model`" $s-16k.wav > $s-16k.json"; $ok = -not $LASTEXITCODE }
     $ok = $ok -and ((Get-Item "$s-in.json").Length -gt 0) -and (same "$s-in.json" "$s-16k.json")
-    if (-not $ok) { "pktito-c --stream: FAIL at $hz Hz - not the lines of the same samples resampled first"; exit 1 }
-    "pktito-c --stream: test.wav at $hz Hz, resampled as it streams, as resampled first"
+    if (-not $ok) { "piquito-c --stream: FAIL at $hz Hz - not the lines of the same samples resampled first"; exit 1 }
+    "piquito-c --stream: test.wav at $hz Hz, resampled as it streams, as resampled first"
 }
 Remove-Item "$s-in.wav", "$s-16k.wav", "$s-in.json", "$s-16k.json"
 
@@ -478,22 +478,22 @@ $p = 'tests\pipecheck'
 cmd /c "tests\streamcheck.exe tests\data\test.wav 48000 $p-48k.wav $p-16k.wav"
 $ok = -not $LASTEXITCODE
 foreach ($w in 'tests\data\test.wav', "$p-48k.wav") {
-    if ($ok) { cmd /c "pktito-c.exe --cpu --json -m `"$Model`" - < $w > $p-a.json"; $ok = -not $LASTEXITCODE }
-    if ($ok) { cmd /c "type $w | pktito-c.exe --cpu --json -m `"$Model`" - > $p-b.json"; $ok = -not $LASTEXITCODE }
+    if ($ok) { cmd /c "piquito-c.exe --cpu --json -m `"$Model`" - < $w > $p-a.json"; $ok = -not $LASTEXITCODE }
+    if ($ok) { cmd /c "type $w | piquito-c.exe --cpu --json -m `"$Model`" - > $p-b.json"; $ok = -not $LASTEXITCODE }
     $ok = $ok -and (same "$p-a.json" "$p-b.json")
 }
 if ($ok -and $gpuRuns) {
-    cmd /c "pktito-c.exe --json -m `"$Model`" - < tests\data\test.wav > $p-a.json"; $ok = -not $LASTEXITCODE
-    if ($ok) { cmd /c "type tests\data\test.wav | pktito-c.exe --json -m `"$Model`" - > $p-b.json"; $ok = -not $LASTEXITCODE }
+    cmd /c "piquito-c.exe --json -m `"$Model`" - < tests\data\test.wav > $p-a.json"; $ok = -not $LASTEXITCODE
+    if ($ok) { cmd /c "type tests\data\test.wav | piquito-c.exe --json -m `"$Model`" - > $p-b.json"; $ok = -not $LASTEXITCODE }
     $ok = $ok -and (same "$p-a.json" "$p-b.json")
 }
 if ($ok) {
-    $v = cmd /c "type tests\data\test.wav | pktito-c.exe --cpu -v -m `"$Model`" - 2>&1 > NUL"
+    $v = cmd /c "type tests\data\test.wav | piquito-c.exe --cpu -v -m `"$Model`" - 2>&1 > NUL"
     $ok = ($v -join ' ') -match 'transcribed as it is read'
 }
 Remove-Item "$p-48k.wav", "$p-16k.wav", "$p-a.json", "$p-b.json" -ErrorAction SilentlyContinue
-if (-not $ok) { "pktito-c -: FAIL - a pipe's lines are not the file's, or it was not transcribed as it was read"; exit 1 }
-"pktito-c -: a pipe at 16 and 48 kHz, transcribed as it is read, as the file reads"
+if (-not $ok) { "piquito-c -: FAIL - a pipe's lines are not the file's, or it was not transcribed as it was read"; exit 1 }
+"piquito-c -: a pipe at 16 and 48 kHz, transcribed as it is read, as the file reads"
 
 # Line by line, as PowerShell gives a program's output, without the line
 # ends (examples/transcribe writes the C runtime's CR LF) and less the two
@@ -502,7 +502,7 @@ if (-not $ok) { "pktito-c -: FAIL - a pipe's lines are not the file's, or it was
 $wasGpu = $env:PKTITO_GPU
 $env:PKTITO_GPU = '0'
 $ex = cmd /c "examples\transcribe.exe `"$Model`" tests\data\test.wav" | ForEach-Object { ($_ -split ' ', 3)[2] }
-$cli = cmd /c "pktito-c.exe --cpu --no-context --no-retry -m `"$Model`" tests\data\test.wav"
+$cli = cmd /c "piquito-c.exe --cpu --no-context --no-retry -m `"$Model`" tests\data\test.wav"
 $env:PKTITO_GPU = $wasGpu
 if ((($ex -join ' ') -replace ' +', ' ') -cne (($cli -join ' ') -replace ' +', ' ')) { "examples/transcribe: FAIL - not the CLI's transcript"; exit 1 }
 "examples/transcribe: the CLI's transcript without the context and the retry, through the library alone"

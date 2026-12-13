@@ -1,4 +1,4 @@
-"""./pktito-c over corpus directories: its WER against the references, and how
+"""./piquito-c over corpus directories: its WER against the references, and how
 its transcripts compare with another run's, float32's from
 tools/quantcheck.py or another build's.
 
@@ -9,7 +9,7 @@ A corpus directory is tools/corpus.py's: WAVs and a refs.tsv. Each
 recording is transcribed whole (--max-chunk past any of them), which is
 what NeMo does with a file, and with --no-retry, so that each transcript
 is NeMo's (pk_asr_run's); --retry measures pk_asr_transcribe's path as
-pktito-c runs it by default instead. --against takes quantcheck's JSON (its "f32"
+piquito-c runs it by default instead. --against takes quantcheck's JSON (its "f32"
 run) or a --save of this script, and reports the recordings whose
 transcript differs and the WER between the two runs. --measured writes
 the WER into models.json as the model's row for LANGUAGE (tools/catalog.py
@@ -48,7 +48,7 @@ def main():
     ap.add_argument(
         "--retry",
         action="store_true",
-        help="hear dropped speech again, as pktito-c does by default",
+        help="hear dropped speech again, as piquito-c does by default",
     )
     ap.add_argument(
         "--gpu",

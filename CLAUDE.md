@@ -95,7 +95,7 @@ the code.
   are compiled by default on Linux and Windows (`CUDA=1`, `VULKAN=1`; `0` on
   macOS and Android). models.json is the catalog of
   model files and the hardware each edition runs on, pktito-app's as well
-  as pktito-c's: tools/catalog.py writes core/catalog.c from it, and
+  as piquito-c's: tools/catalog.py writes core/catalog.c from it, and
   tests/editions.tsv holds core/editions.c's choice to the app's.
 - Comments explain _why_ and carry the number that justified it, and say
   where the number came from (a CLIMB.md row, a check), because a bare
@@ -110,7 +110,7 @@ the code.
 ## Measuring
 
 - A kernel change: the hypothesis in the backend's CLIMB.md before the edit,
-  tests/kcheck passing, and kept only if `./pktito-c bench` moves by more than
+  tests/kcheck passing, and kept only if `./piquito-c bench` moves by more than
   the run-to-run spread on a quiet board (`make remote HOST=` runs both
   there). `make PROFILE=1` says which stage moved.
 - A change to arithmetic - a rounding, an accumulation order, a block size,

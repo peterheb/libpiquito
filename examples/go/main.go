@@ -12,7 +12,7 @@
 // them.
 //
 // An example of the wiring, not a package. `make check-ffi` holds its
-// transcript to ./pktito-c's.
+// transcript to ./piquito-c's.
 package main
 
 /*
@@ -24,7 +24,7 @@ package main
 // has both, and a binary of an archive without the Neural Engine loads them
 // unused
 #cgo darwin LDFLAGS: -framework CoreML -framework Foundation
-// static, as the Makefile links ./pktito-c on Windows: winpthreads in the
+// static, as the Makefile links ./piquito-c on Windows: winpthreads in the
 // binary rather than MSYS2's DLL, so it runs outside MSYS2's shell
 #cgo windows LDFLAGS: -static
 #include <stdlib.h>
@@ -102,7 +102,7 @@ func run(modelPath, wavPath, encoder string) int {
 
 	// Silero's speech segments, ended at a pause of 64 ms, then chunks of
 	// at most 30.72 s cut between them, the silence left out; a recording
-	// that fits is one chunk. ./pktito-c cuts so (core/transcribe.c)
+	// that fits is one chunk. ./piquito-c cuts so (core/transcribe.c)
 	frames := (n + C.PK_VAD_SAMPLES - 1) / C.PK_VAD_SAMPLES
 	padded := make([]float32, frames*C.PK_VAD_SAMPLES)
 	copy(padded, x)

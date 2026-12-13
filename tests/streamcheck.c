@@ -1,4 +1,4 @@
-/* streamcheck: the two files tests/check-c.sh holds `pktito-c --stream` to
+/* streamcheck: the two files tests/check-c.sh holds `piquito-c --stream` to
  * on a recording that is not at the model's rate.
  *
  * --stream resamples as it reads, a block at a time (core/cli.c, stream).
@@ -8,7 +8,7 @@
  * float32, which keeps every sample, so --stream must print the same lines
  * for the two: the first it resamples itself, the second is at its rate.
  *
- * And the resampler started part way (pk_resampler_seek), as pktito-c reads
+ * And the resampler started part way (pk_resampler_seek), as piquito-c reads
  * a file at another rate a stretch at a time: from outputs here and there
  * to the end, both resamplers' outputs the whole run's, bit for bit.
  *

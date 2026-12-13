@@ -332,7 +332,7 @@ static int fast_cpus(cpu_set_t *fast, int *cores) {
  * pool starts; a transcriber then times whether the fast kind alone runs
  * the encoder faster (pk_os_fast_cores, and encoder.c's layers), as on a
  * GB10, whose ten X925s beat its twenty cores by a third. The
- * minute whole (`pktito-c bench --max-chunk 60`), 2026-10-20: an Intel Core 3
+ * minute whole (`piquito-c bench --max-chunk 60`), 2026-10-20: an Intel Core 3
  * 304 (1 P + 4 E) 5.02 s on its P-core, 1.39 s on all five; an i9-12900HK
  * (6 P + 8 E) 0.960 s on its P-cores, 0.906 s on all 14, though 8, 16 and
  * 18 threads take 1.10 to 1.15 s there; an M4 Pro (8 + 4) 0.498 s on its
@@ -749,14 +749,14 @@ int pk_os_on_fast_cores(int (*fn)(void *, int, int), void *arg) {
  * window - one run over ssh, a service - and on battery to one whose
  * window is minimised, and confines its threads to the cores it calls
  * efficient, on a Snapdragon X Elite 4 of its 12 identical cores.
- * `pktito-c bench` over ssh there had its 8 threads on those 4 a few
+ * `piquito-c bench` over ssh there had its 8 threads on those 4 a few
  * seconds in, the screen off or on: 8.9 to 11.4 s for ten minutes of
  * audio, against 5.8 to 6.4 s with them opted out. pktito's app never
  * packed on AC, focused or minimised, but minimised on battery took 4.7
  * times as long as focused, and within 8% of it with its process opted
  * out; the threads' opt-out alone was not measured on battery
  * (backend/neon-dp/CLIMB.md, 2026-10-27). pinfer's pool went the way of
- * pktito-c's (its core/SCHED.md), and a Snapdragon 7c, whose classes name
+ * piquito-c's (its core/SCHED.md), and a Snapdragon 7c, whose classes name
  * its A76s, ran the same over ssh with the opt-out and without. The
  * library's threads opt out one at a time, each worker for good and the
  * caller's for the call that runs on it, which leaves the rest of a host's

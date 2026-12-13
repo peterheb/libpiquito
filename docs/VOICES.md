@@ -50,7 +50,7 @@ from the second.
 ## The test (2026-11-25)
 
 106 episodes of two shows (Pivot, Prof G Markets) through
-`pktito-c speakers`, 575 speakers, 514 with clips. Each speaker was
+`piquito-c speakers`, 575 speakers, 514 with clips. Each speaker was
 labelled from the episode's transcript and title (a host, a guest, an ad,
 someone unnamed), and each named person was saved from one clip of the
 first episode they speak in: 65 people. Every other speaker was then named
@@ -543,7 +543,7 @@ someone else and 4 with its person not saved: the first table's sums.
 The rule above was chosen on ReDimNet2 B2. PalabraAI's release has seven
 sizes, B0 to B6, trained alike, and the tests above were run again with
 each: all seven in upstream PyTorch at float32, and B1 to B4 as
-`pktito-tools convert` writes them at int8, embedded by pktito-c (the
+`pktito-tools convert` writes them at int8, embedded by piquito-c (the
 converter refuses B0, B5 and B6, whose layouts the engine does not run).
 The clips, who each is and which clip is saved for a person are the same
 for every size, and so is the rule: its cutoffs are not moved.
@@ -592,8 +592,8 @@ At float32 the larger two: B5 names 1,458 clips alone, 1 and 4, and B6
 soundbites B5 names 175, fewer than B2, and B6 245. Neither is ahead of
 B4 on all three, and the engine runs neither.
 
-What B4 costs, one clip of 4 s, best of 20 (`pktito-c bench`), and the
-most memory of `pktito-c embed` on the M4 Pro:
+What B4 costs, one clip of 4 s, best of 20 (`piquito-c bench`), and the
+most memory of `piquito-c embed` on the M4 Pro:
 
 |     | file   | memory | M4 Pro, 8 threads | Galaxy S24, 6 | Pi 5, 4  |
 | --- | ------ | ------ | ----------------- | ------------- | -------- |

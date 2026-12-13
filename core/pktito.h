@@ -53,7 +53,7 @@
  * samples, a caption's in milliseconds. A language is a two-letter code, as
  * pk_language_guess names it. core/wav.h reads WAV and AIFF files, front to back
  * or, in a file that can seek, from any frame, and core/resample.h brings
- * another rate to the model's, from any sample on: pktito-c's file_audio
+ * another rate to the model's, from any sample on: piquito-c's file_audio
  * (core/cli.c) puts the two together as a pk_audio.
  */
 #ifndef PKTITO_H
@@ -103,7 +103,7 @@ int pk_model_meta_at(const pk_model *m, int i, const char **key, const char **va
  * it, and without one pk_asr_run returns -1. 1 for every other. */
 int pk_model_has_encoder(const pk_model *m);
 
-/* The architecture's numbers, for printing (`pktito-c info`). */
+/* The architecture's numbers, for printing (`piquito-c info`). */
 typedef struct {
     size_t   file_bytes;
     uint32_t sample_rate, n_mels, n_layers, d_model, n_heads, ff_dim;
@@ -955,7 +955,7 @@ size_t pk_speaker_segments(const pk_model *d, const float *p, size_t rows, pk_sp
  * x is read again where the diarizer goes back, so its read must give any
  * sample asked for. The memory is the rows three times over and a state
  * for each 27.2 s that a going back could still reach (0.6 MB each; on
- * docs/SHORT_SPEAKERS.md's 100 podcasts, pktito-c's peak with the model
+ * docs/SHORT_SPEAKERS.md's 100 podcasts, piquito-c's peak with the model
  * 141-210 MB, where keeping all of them was 149-280). d is the diarizer
  * of model m, and is left reset. Returns 0, or -1 for want of memory or a
  * read that failed. */
