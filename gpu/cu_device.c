@@ -4,8 +4,8 @@
  * Zero build-time CUDA SDK dependencies (uses gpu/cu_min.h and precompiled
  * PTX 7.0 bundles in gpu/kernels_ptx.h) and zero runtime NVIDIA library
  * dependencies: lazily opens libcuda.so.1 (Linux / WSL2) or nvcuda.dll
- * (Windows) via dlopen / LoadLibraryA, quietly yielding to Vulkan or CPU if
- * absent, incompatible, or slower than the host CPU.
+ * (System32's, on Windows) via dlopen / LoadLibraryExW, quietly yielding to
+ * Vulkan or the CPU if absent, incompatible, or slower than the host CPU.
  */
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
@@ -56,11 +56,15 @@ static void cu_unlock(void) {}
 
 static void *dl_open_cuda(void) {
 #ifdef _WIN32
-    return (void *)LoadLibraryA("nvcuda.dll");
+    /* System32 alone, where NVIDIA's driver installs it. The default search
+     * goes on to the current folder and PATH on every PC without an NVIDIA
+     * driver, so an nvcuda.dll left in a folder of downloads would run in the
+     * program that transcribes them (as vulkan-1.dll, vk_device.c). */
+    return (void *)LoadLibraryExW(L"nvcuda.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
 #else
-    void *h = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
-    if (!h) h = dlopen("libcuda.so", RTLD_NOW | RTLD_LOCAL);
-    return h;
+    /* The driver's own library. Not "libcuda.so": a toolkit's link-time stub
+     * goes by that name, and it can only fail at cuInit. */
+    return dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
 #endif
 }
 

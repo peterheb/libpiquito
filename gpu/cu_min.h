@@ -2,8 +2,9 @@
  * zero-SDK, zero-runtime-dependency CUDA compute backend.
  *
  * Covers only the stable Driver API entry points dynamically resolved at
- * runtime via dlopen("libcuda.so.1") / LoadLibraryA("nvcuda.dll") — no CUDA
- * Toolkit headers or libraries are required at build time or runtime.
+ * runtime via dlopen("libcuda.so.1") / LoadLibraryExW of System32's
+ * nvcuda.dll — no CUDA Toolkit headers or libraries are required at build
+ * time or runtime.
  *
  * 64-bit targets only (x86_64 / aarch64), matching gpu/vk_min.h.
  */

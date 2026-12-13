@@ -219,7 +219,8 @@ endif
 # Opportunistic CUDA Driver API GPU acceleration (gpu/): on by default on 64-bit
 # Linux and Windows, off on macOS, Android, and 32-bit targets. Zero build-time
 # CUDA SDK dependencies (uses gpu/cu_min.h + LZ4-compressed PTX 7.0 in
-# gpu/kernels_ptx.h) and lazy runtime dlopen("libcuda.so.1") / LoadLibraryA("nvcuda.dll").
+# gpu/kernels_ptx.h) and lazy runtime dlopen("libcuda.so.1") / LoadLibraryExW
+# of System32's nvcuda.dll.
 CUDA ?= $(if $(or $(filter Darwin,$(UNAME_S)),$(IS_ANDROID),$(if $(IS_64BIT),,32)),0,1)
 ifeq ($(CUDA),1)
   LIB_OBJ += gpu/cu_device.o gpu/cu_parakeet.o gpu/cu_diar.o gpu/cu_cohere.o
