@@ -163,10 +163,12 @@ static int env_off(pk_gpu_info *out) {
  * and its own probe, and a model CUDA refuses may fit Vulkan's limits. */
 #if defined(PK_CUDA) && defined(PK_VULKAN)
 /* What a caller is told when neither opened: CUDA's word where CUDA saw a
- * GPU (it was the one to decline it), else Vulkan's */
+ * GPU (it was the one to decline it), else Vulkan's. A model CUDA declines
+ * before it looks for a GPU (its geometry, a tiny model) leaves no device
+ * named, and is Vulkan's to report. */
 static void tell(pk_gpu_info *out, const pk_gpu_info *ci, const pk_gpu_info *vi) {
     if (out)
-        *out = ci->status != PK_GPU_NONE ? *ci : *vi;
+        *out = ci->device[0] ? *ci : *vi;
 }
 #endif
 
@@ -186,6 +188,20 @@ void pk_gpu_probe(pk_gpu_info *out) {
     pk_cu_leave();
     if (again || ci.status == PK_GPU_ACTIVE) {
         *out = ci;
+        /* CUDA takes the GPU but not every model on it (an unlisted unified
+         * GPU's recognizers): the opens then try Vulkan for that model, so
+         * what Vulkan would take is the machine's answer too */
+        if (!again && (!ci.asr || !ci.diar)) {
+            pk_vk_probe(&vi);
+            if (vi.status == PK_GPU_ACTIVE && ((vi.asr && !ci.asr) || (vi.diar && !ci.diar))) {
+                const size_t n = strlen(out->reason);
+                snprintf(out->reason + n, sizeof out->reason - n, "; %s on Vulkan",
+                         vi.asr && !ci.asr ? (vi.diar && !ci.diar ? "the recognizers and the diarizer" : "the recognizers")
+                                           : "the diarizer");
+                out->asr |= vi.asr;
+                out->diar |= vi.diar;
+            }
+        }
         return;
     }
     pk_vk_probe(&vi);
