@@ -303,7 +303,7 @@ VAD and the reading of the files in it and the model's load out of it. At
 1.0.0-rc.1 (deaf857), 2026-12-12, each machine's own compiler, through the
 three models 1.0 recommends (Cohere Transcribe 2 nano and 2B, and Parakeet
 Ultra), the best of three rounds with the models taken in turn (two on the
-Snapdragons, the Vivobook, the Surface, the Pi 5 and the S24); seconds,
+Snapdragons, the Vivobook, the Surface, the Pis and the S24); seconds,
 and how many times real time:
 
 |                              | compiler         | backend       | threads | the encoder on              | nano           | 2B             | Ultra          |
@@ -329,6 +329,7 @@ and how many times real time:
 | Core i9-12900HK, Linux       | gcc 15.2         | `avx2-vnni`   | 14      | the CPU                     | 95.99 (112x)   | 417.61 (25.7x) | 146.47 (73.3x) |
 | Core i7-1185G7, Windows 11   | clang 23.1       | `avx512-vnni` | 4       | the CPU                     | 131.76 (81.4x) | 574.53 (18.7x) | 210.68 (50.9x) |
 | Raspberry Pi 5               | gcc 14.2         | `neon-dp-a76` | 4       | the CPU                     | 479.09 (22.4x) | 1985.08 (5.4x) | 683.28 (15.7x) |
+| Raspberry Pi 3B+, 1 GB       | gcc 14.2         | `neon`        | 4       | the CPU                     | 5695.13 (1.9x) |                | 9059.98 (1.2x) |
 
 A machine's rounds are within 4.2% of its best, with these exceptions: the
 M4 Pro's 2B, 5.4%, other work on the machine; the M5 Ultra's nano on the
@@ -338,9 +339,9 @@ and then one wait for the GPU takes 0.5 to 0.9 s longer than its work
 (gpu/CLIMB.md, 2026-12-12), and one round of its 2B that Windows's reset
 of the GPU stopped, which 3958774 now finishes on the CPU; and the S24,
 which heated through its run (its CPU's nano took 365 s the second time),
-so its row is its first round. The S24's 2B on the NPU is from a graph
-compiled for this test, not a catalog edition; the X Elite's 2B has no NPU
-row, its edition a preview after it reset the laptop in Modern Standby
+so its row is its first round. The S24's 2B on the NPU is the graph that
+is now its catalog edition (66d95fa); the X Elite's 2B has no NPU row,
+its edition a preview after it reset the laptop in Modern Standby
 (tools/qnn/CLIMB.md, 2026-12-12). The X2 Elite's CPU rows are the laptop
 as it was on 12-12: built from 091a8ec, Ultra over the book took 82.71 s
 there on 12-03 and 115.76 s on 12-13, every build since within 1.5% of it,
@@ -348,8 +349,19 @@ with its twelve cores at 2.3 to 2.4 GHz under the load; what changed is
 its power state, not the code. The Snapdragons' are Windows 11 on Arm and
 Android builds with `QNN=1`, the Windows clang is llvm-mingw's.
 
-The CPU's transcript is the same bytes on all thirteen machines, model by
-model (nano `af661622ee69`, 2B `cc349e4ccb85`, Ultra `45c5e167c819`).
+The Pi 3B+ ran d041e42, whose CPU path is rc.1's, and has no 2B row: the
+model does not fit in its 1 GB. The CPU's transcript is the same bytes on all
+fourteen machines, model by model (nano `af661622ee69`, 2B `cc349e4ccb85`,
+Ultra `45c5e167c819`).
+
+The iPhone 16e and the M1 iPad Pro ran the chapters through the iOS app's
+debug bench (pktito-app app-1.0, one launch a chapter, each timed from the
+file's opening with its decoding in it, the twelve summed) on the Neural
+Engine: the 16e nano 255x, 2B 50.0x and Ultra 247x, its transcripts the M4
+Pro's Neural Engine's to the character; the M1 303x, 21.5x and 325x, 2 to 7
+words from the M4 Pro's. The M1's 2B is slower than the 16e's in every
+chapter by about 2.3 times: its decoder runs on `neon-dp`, without the I8MM
+and SME the A18 has.
 
 A GPU, the Neural Engine or an NPU gives its own transcript, the same in
 every round, and its distance is from the same machine's CPU: words
