@@ -25,16 +25,29 @@ SOFTWARE.
 The model files are not covered by the license above.
 
 A recognizer's .pkf file, which tools/pktito-tools writes, holds the weights
-of one of NVIDIA's Parakeet TDT checkpoints, rounded to int8 and rearranged,
-and those weights are NVIDIA's, under the Creative Commons Attribution 4.0
-International license (https://creativecommons.org/licenses/by/4.0/):
+of one of these checkpoints, rounded to int8 and rearranged, and those
+weights are their makers', under the license named:
 
-  parakeet-tdt-0.6b-v2  https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2
-  parakeet-tdt-0.6b-v3  https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
+  cohere-transcribe-2.0-nano  Cohere     Apache-2.0
+      https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+  cohere-transcribe-2.0       Cohere     Apache-2.0
+      https://huggingface.co/CohereLabs/cohere-transcribe-2.0
+  parakeet-ultra              Moondream  CC-BY-4.0
+      https://huggingface.co/moondream/parakeet-ultra
+  parakeet-tdt-0.6b-v2        NVIDIA     CC-BY-4.0
+      https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2
+  parakeet-tdt-0.6b-v3        NVIDIA     CC-BY-4.0
+      https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
 
-Whoever shares one shares those weights, modified, and owes NVIDIA the
-attribution CC-BY-4.0 asks for; every such file carries it in its "notice"
-metadata (`pktito-c info` prints it). The architectures core/ implements are
+Apache-2.0 is the Apache License, Version 2.0
+(https://www.apache.org/licenses/LICENSE-2.0); CC-BY-4.0 is the Creative
+Commons Attribution 4.0 International license
+(https://creativecommons.org/licenses/by/4.0/).
+
+Whoever shares one shares those weights, modified, and owes their maker
+what its license asks: CC-BY-4.0's attribution, or Apache-2.0's notice that
+the files were changed. Every such file carries it in its "notice" metadata
+(`pktito-c info` prints it). The Parakeet architectures core/ implements are
 NeMo's (https://github.com/NVIDIA-NeMo/NeMo, Apache-2.0), reimplemented from
 their descriptions and their code's arithmetic, without NeMo's code.
 
@@ -51,6 +64,18 @@ Whoever shares that file shares those weights, modified, and retains with
 them a copy of the agreement and the model's notices of origin, as the
 agreement asks; the file carries both, in its "license_text" and "notice"
 metadata.
+
+-------------------------------------------------------------------------------
+
+The voice embedder's .pkf file, which tells speakers apart across
+recordings, holds the weights of Palabra.ai's ReDimNet2 B4, with its larger
+kernels rounded to int8 and renamed, under the MIT License
+(tools/licenses/ReDimNet2-MIT.txt):
+
+  redimnet2-b4-vox2-lm  https://github.com/PalabraAI/redimnet2/releases/tag/v1.0.0
+
+The file carries that license's text and the model's notice, in its
+"license_text" and "notice" metadata.
 
 -------------------------------------------------------------------------------
 

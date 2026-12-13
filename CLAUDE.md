@@ -86,7 +86,7 @@ the code.
 - npu/ is the encoder on an NPU, not a backend: Core ML's (ane.m) and
   QNN's (qnn.c), compiled only with ANE=1 or QNN=1, and reached from core/
   only under `#ifdef PK_ANE` and `PK_QNN`. gpu/ is the encoder on a GPU
-  (Vulkan today via `vk_device.c`, `vk_parakeet.c`, `vk_diar.c`, behind
+  (Vulkan today via `vk_device.c`, `vk_parakeet.c`, `vk_cohere.c`, `vk_diar.c`, behind
   `gpu/gpu.h`), compiled by default on Linux and Windows (`VULKAN=1`, `0` on
   macOS and Android), lazily opening the system Vulkan loader at run time.
   models.json is the catalog of

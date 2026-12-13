@@ -70,7 +70,7 @@ pktito-c.exe then runs from cmd or PowerShell. Neither shell expands
 | Nemotron 3 Diarization      | who speaks when, up to 8 speakers                            | 100 MB         |
 
 Start with nano, or with Parakeet Ultra for a European language nano does
-not cover; the 2B is more accurate than nano and three to four times
+not cover; the 2B is more accurate than nano and two to four times
 slower. The models run in int8, and the CPU gives the same transcript, to
 the byte, on every machine and backend; a GPU, Apple's Neural Engine or a
 Snapdragon's NPU gives one within about a word in a thousand of it.
