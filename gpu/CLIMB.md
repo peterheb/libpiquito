@@ -1428,3 +1428,34 @@ comparison of rc.1 and this change run hours apart read 1.9% slower for
 nano; in turn it is not there. tests\check-c.ps1 passes there, and the 2B
 and Ultra give rc.1's transcripts at rc.1's times (2B 23.58 s for 23.47,
 Ultra 8.20 s for 8.21).
+
+## 2026-12-13 — the 2B 150 times in one process on the N1X
+
+The RTX Spark N1X (Windows 11, NVIDIA's Vulkan 1.4.351) at main 3958774,
+one process that stays up as the app does: a test program (not in the
+tree) loads Cohere 2B once, then 150 times makes a transcriber that
+chooses its own device, hears AliceBench's twelve chapters through
+`pk_asr_transcribe`, says where its encoder was when it opened and when it
+ended, and frees it. Beside it, every 20 s, the count of Windows's
+display-driver resets (`nvlddmkm` event 153) and the process's GPU
+memory. 2026-12-12 23:38 to 2026-12-13 01:43:
+
+| passes | opened on | ended on | transcript | pass, s: min, median, max | resets | dedicated GPU memory     |
+| -----: | --------- | -------- | ---------- | ------------------------- | -----: | ------------------------ |
+|    150 | GPU, 150  | GPU, 150 | one, 150   | 42.41, 49.02, 54.84       |      0 | 3,972 MB, 3,803 at times |
+
+The first 75 passes average 48.7 s and the last 75 49.6, and the private
+memory's first 30 samples average 5,552 MB and its last 30 5,530: nothing
+grows over 150 transcribers. tests/lostcheck passed on the same build
+before it for v2, nano, Ultra and the 2B, each lost 4 times and opened
+again 3.
+
+On 2026-12-12, at rc.1, with `PK_VK_PART_S` 0.4, Windows reset this GPU
+five times in about 120 passes of the 2B over the book, run as separate
+processes. At that rate 150 passes would see six, and none in 150 is
+unlikely to be chance (about 0.2% if the rate held). Two things changed
+between them: the submission's size (0.1, "The submission's size" above,
+whose longest submissions no longer reach Windows's 2 s), and one process
+in place of many. Which of the two, if either, stopped the resets is not
+separated here; the lost-device handling above is what keeps a reset, if
+one comes, from stopping the program.
