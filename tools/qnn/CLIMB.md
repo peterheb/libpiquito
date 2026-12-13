@@ -1815,3 +1815,22 @@ SM8750 for V79 (the S25 family, Fold7, Flip7), so a V75 or V79 pair needs a
 phone of another maker. Still open there: the reverse V81 direction (the
 SC8480XP's graph on an S26) and the 2B on V73 (the X Elite's graph on an
 S23).
+
+## 2026-12-13 — check.wav: what another chip of a Hexagon is held to
+
+Peter decided that a Snapdragon the catalog has no graph for runs the NPU
+graph of its Hexagon version in 1.0, as core/editions.c's ed_fit has
+offered since 2026-11-08 (2: the same Hexagon, no more VTCM than the chip
+has), with a check before the first run on each chip. The two pairs above
+say the check can be exact: a graph gives the same transcript to the byte
+on every chip of its version that runs it well.
+
+`tools/qnn/check.wav` is the first 29.30 s of `tests/data/test.wav`
+(468,800 samples, 16 kHz mono 16-bit; SHA-256 `38ff6d4c16f8...`), cut after
+"If at all." so that it is one chunk to every model and ends between
+words. A QNN edition's `check` in models.json is the SHA-256 of pktito-c's
+plain output for it with that graph (`pktito-c --npu --encoder GRAPH -m
+WHOLE.pkf tools/qnn/check.wav`), on the chip it was compiled for. On this
+Mac's CPU, nano gives `09a80a0f31ce...` from pktito-c and from pktito-app's
+`pktito-cli --txt` alike (byte for byte), so the apps can compute the same
+hash from their own text.
