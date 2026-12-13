@@ -330,19 +330,23 @@ and how many times real time:
 | Core i7-1185G7, Windows 11   | clang 23.1       | `avx512-vnni` | 4       | the CPU                     | 131.76 (81.4x) | 574.53 (18.7x) | 210.68 (50.9x) |
 | Raspberry Pi 5               | gcc 14.2         | `neon-dp-a76` | 4       | the CPU                     | 479.09 (22.4x) | 1985.08 (5.4x) | 683.28 (15.7x) |
 
-A machine's rounds are within 4.2% of its best, with these exceptions:
-the M4 Pro's 2B, 5.4%, other work on the machine; the M5 Ultra's nano on
-the Neural Engine, 6.4%; the Vivobook's 2B and Ultra, 6.7% and 5.0%, and
-the Surface's 2B, 4.6%, laptops; the RTX Spark N1X's GPU, 23 to 34%, where
-now and then one wait for the GPU takes 0.5 to 0.9 s longer than its work
+A machine's rounds are within 4.2% of its best, with these exceptions: the
+M4 Pro's 2B, 5.4%, other work on the machine; the M5 Ultra's nano on the
+Neural Engine, 6.4%; the Vivobook's 2B and Ultra, 6.7% and 5.0%, and the
+Surface's 2B, 4.6%, laptops; the RTX Spark N1X's GPU, 23 to 34%, where now
+and then one wait for the GPU takes 0.5 to 0.9 s longer than its work
 (gpu/CLIMB.md, 2026-12-12), and one round of its 2B that Windows's reset
 of the GPU stopped, which 3958774 now finishes on the CPU; and the S24,
 which heated through its run (its CPU's nano took 365 s the second time),
 so its row is its first round. The S24's 2B on the NPU is from a graph
 compiled for this test, not a catalog edition; the X Elite's 2B has no NPU
 row, its edition a preview after it reset the laptop in Modern Standby
-(tools/qnn/CLIMB.md, 2026-12-12). The Snapdragons' are Windows 11 on Arm
-and Android builds with `QNN=1`, the Windows clang is llvm-mingw's.
+(tools/qnn/CLIMB.md, 2026-12-12). The X2 Elite's CPU rows are the laptop
+as it was on 12-12: built from 091a8ec, Ultra over the book took 82.71 s
+there on 12-03 and 115.76 s on 12-13, every build since within 1.5% of it,
+with its twelve cores at 2.3 to 2.4 GHz under the load; what changed is
+its power state, not the code. The Snapdragons' are Windows 11 on Arm and
+Android builds with `QNN=1`, the Windows clang is llvm-mingw's.
 
 The CPU's transcript is the same bytes on all thirteen machines, model by
 model (nano `af661622ee69`, 2B `cc349e4ccb85`, Ultra `45c5e167c819`).
