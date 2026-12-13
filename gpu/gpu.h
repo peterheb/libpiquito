@@ -17,6 +17,10 @@ typedef struct pk_gpu_cohere pk_gpu_cohere;
 /* Machine-level probe (lazy, cached once per process). */
 void pk_gpu_probe(pk_gpu_info *out);
 
+/* The CPU's int8 GEMM rate in GMAC/s, all cores, that the GPU backends'
+ * probes race (gpu.c); 0 where it could not be measured. */
+double pk_gpu_cpu_gmac(void);
+
 /* GPU mode constants matching pk_asr_set_gpu / pk_diar_set_gpu:
  *   0 = off (force CPU), 1 = auto (default), 2 = force GPU if any exists. */
 enum {

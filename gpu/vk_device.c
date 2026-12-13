@@ -817,92 +817,6 @@ int pk_vk_ensure_pipes(pk_vk_ctx *c) {
     return pk_vk_ensure_model_pipes(c, PK_VK_PIPES_ALL, 0);
 }
 
-/* ---------------------------------------------------------- CPU baseline --- */
-
-static double thread_cpu_now(void) {
-#if !defined(_WIN32) && defined(CLOCK_THREAD_CPUTIME_ID)
-    struct timespec ts;
-    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0)
-        return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-#endif
-    return pk_os_now();
-}
-
-typedef struct {
-    const int8_t *w;
-    const float  *ws;
-    const pk_act *act;
-    uint32_t      R_tot, R_sl, K;
-    double       *best_dt;
-} cpu_probe_job;
-
-/* Load-resilient CPU GEMM probe: each thread runs 6 short micro-GEMMs across
- * cycling 256-row slices of a 16 MB weight buffer (so large-L2 cores stream
- * from L3/DRAM like real model layers) and keeps the fastest unpreempted
- * iteration (timed with CLOCK_THREAD_CPUTIME_ID on POSIX, monotonic wall clock
- * on Windows). Summing per-thread rates measures true all-core throughput even
- * when competing processes saturate 100% of CPU cores. */
-static void cpu_probe_item(void *arg, int i, int th) {
-    (void)th;
-    cpu_probe_job *j = arg;
-    const uint32_t slices = j->R_tot / j->R_sl;
-    float *o = malloc((size_t)j->act->T * j->R_sl * sizeof(float));
-    if (!o) return;
-    double best = 1e30;
-    double w_start = pk_os_now();
-    /* Run at least 6 iterations and >= 15 ms so idle CPPC / DVFS governors
-     * (e.g. amd-pstate, Intel HWP) ramp out of deep idle before we record peak rate. */
-    for (int r = 0; r < 32; r++) {
-        const uint32_t r0 = (((uint32_t)i * 7u + (uint32_t)r * 13u) % slices) * j->R_sl;
-        double t0 = thread_cpu_now();
-        pk_k_gemm_q8(o, j->R_sl, j->w + (size_t)r0 * j->K, j->ws + r0, NULL, j->R_sl, j->act, 0);
-        double dt = thread_cpu_now() - t0;
-        if (r > 0 && dt < best) best = dt;
-        if (r >= 5 && (pk_os_now() - w_start) >= 0.015) break;
-    }
-    j->best_dt[i] = best;
-    free(o);
-}
-
-static double measure_cpu_gmac(void) {
-    const uint32_t R_tot = 16384u, R_sl = 256u, K = 1024u, T = 128u, nb = K / 32u;
-    int nth = pk_os_cores();
-    if (nth < 1) nth = 1;
-    int8_t *w  = calloc((size_t)R_tot * K, 1);
-    float  *ws = calloc(R_tot, sizeof(float));
-    int8_t *aq = calloc((size_t)T * K, 1);
-    float  *ad = calloc((size_t)T * nb, sizeof(float));
-    double *best_dt = calloc((size_t)nth, sizeof(double));
-    if (!w || !ws || !aq || !ad || !best_dt) {
-        free(w); free(ws); free(aq); free(ad); free(best_dt);
-        return 100.0;
-    }
-    for (size_t i = 0; i < (size_t)R_tot * K; i += 64u) w[i] = (int8_t)((i * 37u) % 251u - 125);
-    for (uint32_t i = 0; i < R_tot; i++) ws[i] = 0.004f;
-    for (size_t i = 0; i < (size_t)T * K; i++) aq[i] = (int8_t)((i * 53u) % 251u - 125);
-    for (size_t i = 0; i < (size_t)T * nb; i++) ad[i] = 0.01f;
-
-    pk_pool *pool = pk_pool_new(nth);
-    pk_act act = { aq, ad, K, 32u, T };
-    cpu_probe_job j = { w, ws, &act, R_tot, R_sl, K, best_dt };
-
-    pk_os_throttle was = pk_os_unthrottle();
-    if (pool) pk_pool_run(pool, cpu_probe_item, &j, nth);
-    else      cpu_probe_item(&j, 0, 0);
-    pk_os_rethrottle(was);
-
-    double gmac_one = (double)R_sl * K * T * 1e-9;
-    double total_gmac = 0.0;
-    int ran = pool ? nth : 1;
-    for (int i = 0; i < ran; i++) {
-        if (best_dt[i] > 1e-9 && best_dt[i] < 1e20)
-            total_gmac += gmac_one / best_dt[i];
-    }
-    pk_pool_free(pool);
-    free(w); free(ws); free(aq); free(ad); free(best_dt);
-    return total_gmac > 0.0 ? total_gmac : 100.0;
-}
-
 /* ------------------------------------------------ per-device open & probe --- */
 
 static int has_device_ext(pk_vk_ctx *c, VkPhysicalDevice phys, const char *want) {
@@ -1730,7 +1644,7 @@ static void run_probe_locked(void) {
 
         if (pick_t == PK_VK_TIER_NONE) {
             if (cpu_gmac <= 0.0)
-                cpu_gmac = measure_cpu_gmac();
+                cpu_gmac = pk_gpu_cpu_gmac();
             double g1 = 0.0, g2 = 0.0, g3 = 0.0;
             int ex2 = 0;
             if (!want_tier || want_tier == PK_VK_TIER_1_W8A16)

@@ -1663,3 +1663,47 @@ Verification after hill-climb: `gpu/kernels_ptx.h` is **242,242 B LZ4** (`pktito
 | (8C Zen 3 AVX2; CUDA 24.6 vs Vulkan 7.8 TMAC/s = 3.14x)          | Nemotron-3 Diar             |  3.761 |     0.861 |             0.639 |  **0.307** (2,084x RT) |      **2.08x / 2.80x / 12.3x** |
 | (note: Pre-Climb / CPU / Vulkan Parakeet row is v2)              | Cohere Nano                 |  6.791 |     1.639 |             1.071 |    **0.921** (695x RT) |       **1.16x / 1.78x / 7.4x** |
 |                                                                  | Cohere 2B                   | 29.947 |     4.161 |             2.336 |    **1.922** (333x RT) |      **1.22x / 2.17x / 15.6x** |
+
+## 2026-12-13 — CUDA's probe: the CPU's figure Vulkan's, the verified GPUs measured
+
+The CUDA probe at 3c454bc raced the GPU against a CPU measurement of its
+own. It read a 16 MB weight buffer that was calloc'd and never written, so
+on Linux every page was the zero page, in cache, and not DRAM as its
+comment said. It ran on every core but the slowest, with no unthrottling.
+A failed measurement set the ratio to 10, so the GPU was adopted. The GB10
+and N1X skipped the race, as Vulkan's verified devices do, behind a fixed
+24000 GMAC/s that cited no source.
+
+Now both backends race one figure: Vulkan's measurement (written weights,
+every core, unthrottled), moved to gpu/gpu.c as `pk_gpu_cpu_gmac` and taken
+once a process. A CPU that could not be measured wins no race, on either
+backend: a GPU is adopted without one only when listed or pinned.
+
+The 9950X's CPU figure, from the probe lines of this branch's runs on the
+RTX 5090 (`pktito-c info`, tests/cucheck, tests/gpucheck):
+
+| measurement                    |    CPU, GMAC/s | RTX 5090 (CUDA), ratio |
+| ------------------------------ | -------------: | ---------------------: |
+| CUDA's own (WSL and Windows)   | 3,675 to 4,922 |          12.0 to 16.6x |
+| Vulkan's, shared (WSL)         | 6,437 to 6,594 |                   9.5x |
+| Vulkan's, shared (Windows x64) | 6,604 to 6,879 |            9.5 to 9.8x |
+
+The listed unified GPUs' figures are now CUDA's tier-1 rate as this probe
+times it, read with `PKTITO_GPU_TIER=1`, which times the GPU rather than
+taking the table's figure:
+
+| GPU, board                                       | probes |           GMAC/s |  table |
+| ------------------------------------------------ | -----: | ---------------: | -----: |
+| GB10, spark-9eba (its LLM cluster idle), b85ea6d |      8 | 32,688 to 32,726 | 32,700 |
+| N1X, rtxspark (pktito-mac), b85ea6d              |     12 | 35,491 to 37,175 | 36,000 |
+
+The N1X's 12 are 3 for each of Ultra, v2, nano and 2B. The probe's reason
+names which figure it holds: "32700 GMAC/s by gpu/CLIMB.md" from the
+table, "timed at 32690 GMAC/s" when pinned. No verdict changed on the
+boards checked:
+
+- the 5090 adopts on both APIs;
+- the GB10 takes every model;
+- the X2 Elite's Adreno X2-85 is still rejected, GPU 139 vs CPU 2,173
+  GMAC/s (0.06x). Its CPU figure is the same measurement as before, now
+  in gpu.c.

@@ -482,80 +482,6 @@ CUresult pk_cu_launch_gemm(pk_cu_ctx *c, CUstream st, int tier,
     return CUDA_ERROR_INVALID_VALUE;
 }
 
-/* ------------------------------------------- CPU reference throughput --- */
-
-typedef struct {
-    const int8_t *w;
-    const float  *ws;
-    const int8_t *aq;
-    const float  *ad;
-    float        *out;
-    uint32_t      R, K, T;
-    int           n_slices;
-    double        per_thread_gmac[128];
-} cpu_probe_job;
-
-static double thread_now(void) {
-#if !defined(_WIN32) && defined(CLOCK_THREAD_CPUTIME_ID)
-    struct timespec ts;
-    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0)
-        return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-#endif
-    return pk_os_now();
-}
-
-static void cpu_probe_item(void *arg, int it, int th) {
-    (void)th;
-    cpu_probe_job *j = arg;
-    const uint32_t R = j->R, K = j->K, T = j->T;
-    const size_t w_stride = (size_t)R * K;
-    const size_t o_stride = (size_t)T * R;
-    pk_act act = { (int8_t *)j->aq, (float *)j->ad, K, 32u, T };
-    double t_start = pk_os_now();
-    int reps = 0;
-    double cpu_t0 = thread_now();
-    for (;;) {
-        int s = (it + reps) % j->n_slices;
-        pk_k_gemm_q8(j->out + (size_t)it * o_stride, R,
-                     j->w + (size_t)s * w_stride, j->ws, NULL, R, &act, 0);
-        reps++;
-        if (reps >= 2 && (pk_os_now() - t_start) >= 0.015)
-            break;
-    }
-    double cpu_dt = thread_now() - cpu_t0;
-    double macs = (double)R * K * T * (double)reps;
-    j->per_thread_gmac[it] = (cpu_dt > 1e-7) ? (macs * 1e-9 / cpu_dt) : 0.0;
-}
-
-static double measure_cpu_gmac(void) {
-    pk_kernels_pick(NULL, 0);
-    int nth = pk_os_cores_but_slowest();
-    if (nth < 1) nth = pk_os_cores();
-    if (nth < 1) nth = 1;
-    if (nth > 128) nth = 128;
-
-    const uint32_t R = 256u, K = 1024u, T = 64u;
-    const int n_slices = 64; /* 16 MB cycling weights -> DRAM-streaming rate */
-    int8_t *w   = calloc((size_t)n_slices * R * K, 1);
-    float  *ws  = calloc(R, sizeof(float));
-    int8_t *aq  = calloc((size_t)T * K, 1);
-    float  *ad  = calloc((size_t)T * (K / 32u), sizeof(float));
-    float  *out = calloc((size_t)nth * T * R, sizeof(float));
-    double gmac = 0.0;
-
-    if (w && ws && aq && ad && out) {
-        pk_pool *pool = pk_pool_new(nth);
-        if (pool) {
-            cpu_probe_job job = { w, ws, aq, ad, out, R, K, T, n_slices, {0} };
-            pk_pool_run(pool, cpu_probe_item, &job, nth);
-            for (int i = 0; i < nth; i++) gmac += job.per_thread_gmac[i];
-            pk_pool_free(pool);
-        }
-    }
-    free(w); free(ws); free(aq); free(ad); free(out);
-    return gmac;
-}
-
 /* ------------------------------------------- GPU sanity & timing probe --- */
 
 static double probe_tier(pk_cu_ctx *c, int tier, int sanity_only) {
@@ -762,6 +688,30 @@ void pk_cu_mark_lost(pk_cu_ctx *c, const char *why) {
     if (!g_in_probe) cu_unlock();
 }
 
+/* Unified-memory GPUs whose verdict is fixed, as in Vulkan's k_unified_devs
+ * and for its reasons (vk_device.c): on memory the CPU shares, a race
+ * against the CPU swings with load, so a listed GPU skips it, runs only the
+ * sanity check and takes every model. ref_gmac is its tier-1 rate as this
+ * probe timed it on an idle board, so that what follows from the figure (a
+ * wait's bound, a batch) does not move with load either. An unlisted
+ * unified GPU races the CPU for the diarizer alone
+ * (PK_CU_ADOPT_RATIO_UNIFIED_DIAR), and its ASR is Vulkan's (gpu/gpu.c). */
+static const struct {
+    const char *name_sub;
+    double      ref_gmac;
+    const char *climb_ref;
+} k_cu_unified[] = {
+    { "GB10", 32700.0, "gpu/CLIMB.md: CUDA on the GB10 (32,688 to 32,726 in 8 probes, 2026-12-13)" },
+    { "N1X",  36000.0, "gpu/CLIMB.md: CUDA on the N1X (35,491 to 37,175 in 12 probes, 2026-12-13)" },
+};
+
+static double verified_gmac(const char *dname) {
+    for (size_t i = 0; i < sizeof k_cu_unified / sizeof k_cu_unified[0]; i++)
+        if (strstr(dname, k_cu_unified[i].name_sub))
+            return k_cu_unified[i].ref_gmac;
+    return 0.0;
+}
+
 static void run_probe_body_locked(void) {
     memset(g_cur, 0, sizeof *g_cur);
 
@@ -811,6 +761,7 @@ static void run_probe_body_locked(void) {
     int    best_tier  = PK_CU_TIER_NONE;
     int    best_unif  = 0;
     int    best_uflag = 0;
+    int    best_timed = 0;
     char   best_name[128] = "";
     char   best_drv[64]   = "";
 
@@ -823,22 +774,24 @@ static void run_probe_body_locked(void) {
         char dname[128] = "NVIDIA GPU";
         g_cur->cuDeviceGetName(dname, (int)sizeof dname, dev);
 
-        int is_gb = g_cur->is_unified && (strstr(dname, "GB10") != NULL || strstr(dname, "N1X") != NULL);
+        const double ref = g_cur->is_unified ? verified_gmac(dname) : 0.0;
+        const int is_gb = ref > 0.0;
         if (cpu_gmac <= 0.0 && !is_gb)
-            cpu_gmac = measure_cpu_gmac();
+            cpu_gmac = pk_gpu_cpu_gmac();
 
         int    pick_t = PK_CU_TIER_NONE;
         double pick_g = 0.0;
+        int    timed  = 0;
 
         if (!want_tier && is_gb) {
             if (probe_tier(g_cur, PK_CU_TIER_1_Q8_MMA, 1) > 0.0) {
                 pick_t = PK_CU_TIER_1_Q8_MMA;
-                pick_g = 24000.0;
+                pick_g = ref;
             }
         }
         if (pick_t == PK_CU_TIER_NONE) {
             double g1 = probe_tier(g_cur, PK_CU_TIER_1_Q8_MMA, 0);
-            if (g1 > 0.0) { pick_t = PK_CU_TIER_1_Q8_MMA; pick_g = g1; }
+            if (g1 > 0.0) { pick_t = PK_CU_TIER_1_Q8_MMA; pick_g = g1; timed = 1; }
         }
 
         if (atomic_load(&g_cur->lost)) {
@@ -855,6 +808,7 @@ static void run_probe_body_locked(void) {
             best_idx   = i;
             best_tier  = pick_t;
             best_unif  = g_cur->is_unified;
+            best_timed = timed;
             best_uflag = !g_cur->is_unified || is_gb ? (PK_CU_U_DIAR | PK_CU_U_ASR) : 0;
             snprintf(best_name, sizeof best_name, "%.127s", dname);
             snprintf(best_drv, sizeof best_drv, "CUDA %d.%d (sm_%d%d, %s)",
@@ -885,7 +839,9 @@ static void run_probe_body_locked(void) {
     info->cpu_gmac = cpu_gmac;
     info->exact    = 1;
 
-    double ratio = cpu_gmac > 0.0 ? best_gmac / cpu_gmac : 10.0;
+    /* a CPU that could not be measured wins no race: only a listed GPU, or
+     * one asked for, is taken without one */
+    double ratio = cpu_gmac > 0.0 ? best_gmac / cpu_gmac : 0.0;
     double floor = !best_unif ? PK_CU_ADOPT_RATIO_DISCRETE : PK_CU_ADOPT_RATIO_UNIFIED_DIAR;
     int adopt = (best_uflag != 0 && best_unif) || ratio >= floor || want_tier != 0;
 
@@ -895,17 +851,24 @@ static void run_probe_body_locked(void) {
         info->status = PK_GPU_ACTIVE;
         info->diar   = 1;
         info->asr    = !best_unif || (best_uflag & PK_CU_U_ASR) || want_tier != 0;
-        if (cpu_gmac > 0.0) {
+        if (cpu_gmac > 0.0)
             snprintf(info->reason, sizeof info->reason,
                      "GPU %.0f vs CPU %.0f GMAC/s (%.1fx)", best_gmac, cpu_gmac, ratio);
-        } else {
-            snprintf(info->reason, sizeof info->reason, "verified unified CUDA GPU");
-        }
+        else if (best_timed)  /* listed, and timed for a pinned tier */
+            snprintf(info->reason, sizeof info->reason,
+                     "verified unified GPU; timed at %.0f GMAC/s", best_gmac);
+        else
+            snprintf(info->reason, sizeof info->reason,
+                     "verified unified GPU; %.0f GMAC/s by gpu/CLIMB.md", best_gmac);
     } else {
         close_device_ctx(g_cur);
         info->status = PK_GPU_REJECTED;
-        snprintf(info->reason, sizeof info->reason,
-                 "GPU %.0f vs CPU %.0f GMAC/s (%.2fx < %.2fx)", best_gmac, cpu_gmac, ratio, floor);
+        if (cpu_gmac > 0.0)
+            snprintf(info->reason, sizeof info->reason,
+                     "GPU %.0f vs CPU %.0f GMAC/s (%.2fx < %.2fx)", best_gmac, cpu_gmac, ratio, floor);
+        else
+            snprintf(info->reason, sizeof info->reason,
+                     "GPU %.0f GMAC/s; the CPU's could not be measured", best_gmac);
     }
 }
 
