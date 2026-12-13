@@ -178,804 +178,6 @@
   },
   "models": [
     {
-      "name": "parakeet-tdt-0.6b-v2",
-      "task": "transcribe",
-      "status": "stable",
-      "about": "English",
-      "languages": ["en"],
-      "by": "NVIDIA",
-      "license": "CC-BY-4.0",
-      "license_url": "https://creativecommons.org/licenses/by/4.0/",
-      "source": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2",
-      "changes": "int8",
-      "includes": [
-        {
-          "name": "Silero VAD",
-          "task": "vad",
-          "by": "Silero Team",
-          "license": "MIT",
-          "license_url": "https://github.com/snakers4/silero-vad/blob/master/LICENSE",
-          "source": "https://github.com/snakers4/silero-vad",
-          "notice": "Copyright (c) 2020-present Silero Team"
-        }
-      ],
-      "editions": [
-        {
-          "id": "cpu",
-          "about": "any CPU",
-          "runtime": {
-            "kind": "cpu"
-          },
-          "model": {
-            "file": "parakeet-tdt-0.6b-v2.pkf",
-            "bytes": 624480196,
-            "sha256": "8bfa6750b83cd7c447bad82057c7a12473563b72b3d35487fcca6da0786d83c7",
-            "made": {
-              "by": "pktito-tools convert, as pktito 22fa0b1 writes it"
-            }
-          }
-        },
-        {
-          "id": "coreml",
-          "about": "Apple's Neural Engine",
-          "runtime": {
-            "kind": "coreml",
-            "macos": [15, 0],
-            "ios": [18, 0]
-          },
-          "model": {
-            "file": "parakeet-tdt-0.6b-v2-slim.pkf",
-            "bytes": 12115524,
-            "sha256": "e582eb76db19e9fba4d9e15d45ce041dd9a230bac3c2970643aa6808bf966acb",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-tdt-0.6b-v2-encoder.mlmodelc.aar",
-            "bytes": 546910291,
-            "sha256": "70272da7508aff518225caeaea3f0dc7dedb5bf0cc829da72876c9ecae5159a1",
-            "made": {
-              "by": "tools/ane/encoder.py, then aa archive",
-              "with": "coremltools 9.0, Xcode 27.2",
-              "on": "2026-11-03"
-            }
-          }
-        },
-        {
-          "id": "qnn-sm8650",
-          "about": "the Snapdragon 8 Gen 3 (Galaxy S24)",
-          "runtime": {
-            "kind": "qnn",
-            "chip": "57,75,8,1,0",
-            "systems": ["android"]
-          },
-          "model": {
-            "file": "parakeet-tdt-0.6b-v2-slim.pkf",
-            "bytes": 12115524,
-            "sha256": "e582eb76db19e9fba4d9e15d45ce041dd9a230bac3c2970643aa6808bf966acb",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-tdt-0.6b-v2-sm8650.qnn",
-            "bytes": 714506856,
-            "sha256": "3f690d2cdd0ad6dc3b805f627f5c8e0b7701af20135bc275ebcc8f55877263a1",
-            "made": {
-              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
-              "with": "QAIRT 2.51.0.260929",
-              "on": "2026-11-03"
-            }
-          }
-        },
-        {
-          "id": "qnn-sm8750",
-          "about": "the Snapdragon 8 Elite (Galaxy S25)",
-          "runtime": {
-            "kind": "qnn",
-            "chip": "69,79,8,1,0",
-            "systems": ["android"]
-          },
-          "model": {
-            "file": "parakeet-tdt-0.6b-v2-slim.pkf",
-            "bytes": 12115524,
-            "sha256": "e582eb76db19e9fba4d9e15d45ce041dd9a230bac3c2970643aa6808bf966acb",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-tdt-0.6b-v2-sm8750.qnn",
-            "bytes": 713568872,
-            "sha256": "40a5b75f37954b528f04944c57096ba0215783cea23b50ef659a981b5995456c",
-            "made": {
-              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
-              "with": "QAIRT 2.51.0.260929",
-              "on": "2026-11-03"
-            }
-          }
-        },
-        {
-          "id": "qnn-sm8850",
-          "about": "the Snapdragon 8 Elite Gen 5 (Galaxy S26)",
-          "runtime": {
-            "kind": "qnn",
-            "chip": "87,81,8,1,0",
-            "systems": ["android"]
-          },
-          "model": {
-            "file": "parakeet-tdt-0.6b-v2-slim.pkf",
-            "bytes": 12115524,
-            "sha256": "e582eb76db19e9fba4d9e15d45ce041dd9a230bac3c2970643aa6808bf966acb",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-tdt-0.6b-v2-sm8850.qnn",
-            "bytes": 714412648,
-            "sha256": "08388c7f4b9cbb562330111ed6e0b026d00512168cee589b04578f50673b1aff",
-            "made": {
-              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
-              "with": "QAIRT 2.51.0.260929",
-              "on": "2026-11-04"
-            }
-          }
-        },
-        {
-          "id": "qnn-x1e80100",
-          "about": "the Snapdragon X Elite (X1E80100)",
-          "runtime": {
-            "kind": "qnn",
-            "chip": "60,73,8,1,1",
-            "systems": ["android", "windows"]
-          },
-          "model": {
-            "file": "parakeet-tdt-0.6b-v2-slim.pkf",
-            "bytes": 12115524,
-            "sha256": "e582eb76db19e9fba4d9e15d45ce041dd9a230bac3c2970643aa6808bf966acb",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-tdt-0.6b-v2-x1e80100.qnn",
-            "bytes": 714523240,
-            "sha256": "dab2d4d69028caba976c0b82316f83ad49bd3d4bac01b39992cd66904d216513",
-            "made": {
-              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
-              "with": "QAIRT 2.51.0.260929",
-              "on": "2026-11-03"
-            }
-          }
-        },
-        {
-          "id": "qnn-sc8480xp",
-          "about": "the Snapdragon X2 Elite",
-          "runtime": {
-            "kind": "qnn",
-            "chip": "88,81,8,1,1",
-            "systems": ["windows"]
-          },
-          "model": {
-            "file": "parakeet-tdt-0.6b-v2-slim.pkf",
-            "bytes": 12115524,
-            "sha256": "e582eb76db19e9fba4d9e15d45ce041dd9a230bac3c2970643aa6808bf966acb",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-tdt-0.6b-v2-sc8480xp.qnn",
-            "bytes": 714445416,
-            "sha256": "726db8ecde7934510ab0193f52de93601c64506edf1804a240612a823e90d811",
-            "made": {
-              "by": "the ane fork's bbdcf60",
-              "with": "QAIRT 2.51.0.260929",
-              "on": "2026-11-05",
-              "note": "compiled for the X2 Elite's V81; run on an X2E-84-100, 2026-11-08: 221.3x over AliceBench, the CPU's words to 13 of 27,190"
-            }
-          }
-        }
-      ],
-      "family": "parakeet-tdt",
-      "measured": {
-        "en": {
-          "wer": 0.0192,
-          "set": "LibriSpeech test-clean, 2620 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        }
-      },
-      "released": "2025-05-01"
-    },
-    {
-      "name": "parakeet-tdt-0.6b-v3",
-      "task": "transcribe",
-      "status": "stable",
-      "about": "25 European languages",
-      "languages": [
-        "en",
-        "es",
-        "fr",
-        "de",
-        "bg",
-        "hr",
-        "cs",
-        "da",
-        "nl",
-        "et",
-        "fi",
-        "el",
-        "hu",
-        "it",
-        "lv",
-        "lt",
-        "mt",
-        "pl",
-        "pt",
-        "ro",
-        "sk",
-        "sl",
-        "sv",
-        "ru",
-        "uk"
-      ],
-      "withheld": {
-        "el": "33.5% of words wrong on FLEURS's Greek (Ultra; v3 36.9%) against Cohere's 4.9-8.4%, and 33.8-35.4% in PickBench where nano and the 2B are 7-9%"
-      },
-      "by": "NVIDIA",
-      "license": "CC-BY-4.0",
-      "license_url": "https://creativecommons.org/licenses/by/4.0/",
-      "source": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3",
-      "changes": "int8",
-      "includes": [
-        {
-          "name": "Silero VAD",
-          "task": "vad",
-          "by": "Silero Team",
-          "license": "MIT",
-          "license_url": "https://github.com/snakers4/silero-vad/blob/master/LICENSE",
-          "source": "https://github.com/snakers4/silero-vad",
-          "notice": "Copyright (c) 2020-present Silero Team"
-        }
-      ],
-      "editions": [
-        {
-          "id": "cpu",
-          "about": "any CPU",
-          "runtime": {
-            "kind": "cpu"
-          },
-          "model": {
-            "file": "parakeet-tdt-0.6b-v3.pkf",
-            "bytes": 647552644,
-            "sha256": "35a59c9a433d4da2289640db93e73c42478b576e49a293090ef61b4ae595152a",
-            "made": {
-              "by": "pktito-tools convert, as pktito 22fa0b1 writes it"
-            }
-          }
-        },
-        {
-          "id": "coreml",
-          "about": "Apple's Neural Engine",
-          "runtime": {
-            "kind": "coreml",
-            "macos": [15, 0],
-            "ios": [18, 0]
-          },
-          "model": {
-            "file": "parakeet-tdt-0.6b-v3-slim.pkf",
-            "bytes": 35187972,
-            "sha256": "169ead8b6b98c67676d13c40bd592614f9d1a3b3783da027fe03967cd559b100",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-tdt-0.6b-v3-encoder.mlmodelc.aar",
-            "bytes": 545275075,
-            "sha256": "a7eef40e28b009fee25548fe869124d2b9ba7be8c00c2dcb1b2e8e8973524571",
-            "made": {
-              "by": "tools/ane/encoder.py, then aa archive",
-              "with": "coremltools 9.0, Xcode 27.2",
-              "on": "2026-11-03"
-            }
-          }
-        },
-        {
-          "id": "qnn-sm8650",
-          "about": "the Snapdragon 8 Gen 3 (Galaxy S24)",
-          "runtime": {
-            "kind": "qnn",
-            "chip": "57,75,8,1,0",
-            "systems": ["android"]
-          },
-          "model": {
-            "file": "parakeet-tdt-0.6b-v3-slim.pkf",
-            "bytes": 35187972,
-            "sha256": "169ead8b6b98c67676d13c40bd592614f9d1a3b3783da027fe03967cd559b100",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-tdt-0.6b-v3-sm8650.qnn",
-            "bytes": 714506856,
-            "sha256": "84aae2af7273132997bb71af73550f1a9a037de35b3d45d9e95a9390a796324e",
-            "made": {
-              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
-              "with": "QAIRT 2.51.0.260929",
-              "on": "2026-11-03"
-            }
-          }
-        },
-        {
-          "id": "qnn-sm8750",
-          "about": "the Snapdragon 8 Elite (Galaxy S25)",
-          "runtime": {
-            "kind": "qnn",
-            "chip": "69,79,8,1,0",
-            "systems": ["android"]
-          },
-          "model": {
-            "file": "parakeet-tdt-0.6b-v3-slim.pkf",
-            "bytes": 35187972,
-            "sha256": "169ead8b6b98c67676d13c40bd592614f9d1a3b3783da027fe03967cd559b100",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-tdt-0.6b-v3-sm8750.qnn",
-            "bytes": 713568872,
-            "sha256": "d5cf8b7659ea176f66937a94e72c80bb11caac60d18811b0f500b6b1eaa73113",
-            "made": {
-              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
-              "with": "QAIRT 2.51.0.260929",
-              "on": "2026-11-03"
-            }
-          }
-        },
-        {
-          "id": "qnn-sm8850",
-          "about": "the Snapdragon 8 Elite Gen 5 (Galaxy S26)",
-          "runtime": {
-            "kind": "qnn",
-            "chip": "87,81,8,1,0",
-            "systems": ["android"]
-          },
-          "model": {
-            "file": "parakeet-tdt-0.6b-v3-slim.pkf",
-            "bytes": 35187972,
-            "sha256": "169ead8b6b98c67676d13c40bd592614f9d1a3b3783da027fe03967cd559b100",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-tdt-0.6b-v3-sm8850.qnn",
-            "bytes": 714412648,
-            "sha256": "68eb09b667c7f9f6f36bb7eb7812945078150d8ff9984c61ce169d1bdfe99eab",
-            "made": {
-              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
-              "with": "QAIRT 2.51.0.260929",
-              "on": "2026-11-04"
-            }
-          }
-        },
-        {
-          "id": "qnn-x1e80100",
-          "about": "the Snapdragon X Elite (X1E80100)",
-          "runtime": {
-            "kind": "qnn",
-            "chip": "60,73,8,1,1",
-            "systems": ["android", "windows"]
-          },
-          "model": {
-            "file": "parakeet-tdt-0.6b-v3-slim.pkf",
-            "bytes": 35187972,
-            "sha256": "169ead8b6b98c67676d13c40bd592614f9d1a3b3783da027fe03967cd559b100",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-tdt-0.6b-v3-x1e80100.qnn",
-            "bytes": 714523240,
-            "sha256": "1208ddc1b2c63e68568d692780297d142ad5f57ee3bb05dd86218347edd7809f",
-            "made": {
-              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
-              "with": "QAIRT 2.51.0.260929",
-              "on": "2026-11-03"
-            }
-          }
-        },
-        {
-          "id": "qnn-sc8480xp",
-          "about": "the Snapdragon X2 Elite",
-          "runtime": {
-            "kind": "qnn",
-            "chip": "88,81,8,1,1",
-            "systems": ["windows"]
-          },
-          "model": {
-            "file": "parakeet-tdt-0.6b-v3-slim.pkf",
-            "bytes": 35187972,
-            "sha256": "169ead8b6b98c67676d13c40bd592614f9d1a3b3783da027fe03967cd559b100",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-tdt-0.6b-v3-sc8480xp.qnn",
-            "bytes": 714445416,
-            "sha256": "237a5a6c51abfcb969310d494f70b2663c568a43174b70b9fd3f6d624c6caa7a",
-            "made": {
-              "by": "the ane fork's bbdcf60",
-              "with": "QAIRT 2.51.0.260929",
-              "on": "2026-11-05",
-              "note": "compiled for the X2 Elite's V81; run on an X2E-84-100, 2026-11-09: 216.3x over AliceBench, the CPU's words to 12 of 27,183"
-            }
-          }
-        }
-      ],
-      "family": "parakeet-tdt",
-      "measured": {
-        "de": {
-          "wer": 0.0574,
-          "set": "FLEURS dev, 363 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "el": {
-          "wer": 0.369,
-          "set": "FLEURS dev, 271 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "en": {
-          "wer": 0.0216,
-          "set": "LibriSpeech test-clean, 2620 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "es": {
-          "wer": 0.0358,
-          "set": "FLEURS dev, 408 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "fr": {
-          "wer": 0.0509,
-          "set": "FLEURS dev, 289 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "it": {
-          "wer": 0.0275,
-          "set": "FLEURS dev, 391 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "nl": {
-          "wer": 0.0857,
-          "set": "FLEURS dev, 171 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "pl": {
-          "wer": 0.0616,
-          "set": "FLEURS dev, 338 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "pt": {
-          "wer": 0.0481,
-          "set": "FLEURS dev, 386 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        }
-      },
-      "released": "2025-08-14"
-    },
-    {
-      "name": "parakeet-ultra",
-      "task": "transcribe",
-      "status": "stable",
-      "about": "25 European languages",
-      "languages": [
-        "en",
-        "es",
-        "fr",
-        "de",
-        "bg",
-        "hr",
-        "cs",
-        "da",
-        "nl",
-        "et",
-        "fi",
-        "el",
-        "hu",
-        "it",
-        "lv",
-        "lt",
-        "mt",
-        "pl",
-        "pt",
-        "ro",
-        "sk",
-        "sl",
-        "sv",
-        "ru",
-        "uk"
-      ],
-      "withheld": {
-        "el": "33.5% of words wrong on FLEURS's Greek (Ultra; v3 36.9%) against Cohere's 4.9-8.4%, and 33.8-35.4% in PickBench where nano and the 2B are 7-9%"
-      },
-      "by": "Moondream",
-      "license": "CC-BY-4.0",
-      "license_url": "https://creativecommons.org/licenses/by/4.0/",
-      "source": "https://huggingface.co/moondream/parakeet-ultra",
-      "changes": "int8",
-      "notice": "Post-trained from NVIDIA's parakeet-tdt-0.6b-v3 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), CC-BY-4.0",
-      "includes": [
-        {
-          "name": "Silero VAD",
-          "task": "vad",
-          "by": "Silero Team",
-          "license": "MIT",
-          "license_url": "https://github.com/snakers4/silero-vad/blob/master/LICENSE",
-          "source": "https://github.com/snakers4/silero-vad",
-          "notice": "Copyright (c) 2020-present Silero Team"
-        }
-      ],
-      "editions": [
-        {
-          "id": "cpu",
-          "about": "any CPU",
-          "runtime": {
-            "kind": "cpu"
-          },
-          "model": {
-            "file": "parakeet-ultra.pkf",
-            "bytes": 647552772,
-            "sha256": "e7f9345c8bfc257deb8686e510f7ee262243b84ded91289e6b5aeb75b9da0fc2",
-            "made": {
-              "by": "pktito-tools convert --nemo-base parakeet-tdt-0.6b-v3.nemo, from moondream/parakeet-ultra 73175eb; the file names its converter pktito-tools 0.9.8 4332856, the ultra branch's hf.py (8c37f0c) before its commit"
-            }
-          }
-        },
-        {
-          "id": "coreml",
-          "about": "Apple's Neural Engine",
-          "runtime": {
-            "kind": "coreml",
-            "macos": [15, 0],
-            "ios": [18, 0]
-          },
-          "model": {
-            "file": "parakeet-ultra-slim.pkf",
-            "bytes": 35188100,
-            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-ultra-encoder.mlmodelc.aar",
-            "bytes": 545271166,
-            "sha256": "958e706e1eb700b44b25802f56565395a0567b7047b104df82d2813dcc100c63",
-            "made": {
-              "by": "tools/ane/encoder.py --nemo-base, then aa archive",
-              "with": "coremltools 9.0, Xcode 27.2",
-              "on": "2026-11-23"
-            }
-          }
-        },
-        {
-          "id": "qnn-sm8650",
-          "about": "the Snapdragon 8 Gen 3 (Galaxy S24)",
-          "runtime": {
-            "kind": "qnn",
-            "chip": "57,75,8,1,0",
-            "systems": ["android"]
-          },
-          "model": {
-            "file": "parakeet-ultra-slim.pkf",
-            "bytes": 35188100,
-            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-ultra-sm8650.qnn",
-            "bytes": 714506856,
-            "sha256": "56dccb011e4bff4e0d4b743bb69fc3900ddc82909d736ae23b2f19477c5debee",
-            "made": {
-              "by": "pktito-qnn-graph 2, libpktito ultra a5252d7, from the CPU edition's file",
-              "with": "QAIRT 2.51.0.260929",
-              "on": "2026-11-23",
-              "note": "run on the S24, 2026-11-23: AliceBench 174-188x, 46 words of 27,145 from the CPU's, punctuation and case only, WER the CPU's"
-            }
-          }
-        },
-        {
-          "id": "qnn-sm8750",
-          "about": "the Snapdragon 8 Elite (Galaxy S25)",
-          "runtime": {
-            "kind": "qnn",
-            "chip": "69,79,8,1,0",
-            "systems": ["android"]
-          },
-          "model": {
-            "file": "parakeet-ultra-slim.pkf",
-            "bytes": 35188100,
-            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-ultra-sm8750.qnn",
-            "bytes": 713568872,
-            "sha256": "3333d9a6e3d5fb867a29f91873aeaf98ea2dcfe9a48c51fc923d83175ba16af5",
-            "made": {
-              "by": "pktito-qnn-graph 2, libpktito ultra a5252d7, from the CPU edition's file",
-              "with": "QAIRT 2.51.0.260929",
-              "on": "2026-11-23",
-              "note": "checked in QAIRT's emulation only (test.wav the CPU's), not yet on an S25"
-            }
-          }
-        },
-        {
-          "id": "qnn-sm8850",
-          "about": "the Snapdragon 8 Elite Gen 5 (Galaxy S26)",
-          "runtime": {
-            "kind": "qnn",
-            "chip": "87,81,8,1,0",
-            "systems": ["android"]
-          },
-          "model": {
-            "file": "parakeet-ultra-slim.pkf",
-            "bytes": 35188100,
-            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-ultra-sm8850.qnn",
-            "bytes": 714412648,
-            "sha256": "39e0774bfc542082bb7114851a0c8d90fafc566a669292053018d70514712b28",
-            "made": {
-              "by": "pktito-qnn-graph 2, libpktito ultra a5252d7, from the CPU edition's file",
-              "with": "QAIRT 2.51.0.260929",
-              "on": "2026-11-23",
-              "note": "checked in QAIRT's emulation only (test.wav the CPU's), not yet on an S26"
-            }
-          }
-        },
-        {
-          "id": "qnn-x1e80100",
-          "about": "the Snapdragon X Elite (X1E80100)",
-          "runtime": {
-            "kind": "qnn",
-            "chip": "60,73,8,1,1",
-            "systems": ["android", "windows"]
-          },
-          "model": {
-            "file": "parakeet-ultra-slim.pkf",
-            "bytes": 35188100,
-            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-ultra-x1e80100.qnn",
-            "bytes": 714523240,
-            "sha256": "0fc4e9a38b9e402f4be65aceac7f4d06302252d015dd302b1f78aae603c1d6f2",
-            "made": {
-              "by": "pktito-qnn-graph 2, libpktito ultra a5252d7, from the CPU edition's file",
-              "with": "QAIRT 2.51.0.260929",
-              "on": "2026-11-23",
-              "note": "run on the Googlebook (Android) and snappy (Windows), 2026-11-23: AliceBench about 142x and 152x, 43 words from the CPU's, punctuation and case only, WER the CPU's"
-            }
-          }
-        },
-        {
-          "id": "qnn-sc8480xp",
-          "about": "the Snapdragon X2 Elite",
-          "runtime": {
-            "kind": "qnn",
-            "chip": "88,81,8,1,1",
-            "systems": ["windows"]
-          },
-          "model": {
-            "file": "parakeet-ultra-slim.pkf",
-            "bytes": 35188100,
-            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
-            "made": {
-              "by": "pktito-tools slim, from the CPU edition's file"
-            }
-          },
-          "encoder": {
-            "file": "parakeet-ultra-sc8480xp.qnn",
-            "bytes": 714445416,
-            "sha256": "ee69969fce9ce7a40fd26cf6560a73ee998f36c248a828dea84ed25462ec63e6",
-            "made": {
-              "by": "pktito-qnn-graph 2, libpktito ultra a5252d7, from the CPU edition's file",
-              "with": "QAIRT 2.51.0.260929",
-              "on": "2026-11-23",
-              "note": "run on the X2E-84-100, 2026-11-23: AliceBench about 288x, 47 words from the CPU's, punctuation and case only"
-            }
-          }
-        }
-      ],
-      "family": "parakeet-tdt",
-      "released": "2026-09-23",
-      "measured": {
-        "de": {
-          "wer": 0.0471,
-          "set": "FLEURS dev, 363 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "el": {
-          "wer": 0.335,
-          "set": "FLEURS dev, 271 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "en": {
-          "wer": 0.0204,
-          "set": "LibriSpeech test-clean, 2620 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "es": {
-          "wer": 0.0316,
-          "set": "FLEURS dev, 408 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "fr": {
-          "wer": 0.0483,
-          "set": "FLEURS dev, 289 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "it": {
-          "wer": 0.021,
-          "set": "FLEURS dev, 391 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "nl": {
-          "wer": 0.0715,
-          "set": "FLEURS dev, 171 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "pl": {
-          "wer": 0.0571,
-          "set": "FLEURS dev, 338 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "pt": {
-          "wer": 0.0386,
-          "set": "FLEURS dev, 386 recordings",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        }
-      }
-    },
-    {
       "name": "cohere-transcribe-2.0-nano",
       "task": "transcribe",
       "status": "stable",
@@ -1601,6 +803,804 @@
           "edition": "cpu"
         }
       }
+    },
+    {
+      "name": "parakeet-ultra",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "25 European languages",
+      "languages": [
+        "en",
+        "es",
+        "fr",
+        "de",
+        "bg",
+        "hr",
+        "cs",
+        "da",
+        "nl",
+        "et",
+        "fi",
+        "el",
+        "hu",
+        "it",
+        "lv",
+        "lt",
+        "mt",
+        "pl",
+        "pt",
+        "ro",
+        "sk",
+        "sl",
+        "sv",
+        "ru",
+        "uk"
+      ],
+      "withheld": {
+        "el": "33.5% of words wrong on FLEURS's Greek (Ultra; v3 36.9%) against Cohere's 4.9-8.4%, and 33.8-35.4% in PickBench where nano and the 2B are 7-9%"
+      },
+      "by": "Moondream",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "source": "https://huggingface.co/moondream/parakeet-ultra",
+      "changes": "int8",
+      "notice": "Post-trained from NVIDIA's parakeet-tdt-0.6b-v3 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), CC-BY-4.0",
+      "includes": [
+        {
+          "name": "Silero VAD",
+          "task": "vad",
+          "by": "Silero Team",
+          "license": "MIT",
+          "license_url": "https://github.com/snakers4/silero-vad/blob/master/LICENSE",
+          "source": "https://github.com/snakers4/silero-vad",
+          "notice": "Copyright (c) 2020-present Silero Team"
+        }
+      ],
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "parakeet-ultra.pkf",
+            "bytes": 647552772,
+            "sha256": "e7f9345c8bfc257deb8686e510f7ee262243b84ded91289e6b5aeb75b9da0fc2",
+            "made": {
+              "by": "pktito-tools convert --nemo-base parakeet-tdt-0.6b-v3.nemo, from moondream/parakeet-ultra 73175eb; the file names its converter pktito-tools 0.9.8 4332856, the ultra branch's hf.py (8c37f0c) before its commit"
+            }
+          }
+        },
+        {
+          "id": "coreml",
+          "about": "Apple's Neural Engine",
+          "runtime": {
+            "kind": "coreml",
+            "macos": [15, 0],
+            "ios": [18, 0]
+          },
+          "model": {
+            "file": "parakeet-ultra-slim.pkf",
+            "bytes": 35188100,
+            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-ultra-encoder.mlmodelc.aar",
+            "bytes": 545271166,
+            "sha256": "958e706e1eb700b44b25802f56565395a0567b7047b104df82d2813dcc100c63",
+            "made": {
+              "by": "tools/ane/encoder.py --nemo-base, then aa archive",
+              "with": "coremltools 9.0, Xcode 27.2",
+              "on": "2026-11-23"
+            }
+          }
+        },
+        {
+          "id": "qnn-sm8650",
+          "about": "the Snapdragon 8 Gen 3 (Galaxy S24)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "57,75,8,1,0",
+            "systems": ["android"]
+          },
+          "model": {
+            "file": "parakeet-ultra-slim.pkf",
+            "bytes": 35188100,
+            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-ultra-sm8650.qnn",
+            "bytes": 714506856,
+            "sha256": "56dccb011e4bff4e0d4b743bb69fc3900ddc82909d736ae23b2f19477c5debee",
+            "made": {
+              "by": "pktito-qnn-graph 2, libpktito ultra a5252d7, from the CPU edition's file",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-11-23",
+              "note": "run on the S24, 2026-11-23: AliceBench 174-188x, 46 words of 27,145 from the CPU's, punctuation and case only, WER the CPU's"
+            }
+          }
+        },
+        {
+          "id": "qnn-sm8750",
+          "about": "the Snapdragon 8 Elite (Galaxy S25)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "69,79,8,1,0",
+            "systems": ["android"]
+          },
+          "model": {
+            "file": "parakeet-ultra-slim.pkf",
+            "bytes": 35188100,
+            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-ultra-sm8750.qnn",
+            "bytes": 713568872,
+            "sha256": "3333d9a6e3d5fb867a29f91873aeaf98ea2dcfe9a48c51fc923d83175ba16af5",
+            "made": {
+              "by": "pktito-qnn-graph 2, libpktito ultra a5252d7, from the CPU edition's file",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-11-23",
+              "note": "checked in QAIRT's emulation only (test.wav the CPU's), not yet on an S25"
+            }
+          }
+        },
+        {
+          "id": "qnn-sm8850",
+          "about": "the Snapdragon 8 Elite Gen 5 (Galaxy S26)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "87,81,8,1,0",
+            "systems": ["android"]
+          },
+          "model": {
+            "file": "parakeet-ultra-slim.pkf",
+            "bytes": 35188100,
+            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-ultra-sm8850.qnn",
+            "bytes": 714412648,
+            "sha256": "39e0774bfc542082bb7114851a0c8d90fafc566a669292053018d70514712b28",
+            "made": {
+              "by": "pktito-qnn-graph 2, libpktito ultra a5252d7, from the CPU edition's file",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-11-23",
+              "note": "checked in QAIRT's emulation only (test.wav the CPU's), not yet on an S26"
+            }
+          }
+        },
+        {
+          "id": "qnn-x1e80100",
+          "about": "the Snapdragon X Elite (X1E80100)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "60,73,8,1,1",
+            "systems": ["android", "windows"]
+          },
+          "model": {
+            "file": "parakeet-ultra-slim.pkf",
+            "bytes": 35188100,
+            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-ultra-x1e80100.qnn",
+            "bytes": 714523240,
+            "sha256": "0fc4e9a38b9e402f4be65aceac7f4d06302252d015dd302b1f78aae603c1d6f2",
+            "made": {
+              "by": "pktito-qnn-graph 2, libpktito ultra a5252d7, from the CPU edition's file",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-11-23",
+              "note": "run on the Googlebook (Android) and snappy (Windows), 2026-11-23: AliceBench about 142x and 152x, 43 words from the CPU's, punctuation and case only, WER the CPU's"
+            }
+          }
+        },
+        {
+          "id": "qnn-sc8480xp",
+          "about": "the Snapdragon X2 Elite",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "88,81,8,1,1",
+            "systems": ["windows"]
+          },
+          "model": {
+            "file": "parakeet-ultra-slim.pkf",
+            "bytes": 35188100,
+            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-ultra-sc8480xp.qnn",
+            "bytes": 714445416,
+            "sha256": "ee69969fce9ce7a40fd26cf6560a73ee998f36c248a828dea84ed25462ec63e6",
+            "made": {
+              "by": "pktito-qnn-graph 2, libpktito ultra a5252d7, from the CPU edition's file",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-11-23",
+              "note": "run on the X2E-84-100, 2026-11-23: AliceBench about 288x, 47 words from the CPU's, punctuation and case only"
+            }
+          }
+        }
+      ],
+      "family": "parakeet-tdt",
+      "released": "2026-09-23",
+      "measured": {
+        "de": {
+          "wer": 0.0471,
+          "set": "FLEURS dev, 363 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "el": {
+          "wer": 0.335,
+          "set": "FLEURS dev, 271 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "en": {
+          "wer": 0.0204,
+          "set": "LibriSpeech test-clean, 2620 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "es": {
+          "wer": 0.0316,
+          "set": "FLEURS dev, 408 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "fr": {
+          "wer": 0.0483,
+          "set": "FLEURS dev, 289 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "it": {
+          "wer": 0.021,
+          "set": "FLEURS dev, 391 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "nl": {
+          "wer": 0.0715,
+          "set": "FLEURS dev, 171 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "pl": {
+          "wer": 0.0571,
+          "set": "FLEURS dev, 338 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "pt": {
+          "wer": 0.0386,
+          "set": "FLEURS dev, 386 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        }
+      }
+    },
+    {
+      "name": "parakeet-tdt-0.6b-v2",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "English",
+      "languages": ["en"],
+      "by": "NVIDIA",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "source": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2",
+      "changes": "int8",
+      "includes": [
+        {
+          "name": "Silero VAD",
+          "task": "vad",
+          "by": "Silero Team",
+          "license": "MIT",
+          "license_url": "https://github.com/snakers4/silero-vad/blob/master/LICENSE",
+          "source": "https://github.com/snakers4/silero-vad",
+          "notice": "Copyright (c) 2020-present Silero Team"
+        }
+      ],
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "parakeet-tdt-0.6b-v2.pkf",
+            "bytes": 624480196,
+            "sha256": "8bfa6750b83cd7c447bad82057c7a12473563b72b3d35487fcca6da0786d83c7",
+            "made": {
+              "by": "pktito-tools convert, as pktito 22fa0b1 writes it"
+            }
+          }
+        },
+        {
+          "id": "coreml",
+          "about": "Apple's Neural Engine",
+          "runtime": {
+            "kind": "coreml",
+            "macos": [15, 0],
+            "ios": [18, 0]
+          },
+          "model": {
+            "file": "parakeet-tdt-0.6b-v2-slim.pkf",
+            "bytes": 12115524,
+            "sha256": "e582eb76db19e9fba4d9e15d45ce041dd9a230bac3c2970643aa6808bf966acb",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-tdt-0.6b-v2-encoder.mlmodelc.aar",
+            "bytes": 546910291,
+            "sha256": "70272da7508aff518225caeaea3f0dc7dedb5bf0cc829da72876c9ecae5159a1",
+            "made": {
+              "by": "tools/ane/encoder.py, then aa archive",
+              "with": "coremltools 9.0, Xcode 27.2",
+              "on": "2026-11-03"
+            }
+          }
+        },
+        {
+          "id": "qnn-sm8650",
+          "about": "the Snapdragon 8 Gen 3 (Galaxy S24)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "57,75,8,1,0",
+            "systems": ["android"]
+          },
+          "model": {
+            "file": "parakeet-tdt-0.6b-v2-slim.pkf",
+            "bytes": 12115524,
+            "sha256": "e582eb76db19e9fba4d9e15d45ce041dd9a230bac3c2970643aa6808bf966acb",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-tdt-0.6b-v2-sm8650.qnn",
+            "bytes": 714506856,
+            "sha256": "3f690d2cdd0ad6dc3b805f627f5c8e0b7701af20135bc275ebcc8f55877263a1",
+            "made": {
+              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-11-03"
+            }
+          }
+        },
+        {
+          "id": "qnn-sm8750",
+          "about": "the Snapdragon 8 Elite (Galaxy S25)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "69,79,8,1,0",
+            "systems": ["android"]
+          },
+          "model": {
+            "file": "parakeet-tdt-0.6b-v2-slim.pkf",
+            "bytes": 12115524,
+            "sha256": "e582eb76db19e9fba4d9e15d45ce041dd9a230bac3c2970643aa6808bf966acb",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-tdt-0.6b-v2-sm8750.qnn",
+            "bytes": 713568872,
+            "sha256": "40a5b75f37954b528f04944c57096ba0215783cea23b50ef659a981b5995456c",
+            "made": {
+              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-11-03"
+            }
+          }
+        },
+        {
+          "id": "qnn-sm8850",
+          "about": "the Snapdragon 8 Elite Gen 5 (Galaxy S26)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "87,81,8,1,0",
+            "systems": ["android"]
+          },
+          "model": {
+            "file": "parakeet-tdt-0.6b-v2-slim.pkf",
+            "bytes": 12115524,
+            "sha256": "e582eb76db19e9fba4d9e15d45ce041dd9a230bac3c2970643aa6808bf966acb",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-tdt-0.6b-v2-sm8850.qnn",
+            "bytes": 714412648,
+            "sha256": "08388c7f4b9cbb562330111ed6e0b026d00512168cee589b04578f50673b1aff",
+            "made": {
+              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-11-04"
+            }
+          }
+        },
+        {
+          "id": "qnn-x1e80100",
+          "about": "the Snapdragon X Elite (X1E80100)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "60,73,8,1,1",
+            "systems": ["android", "windows"]
+          },
+          "model": {
+            "file": "parakeet-tdt-0.6b-v2-slim.pkf",
+            "bytes": 12115524,
+            "sha256": "e582eb76db19e9fba4d9e15d45ce041dd9a230bac3c2970643aa6808bf966acb",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-tdt-0.6b-v2-x1e80100.qnn",
+            "bytes": 714523240,
+            "sha256": "dab2d4d69028caba976c0b82316f83ad49bd3d4bac01b39992cd66904d216513",
+            "made": {
+              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-11-03"
+            }
+          }
+        },
+        {
+          "id": "qnn-sc8480xp",
+          "about": "the Snapdragon X2 Elite",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "88,81,8,1,1",
+            "systems": ["windows"]
+          },
+          "model": {
+            "file": "parakeet-tdt-0.6b-v2-slim.pkf",
+            "bytes": 12115524,
+            "sha256": "e582eb76db19e9fba4d9e15d45ce041dd9a230bac3c2970643aa6808bf966acb",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-tdt-0.6b-v2-sc8480xp.qnn",
+            "bytes": 714445416,
+            "sha256": "726db8ecde7934510ab0193f52de93601c64506edf1804a240612a823e90d811",
+            "made": {
+              "by": "the ane fork's bbdcf60",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-11-05",
+              "note": "compiled for the X2 Elite's V81; run on an X2E-84-100, 2026-11-08: 221.3x over AliceBench, the CPU's words to 13 of 27,190"
+            }
+          }
+        }
+      ],
+      "family": "parakeet-tdt",
+      "measured": {
+        "en": {
+          "wer": 0.0192,
+          "set": "LibriSpeech test-clean, 2620 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        }
+      },
+      "released": "2025-05-01"
+    },
+    {
+      "name": "parakeet-tdt-0.6b-v3",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "25 European languages",
+      "languages": [
+        "en",
+        "es",
+        "fr",
+        "de",
+        "bg",
+        "hr",
+        "cs",
+        "da",
+        "nl",
+        "et",
+        "fi",
+        "el",
+        "hu",
+        "it",
+        "lv",
+        "lt",
+        "mt",
+        "pl",
+        "pt",
+        "ro",
+        "sk",
+        "sl",
+        "sv",
+        "ru",
+        "uk"
+      ],
+      "withheld": {
+        "el": "33.5% of words wrong on FLEURS's Greek (Ultra; v3 36.9%) against Cohere's 4.9-8.4%, and 33.8-35.4% in PickBench where nano and the 2B are 7-9%"
+      },
+      "by": "NVIDIA",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "source": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3",
+      "changes": "int8",
+      "includes": [
+        {
+          "name": "Silero VAD",
+          "task": "vad",
+          "by": "Silero Team",
+          "license": "MIT",
+          "license_url": "https://github.com/snakers4/silero-vad/blob/master/LICENSE",
+          "source": "https://github.com/snakers4/silero-vad",
+          "notice": "Copyright (c) 2020-present Silero Team"
+        }
+      ],
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "parakeet-tdt-0.6b-v3.pkf",
+            "bytes": 647552644,
+            "sha256": "35a59c9a433d4da2289640db93e73c42478b576e49a293090ef61b4ae595152a",
+            "made": {
+              "by": "pktito-tools convert, as pktito 22fa0b1 writes it"
+            }
+          }
+        },
+        {
+          "id": "coreml",
+          "about": "Apple's Neural Engine",
+          "runtime": {
+            "kind": "coreml",
+            "macos": [15, 0],
+            "ios": [18, 0]
+          },
+          "model": {
+            "file": "parakeet-tdt-0.6b-v3-slim.pkf",
+            "bytes": 35187972,
+            "sha256": "169ead8b6b98c67676d13c40bd592614f9d1a3b3783da027fe03967cd559b100",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-tdt-0.6b-v3-encoder.mlmodelc.aar",
+            "bytes": 545275075,
+            "sha256": "a7eef40e28b009fee25548fe869124d2b9ba7be8c00c2dcb1b2e8e8973524571",
+            "made": {
+              "by": "tools/ane/encoder.py, then aa archive",
+              "with": "coremltools 9.0, Xcode 27.2",
+              "on": "2026-11-03"
+            }
+          }
+        },
+        {
+          "id": "qnn-sm8650",
+          "about": "the Snapdragon 8 Gen 3 (Galaxy S24)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "57,75,8,1,0",
+            "systems": ["android"]
+          },
+          "model": {
+            "file": "parakeet-tdt-0.6b-v3-slim.pkf",
+            "bytes": 35187972,
+            "sha256": "169ead8b6b98c67676d13c40bd592614f9d1a3b3783da027fe03967cd559b100",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-tdt-0.6b-v3-sm8650.qnn",
+            "bytes": 714506856,
+            "sha256": "84aae2af7273132997bb71af73550f1a9a037de35b3d45d9e95a9390a796324e",
+            "made": {
+              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-11-03"
+            }
+          }
+        },
+        {
+          "id": "qnn-sm8750",
+          "about": "the Snapdragon 8 Elite (Galaxy S25)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "69,79,8,1,0",
+            "systems": ["android"]
+          },
+          "model": {
+            "file": "parakeet-tdt-0.6b-v3-slim.pkf",
+            "bytes": 35187972,
+            "sha256": "169ead8b6b98c67676d13c40bd592614f9d1a3b3783da027fe03967cd559b100",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-tdt-0.6b-v3-sm8750.qnn",
+            "bytes": 713568872,
+            "sha256": "d5cf8b7659ea176f66937a94e72c80bb11caac60d18811b0f500b6b1eaa73113",
+            "made": {
+              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-11-03"
+            }
+          }
+        },
+        {
+          "id": "qnn-sm8850",
+          "about": "the Snapdragon 8 Elite Gen 5 (Galaxy S26)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "87,81,8,1,0",
+            "systems": ["android"]
+          },
+          "model": {
+            "file": "parakeet-tdt-0.6b-v3-slim.pkf",
+            "bytes": 35187972,
+            "sha256": "169ead8b6b98c67676d13c40bd592614f9d1a3b3783da027fe03967cd559b100",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-tdt-0.6b-v3-sm8850.qnn",
+            "bytes": 714412648,
+            "sha256": "68eb09b667c7f9f6f36bb7eb7812945078150d8ff9984c61ce169d1bdfe99eab",
+            "made": {
+              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-11-04"
+            }
+          }
+        },
+        {
+          "id": "qnn-x1e80100",
+          "about": "the Snapdragon X Elite (X1E80100)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "60,73,8,1,1",
+            "systems": ["android", "windows"]
+          },
+          "model": {
+            "file": "parakeet-tdt-0.6b-v3-slim.pkf",
+            "bytes": 35187972,
+            "sha256": "169ead8b6b98c67676d13c40bd592614f9d1a3b3783da027fe03967cd559b100",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-tdt-0.6b-v3-x1e80100.qnn",
+            "bytes": 714523240,
+            "sha256": "1208ddc1b2c63e68568d692780297d142ad5f57ee3bb05dd86218347edd7809f",
+            "made": {
+              "by": "pktito-qnn-graph 2, the ane fork's 88f5a6d",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-11-03"
+            }
+          }
+        },
+        {
+          "id": "qnn-sc8480xp",
+          "about": "the Snapdragon X2 Elite",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "88,81,8,1,1",
+            "systems": ["windows"]
+          },
+          "model": {
+            "file": "parakeet-tdt-0.6b-v3-slim.pkf",
+            "bytes": 35187972,
+            "sha256": "169ead8b6b98c67676d13c40bd592614f9d1a3b3783da027fe03967cd559b100",
+            "made": {
+              "by": "pktito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "parakeet-tdt-0.6b-v3-sc8480xp.qnn",
+            "bytes": 714445416,
+            "sha256": "237a5a6c51abfcb969310d494f70b2663c568a43174b70b9fd3f6d624c6caa7a",
+            "made": {
+              "by": "the ane fork's bbdcf60",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-11-05",
+              "note": "compiled for the X2 Elite's V81; run on an X2E-84-100, 2026-11-09: 216.3x over AliceBench, the CPU's words to 12 of 27,183"
+            }
+          }
+        }
+      ],
+      "family": "parakeet-tdt",
+      "measured": {
+        "de": {
+          "wer": 0.0574,
+          "set": "FLEURS dev, 363 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "el": {
+          "wer": 0.369,
+          "set": "FLEURS dev, 271 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "en": {
+          "wer": 0.0216,
+          "set": "LibriSpeech test-clean, 2620 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "es": {
+          "wer": 0.0358,
+          "set": "FLEURS dev, 408 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "fr": {
+          "wer": 0.0509,
+          "set": "FLEURS dev, 289 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "it": {
+          "wer": 0.0275,
+          "set": "FLEURS dev, 391 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "nl": {
+          "wer": 0.0857,
+          "set": "FLEURS dev, 171 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "pl": {
+          "wer": 0.0616,
+          "set": "FLEURS dev, 338 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        },
+        "pt": {
+          "wer": 0.0481,
+          "set": "FLEURS dev, 386 recordings",
+          "at": "2026-12-08",
+          "edition": "cpu"
+        }
+      },
+      "released": "2025-08-14"
     },
     {
       "name": "nemotron-3-diarization",
