@@ -14,7 +14,8 @@ Python, and a port that compared in float would decide 0.35f the other
 way. Segments must be equal to the sample, events to the frame and sample.
 
 Silero's source must be its master at 446da2a (2026-11-26) or one that
-answers as it does. Its v6.2.3 tag's VADIterator has no neg_threshold and
+answers as it does; a git checkout without that commit is named as such
+(SILERO_AT) rather than run. Its v6.2.3 tag's VADIterator has no neg_threshold and
 fails here with a TypeError; a master before 2026-11-23 differs in 736 of
 the 3000 cases, by the speech it drops after a cut forced at max_speech
 (its #813) and the start it pads back past the end before it.
@@ -29,9 +30,40 @@ import subprocess
 import sys
 
 
+# The Silero master core/segment.c follows. A checkout from before it differs
+# in 736 of the 3000 cases, which reads as a fault in the C; it is the
+# checkout, so a git checkout older than this is named instead.
+SILERO_AT = "446da2a"
+
+
+def stale(src):
+    """why the git checkout at src does not include SILERO_AT, or None where
+    it does, or is not a git checkout (an installed package is left to the
+    cases)"""
+
+    def git(*args):
+        return subprocess.run(["git", "-C", src, *args], capture_output=True, text=True)
+
+    head = git("log", "-1", "--format=%h, %ad", "--date=short")
+    if head.returncode:
+        return None
+    at = git("merge-base", "--is-ancestor", SILERO_AT, "HEAD").returncode
+    if at == 0:
+        return None
+    return (
+        f"Silero's checkout at {src} is at {head.stdout.strip()}, which does not include its "
+        f"master at {SILERO_AT} (2026-11-26) that core/segment.c follows: update it "
+        f"(git -C {src} pull) and run this again"
+    )
+
+
 def silero():
     src = os.environ.get("SILERO")
     if src:
+        why = stale(src)
+        if why:
+            print("segcheck: FAIL - " + why)
+            sys.exit(1)
         sys.path.insert(0, os.path.join(src, "src"))
     import torch  # noqa: F401  utils_vad imports it at the top
     from silero_vad.utils_vad import VADIterator, get_speech_timestamps_from_probs
