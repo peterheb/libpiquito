@@ -141,7 +141,79 @@ extern "C" __global__ void layernorm(
         return;
     }
 
-    /* General path for D > 1024 (Cohere 2B D=1280) */
+    if (D <= 2048u) {
+        /* 1-pass register path for 1024 < D <= 2048 (Cohere 2B D=1280, Qwen 1.7B D=2048) */
+        u32 e0 = tid * 4u, e1 = 1024u + tid * 4u;
+        bool v_hi = e1 < D;
+        float a0 = X[base + e0 + 0u], a1 = X[base + e0 + 1u];
+        float a2 = X[base + e0 + 2u], a3 = X[base + e0 + 3u];
+        float b0 = 0.0f, b1 = 0.0f, b2 = 0.0f, b3 = 0.0f;
+        if (v_hi) {
+            b0 = X[base + e1 + 0u]; b1 = X[base + e1 + 1u];
+            b2 = X[base + e1 + 2u]; b3 = X[base + e1 + 3u];
+        }
+        if (!rms) {
+            float sa = add_rn(add_rn(a0, a1), add_rn(a2, a3));
+            float sb = v_hi ? add_rn(add_rn(b0, b1), add_rn(b2, b3)) : 0.0f;
+            float mean = div_rn(block_sum_256(add_rn(sa, sb), s_warp), (float)D);
+            a0 = sub_rn(a0, mean); a1 = sub_rn(a1, mean);
+            a2 = sub_rn(a2, mean); a3 = sub_rn(a3, mean);
+            if (v_hi) {
+                b0 = sub_rn(b0, mean); b1 = sub_rn(b1, mean);
+                b2 = sub_rn(b2, mean); b3 = sub_rn(b3, mean);
+            }
+        }
+        float va = add_rn(add_rn(mul_rn(a0, a0), mul_rn(a1, a1)),
+                          add_rn(mul_rn(a2, a2), mul_rn(a3, a3)));
+        float vb = v_hi ? add_rn(add_rn(mul_rn(b0, b0), mul_rn(b1, b1)),
+                                 add_rn(mul_rn(b2, b2), mul_rn(b3, b3))) : 0.0f;
+        float tot_v = block_sum_256(add_rn(va, vb), s_warp);
+        float inv_std = div_rn(1.0f, sqrt_rn(add_rn(div_rn(tot_v, (float)D), eps)));
+
+        a0 = mul_rn(mul_rn(a0, inv_std), Params[w_off + e0 + 0u]);
+        a1 = mul_rn(mul_rn(a1, inv_std), Params[w_off + e0 + 1u]);
+        a2 = mul_rn(mul_rn(a2, inv_std), Params[w_off + e0 + 2u]);
+        a3 = mul_rn(mul_rn(a3, inv_std), Params[w_off + e0 + 3u]);
+        if (!rms) {
+            a0 = add_rn(a0, Params[b_off + e0 + 0u]);
+            a1 = add_rn(a1, Params[b_off + e0 + 1u]);
+            a2 = add_rn(a2, Params[b_off + e0 + 2u]);
+            a3 = add_rn(a3, Params[b_off + e0 + 3u]);
+        }
+        if (v_hi) {
+            b0 = mul_rn(mul_rn(b0, inv_std), Params[w_off + e1 + 0u]);
+            b1 = mul_rn(mul_rn(b1, inv_std), Params[w_off + e1 + 1u]);
+            b2 = mul_rn(mul_rn(b2, inv_std), Params[w_off + e1 + 2u]);
+            b3 = mul_rn(mul_rn(b3, inv_std), Params[w_off + e1 + 3u]);
+            if (!rms) {
+                b0 = add_rn(b0, Params[b_off + e1 + 0u]);
+                b1 = add_rn(b1, Params[b_off + e1 + 1u]);
+                b2 = add_rn(b2, Params[b_off + e1 + 2u]);
+                b3 = add_rn(b3, Params[b_off + e1 + 3u]);
+            }
+        }
+        if (omode == 0u) {
+            OutF[base + e0 + 0u] = a0; OutF[base + e0 + 1u] = a1;
+            OutF[base + e0 + 2u] = a2; OutF[base + e0 + 3u] = a3;
+            if (v_hi) {
+                OutF[base + e1 + 0u] = b0; OutF[base + e1 + 1u] = b1;
+                OutF[base + e1 + 2u] = b2; OutF[base + e1 + 3u] = b3;
+            }
+            return;
+        }
+        u32 blk0  = tid >> 3u;
+        u32 lane8 = tid & 7u;
+        cu_quant8_group(a0, a1, a2, a3, lane8,
+                        &OutU[t * D4 + tid],
+                        &OutD[t * nb + blk0], true);
+        cu_quant8_group(b0, b1, b2, b3, lane8,
+                        v_hi ? &OutU[t * D4 + 256u + tid] : (u32 *)0,
+                        v_hi ? &OutD[t * nb + 32u + blk0] : (float *)0,
+                        v_hi);
+        return;
+    }
+
+    /* General path for D > 2048 */
     float mean = 0.0f;
     if (!rms) {
         float sum = 0.0f;

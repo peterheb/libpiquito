@@ -73,6 +73,7 @@ typedef struct {
     /* Qwen3-ASR / ForcedAligner decoder kernels */
     CUfunction qw_embed_prompt;
     CUfunction qw_prefill_kv_store;
+    CUfunction qw_dec_self_kv_store;
     CUfunction qw_prefill_attn_tf32_dk128;
     CUfunction qw_dec_self_attn_g2;
     CUfunction qw_gather_rows;

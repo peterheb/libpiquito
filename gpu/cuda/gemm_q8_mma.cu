@@ -402,17 +402,21 @@ extern "C" __global__ void gemm_q8_mma_64x32(
 /* ------------------------------------------- Single-pass decoder MMA --- */
 /* Small-T (1..16) single-pass PK_Q8 Tensor Core GEMM: 16 rows x up to 16
  * tokens per CTA (grid.y = 1!), 8 warps (256 threads) splitting K.
- * Because .pkf's PK_Q8 16-row panel matches mma.sync.m16n8k32's A-fragment
- * layout directly, each warp loads A and B straight from global/L2 into
- * registers with ZERO shared memory and ZERO barriers inside the K-loop,
- * reading every weight matrix ONCE across all T <= 16 tokens (4x less DRAM
- * traffic at B=16 than dp4a grid.y=4). */
+ * Each warp double-buffers its 512-byte PK_Q8 weight blocks via 100%-coalesced
+ * 16-byte cp.async.cg.shared.global (L2-only, keeping Aq/Ad hot in L1!) into a
+ * bank-conflict-free XOR-swizzled union sharing the same 8704-byte smem as the
+ * epilogue reduction buffer (zero extra smem, zero CTA barriers in K-loop). */
+union dec_mma_smem {
+    u32   w[2][128];   /* 2 double-buffered 512 B weight blocks = 1024 B */
+    float red[16][17]; /* 16 rows x 17 padded cols = 1088 B (16 B aligned) */
+};
+
 static __device__ __attribute__((always_inline)) void dec_mma_panel(
     const u32 *W, const float *F,
     const u32 *Aq, const float *Ad, float *Out,
     u32 panel, u32 R, u32 K, u32 T, u32 os,
     u32 w_off, u32 ws_off, u32 flags,
-    float s_red[8][16][17])
+    union dec_mma_smem smem[8])
 {
     u32 tid  = tid_x();
     u32 warp = tid >> 5u;
@@ -424,7 +428,19 @@ static __device__ __attribute__((always_inline)) void dec_mma_panel(
     u32 nb = K >> 5u;
     u32 b_start = (warp * nb) >> 3u;
     u32 b_end   = ((warp + 1u) * nb) >> 3u;
-    u32 pbase   = w_off + panel * K4 * 16u;
+    u64 pbase   = (u64)w_off + (u64)panel * K4 * 16ull;
+
+    /* 16-byte XOR-swizzled shared store/load indices: 0 bank conflicts on both
+     * cp.async16 writes (32 lanes x 16 B = 512 B) and mma A-fragment reads! */
+    u32 sw_chunk = (gid << 2u) | (tig ^ (gid & 2u));
+    u32 dst0     = cvta_shared_u32(&smem[warp].w[0][sw_chunk * 4u]);
+    u32 dst1     = cvta_shared_u32(&smem[warp].w[1][sw_chunk * 4u]);
+    u32 a_r0     = gid ^ ((tig & 2u) << 2u);
+    u32 a_r1     = (gid + 8u) ^ ((tig & 2u) << 2u);
+    u32 a0_off   = (tig << 4u) | a_r0;
+    u32 a1_off   = (tig << 4u) | a_r1;
+    u32 a2_off   = ((tig + 4u) << 4u) | a_r0;
+    u32 a3_off   = ((tig + 4u) << 4u) | a_r1;
 
     float c00 = 0.0f, c01 = 0.0f, c02 = 0.0f, c03 = 0.0f;
     float c10 = 0.0f, c11 = 0.0f, c12 = 0.0f, c13 = 0.0f;
@@ -436,13 +452,30 @@ static __device__ __attribute__((always_inline)) void dec_mma_panel(
     u32 ad00 = tc00 * nb;
     u32 ad01 = tc01 * nb;
 
+    if (b_start < b_end) {
+        cp_async16(dst0, cvta_global_u64(W + pbase + (u64)b_start * 128ull + lane * 4u));
+        cp_async_commit();
+    }
+
     if (T <= 8u) {
+        u32 cur = 0u;
         for (u32 b = b_start; b < b_end; b++) {
-            u32 wb = pbase + b * 128u;
-            u32 a0 = W[wb + tig * 16u + gid];
-            u32 a1 = W[wb + tig * 16u + gid + 8u];
-            u32 a2 = W[wb + (tig + 4u) * 16u + gid];
-            u32 a3 = W[wb + (tig + 4u) * 16u + gid + 8u];
+            if (b + 1u < b_end) {
+                cp_async16(cur ? dst0 : dst1,
+                           cvta_global_u64(W + pbase + (u64)(b + 1u) * 128ull + lane * 4u));
+                cp_async_commit();
+                cp_async_wait1();
+            } else {
+                cp_async_wait0();
+            }
+            sync_warp();
+            const u32 *sw = smem[warp].w[cur];
+            u32 a0 = sw[a0_off];
+            u32 a1 = sw[a1_off];
+            u32 a2 = sw[a2_off];
+            u32 a3 = sw[a3_off];
+            cur ^= 1u;
+
             u32 b0 = Aq[ab0 + b * 8u];
             u32 b1 = Aq[ab0 + b * 8u + 4u];
             i32 d0 = 0, d1 = 0, d2 = 0, d3 = 0;
@@ -460,10 +493,11 @@ static __device__ __attribute__((always_inline)) void dec_mma_panel(
             c02 = fma_rn((float)d2, sc0, c02);
             c03 = fma_rn((float)d3, sc1, c03);
         }
-        s_red[warp][gid     ][tig * 2u     ] = c00;
-        s_red[warp][gid     ][tig * 2u + 1u] = c01;
-        s_red[warp][gid + 8u][tig * 2u     ] = c02;
-        s_red[warp][gid + 8u][tig * 2u + 1u] = c03;
+        sync_warp();
+        smem[warp].red[gid     ][tig * 2u     ] = c00;
+        smem[warp].red[gid     ][tig * 2u + 1u] = c01;
+        smem[warp].red[gid + 8u][tig * 2u     ] = c02;
+        smem[warp].red[gid + 8u][tig * 2u + 1u] = c03;
     } else {
         u32 tb1  = (8u + gid < T) ? (8u + gid) : (T - 1u);
         u32 ab1  = tb1 * K4 + tig;
@@ -471,12 +505,23 @@ static __device__ __attribute__((always_inline)) void dec_mma_panel(
         u32 tc11 = (8u + tig * 2u + 1u < T) ? (8u + tig * 2u + 1u) : (T - 1u);
         u32 ad10 = tc10 * nb;
         u32 ad11 = tc11 * nb;
+        u32 cur = 0u;
         for (u32 b = b_start; b < b_end; b++) {
-            u32 wb = pbase + b * 128u;
-            u32 a0 = W[wb + tig * 16u + gid];
-            u32 a1 = W[wb + tig * 16u + gid + 8u];
-            u32 a2 = W[wb + (tig + 4u) * 16u + gid];
-            u32 a3 = W[wb + (tig + 4u) * 16u + gid + 8u];
+            if (b + 1u < b_end) {
+                cp_async16(cur ? dst0 : dst1,
+                           cvta_global_u64(W + pbase + (u64)(b + 1u) * 128ull + lane * 4u));
+                cp_async_commit();
+                cp_async_wait1();
+            } else {
+                cp_async_wait0();
+            }
+            sync_warp();
+            const u32 *sw = smem[warp].w[cur];
+            u32 a0 = sw[a0_off];
+            u32 a1 = sw[a1_off];
+            u32 a2 = sw[a2_off];
+            u32 a3 = sw[a3_off];
+            cur ^= 1u;
 
             u32 b00 = Aq[ab0 + b * 8u], b01 = Aq[ab0 + b * 8u + 4u];
             u32 b10 = Aq[ab1 + b * 8u], b11 = Aq[ab1 + b * 8u + 4u];
@@ -509,14 +554,15 @@ static __device__ __attribute__((always_inline)) void dec_mma_panel(
             c12 = fma_rn((float)e2, sc10, c12);
             c13 = fma_rn((float)e3, sc11, c13);
         }
-        s_red[warp][gid     ][tig * 2u      ] = c00;
-        s_red[warp][gid     ][tig * 2u +  1u] = c01;
-        s_red[warp][gid + 8u][tig * 2u      ] = c02;
-        s_red[warp][gid + 8u][tig * 2u +  1u] = c03;
-        s_red[warp][gid     ][8u + tig * 2u ] = c10;
-        s_red[warp][gid     ][9u + tig * 2u ] = c11;
-        s_red[warp][gid + 8u][8u + tig * 2u ] = c12;
-        s_red[warp][gid + 8u][9u + tig * 2u ] = c13;
+        sync_warp();
+        smem[warp].red[gid     ][tig * 2u      ] = c00;
+        smem[warp].red[gid     ][tig * 2u +  1u] = c01;
+        smem[warp].red[gid + 8u][tig * 2u      ] = c02;
+        smem[warp].red[gid + 8u][tig * 2u +  1u] = c03;
+        smem[warp].red[gid     ][8u + tig * 2u ] = c10;
+        smem[warp].red[gid     ][9u + tig * 2u ] = c11;
+        smem[warp].red[gid + 8u][8u + tig * 2u ] = c12;
+        smem[warp].red[gid + 8u][9u + tig * 2u ] = c13;
     }
     sync_threads();
 
@@ -527,7 +573,7 @@ static __device__ __attribute__((always_inline)) void dec_mma_panel(
         float sum = 0.0f;
         #pragma unroll
         for (u32 w = 0u; w < 8u; w++)
-            sum = add_rn(sum, s_red[w][r_loc][t]);
+            sum = add_rn(sum, smem[w].red[r_loc][t]);
         float v = mul_rn(sum, F[ws_off + r]);
         u32 oi = t * os + r;
         if (flags & 2u) v = add_rn(Out[oi], v);
@@ -542,8 +588,8 @@ extern "C" __global__ void dec_gemm_q8_mma(
     u32 R, u32 K, u32 T, u32 os,
     u32 w_off, u32 ws_off, u32 flags)
 {
-    __shared__ float s_red[8][16][17];
-    dec_mma_panel(W, F, Aq, Ad, Out, cta_x(), R, K, T, os, w_off, ws_off, flags, s_red);
+    __shared__ union dec_mma_smem smem[8];
+    dec_mma_panel(W, F, Aq, Ad, Out, cta_x(), R, K, T, os, w_off, ws_off, flags, smem);
 }
 
 /* Grid: ((Rq + Rk + Rv) / 16, 1, 1), Block: (256, 1, 1). */
@@ -554,7 +600,7 @@ extern "C" __global__ void dec_gemm_q8_qkv_mma(
     u32 Rq, u32 Rk, u32 Rv, u32 K, u32 T,
     u32 wq, u32 wsq, u32 wk, u32 wsk, u32 wv, u32 wsv)
 {
-    __shared__ float s_red[8][16][17];
+    __shared__ union dec_mma_smem smem[8];
     u32 p  = cta_x();
     u32 pq = Rq >> 4u;
     u32 pk = Rk >> 4u;
@@ -566,7 +612,7 @@ extern "C" __global__ void dec_gemm_q8_qkv_mma(
     } else {
         p -= (pq + pk); Out = OutV; R = Rv; w_off = wv; ws_off = wsv;
     }
-    dec_mma_panel(W, F, Aq, Ad, Out, p, R, K, T, R, w_off, ws_off, 0u, s_red);
+    dec_mma_panel(W, F, Aq, Ad, Out, p, R, K, T, R, w_off, ws_off, 0u, smem);
 }
 
 /* Grid: ((R0 + R1) / 16, 1, 1), Block: (256, 1, 1). */
@@ -577,7 +623,7 @@ extern "C" __global__ void dec_gemm_q8_pair_mma(
     u32 R0, u32 R1, u32 K, u32 T,
     u32 w0, u32 ws0, u32 w1, u32 ws1)
 {
-    __shared__ float s_red[8][16][17];
+    __shared__ union dec_mma_smem smem[8];
     u32 p  = cta_x();
     u32 p0 = R0 >> 4u;
     float *Out; u32 R, w_off, ws_off;
@@ -586,7 +632,7 @@ extern "C" __global__ void dec_gemm_q8_pair_mma(
     } else {
         p -= p0; Out = Out1; R = R1; w_off = w1; ws_off = ws1;
     }
-    dec_mma_panel(W, F, Aq, Ad, Out, p, R, K, T, R, w_off, ws_off, 0u, s_red);
+    dec_mma_panel(W, F, Aq, Ad, Out, p, R, K, T, R, w_off, ws_off, 0u, smem);
 }
 
 /* -------------------------------- Small-T high-occupancy 16x16 split-K4 --- */

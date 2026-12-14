@@ -102,7 +102,7 @@ static int qwen_dec_supported(const pk_model *m) {
     if (!m || !m->qwen) return 0;
     const pk_qwenw *w = m->qwen;
     if (w->dec_layers == 0 || !w->dl || !w->rope || !w->norm) return 0;
-    if (w->HD != 128u || w->QH == 0 || w->KH == 0 || (w->QH % w->KH) != 0) return 0;
+    if (w->HD != 128u || w->QH == 0 || w->KH == 0 || w->QH != 2u * w->KH) return 0;
     if (w->H < 32 || w->H > 4096 || (w->H & 31u) != 0 || w->enc_out != w->H) return 0;
     if (w->P < 32 || (w->P & 31u) != 0) return 0;
     if (w->V < 16 || (w->V & 15u) != 0 || w->n_classes == 0) return 0;
@@ -508,8 +508,9 @@ pk_cu_qwen *pk_cu_qwen_open(const pk_model *m, int mode, pk_gpu_info *info_out) 
         }
         return NULL;
     }
-    if (!c->fn.qw_embed_prompt || !c->fn.qw_prefill_kv_store || !c->fn.qw_prefill_attn_tf32_dk128
-        || !c->fn.qw_dec_self_attn_g2 || !c->fn.qw_gather_rows || !c->fn.qw_argmax_strided) {
+    if (!c->fn.qw_embed_prompt || !c->fn.qw_prefill_kv_store || !c->fn.qw_dec_self_kv_store
+        || !c->fn.qw_prefill_attn_tf32_dk128 || !c->fn.qw_dec_self_attn_g2
+        || !c->fn.qw_gather_rows || !c->fn.qw_argmax_strided) {
         if (info_out) {
             *info_out = gi;
             info_out->status = PK_GPU_REJECTED;
@@ -610,7 +611,7 @@ static inline CUresult dec_launch_gemm(pk_cu_qwen *g, const cu_mat *mat, CUdevic
     CUdeviceptr wp = g->qm->w_buf.ptr, fp = g->qm->f_buf.ptr;
     uint32_t R = mat->R, K = mat->K, os = mat->R, wo = mat->w_off, wso = mat->ws_off;
     void *p[12] = { &wp, &fp, &au, &ad, &out, &R, &K, &T, &os, &wo, &wso, &flags };
-    if (g->qm->tier == PK_CU_TIER_1_Q8_MMA && g->c->fn.dec_gemm_q8_mma && T >= 2u && T <= 16u)
+    if (g->qm->tier == PK_CU_TIER_1_Q8_MMA && g->c->fn.dec_gemm_q8_mma && T >= 1u && T <= 16u)
         return g->c->cuLaunchKernel(g->c->fn.dec_gemm_q8_mma, R / 16u, 1u, 1u,
                                     256, 1, 1, 0, g->stream, p, NULL);
     return g->c->cuLaunchKernel(g->c->fn.dec_gemm_q8, R / 16u, (T + 3u) / 4u, 1,
@@ -670,7 +671,7 @@ int pk_cu_qwen_decode_setup(pk_cu_qwen *g, uint32_t n_slots, uint32_t max_tokens
     const uint32_t H = w->H, Pff = w->P, QH = w->QH, KH = w->KH, HD = w->HD;
     const uint32_t Q = QH * HD, KV = KH * HD, DL = w->dec_layers, lmR = g->qm->lm.R;
 
-    size_t sk_bytes = (size_t)sc * DL * KH * mt * HD * sizeof(float);
+    size_t sk_bytes = (size_t)sc * DL * KH * mt * HD * sizeof(uint16_t);
     size_t max_w = H;
     if (Q > max_w)   max_w = Q;
     if (Pff > max_w) max_w = Pff;
@@ -769,7 +770,7 @@ static CUresult run_prefill_layers(pk_cu_qwen *g, uint32_t slot,
                             &p_, &sl_, &l_, &dl_, &qh_, &kh_, &hd_, &mt_,
                             &pos0, &qno, &kno, &e_ };
             cr = c->cuLaunchKernel(c->fn.qw_prefill_kv_store, QH + KH, P, 1,
-                                   128, 1, 1, 0, g->stream, p, NULL);
+                                   32, 1, 1, 0, g->stream, p, NULL);
         }
         if (cr == CUDA_SUCCESS) {
             CUdeviceptr out_unused = 0;
@@ -918,15 +919,15 @@ static CUresult record_dec_step(pk_cu_qwen *g, uint32_t n_run) {
         cr = launch_rms(g, g->b_dec_h.ptr, g->b_dec_au.ptr, g->b_dec_ad.ptr, n_run, H, L->in_n, eps);
         if (cr == CUDA_SUCCESS) cr = dec_launch_qkv(g, &L->q, &L->k, &L->v, n_run);
         if (cr == CUDA_SUCCESS) {
-            uint32_t l_ = l, dl_ = DL, qh_ = QH, kh_ = KH, hd_ = HD, mt_ = MT;
+            uint32_t l_ = l, dl_ = DL, qh_ = QH, kh_ = KH, mt_ = MT;
             uint32_t qno = L->qn, kno = L->kn;
             float e_ = eps;
-            void *p[19] = { &g->b_dec_q.ptr, &g->b_dec_k.ptr, &g->b_dec_v.ptr,
+            void *p[18] = { &g->b_dec_q.ptr, &g->b_dec_k.ptr, &g->b_dec_v.ptr,
                             &g->b_dec_sk.ptr, &g->b_dec_sv.ptr, &fp,
                             &g->b_dec_cos.ptr, &g->b_dec_sin.ptr, &d_slots, &d_pos,
-                            &l_, &dl_, &qh_, &kh_, &hd_, &mt_, &qno, &kno, &e_ };
-            cr = c->cuLaunchKernel(c->fn.dec_self_kv_store, QH + KH, n_run, 1,
-                                   128, 1, 1, 0, g->stream, p, NULL);
+                            &l_, &dl_, &qh_, &kh_, &mt_, &qno, &kno, &e_ };
+            cr = c->cuLaunchKernel(c->fn.qw_dec_self_kv_store, QH + KH, n_run, 1,
+                                   32, 1, 1, 0, g->stream, p, NULL);
         }
         if (cr == CUDA_SUCCESS) {
             uint32_t l_ = l, dl_ = DL, qh_ = QH, kh_ = KH, mt_ = MT;
@@ -934,12 +935,8 @@ static CUresult record_dec_step(pk_cu_qwen *g, uint32_t n_run) {
             void *p[13] = { &g->b_dec_q.ptr, &g->b_dec_sk.ptr, &g->b_dec_sv.ptr,
                             &g->b_dec_au.ptr, &g->b_dec_ad.ptr,
                             &d_slots, &d_pos, &l_, &dl_, &qh_, &kh_, &mt_, &sc };
-            if (QH == 2u * KH)
-                cr = c->cuLaunchKernel(c->fn.qw_dec_self_attn_g2, KH, n_run, 1,
-                                       256, 1, 1, 0, g->stream, p, NULL);
-            else
-                cr = c->cuLaunchKernel(c->fn.dec_self_attn, QH, n_run, 1,
-                                       128, 1, 1, 0, g->stream, p, NULL);
+            cr = c->cuLaunchKernel(c->fn.qw_dec_self_attn_g2, KH, n_run, 1,
+                                   256, 1, 1, 0, g->stream, p, NULL);
         }
         if (cr == CUDA_SUCCESS)
             cr = dec_launch_gemm(g, &L->o, g->b_dec_au.ptr, g->b_dec_ad.ptr, g->b_dec_h.ptr, n_run, 2u);

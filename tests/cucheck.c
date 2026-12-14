@@ -1456,7 +1456,7 @@ static void test_qwen_dec(pk_cu_ctx *c) {
         }
         free(sc);
 
-        size_t kv_bytes = (size_t)2u * DL * KH * MT * HD * sizeof(float);
+        size_t kv_bytes = (size_t)2u * DL * KH * MT * HD * sizeof(uint16_t);
         pk_cu_buf bq, bk, bv, bpar, bc, bs, bsk, bsv, bo, bau, bad;
         pk_cu_buf_alloc(c, &bq,   (size_t)T * Qdim * sizeof(float));
         pk_cu_buf_alloc(c, &bk,   (size_t)T * Kdim * sizeof(float));
@@ -1480,7 +1480,7 @@ static void test_qwen_dec(pk_cu_ctx *c) {
         void *pkv[20] = { &bq.ptr, &bk.ptr, &bv.ptr, &bsk.ptr, &bsv.ptr, &bpar.ptr,
                           &bc.ptr, &bs.ptr, &T, &slot, &layer, &DL, &QH, &KH, &HD, &MT,
                           &pos0, &qno, &kno, &eps };
-        c->cuLaunchKernel(c->fn.qw_prefill_kv_store, QH + KH, T, 1, 128, 1, 1, 0, c->xfer_stream, pkv, NULL);
+        c->cuLaunchKernel(c->fn.qw_prefill_kv_store, QH + KH, T, 1, 32, 1, 1, 0, c->xfer_stream, pkv, NULL);
 
         CUdeviceptr zptr = 0;
         void *paf[10] = { &bq.ptr, &bk.ptr, &bv.ptr, &bo.ptr, &zptr, &zptr, &T, &QH, &KH, &scale };
@@ -1514,7 +1514,38 @@ static void test_qwen_dec(pk_cu_ctx *c) {
             void *pkv0[20] = { &bq.ptr, &bk.ptr, &bv.ptr, &zptr, &zptr, &bpar.ptr,
                                &bc.ptr, &bs.ptr, &T, &slot, &layer, &DL, &QH, &KH, &HD, &MT,
                                &pos0, &qno, &kno, &eps };
-            c->cuLaunchKernel(c->fn.qw_prefill_kv_store, QH + KH, T, 1, 128, 1, 1, 0, c->xfer_stream, pkv0, NULL);
+            c->cuLaunchKernel(c->fn.qw_prefill_kv_store, QH + KH, T, 1, 32, 1, 1, 0, c->xfer_stream, pkv0, NULL);
+
+            /* Also overwrite position 36 via qw_dec_self_kv_store to verify the decode FP16 KV writer */
+            {
+                uint32_t one_sl = slot, one_pos = 36u;
+                pk_cu_buf b1q, b1k, b1v, b1c, b1s, b1sl, b1p;
+                pk_cu_buf_alloc(c, &b1q,  Qdim * sizeof(float));
+                pk_cu_buf_alloc(c, &b1k,  Kdim * sizeof(float));
+                pk_cu_buf_alloc(c, &b1v,  Kdim * sizeof(float));
+                pk_cu_buf_alloc(c, &b1c,  (HD / 2u) * sizeof(float));
+                pk_cu_buf_alloc(c, &b1s,  (HD / 2u) * sizeof(float));
+                pk_cu_buf_alloc(c, &b1sl, sizeof one_sl);
+                pk_cu_buf_alloc(c, &b1p,  sizeof one_pos);
+                pk_cu_upload(c, b1q.ptr,  Q + (size_t)36 * Qdim, Qdim * sizeof(float));
+                pk_cu_upload(c, b1k.ptr,  K + (size_t)36 * Kdim, Kdim * sizeof(float));
+                pk_cu_upload(c, b1v.ptr,  V + (size_t)36 * Kdim, Kdim * sizeof(float));
+                pk_cu_upload(c, b1c.ptr,  cosr + (size_t)36 * (HD / 2u), (HD / 2u) * sizeof(float));
+                pk_cu_upload(c, b1s.ptr,  sinr + (size_t)36 * (HD / 2u), (HD / 2u) * sizeof(float));
+                pk_cu_upload(c, b1sl.ptr, &one_sl, sizeof one_sl);
+                pk_cu_upload(c, b1p.ptr,  &one_pos, sizeof one_pos);
+                void *pdv[18] = { &b1q.ptr, &b1k.ptr, &b1v.ptr, &bsk.ptr, &bsv.ptr, &bpar.ptr,
+                                  &b1c.ptr, &b1s.ptr, &b1sl.ptr, &b1p.ptr,
+                                  &layer, &DL, &QH, &KH, &MT, &qno, &kno, &eps };
+                c->cuLaunchKernel(c->fn.qw_dec_self_kv_store, QH + KH, 1, 1, 32, 1, 1, 0, c->xfer_stream, pdv, NULL);
+                pk_cu_stream_sync(c, c->xfer_stream);
+                float *got_q36 = xmalloc(Qdim * sizeof(float));
+                pk_cu_download(c, got_q36, b1q.ptr, Qdim * sizeof(float));
+                check_close("qw_dec_self_kv_store Q", got_q36, Qr + (size_t)36 * Qdim, Qdim, 1e-5f, 1e-5f);
+                free(got_q36);
+                pk_cu_buf_free(c, &b1q); pk_cu_buf_free(c, &b1k); pk_cu_buf_free(c, &b1v);
+                pk_cu_buf_free(c, &b1c); pk_cu_buf_free(c, &b1s); pk_cu_buf_free(c, &b1sl); pk_cu_buf_free(c, &b1p);
+            }
 
             /* Test qw_dec_self_attn_g2 over the KV cache populated above on 3 positions: 0, 6, 36 */
             uint32_t n_run = 3;

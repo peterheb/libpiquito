@@ -107,75 +107,133 @@ extern "C" __global__ void qw_embed_prompt(
 }
 
 /* ------------------------------------------------- qw_prefill_kv_store --- */
-/* Per-head QK-RMSNorm + RoPE in-place on Q[P][QH*HD] and K[P][KH*HD]; when
- * SK != NULL, also append rotated K and raw V to SK/SV at (slot, layer, kh, pos0 + t).
- * Grid: (QH + KH, P, 1), Block: (128, 1, 1) (supports even HD <= 256). */
+/* 1-warp (zero smem, zero bar.sync) per-head QK-RMSNorm + RoPE in-place on
+ * Q[P][QH*128] and K[P][KH*128]; when SK != NULL, also append rotated K and
+ * raw V as FP16 (packed 2x f16 per u32) into SK/SV at (slot, layer, kh, pos0+t).
+ * Grid: (QH + KH, P, 1), Block: (32, 1, 1). */
 extern "C" __global__ void qw_prefill_kv_store(
     float *Q, float *K, const float *V,
-    float *SK, float *SV, const float *Params,
+    u32 *SK, u32 *SV, const float *Params,
     const float *CosR, const float *SinR,
     u32 P, u32 slot, u32 layer, u32 dec_layers,
     u32 QH, u32 KH, u32 HD, u32 max_tokens, u32 pos0,
     u32 qn_off, u32 kn_off, float eps)
 {
-    __shared__ float s_warp[4];
-
+    (void)HD;
     u32 wg_x = cta_x();
     u32 t    = cta_y();
     if (t >= P) return;
 
     bool is_k = wg_x >= QH;
     u32  h    = is_k ? (wg_x - QH) : wg_x;
-    u32  h2   = HD >> 1u;
-    u32  tid  = tid_x();
-    u32  warp = tid >> 5u;
-    u32  lane = tid & 31u;
+    u32  lane = tid_x(); /* 0..31 -> dims i0=lane*2, i1=i0+1, j0=i0+64, j1=i1+64 */
+    u32  i0   = lane * 2u, i1 = i0 + 1u;
+    u32  j0   = i0 + 64u,  j1 = i1 + 64u;
 
-    u64 Qdim = (u64)QH * HD;
-    u64 Kdim = (u64)KH * HD;
-    u64 base = is_k ? ((u64)t * Kdim + (u64)h * HD) : ((u64)t * Qdim + (u64)h * HD);
+    u64 Qdim = (u64)QH * 128ull;
+    u64 Kdim = (u64)KH * 128ull;
+    u64 base = is_k ? ((u64)t * Kdim + (u64)h * 128ull) : ((u64)t * Qdim + (u64)h * 128ull);
 
-    float a = 0.0f, b = 0.0f;
-    if (tid < h2) {
-        if (is_k) { a = K[base + tid]; b = K[base + tid + h2]; }
-        else      { a = Q[base + tid]; b = Q[base + tid + h2]; }
-    }
-    float ss = (tid < h2) ? add_rn(mul_rn(a, a), mul_rn(b, b)) : 0.0f;
+    const float *src = is_k ? K : Q;
+    float a0 = src[base + i0], a1 = src[base + i1];
+    float b0 = src[base + j0], b1 = src[base + j1];
+
+    float ss = add_rn(add_rn(mul_rn(a0, a0), mul_rn(a1, a1)),
+                      add_rn(mul_rn(b0, b0), mul_rn(b1, b1)));
     ss = qw_warp_sum_f32(ss);
-    if (lane == 0u) s_warp[warp] = ss;
-    sync_threads();
-    if (warp == 0u) {
-        float tot = (lane < 4u) ? s_warp[lane] : 0.0f;
-        tot = add_rn(tot, shfl_bfly_f32(tot, 2u));
-        tot = add_rn(tot, shfl_bfly_f32(tot, 1u));
-        if (lane == 0u) s_warp[0] = tot;
-    }
-    sync_threads();
-    float inv = div_rn(1.0f, sqrt_rn(add_rn(div_rn(s_warp[0], (float)HD), eps)));
+    float inv = div_rn(1.0f, sqrt_rn(add_rn(div_rn(ss, 128.0f), eps)));
 
-    if (tid < h2) {
-        u32 noff = is_k ? kn_off : qn_off;
-        a = mul_rn(mul_rn(a, inv), Params[noff + tid]);
-        b = mul_rn(mul_rn(b, inv), Params[noff + tid + h2]);
-        float c = CosR[(u64)t * h2 + tid];
-        float s = SinR[(u64)t * h2 + tid];
-        float ra = sub_rn(mul_rn(a, c), mul_rn(b, s));
-        float rb = add_rn(mul_rn(b, c), mul_rn(a, s));
-        if (!is_k) {
-            Q[base + tid]      = ra;
-            Q[base + tid + h2] = rb;
-        } else {
-            K[base + tid]      = ra;
-            K[base + tid + h2] = rb;
-            if (SK) {
-                u64 cache_base = (((u64)slot * dec_layers + layer) * KH + h) * max_tokens * HD
-                               + (u64)(pos0 + t) * HD;
-                SK[cache_base + tid]      = ra;
-                SK[cache_base + tid + h2] = rb;
-                SV[cache_base + tid]      = V[base + tid];
-                SV[cache_base + tid + h2] = V[base + tid + h2];
-            }
+    u32 noff = is_k ? kn_off : qn_off;
+    a0 = mul_rn(mul_rn(a0, inv), Params[noff + i0]);
+    a1 = mul_rn(mul_rn(a1, inv), Params[noff + i1]);
+    b0 = mul_rn(mul_rn(b0, inv), Params[noff + j0]);
+    b1 = mul_rn(mul_rn(b1, inv), Params[noff + j1]);
+
+    u64 rb_off = (u64)t * 64ull;
+    float c0 = CosR[rb_off + i0], s0 = SinR[rb_off + i0];
+    float c1 = CosR[rb_off + i1], s1 = SinR[rb_off + i1];
+    float ra0 = sub_rn(mul_rn(a0, c0), mul_rn(b0, s0));
+    float rb0 = add_rn(mul_rn(b0, c0), mul_rn(a0, s0));
+    float ra1 = sub_rn(mul_rn(a1, c1), mul_rn(b1, s1));
+    float rb1 = add_rn(mul_rn(b1, c1), mul_rn(a1, s1));
+
+    if (!is_k) {
+        Q[base + i0] = ra0; Q[base + i1] = ra1;
+        Q[base + j0] = rb0; Q[base + j1] = rb1;
+    } else {
+        K[base + i0] = ra0; K[base + i1] = ra1;
+        K[base + j0] = rb0; K[base + j1] = rb1;
+        if (SK) {
+            u64 cbase = (((u64)slot * dec_layers + layer) * KH + h) * max_tokens * 64ull
+                      + (u64)(pos0 + t) * 64ull;
+            SK[cbase + lane]        = pack_f16x2(ra0, ra1);
+            SK[cbase + 32u + lane]  = pack_f16x2(rb0, rb1);
+            SV[cbase + lane]        = pack_f16x2(V[base + i0], V[base + i1]);
+            SV[cbase + 32u + lane]  = pack_f16x2(V[base + j0], V[base + j1]);
         }
+    }
+}
+
+/* ----------------------------------------------- qw_dec_self_kv_store --- */
+/* 1-warp (zero smem, zero bar.sync) per-head QK-RMSNorm + RoPE on Q[n_run][QH*128]
+ * and K[n_run][KH*128], writing rotated K and raw V as FP16 (packed 2x f16/u32)
+ * into SK/SV at (Slots[t], layer, kh, Pos[t]).
+ * Grid: (QH + KH, n_run, 1), Block: (32, 1, 1). */
+extern "C" __global__ void qw_dec_self_kv_store(
+    float *Q, const float *K, const float *V,
+    u32 *SK, u32 *SV, const float *Params,
+    const float *CosR, const float *SinR,
+    const u32 *Slots, const u32 *Pos,
+    u32 layer, u32 dec_layers, u32 QH, u32 KH, u32 max_tokens,
+    u32 qn_off, u32 kn_off, float eps)
+{
+    u32  wg_x = cta_x();
+    u32  t    = cta_y();
+    bool is_k = wg_x >= QH;
+    u32  h    = is_k ? (wg_x - QH) : wg_x;
+    u32  lane = tid_x();
+    u32  i0   = lane * 2u, i1 = i0 + 1u;
+    u32  j0   = i0 + 64u,  j1 = i1 + 64u;
+
+    u64 Qdim = (u64)QH * 128ull;
+    u64 Kdim = (u64)KH * 128ull;
+    u64 base = is_k ? ((u64)t * Kdim + (u64)h * 128ull) : ((u64)t * Qdim + (u64)h * 128ull);
+
+    const float *src = is_k ? K : Q;
+    float a0 = src[base + i0], a1 = src[base + i1];
+    float b0 = src[base + j0], b1 = src[base + j1];
+
+    float ss = add_rn(add_rn(mul_rn(a0, a0), mul_rn(a1, a1)),
+                      add_rn(mul_rn(b0, b0), mul_rn(b1, b1)));
+    ss = qw_warp_sum_f32(ss);
+    float inv = div_rn(1.0f, sqrt_rn(add_rn(div_rn(ss, 128.0f), eps)));
+
+    u32 noff = is_k ? kn_off : qn_off;
+    a0 = mul_rn(mul_rn(a0, inv), Params[noff + i0]);
+    a1 = mul_rn(mul_rn(a1, inv), Params[noff + i1]);
+    b0 = mul_rn(mul_rn(b0, inv), Params[noff + j0]);
+    b1 = mul_rn(mul_rn(b1, inv), Params[noff + j1]);
+
+    u64 rb_off = (u64)t * 64ull;
+    float c0 = CosR[rb_off + i0], s0 = SinR[rb_off + i0];
+    float c1 = CosR[rb_off + i1], s1 = SinR[rb_off + i1];
+    float ra0 = sub_rn(mul_rn(a0, c0), mul_rn(b0, s0));
+    float rb0 = add_rn(mul_rn(b0, c0), mul_rn(a0, s0));
+    float ra1 = sub_rn(mul_rn(a1, c1), mul_rn(b1, s1));
+    float rb1 = add_rn(mul_rn(b1, c1), mul_rn(a1, s1));
+
+    if (!is_k) {
+        Q[base + i0] = ra0; Q[base + i1] = ra1;
+        Q[base + j0] = rb0; Q[base + j1] = rb1;
+    } else {
+        u32 slot = Slots[t];
+        u32 pos  = Pos[t];
+        u64 cbase = (((u64)slot * dec_layers + layer) * KH + h) * max_tokens * 64ull
+                  + (u64)pos * 64ull;
+        SK[cbase + lane]       = pack_f16x2(ra0, ra1);
+        SK[cbase + 32u + lane] = pack_f16x2(rb0, rb1);
+        SV[cbase + lane]       = pack_f16x2(V[base + i0], V[base + i1]);
+        SV[cbase + 32u + lane] = pack_f16x2(V[base + j0], V[base + j1]);
     }
 }
 
@@ -399,18 +457,20 @@ extern "C" __global__ void qw_prefill_attn_tf32_dk128(
 }
 
 /* ------------------------------------------------- qw_dec_self_attn_g2 --- */
-/* GQA-grouped (QH == 2 * KH, HD == 128) batched FlashDecoding over FP32
- * self-KV cache: reads each K/V vector ONCE (128-bit coalesced) for both query
- * heads sharing kh, with 8 warps across n_kv and parallel 2-warp fused PK_Q8
- * qb=32 output quantization.
+/* GQA-grouped (QH == 2 * KH, HD == 128) batched FlashDecoding over FP16
+ * self-KV cache (packed 2x f16 per u32): issues coalesced 64-bit K and V
+ * loads simultaneously (2x less KV bandwidth & VRAM than FP32) and reads each
+ * K/V vector ONCE for both query heads sharing kh, with 8 warps across n_kv
+ * and parallel 2-warp fused PK_Q8 qb=32 output quantization.
  * Grid: (KH, n_run, 1), Block: (256, 1, 1). */
 extern "C" __global__ void qw_dec_self_attn_g2(
-    const float *Q, const float *SK, const float *SV,
+    const float *Q, const u32 *SK, const u32 *SV,
     u32 *OutU, float *OutD,
     const u32 *Slots, const u32 *Pos,
     u32 layer, u32 dec_layers, u32 QH, u32 KH, u32 max_tokens, float scale)
 {
     typedef struct __attribute__((aligned(16))) { float x, y, z, w; } f4_t;
+    typedef struct __attribute__((aligned(8)))  { u32 x, y; } u2_t;
 
     __shared__ float s_m[2][8];
     __shared__ float s_l[2][8];
@@ -432,41 +492,60 @@ extern "C" __global__ void qw_dec_self_attn_g2(
 
     f4_t qa = *(const f4_t *)(Q + qb0);
     f4_t qb = *(const f4_t *)(Q + qb1);
-    u64 cbase = (((u64)slot * dec_layers + layer) * KH + kh) * max_tokens * 128ull;
+    u64 cbase = (((u64)slot * dec_layers + layer) * KH + kh) * max_tokens * 64ull;
+    float scale_l2e = mul_rn(scale, 1.4426950408889634f);
 
     float ma = -3.402823466e38f, la = 0.0f;
     float mb = -3.402823466e38f, lb = 0.0f;
     float oa0 = 0.0f, oa1 = 0.0f, oa2 = 0.0f, oa3 = 0.0f;
     float ob0 = 0.0f, ob1 = 0.0f, ob2 = 0.0f, ob3 = 0.0f;
 
+    /* 2-step software-pipelined FP16 K/V fetch + hardware ex2.approx.ftz.f32 */
+    u2_t kp = { 0u, 0u }, vp = { 0u, 0u };
+    if (warp < n_kv) {
+        u64 kb0 = cbase + (u64)warp * 64ull + lane * 2u;
+        kp = *(const u2_t *)(SK + kb0);
+        vp = *(const u2_t *)(SV + kb0);
+    }
     for (u32 j = warp; j < n_kv; j += 8u) {
-        u64  kb = cbase + (u64)j * 128ull + lane * 4u;
-        f4_t kv = *(const f4_t *)(SK + kb);
+        u2_t kp_cur = kp, vp_cur = vp;
+        if (j + 8u < n_kv) {
+            u64 kbn = cbase + (u64)(j + 8u) * 64ull + lane * 2u;
+            kp = *(const u2_t *)(SK + kbn);
+            vp = *(const u2_t *)(SV + kbn);
+        }
 
-        float da = fma_rn(qa.w, kv.w, fma_rn(qa.z, kv.z, fma_rn(qa.y, kv.y, mul_rn(qa.x, kv.x))));
-        float db = fma_rn(qb.w, kv.w, fma_rn(qb.z, kv.z, fma_rn(qb.y, kv.y, mul_rn(qb.x, kv.x))));
-        float sa = mul_rn(qw_warp_sum_f32(da), scale);
-        float sb = mul_rn(qw_warp_sum_f32(db), scale);
+        float k0, k1, k2, k3;
+        f16x2_to_f32x2(kp_cur.x, &k0, &k1);
+        f16x2_to_f32x2(kp_cur.y, &k2, &k3);
+
+        float da = fma_rn(qa.w, k3, fma_rn(qa.z, k2, fma_rn(qa.y, k1, mul_rn(qa.x, k0))));
+        float db = fma_rn(qb.w, k3, fma_rn(qb.z, k2, fma_rn(qb.y, k1, mul_rn(qb.x, k0))));
+        float sa = mul_rn(qw_warp_sum_f32(da), scale_l2e);
+        float sb = mul_rn(qw_warp_sum_f32(db), scale_l2e);
 
         float mna = fmaxf_cu(ma, sa);
         float mnb = fmaxf_cu(mb, sb);
-        float aa  = (j >= 8u) ? cu_expf(sub_rn(ma, mna)) : 0.0f;
-        float ab  = (j >= 8u) ? cu_expf(sub_rn(mb, mnb)) : 0.0f;
-        float wa  = cu_expf(sub_rn(sa, mna));
-        float wb  = cu_expf(sub_rn(sb, mnb));
+        float aa  = (j >= 8u) ? ex2_approx(sub_rn(ma, mna)) : 0.0f;
+        float ab  = (j >= 8u) ? ex2_approx(sub_rn(mb, mnb)) : 0.0f;
+        float wa  = ex2_approx(sub_rn(sa, mna));
+        float wb  = ex2_approx(sub_rn(sb, mnb));
 
-        f4_t vv = *(const f4_t *)(SV + kb);
-        oa0 = fma_rn(wa, vv.x, mul_rn(oa0, aa));
-        oa1 = fma_rn(wa, vv.y, mul_rn(oa1, aa));
-        oa2 = fma_rn(wa, vv.z, mul_rn(oa2, aa));
-        oa3 = fma_rn(wa, vv.w, mul_rn(oa3, aa));
+        float v0, v1, v2, v3;
+        f16x2_to_f32x2(vp_cur.x, &v0, &v1);
+        f16x2_to_f32x2(vp_cur.y, &v2, &v3);
+
+        oa0 = fma_rn(wa, v0, mul_rn(oa0, aa));
+        oa1 = fma_rn(wa, v1, mul_rn(oa1, aa));
+        oa2 = fma_rn(wa, v2, mul_rn(oa2, aa));
+        oa3 = fma_rn(wa, v3, mul_rn(oa3, aa));
         la  = fma_rn(la, aa, wa);
         ma  = mna;
 
-        ob0 = fma_rn(wb, vv.x, mul_rn(ob0, ab));
-        ob1 = fma_rn(wb, vv.y, mul_rn(ob1, ab));
-        ob2 = fma_rn(wb, vv.z, mul_rn(ob2, ab));
-        ob3 = fma_rn(wb, vv.w, mul_rn(ob3, ab));
+        ob0 = fma_rn(wb, v0, mul_rn(ob0, ab));
+        ob1 = fma_rn(wb, v1, mul_rn(ob1, ab));
+        ob2 = fma_rn(wb, v2, mul_rn(ob2, ab));
+        ob3 = fma_rn(wb, v3, mul_rn(ob3, ab));
         lb  = fma_rn(lb, ab, wb);
         mb  = mnb;
     }
@@ -497,7 +576,7 @@ extern "C" __global__ void qw_dec_self_attn_g2(
         #pragma unroll
         for (u32 w = 0u; w < 8u; w++) {
             if (s_l[g][w] > 0.0f) {
-                float sc = cu_expf(sub_rn(s_m[g][w], m_all));
+                float sc = ex2_approx(sub_rn(s_m[g][w], m_all));
                 l_all = fma_rn(s_l[g][w], sc, l_all);
                 r0 = fma_rn(sc, s_o[g][w][lane * 4u + 0u], r0);
                 r1 = fma_rn(sc, s_o[g][w][lane * 4u + 1u], r1);
@@ -552,10 +631,29 @@ extern "C" __global__ void qw_argmax_strided(
     u32   bi = 0xffffffffu;
     bool  has = false;
 
-    for (u32 i = tid; i < n_classes; i += 256u) {
-        float v = row[i];
-        if (!has || v > bv) {
-            bv = v; bi = i; has = true;
+    if ((lstride & 3u) == 0u) {
+        typedef struct __attribute__((aligned(16))) { float x, y, z, w; } f4_t;
+        u32 n4 = n_classes >> 2u;
+        const f4_t *row4 = (const f4_t *)row;
+        for (u32 q = tid; q < n4; q += 256u) {
+            f4_t v = row4[q];
+            u32 base = q << 2u;
+            if (!has || v.x > bv) { bv = v.x; bi = base + 0u; has = true; }
+            if (v.y > bv)         { bv = v.y; bi = base + 1u; }
+            if (v.z > bv)         { bv = v.z; bi = base + 2u; }
+            if (v.w > bv)         { bv = v.w; bi = base + 3u; }
+        }
+        u32 tail = n4 << 2u;
+        for (u32 i = tail + tid; i < n_classes; i += 256u) {
+            float v = row[i];
+            if (!has || v > bv) { bv = v; bi = i; has = true; }
+        }
+    } else {
+        for (u32 i = tid; i < n_classes; i += 256u) {
+            float v = row[i];
+            if (!has || v > bv) {
+                bv = v; bi = i; has = true;
+            }
         }
     }
 

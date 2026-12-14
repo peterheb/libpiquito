@@ -223,7 +223,8 @@ static int load_modules(pk_cu_ctx *c) {
         K(dec_gemm_q8_mma), K(dec_gemm_q8_qkv_mma), K(dec_gemm_q8_pair_mma),
         K(dec_self_kv_store), K(dec_self_attn), K(dec_cross_kv_pack), K(dec_cross_attn_q8),
         K(dec_argmax),
-        K(qw_embed_prompt), K(qw_prefill_kv_store), K(qw_prefill_attn_tf32_dk128),
+        K(qw_embed_prompt), K(qw_prefill_kv_store), K(qw_dec_self_kv_store),
+        K(qw_prefill_attn_tf32_dk128),
         K(qw_dec_self_attn_g2), K(qw_gather_rows), K(qw_argmax_strided),
 #undef K
     };
