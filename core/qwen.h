@@ -91,6 +91,7 @@ typedef struct {
 typedef struct { double start, end; } qw_span;    /* a stretch of a chunk, in seconds from its start */
 
 #define QW_BATCH_MAX 16
+#define QW_LANES_MAX 4
 
 /* Multi-chunk batched decoding slot (core/qwen_decoder.c, core/qwen.c):
  * holds one chunk's Silero speech spans, self-attention KV cache panels, and
@@ -110,6 +111,11 @@ typedef struct {
     size_t n_ids, ids_cap;
     uint32_t next_tok;
     int active;
+    char *text, *lang;
+    size_t text_cap, lang_cap, text_len;
+    pk_qwen_word *words;
+    size_t words_cap;
+    long nw;
 } qw_slot;
 
 typedef struct {
@@ -121,7 +127,11 @@ struct pk_qwen {
     const pk_model *m;
     const pk_qwenw *w;
     pk_pool *pool;
-    int nth;
+    int nth;                   /* pool capacity (all physical cores when threads == 0) */
+    int fast_nth;              /* non-slowest cores (single-chunk and batched decode) */
+    int pinned;                /* 1 when caller pinned threads > 0 */
+    pk_pool *lane_drive;       /* driver pool for multi-lane encode/prefill and align */
+    struct pk_qwen *lanes[QW_LANES_MAX]; /* lanes[1..L-1] helper engines */
     qw_thread *tws;
     qw_times times;
 

@@ -157,7 +157,8 @@ pk_asr *pk_asr_new(const pk_model *m, int threads) {
         }
         c->m = m;
         c->pool = c->qw->pool;
-        c->nth = c->wide = c->fast = c->qw->nth;
+        c->nth = c->wide = c->qw->nth;
+        c->fast = c->qw->fast_nth;
         c->gpu_mode = PK_GPU_MODE_OFF;
         return c;
     }
@@ -581,7 +582,7 @@ int pk_asr_use_aligner(pk_asr *a, const pk_model *aligner, char *err, size_t err
                          pk_model_name(takes ? aligner : a->m));
             return -1;
         }
-        if (!(al = pk_qwen_new(aligner, a->nth))) {
+        if (!(al = pk_qwen_new(aligner, a->qw->pinned ? a->qw->nth : 0))) {
             if (err && errlen)
                 snprintf(err, errlen, "out of memory");
             return -1;

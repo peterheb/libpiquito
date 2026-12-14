@@ -539,6 +539,9 @@ void qw_slot_free(qw_slot *s) {
     qw_free(s->kc);
     qw_free(s->vc);
     qw_free(s->ids);
+    qw_free(s->text);
+    qw_free(s->lang);
+    qw_free(s->words);
     memset(s, 0, sizeof *s);
 }
 

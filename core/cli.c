@@ -3202,7 +3202,7 @@ static int info(pk_model *m) {
         const char *k, *v;
         printf("engine    Qwen3-ASR%s; %u mel bands at %u Hz\n", caps.task == PK_TASK_ALIGN ? " forced aligner" : "",
                mi.n_mels, mi.sample_rate);
-        printf("backend   %s, %d threads by default\n", pk_backend(), pk_os_cores_but_slowest());
+        printf("backend   %s, %d threads by default\n", pk_backend(), pk_os_cores());
         for (int i = 0; pk_model_meta_at(m, i, &k, &v) == 0; i++)
             printf("  %-16s %s\n", k, v);
         return 0;
