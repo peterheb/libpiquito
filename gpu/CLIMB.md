@@ -1836,3 +1836,98 @@ core/piquito.h, its archive libpiquito.a, its converter
 tools/piquito-tools, and every environment variable's prefix `PIQUITO_`
 (PKTITO_GPU is PIQUITO_GPU, and the other GPU variables likewise). The
 records above keep the names they were written under.
+
+## 2026-12-14 — CUDA Qwen3-ASR & ForcedAligner decoder climb on DGX Spark GB10
+
+Added the `sm_80+` CUDA Driver API decoder for Qwen3-ASR (0.6B & 1.7B) and
+Qwen3-ForcedAligner (0.6B) in `gpu/cuda/qwen_dec.cu` and `gpu/cu_qwen.c`, wired
+into `core/qwen.c` and `core/asr.c` on branch `qwen-batch` (DGX Spark GB10,
+`sm_121`, unified ~273 GB/s LPDDR5X, driver 580.178.04, CUDA 13.0, 20 ARM cores
+`neon-sve` `SMMLA`, gcc 13.3.0; note an idle `VLLM::Worker_TP2` process held
+~99 GB of 121 GB unified RAM, leaving ~9.8 GiB `MemAvailable`).
+
+### Climb progression on GB10
+
+1. **Stage 1 (`7bf2763`) — initial FP32-KV CUDA decoder:** `qw_embed_prompt`,
+   `qw_prefill_kv_store`, 1-warp TF32 causal GQA FlashAttention
+   (`qw_prefill_attn_tf32_dk128`), GQA-grouped 8-warp FP32 FlashDecoding
+   (`qw_dec_self_attn_g2`), `qw_gather_rows`, `qw_argmax_strided`, and one
+   captured `CUgraphExec` per active batch `n_run = 1..16`. `nsys` on `ch01.wav`
+   (640.5 s, 23 chunks, 2 waves of 12+11) exposed two clear bandwidth ceilings:
+   - `qw_dec_self_attn_g2` (FP32 KV) took **1,413 ms** (42.2% of GPU time, 0.6B)
+     and **2,026 ms** (26.2%, 1.7B) at only ~141 GB/s, plus 115–159 ms in
+     4-warp `dec_self_kv_store`.
+   - `dec_gemm_q8*_mma` (`dec_mma_panel`) took **1,344 ms** (40.1%, 0.6B) and
+     **4,330 ms** (55.9%, 1.7B) at only **83–101 GB/s** (30–37% of peak) due to
+     4 strided 32-bit `LDG.E.32` loads per block polluting L1 while non-MMA
+     `dec_gemm_q8_pair` at `T=1` achieved 187 GB/s.
+2. **Climb 1 — FP16 KV cache + 1-warp zero-barrier KV store:** switched Qwen's
+   self-KV buffers to packed 2x FP16 (`u32`, halving both KV VRAM from 4.1 GB
+   to 2.05 GB at 16 slots and KV DRAM reads), replaced 4-warp `dec_self_kv_store`
+   with 1-warp zero-smem zero-barrier `qw_dec_self_kv_store` (and 1-warp
+   `qw_prefill_kv_store`), and issued coalesced 64-bit K and V loads together in
+   `qw_dec_self_attn_g2`. `ch01.wav --no-align`: 0.6B `5.00 -> 4.39 s`
+   (`tokens 2.64 -> 2.13 s`), 1.7B `8.27 -> 7.68 s` (`tokens 5.06 -> 4.54 s`).
+3. **Climb 2 — 16-byte `cp.async.cg` double-buffered `dec_mma_panel` (`gemm_q8_mma.cu`):**
+   replaced the 4 scattered `u32` weight loads with 100%-coalesced 16-byte
+   `cp.async.cg.shared.global` (L2-only, keeping `Aq`/`Ad` hot in L1) into a
+   zero-bank-conflict XOR-swizzled `union dec_mma_smem` sharing the existing
+   8,704-byte reduction buffer (0 extra smem, 0 spills, bit-exact to `ref`).
+   `nsys` on 1.7B `ch01.wav`: `dec_gemm_q8_pair_mma` jumped from `248.3 us`
+   (101 GB/s) to **`112.8 us` (223 GB/s, 2.20x)**, `dec_gemm_q8_qkv_mma` from
+   `83.7 us` to **`41.0 us` (2.04x)**, and `dec_gemm_q8_mma` avg from `129.0 us`
+   to **`65.6 us` (1.97x)**; `qw_dec_self_attn_g2` dropped to `98–99 us` (187 GB/s)
+   and `qw_dec_self_kv_store` from `159 ms` to `83 ms`. Also speeds up Cohere's
+   CUDA decoder. `ch01.wav --no-align`: 0.6B `4.39 -> 3.90 s`, 1.7B `7.68 -> 6.09 s`.
+4. **Climb 3 (`f496f87`) — micro-kernel polish:** 2-step software-pipelined KV
+   prefetch + hardware `ex2.approx.ftz.f32` in `qw_dec_self_attn_g2`, `float4`
+   vectorized `qw_argmax_strided`, 1-pass register path for `1024 < D <= 2048`
+   in `layernorm` (40 regs, 0 spills; benefits both Qwen 1.7B `D=2048` and
+   Cohere 2B `D=1280`), and `T >= 1` dispatch to `dec_gemm_q8_mma`.
+   `test.wav --no-align`: 0.6B `0.583 -> 0.521 s`, 1.7B `1.087 -> 1.023 s`;
+   `ch01.wav --no-align`: 0.6B `3.90 -> 3.78 s`, 1.7B `6.09 -> 5.97 s`.
+5. **Climb 4 (`f519873`) — CPU-encode / GPU-decode pipelining:** overlapped
+   multi-lane CPU audio encoding (the current wave's aligner audio during GPU
+   ASR decode, and the next wave's ASR audio during GPU ASR decode or GPU
+   aligner passes) via `pk_pool_aside` on a 2-thread `pipe_pool` with
+   double-buffered slot banks, keeping 100% of CUDA calls and ordered chunk
+   emission on the calling thread (bit-exact to Climb 3). On `ch01.wav`,
+   `B=16` (12+11 waves) beat `B=8` and `B=11` (8+8+7 waves) by 0.1–1.0 s
+   (`3.07 s` vs `3.17 s` on 0.6B, `6.52 s` vs `7.52 s` on 1.7B + aligner).
+
+| Benchmark (GB10, 2026-12-14) | CPU (`af2204c`) | Stage 1 (`7bf2763`) | Climb 1 (FP16 KV) | Climb 2 (`cp.async`) | Climb 3 (`f496f87`) | Climb 4 (`f519873`) | vs CPU |
+| ---------------------------- | --------------: | ------------------: | ----------------: | -------------------: | ------------------: | ------------------: | -----: |
+| `test.wav` 0.6B `--no-align` | 0.977 s (61.4x) |     0.689 s (87.1x) |   0.661 s (90.8x) |     0.583 s (103.0x) |    0.521 s (115.2x) |    0.517 s (116.1x) |  1.89x |
+| `test.wav` 0.6B + aligner    | 1.524 s (39.4x) |     0.972 s (61.7x) |                   |                      |                     |    0.582 s (103.0x) |  2.62x |
+| `test.wav` 1.7B `--no-align` | 2.160 s (27.8x) |     1.359 s (44.1x) |   1.331 s (45.1x) |      1.087 s (55.2x) |     1.023 s (58.7x) |     1.023 s (58.6x) |  2.11x |
+| `test.wav` 1.7B + aligner    | 2.722 s (22.0x) |     1.639 s (36.6x) |                   |                      |                     |     1.095 s (54.8x) |  2.49x |
+| `ch01.wav` 0.6B `--no-align` |  9.33 s (68.6x) |     5.00 s (128.2x) |   4.39 s (145.8x) |      3.90 s (164.4x) |     3.78 s (169.3x) |     3.08 s (208.2x) |  3.03x |
+| `ch01.wav` 0.6B + aligner    | 15.23 s (42.1x) |      7.86 s (81.5x) |    7.20 s (88.9x) |       6.68 s (95.8x) |      6.61 s (96.9x) |     4.84 s (132.5x) |  3.15x |
+| `ch01.wav` 1.7B `--no-align` | 15.76 s (40.6x) |      8.27 s (77.5x) |    7.68 s (83.4x) |      6.09 s (105.2x) |     5.97 s (107.2x) |     5.06 s (126.5x) |  3.11x |
+| `ch01.wav` 1.7B + aligner    | 21.96 s (29.2x) |     12.52 s (51.2x) |   10.45 s (61.3x) |       8.83 s (72.5x) |      8.78 s (72.9x) |      6.56 s (97.6x) |  3.35x |
+
+### Verification (GB10, 2026-12-14)
+
+- `gen_ptx.py --check` passed; `ptxas -v` reported 0 bytes stack frame and 0
+  spills across all new/modified kernels; `tests/cucheck` passed 180/180.
+- `tests/gpucheck` passed on `qwen3-asr-0.6b.pkf` (active and `PKTITO_GPU=0`);
+  `tests/lostcheck` passed on both 0.6B and 1.7B; mid-wave `PKTITO_GPU_STALL`
+  (including mid-decode during active background pipelining) fell back cleanly
+  to CPU with complete transcripts.
+- ThreadSanitizer (`-fsanitize=thread`, single-wave and multi-wave `B=2`, with
+  and without aligner) and ASan+UBSan passed with zero errors.
+- Parity vs CPU (`--json`): `test.wav` 0/0 word/char diffs and 0.000 s max
+  timestamp diff on 0.6B and 1.7B; `ch01.wav` 13 word / 17 char diffs (0.15%)
+  on 0.6B and 8 word / 15 char diffs (0.13%) on 1.7B; 3/3 deterministic, file
+  vs pipe byte-identical, and `--cpu` byte-identical to baseline.
+
+### Next bottleneck assessment: Qwen CUDA audio encoder
+
+With the decoder at 80–90% of GB10's LPDDR5X bandwidth and Wave 1+ CPU encoding
+largely hidden behind GPU decode, remaining unoverlapped CPU encoder time is
+Wave 0 fill (`~0.9–1.1 s` on `ch01.wav`, `~0.18–0.23 s` on `test.wav`) plus the
+excess of aligner audio encoding over 0.6B GPU decode (`~0.15 s`/wave). Moving
+Qwen's windowed Conv2d + ViT audio encoder to CUDA would shave another ~1.0–1.5 s
+off `ch01.wav` (especially on short 1–3 chunk clips or slower host CPUs beside a
+discrete GPU like an RTX 5090), where a 4–8x faster GPU encoder would cut
+`test.wav` 0.6B from `0.52 s` toward `~0.35 s`.

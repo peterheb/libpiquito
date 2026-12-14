@@ -426,6 +426,62 @@ sweep on `ch01.wav` + aligner: 0.6B improved from 15.88 s (`L=1`) to 14.63 s
 (`-t 8 L=2`, cluster isolation) to 13.20 s (`L=4`, all 12 cores); 1.7B improved
 from 24.13 s (`L=1`) to 21.05 s (`-t 8 L=2`) to 19.43 s (`L=4`, all 12 cores).
 
+## CUDA decoder and forced aligner (2026-12-14)
+
+`gpu/cuda/qwen_dec.cu` and `gpu/cu_qwen.c` accelerate the 28-layer Qwen3-ASR
+decoder (0.6B and 1.7B) and the 28-layer Qwen3-ForcedAligner (0.6B) on NVIDIA
+`sm_80+` GPUs through the Driver API (`dlopen("libcuda.so.1")` /
+`LoadLibraryExW`, zero build-time or link-time CUDA SDK dependencies). Native
+`.pkf` `PK_Q8` decoder weights upload once (~596 MB for 0.6B with tied
+`embed == lm`, ~1.72 GB for 1.7B, ~601 MB for the 0.6B aligner) and run through:
+
+- `qw_embed_prompt` + 1-warp zero-barrier `qw_prefill_kv_store` + 1-warp TF32
+  causal GQA FlashAttention (`qw_prefill_attn_tf32_dk128`, `HD=128`, double-buffered
+  `cp.async16` with fused `PK_Q8` output quantization) for prompt prefill and
+  forced-aligner passes;
+- one captured `CUgraphExec` per active batch size `n_run = 1..16` for
+  autoregressive decoding (`dec_embed_step`, 1-pass `D <= 2048` RMSNorm+Q8,
+  16-byte `cp.async.cg` double-buffered `dec_gemm_q8*_mma`, 1-warp FP16
+  `qw_dec_self_kv_store`, GQA-grouped 8-warp FP16 `qw_dec_self_attn_g2` with
+  2-step K/V prefetch and `ex2.approx`, `cohere_swiglu`, and `float4`
+  `qw_argmax_strided`);
+- CPU-encode / GPU-decode pipelining (`pk_pool_aside` on `q->pipe_pool`):
+  multi-lane CPU workers encode the current wave's aligner audio (independent of
+  transcript text) or the next wave's ASR audio while the calling thread drives
+  all CUDA calls sequentially, keeping 100% of CUDA context use on one thread
+  with clean automatic CPU fallback on GPU loss (`PIQUITO_GPU_STALL`).
+
+DGX Spark GB10 (`sm_121`, unified, CUDA 13.0, driver 580.178.04, 20 ARM cores
+`neon-sve` `SMMLA`, gcc 13.3.0, 2026-12-14). `tests/data/test.wav` (60 s, 3
+chunks) is `piquito-c bench` best of 5; `ch01.wav` (640.5 s, 23 chunks) is `-v`
+wall time:
+
+| Benchmark (GB10)             | CPU (`af2204c`) | CUDA Stage 1 (`7bf2763`) | CUDA Kernels (`f496f87`) | **CUDA Pipelined (`f519873`)** | Speedup vs CPU |
+| ---------------------------- | --------------: | -----------------------: | -----------------------: | -----------------------------: | -------------: |
+| `test.wav` 0.6B `--no-align` | 0.977 s (61.4x) |          0.689 s (87.1x) |         0.521 s (115.2x) |           **0.517 s (116.1x)** |      **1.89x** |
+| `test.wav` 0.6B + aligner    | 1.524 s (39.4x) |          0.972 s (61.7x) |                          |           **0.582 s (103.0x)** |      **2.62x** |
+| `test.wav` 1.7B `--no-align` | 2.160 s (27.8x) |          1.359 s (44.1x) |          1.023 s (58.7x) |            **1.023 s (58.6x)** |      **2.11x** |
+| `test.wav` 1.7B + aligner    | 2.722 s (22.0x) |          1.639 s (36.6x) |                          |            **1.095 s (54.8x)** |      **2.49x** |
+| `ch01.wav` 0.6B `--no-align` |  9.33 s (68.6x) |          5.00 s (128.2x) |          3.78 s (169.3x) |            **3.08 s (208.2x)** |      **3.03x** |
+| `ch01.wav` 0.6B + aligner    | 15.23 s (42.1x) |           7.86 s (81.5x) |           6.61 s (96.9x) |            **4.84 s (132.5x)** |      **3.15x** |
+| `ch01.wav` 1.7B `--no-align` | 15.76 s (40.6x) |           8.27 s (77.5x) |          5.97 s (107.2x) |            **5.06 s (126.5x)** |      **3.11x** |
+| `ch01.wav` 1.7B + aligner    | 21.96 s (29.2x) |          12.52 s (51.2x) |           8.78 s (72.9x) |             **6.56 s (97.6x)** |      **3.35x** |
+
+Parity and stability on GB10 (2026-12-14):
+
+- **Determinism & batch invariance:** 3/3 byte-identical `--json` outputs on
+  `test.wav` and 2/2 on `ch01.wav` (both 0.6B and 1.7B), file vs stdin pipe
+  (`-`) byte-identical across all 2,605 tokens on `ch01.wav`, and Climb 4
+  pipelining byte-identical to Climb 3 on both models.
+- **Distance from CPU:** `test.wav` matches CPU with 0 word diffs, 0 char diffs,
+  and 0.000 s max timestamp diff on both 0.6B and 1.7B; `ch01.wav` (640.5 s,
+  ~2,195 words, 11,384 chars) has 13 word / 17 char diffs (0.15%) on 0.6B and
+  8 word / 15 char diffs (0.13%) on 1.7B (mostly capitalization and punctuation).
+- **`--cpu` and `PIQUITO_GPU=0`:** remain byte-for-byte identical to the CPU
+  baseline; `tests/lostcheck` passes on both 0.6B and 1.7B, and TSan + ASan/UBSan
+  pass across single-wave and multi-wave pipelined runs. See `gpu/CLIMB.md` for
+  per-kernel `nsys` profiles and bandwidth measurements.
+
 ## What differs from upstream
 
 - With every matrix and the embedding in float32, transcripts equal transformers'
