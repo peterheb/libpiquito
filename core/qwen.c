@@ -17,6 +17,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <malloc.h>
+void *qw_alloc(size_t bytes) { return _aligned_malloc(bytes ? ((bytes + 63) & ~(size_t)63) : 64, 64); }
+void  qw_free(void *p) { _aligned_free(p); }
+#else
+void *qw_alloc(size_t bytes) {
+    void *p = NULL;
+    return posix_memalign(&p, 64, bytes ? bytes : 64) ? NULL : p;
+}
+void qw_free(void *p) { free(p); }
+#endif
+
 /* Tokens a chunk may generate. Speech is at most a few tokens a second, in
  * English or Chinese, so this is room for everything but a repetition loop, and
  * a bound on the cache: 64 + 20/s at 229 KB each. */
@@ -45,23 +57,19 @@ pk_qwen *pk_qwen_new(const pk_model *m, int threads) {
     const uint32_t F1 = (M + 1) / 2, F2 = (F1 + 1) / 2, F3 = (F2 + 1) / 2;
     const uint32_t P = w->chunk_mels, T1 = (P + 1) / 2, T2 = (T1 + 1) / 2, T3 = (T2 + 1) / 2;
     const uint32_t W = (w->window + 15) & ~15u, dk = w->enc_d / w->enc_heads;
-    q->s1 = aligned_alloc(64, ((size_t)T1 * F1 * C * sizeof(float) + 63) & ~(size_t)63);
-    q->s2 = aligned_alloc(64, ((size_t)T2 * F2 * C * sizeof(float) + 63) & ~(size_t)63);
-    q->s3 = aligned_alloc(64, ((size_t)T3 * F3 * C * sizeof(float) + 63) & ~(size_t)63);
+    q->s1 = qw_alloc((size_t)T1 * F1 * C * sizeof(float));
+    q->s2 = qw_alloc((size_t)T2 * F2 * C * sizeof(float));
+    q->s3 = qw_alloc((size_t)T3 * F3 * C * sizeof(float));
     q->tws = calloc((size_t)q->nth, sizeof *q->tws);
     int bad = !q->s1 || !q->s2 || !q->s3 || !q->tws;
     for (int i = 0; i < q->nth && !bad; i++) {
         qw_thread *t = &q->tws[i];
-#define AA(bytes) aligned_alloc(64, ((size_t)(bytes) + 63) & ~(size_t)63)
-        t->patch = AA((size_t)8 * 9 * C * sizeof(float));
-        t->aq = AA((size_t)8 * 9 * C);
-        t->ad = AA((size_t)8 * (9 * C / QW_QB) * sizeof(float));
-        t->spec = AA((size_t)32 * w->dft_rows * sizeof(float));
-        t->kp = AA((size_t)W * dk * sizeof(float));
-        t->vp = AA((size_t)W * dk * sizeof(float));
-        t->sc = AA((size_t)W * W * sizeof(float));
-#undef AA
-        bad = !t->patch || !t->aq || !t->ad || !t->spec || !t->kp || !t->vp || !t->sc;
+        t->patch = qw_alloc((size_t)8 * 9 * C * sizeof(float));
+        t->spec = qw_alloc((size_t)32 * w->dft_rows * sizeof(float));
+        t->kp = qw_alloc((size_t)W * dk * sizeof(float));
+        t->vp = qw_alloc((size_t)W * dk * sizeof(float));
+        t->sc = qw_alloc((size_t)W * W * sizeof(float));
+        bad = !t->patch || !t->spec || !t->kp || !t->vp || !t->sc;
     }
     if (bad || !(q->pool = pk_pool_new(q->nth)) || qw_tokens_init(q)) {
         pk_qwen_free(q);
@@ -78,45 +86,48 @@ void pk_qwen_free(pk_qwen *q) {
     if (q->tws)
         for (int i = 0; i < q->nth; i++) {
             qw_thread *t = &q->tws[i];
-            free(t->patch);
-            free(t->aq);
-            free(t->ad);
-            free(t->spec);
-            free(t->kp);
-            free(t->vp);
-            free(t->sc);
-            free(t->dsc);
+            qw_free(t->patch);
+            qw_free(t->spec);
+            qw_free(t->kp);
+            qw_free(t->vp);
+            qw_free(t->sc);
+            qw_free(t->dsc);
         }
     free(q->tws);
-    free(q->s1);
-    free(q->s2);
-    free(q->s3);
-    free(q->y);
-    free(q->mel);
-    free(q->ex);
-    free(q->aq);
-    free(q->ad);
-    free(q->h);
-    free(q->kc);
-    free(q->vc);
-    free(q->logits);
-    free(q->prompt);
-    free(q->ids);
+    qw_free(q->s1);
+    qw_free(q->s2);
+    qw_free(q->s3);
+    qw_free(q->s3q);
+    qw_free(q->s3d);
+    qw_free(q->y);
+    qw_free(q->mel);
+    qw_free(q->ex);
+    qw_free(q->aq);
+    qw_free(q->ad);
+    qw_free(q->packed.x);
+    qw_free(q->packed.d);
+    qw_free(q->packed.st);
+    qw_free(q->h);
+    qw_free(q->kc);
+    qw_free(q->vc);
+    qw_free(q->logits);
+    qw_free(q->prompt);
+    qw_free(q->ids);
     free(q->mk);
     free(q->mv);
-    free(q->words);
-    free(q->span);
-    free(q->wordtext);
-    free(q->said);
-    free(q->text);
-    free(q->lang);
+    qw_free(q->words);
+    qw_free(q->span);
+    qw_free(q->wordtext);
+    qw_free(q->said);
+    qw_free(q->text);
+    qw_free(q->lang);
     if (q->vad)
         pk_vad_free(q->vad);
-    free(q->probs);
-    free(q->sp);
-    free(q->fit);
-    free(q->tid);
-    free(q->ft);
+    qw_free(q->probs);
+    qw_free(q->sp);
+    qw_free(q->fit);
+    qw_free(q->tid);
+    qw_free(q->ft);
     free(q);
 }
 

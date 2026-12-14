@@ -41,35 +41,68 @@
 static uint32_t min32(uint32_t a, uint32_t b) { return a < b ? a : b; }
 static size_t up16z(size_t x) { return (x + 15) & ~(size_t)15; }
 
-/* T5's LayerNorm: x * 1 / sqrt(mean(x^2) + eps) * w. The sum in the lanes of
- * backend/kernels.h. */
+/* T5's LayerNorm via SIMD pk_k_rmsnorm (exact PK_LANES tree). */
 static void rms_norm(float *out, const float *x, uint32_t n, const float *w, float eps) {
-    float acc[PK_LANES] = { 0 };
-    for (uint32_t i = 0; i < n; i += PK_LANES)
-        for (uint32_t l = 0; l < PK_LANES; l++)
-            acc[l] = acc[l] + x[i + l] * x[i + l];
-    for (int h = PK_LANES / 2; h >= 1; h /= 2)
-        for (int l = 0; l < h; l++)
-            acc[l] = acc[l] + acc[l + h];
-    const float r = 1.0f / sqrtf(acc[0] / (float)n + eps);
-    for (uint32_t i = 0; i < n; i++)
-        out[i] = x[i] * r * w[i];
+    pk_k_rmsnorm(out, n, x, n, 1, n, w, eps);
 }
 
-typedef struct { const float *x; float *out; uint32_t n; const float *w; float eps; } rms_job;
+typedef struct {
+    const float *x;
+    float *out;
+    uint32_t T, n;
+    const float *w;
+    float eps;
+    const pk_act *act;
+} rmsq_job;
 
-static void rms_item(void *arg, int i, int th) {
+static void rmsq_item(void *arg, int i, int th) {
     (void)th;
-    rms_job *j = arg;
-    rms_norm(j->out + (size_t)i * j->n, j->x + (size_t)i * j->n, j->n, j->w, j->eps);
+    rmsq_job *j = arg;
+    const uint32_t t0 = (uint32_t)i * 16, nt = min32(16, j->T - t0);
+    pk_k_rmsnorm(j->out + (size_t)t0 * j->n, j->n, j->x + (size_t)t0 * j->n, j->n,
+                 nt, j->n, j->w, j->eps);
+    if (j->act)
+        qw_quantize_rows(j->act, j->out, j->n, t0, nt);
 }
 
-static void rms_rows(pk_qwen *q, float *out, const float *x, uint32_t T, uint32_t n, const float *w) {
-    rms_job j = { x, out, n, w, q->w->rms_eps };
-    if (T == 1)
-        rms_norm(out, x, n, w, j.eps);
+static int rms_quant(pk_qwen *q, pk_act *act, float *out, const float *x, uint32_t T, uint32_t n,
+                     const float *w, int need_q) {
+    if (need_q && qw_act(q, act, T, n))
+        return -1;
+    rmsq_job j = { x, out, T, n, w, q->w->rms_eps, need_q ? act : NULL };
+    if (T <= 16)
+        rmsq_item(&j, 0, 0);
     else
-        pk_pool_run(q->pool, rms_item, &j, (int)T);
+        pk_pool_run(q->pool, rmsq_item, &j, (int)((T + 15) / 16));
+    return 0;
+}
+
+typedef struct { float *dg; const float *du; uint32_t T, P, step; const pk_act *act; } swiglu_job;
+
+static void swiglu_item(void *arg, int i, int th) {
+    (void)th;
+    swiglu_job *j = arg;
+    const uint32_t t0 = (uint32_t)i * j->step, nt = min32(j->step, j->T - t0);
+    float *g = j->dg + (size_t)t0 * j->P;
+    const float *u = j->du + (size_t)t0 * j->P;
+    const size_t total = (size_t)nt * j->P;
+    pk_k_silu(g, total);
+    for (size_t k = 0; k < total; k++)
+        g[k] = g[k] * u[k];
+    if (j->act)
+        qw_quantize_rows(j->act, j->dg, j->P, t0, nt);
+}
+
+static int swiglu_quant(pk_qwen *q, pk_act *act, uint32_t T, uint32_t P, int need_q) {
+    if (need_q && qw_act(q, act, T, P))
+        return -1;
+    const uint32_t step = T > 16 ? 16 : 1;
+    swiglu_job j = { q->dg, q->du, T, P, step, need_q ? act : NULL };
+    if (T == 1)
+        swiglu_item(&j, 0, 0);
+    else
+        pk_pool_run(q->pool, swiglu_item, &j, (int)((T + step - 1) / step));
+    return 0;
 }
 
 /* A head of T tokens' keys and values: normed, rotated, kept. Each query head
@@ -141,42 +174,95 @@ static void att_item(void *arg, int it, int th) {
     pk_k_gemm_f32(q->da + (size_t)i0 * Q + h * HD, Q, vc, (uint32_t)cap, HD, (uint32_t)n1, sc, rows, nq, NULL, 0, 0);
 }
 
+/* One KV head over a block of tokens, computing all G = QH / KH query heads
+ * sharing it so K and V stay hot in cache (and at T == 1, reading K and V once
+ * via nq = G). Bit-exact to per-query-head calls. */
+static void att_gqa_item(void *arg, int it, int th) {
+    kv_job *j = arg;
+    pk_qwen *q = j->q;
+    const pk_qwenw *w = q->w;
+    const uint32_t HD = w->HD, QH = w->QH, KH = w->KH, G = QH / KH, Q = QH * HD;
+    const uint32_t nb = (j->T + QW_ATT_BLOCK - 1) / QW_ATT_BLOCK;
+    const uint32_t kh = (uint32_t)it / nb, b = (uint32_t)it % nb, i0 = b * QW_ATT_BLOCK;
+    const uint32_t i1 = min32(i0 + QW_ATT_BLOCK, j->T), nq = i1 - i0;
+    const size_t cap = q->cache_cap, n1 = j->pos + i1, rows = up16z(n1);
+    const float *kc = q->kc + ((size_t)j->l * KH + kh) * up16z(cap) * HD;
+    const float *vc = q->vc + ((size_t)j->l * KH + kh) * cap * HD;
+    float *sc = q->tws[th].dsc;
+    const float scale = 1.0f / sqrtf((float)HD);
+    if (j->T == 1 && G <= QW_ATT_BLOCK) {
+        const float *qh = q->dq + (size_t)(kh * G) * HD;
+        float *out = q->da + (size_t)(kh * G) * HD;
+        pk_k_gemm_f32(sc, rows, kc, HD, (uint32_t)rows, HD, qh, HD, G, NULL, 0, 0);
+        for (uint32_t g = 0; g < G; g++)
+            pk_k_softmax(sc + (size_t)g * rows, (uint32_t)n1, scale);
+        pk_k_gemm_f32(out, HD, vc, (uint32_t)cap, HD, (uint32_t)n1, sc, rows, G, NULL, 0, 0);
+        return;
+    }
+    for (uint32_t g = 0; g < G; g++) {
+        const uint32_t h = kh * G + g;
+        pk_k_gemm_f32(sc, rows, kc, HD, (uint32_t)rows, HD, q->dq + (size_t)i0 * Q + h * HD, Q, nq, NULL, 0, 0);
+        for (uint32_t i = 0; i < nq; i++) {
+            float *s = sc + (size_t)i * rows;
+            const size_t n = j->pos + i0 + i + 1;
+            pk_k_softmax(s, (uint32_t)n, scale);
+            for (size_t k = n; k < n1; k++)
+                s[k] = 0;
+        }
+        pk_k_gemm_f32(q->da + (size_t)i0 * Q + h * HD, Q, vc, (uint32_t)cap, HD, (uint32_t)n1, sc, rows, nq, NULL, 0, 0);
+    }
+}
+
 static int layer(pk_qwen *q, uint32_t l, uint32_t T, size_t pos) {
     const pk_qwenw *w = q->w;
     const pk_qw_dec *L = &w->dl[l];
     const uint32_t H = w->H, P = w->P, HD = w->HD, Q = w->QH * HD, K = w->KH * HD;
     pk_act a;
-    rms_rows(q, q->dn, q->h, T, H, L->in);
-    if ((!L->q.f || !L->k.f || !L->v.f) && qw_quantize(q, &a, q->dn, H, T, H))
+    if (rms_quant(q, &a, q->dn, q->h, T, H, L->in, !L->q.f || !L->k.f || !L->v.f))
         return -1;
-    qw_product(q, q->dq, Q, &L->q, NULL, &a, q->dn, H, T);
-    qw_product(q, q->dk, K, &L->k, NULL, &a, q->dn, H, T);
-    qw_product(q, q->dv, K, &L->v, NULL, &a, q->dn, H, T);
+    if (!L->q.f && !L->q.lo.q && !L->k.f && !L->k.lo.q && !L->v.f && !L->v.lo.q) {
+        pk_gemm_job j[3];
+        const pk_part p[3] = {
+            pk_gemm_part(&j[0], q->pool, &q->packed, q->dq, Q, &L->q.q, NULL, &a, 0, 0, 0, NULL, NULL),
+            pk_gemm_part(&j[1], q->pool, &q->packed, q->dk, K, &L->k.q, NULL, &a, 0, 0, 0, NULL, NULL),
+            pk_gemm_part(&j[2], q->pool, &q->packed, q->dv, K, &L->v.q, NULL, &a, 0, 0, 0, NULL, NULL),
+        };
+        pk_parts_on(q->pool, p, 3);
+    } else {
+        qw_product(q, q->dq, Q, &L->q, NULL, &a, q->dn, H, T);
+        qw_product(q, q->dk, K, &L->k, NULL, &a, q->dn, H, T);
+        qw_product(q, q->dv, K, &L->v, NULL, &a, q->dn, H, T);
+    }
     kv_job kj = { q, L, l, T, pos };
     if (T == 1)
         kv_item(&kj, 0, 0);
     else
         pk_pool_run(q->pool, kv_item, &kj, (int)T);
-    pk_pool_run(q->pool, att_item, &kj, (int)(w->QH * ((T + QW_ATT_BLOCK - 1) / QW_ATT_BLOCK)));
+    const uint32_t nb = (T + QW_ATT_BLOCK - 1) / QW_ATT_BLOCK;
+    if (w->KH < w->QH && w->QH % w->KH == 0)
+        pk_pool_run(q->pool, att_gqa_item, &kj, (int)(w->KH * nb));
+    else
+        pk_pool_run(q->pool, att_item, &kj, (int)(w->QH * nb));
     if (!L->o.f && qw_quantize(q, &a, q->da, Q, T, Q))
         return -1;
-    qw_product(q, q->dn, H, &L->o, NULL, &a, q->da, Q, T);
-    for (size_t i = 0; i < (size_t)T * H; i++)
-        q->h[i] = q->h[i] + q->dn[i];
+    qw_product_add(q, q->h, q->dn, H, &L->o, NULL, &a, q->da, Q, T);
 
-    rms_rows(q, q->dn, q->h, T, H, L->post);
-    if ((!L->gate.f || !L->up.f) && qw_quantize(q, &a, q->dn, H, T, H))
+    if (rms_quant(q, &a, q->dn, q->h, T, H, L->post, !L->gate.f || !L->up.f))
         return -1;
-    qw_product(q, q->dg, P, &L->gate, NULL, &a, q->dn, H, T);
-    qw_product(q, q->du, P, &L->up, NULL, &a, q->dn, H, T);
-    pk_k_silu(q->dg, (size_t)T * P);
-    for (size_t i = 0; i < (size_t)T * P; i++)
-        q->dg[i] = q->dg[i] * q->du[i];
-    if (!L->down.f && qw_quantize(q, &a, q->dg, P, T, P))
+    if (!L->gate.f && !L->gate.lo.q && !L->up.f && !L->up.lo.q) {
+        pk_gemm_job j[2];
+        const pk_part p[2] = {
+            pk_gemm_part(&j[0], q->pool, &q->packed, q->dg, P, &L->gate.q, NULL, &a, 0, 0, 0, NULL, NULL),
+            pk_gemm_part(&j[1], q->pool, &q->packed, q->du, P, &L->up.q, NULL, &a, 0, 0, 0, NULL, NULL),
+        };
+        pk_parts_on(q->pool, p, 2);
+    } else {
+        qw_product(q, q->dg, P, &L->gate, NULL, &a, q->dn, H, T);
+        qw_product(q, q->du, P, &L->up, NULL, &a, q->dn, H, T);
+    }
+    if (swiglu_quant(q, &a, T, P, !L->down.f))
         return -1;
-    qw_product(q, q->dn, H, &L->down, NULL, &a, q->dg, P, T);
-    for (size_t i = 0; i < (size_t)T * H; i++)
-        q->h[i] = q->h[i] + q->dn[i];
+    qw_product_add(q, q->h, q->dn, H, &L->down, NULL, &a, q->dg, P, T);
     return 0;
 }
 
@@ -200,10 +286,10 @@ int qw_room(pk_qwen *q, uint32_t T, size_t cap) {
     q->rs = p + (size_t)T * (HD / 2);
     if (cap > q->cache_cap || !q->kc) {
         const size_t per = (size_t)w->dec_layers * w->KH * HD;
-        free(q->kc);
-        free(q->vc);
-        q->kc = aligned_alloc(64, ((per * up16z(cap) * sizeof(float)) + 63) & ~(size_t)63);
-        q->vc = aligned_alloc(64, ((per * cap * sizeof(float)) + 63) & ~(size_t)63);
+        qw_free(q->kc);
+        qw_free(q->vc);
+        q->kc = qw_alloc(per * up16z(cap) * sizeof(float));
+        q->vc = qw_alloc(per * cap * sizeof(float));
         if (!q->kc || !q->vc) {
             q->cache_cap = 0;
             return -1;
@@ -267,20 +353,74 @@ static int head(pk_qwen *q, const float *rows, uint32_t T) {
     pk_act a;
     if (qw_grow((void **)&q->logits, &q->logits_cap, (size_t)T * w->lm.rows * sizeof(float)))
         return -1;
-    float *n = q->dn;
-    for (uint32_t t = 0; t < T; t++)
-        rms_norm(n + (size_t)t * w->H, rows + (size_t)t * w->H, w->H, w->norm, w->rms_eps);
-    if (!w->lm.f && qw_quantize(q, &a, n, w->H, T, w->H))
+    if (rms_quant(q, &a, q->dn, rows, T, w->H, w->norm, !w->lm.f))
         return -1;
-    qw_product(q, q->logits, w->lm.rows, &w->lm, NULL, &a, n, w->H, T);
+    qw_product(q, q->logits, w->lm.rows, &w->lm, NULL, &a, q->dn, w->H, T);
     return 0;
 }
 
+/* Exact first-maximum index (identical to scalar `x[i] > x[best]` for all
+ * floats including NaNs and ties): each 64-element block checks for any value
+ * strictly above bval in a branchless vectorizable scan, and only takes the
+ * scalar scan on the ~ln(n/64) blocks that raise the maximum. */
 static uint32_t argmax(const float *x, uint32_t n) {
     uint32_t best = 0;
-    for (uint32_t i = 1; i < n; i++)
-        if (x[i] > x[best])
+    float bval = x[0];
+    uint32_t i = 0;
+    for (; i + 64 <= n; i += 64) {
+        int hit = 0;
+        for (uint32_t j = 0; j < 64; j++)
+            hit |= (x[i + j] > bval);
+        if (hit) {
+            for (uint32_t j = 0; j < 64; j++)
+                if (x[i + j] > bval) {
+                    bval = x[i + j];
+                    best = i + j;
+                }
+        }
+    }
+    for (; i < n; i++)
+        if (x[i] > bval) {
+            bval = x[i];
             best = i;
+        }
+    return best;
+}
+
+typedef struct {
+    const float *x;
+    uint32_t n, step;
+    uint32_t idx[64];
+    float val[64];
+} argmax_par_job;
+
+static void argmax_par_item(void *arg, int it, int th) {
+    (void)th;
+    argmax_par_job *j = arg;
+    const uint32_t lo = (uint32_t)it * j->step;
+    const uint32_t cnt = min32(j->step, j->n - lo);
+    const uint32_t rel = argmax(j->x + lo, cnt);
+    j->idx[it] = lo + rel;
+    j->val[it] = j->x[lo + rel];
+}
+
+static uint32_t argmax_on(pk_qwen *q, const float *x, uint32_t n) {
+    if (n < 32768 || pk_pool_active(q->pool) <= 1)
+        return argmax(x, n);
+    uint32_t nb = (uint32_t)pk_pool_active(q->pool) * 2;
+    if (nb > 64)
+        nb = 64;
+    const uint32_t step = ((n + nb - 1) / nb + 63u) & ~63u;
+    nb = (n + step - 1) / step;
+    argmax_par_job j = { .x = x, .n = n, .step = step };
+    pk_pool_run(q->pool, argmax_par_item, &j, (int)nb);
+    uint32_t best = j.idx[0];
+    float bval = j.val[0];
+    for (uint32_t i = 1; i < nb; i++)
+        if (j.val[i] > bval) {
+            bval = j.val[i];
+            best = j.idx[i];
+        }
     return best;
 }
 
@@ -299,7 +439,7 @@ long qw_generate(pk_qwen *q, const uint32_t *prompt, size_t P, size_t max_new) {
     q->times.prefill += pk_os_now() - t0;
     t0 = pk_os_now();
     size_t n = 0, pos = P;
-    uint32_t id = argmax(q->logits, w->n_classes);
+    uint32_t id = argmax_on(q, q->logits, w->n_classes);
     while (n < max_new) {
         q->ids[n++] = id;
         if (id == w->eos0 || id == w->eos1 || n == max_new)
@@ -307,7 +447,7 @@ long qw_generate(pk_qwen *q, const uint32_t *prompt, size_t P, size_t max_new) {
         embed_row(q->h, w, id);
         if (pass(q, 1, pos++) || head(q, q->h, 1))
             return -1;
-        id = argmax(q->logits, w->n_classes);
+        id = argmax_on(q, q->logits, w->n_classes);
     }
     q->times.generate += pk_os_now() - t0;
     q->times.tokens += n;

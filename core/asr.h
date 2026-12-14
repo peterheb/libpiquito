@@ -253,6 +253,11 @@ long pk_retry_run(pk_asr *a, const float *x, size_t n, float *spare, const pk_ft
  * a model that tells it said; NULL where neither is. */
 const char *pk_heard_language(const pk_asr *a, long nt);
 
+/* Stage times for a hosted Qwen recognizer (and its aligner, if attached):
+ * returns 1 if a hosts Qwen, else 0. */
+int pk_asr_qwen_times(const pk_asr *a, double *mel, double *enc, double *pre, double *gen,
+                      size_t *toks, double *align);
+
 /* pk_vad_probs with Silero's encoder over the pool's active threads, a run
  * of blocks at a time, and the LSTM on the calling thread after each run:
  * the same bits, since a block's encoder needs only its own samples and the

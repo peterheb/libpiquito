@@ -45,14 +45,34 @@ int qw_grow(void **p, size_t *cap, size_t bytes) {
     if (bytes <= *cap && *p)
         return 0;
     const size_t want = ((bytes + (bytes >> 2)) + 63) & ~(size_t)63;
-    void *n = aligned_alloc(64, want);
+    void *n = qw_alloc(want);
     if (!n)
         return -1;
     memset(n, 0, want);
-    free(*p);
+    qw_free(*p);
     *p = n;
     *cap = want;
     return 0;
+}
+
+static void qw_pack_ensure(pk_qwen *q, uint32_t T, uint32_t n) {
+    if (!pk_k_packs() || T < 16)
+        return;
+    const size_t cap = PK_PACKED_CAP(T, n);
+    if (cap <= q->packed.cap)
+        return;
+    int8_t *x = qw_alloc(cap);
+    float *d = qw_alloc((cap / 32) * sizeof(float));
+    _Atomic unsigned char *st = qw_alloc(cap / 512);
+    if (!x || !d || !st) {
+        qw_free(x), qw_free(d), qw_free(st);
+        return;
+    }
+    qw_free(q->packed.x), qw_free(q->packed.d), qw_free(q->packed.st);
+    q->packed.x = x;
+    q->packed.d = d;
+    q->packed.st = st;
+    q->packed.cap = cap;
 }
 
 /* --------------------------------------------------------- split passes --- */
@@ -62,64 +82,75 @@ typedef struct {
     size_t os;
     const pk_mat *m;
     const float *bias;
-    const pk_act *act;
     const float *x;
     size_t xs;
-    uint32_t T, step;
-} prod_job;
+    uint32_t T;
+} f32_job;
 
-static void prod_item(void *arg, int i, int th) {
+static void f32_item(void *arg, int i, int th) {
     (void)th;
-    prod_job *j = arg;
+    f32_job *j = arg;
     const pk_mat *m = j->m;
-    const uint32_t r0 = (uint32_t)i * j->step, nr = min32(j->step, m->rows - r0);
-    if (m->f)
-        pk_k_gemm_f32(j->out + r0, j->os, m->f + (size_t)(r0 / 16) * m->cols * 16, m->cols, nr,
-                      m->cols, j->x, j->xs, j->T, j->bias ? j->bias + r0 : NULL, 0, 0);
-    else
-        pk_k_gemm_q8(j->out + r0, j->os, m->q.q + (size_t)r0 * m->cols, m->q.s + r0,
-                     j->bias ? j->bias + r0 : NULL, nr, j->act, 0);
-    if (!m->f && m->lo.q)
-        pk_k_gemm_q8(j->out + r0, j->os, m->lo.q + (size_t)r0 * m->cols, m->lo.s + r0, NULL, nr,
-                     j->act, 1);
+    const uint32_t r0 = (uint32_t)i * 64, nr = min32(64, m->rows - r0);
+    pk_k_gemm_f32(j->out + r0, j->os, m->f + (size_t)(r0 / 16) * m->cols * 16, m->cols, nr,
+                  m->cols, j->x, j->xs, j->T, j->bias ? j->bias + r0 : NULL, 0, 0);
 }
 
 void qw_product(pk_qwen *q, float *out, size_t os, const pk_mat *m, const float *bias,
                 const pk_act *act, const float *x, size_t xs, uint32_t T) {
-    /* slices of 64 rows, or 256 where those still make two rounds of the
-     * pool (core/encoder.c, gemm_then, has the measurements behind both) */
-    const uint32_t step = m->rows / 256 >= 2 * (uint32_t)q->nth ? 256 : 64;
-    prod_job j = { out, os, m, bias, act, x, xs, T, step };
-    pk_pool_run(q->pool, prod_item, &j, (int)((m->rows + step - 1) / step));
+    if (m->f) {
+        f32_job j = { out, os, m, bias, x, xs, T };
+        pk_pool_run(q->pool, f32_item, &j, (int)((m->rows + 63) / 64));
+        return;
+    }
+    pk_gemm_on(q->pool, &q->packed, out, os, &m->q, bias, act, 0, NULL, NULL);
+    if (m->lo.q)
+        pk_gemm_on(q->pool, &q->packed, out, os, &m->lo, NULL, act, 1, NULL, NULL);
 }
 
-typedef struct { pk_act *act; const float *x; size_t xs; } quant_job;
-
-static void quant_item(void *arg, int i, int th) {
-    (void)th;
-    quant_job *j = arg;
-    pk_act sub = *j->act;
-    const uint32_t t0 = (uint32_t)i * 16;
-    sub.q += (size_t)t0 * sub.n;
-    sub.d += (size_t)t0 * (sub.n / sub.qb);
-    sub.T = min32(16, j->act->T - t0);
-    pk_k_quantize(&sub, j->x + t0 * j->xs, j->xs);
+void qw_product_add(pk_qwen *q, float *x, float *tmp, size_t os, const pk_mat *m, const float *bias,
+                    const pk_act *act, const float *in, size_t xs, uint32_t T) {
+    if (!m->f && !m->lo.q) {
+        pk_gemm_on(q->pool, &q->packed, x, os, &m->q, bias, act, 1, NULL, NULL);
+        return;
+    }
+    qw_product(q, tmp, os, m, bias, act, in, xs, T);
+    for (uint32_t t = 0; t < T; t++) {
+        float *dst = x + (size_t)t * os;
+        const float *src = tmp + (size_t)t * os;
+        for (uint32_t i = 0; i < m->rows; i++)
+            dst[i] = dst[i] + src[i];
+    }
 }
 
-int qw_quantize(pk_qwen *q, pk_act *act, const float *x, size_t xs, uint32_t T, uint32_t n) {
+int qw_act(pk_qwen *q, pk_act *act, uint32_t T, uint32_t n) {
     if (qw_grow((void **)&q->aq, &q->aq_cap, (size_t)T * n)
         || qw_grow((void **)&q->ad, &q->ad_cap, (size_t)T * (n / QW_QB) * sizeof(float)))
         return -1;
+    qw_pack_ensure(q, T, n);
     act->q = q->aq;
     act->d = q->ad;
     act->n = n;
     act->qb = QW_QB;
     act->T = T;
-    quant_job j = { act, x, xs };
+    return 0;
+}
+
+void qw_quantize_rows(const pk_act *act, const float *x, size_t xs, uint32_t t0, uint32_t nt) {
+    pk_act sub = *act;
+    sub.q += (size_t)t0 * sub.n;
+    sub.d += (size_t)t0 * (sub.n / sub.qb);
+    sub.T = nt;
+    pk_k_quantize(&sub, x + (size_t)t0 * xs, xs);
+}
+
+int qw_quantize(pk_qwen *q, pk_act *act, const float *x, size_t xs, uint32_t T, uint32_t n) {
+    if (qw_act(q, act, T, n))
+        return -1;
     if (T <= 16)
         pk_k_quantize(act, x, xs);
     else
-        pk_pool_run(q->pool, quant_item, &j, (int)((T + 15) / 16));
+        pk_quantize_on(q->pool, act, x, xs, T, n, QW_QB);
     return 0;
 }
 
@@ -192,7 +223,8 @@ int qw_mel(pk_qwen *q, const float *x, size_t n0) {
     q->C = (T + P - 1) / P;
     if (qw_grow((void **)&q->mel, &q->mel_cap, (size_t)q->C * P * M * sizeof(float)))
         return -1;
-    memset(q->mel, 0, (size_t)q->C * P * M * sizeof(float));
+    if ((size_t)q->C * P > T)
+        memset(q->mel + (size_t)T * M, 0, ((size_t)q->C * P - T) * M * sizeof(float));
     float fmax[256];
     for (int i = 0; i < q->nth && i < 256; i++)
         fmax[i] = -INFINITY;
@@ -235,17 +267,19 @@ typedef struct {
     uint32_t Ti, Fi;
     const pk_mat *m;
     const float *b;
+    const pk_act *act;
 } cn_job;
 
-/* One output row's block of 8 frequencies: their nine taps' channels end to
- * end, the padding zeros, through the matrix. */
+/* One output row's block of 8 frequencies: build their nine taps' channels
+ * end to end, zero-padded. For int8 weights (j->act != NULL), quantize the
+ * patches straight into j->act so one batched GEMM covers the whole chunk;
+ * for float32 weights, compute the block in place. */
 static void cn_item(void *arg, int i, int th) {
     cn_job *j = arg;
     qw_thread *w = &j->q->tws[th];
-    const uint32_t C = j->m->rows, To = (j->Ti + 1) / 2, Fo = (j->Fi + 1) / 2;
+    const uint32_t C = j->m->rows, Fo = (j->Fi + 1) / 2;
     const uint32_t per = (Fo + 7) / 8, t = (uint32_t)i / per, f0 = ((uint32_t)i % per) * 8;
     const uint32_t nf = min32(8, Fo - f0), n = 9 * C;
-    (void)To;
     for (uint32_t f = 0; f < nf; f++) {
         float *p = w->patch + (size_t)f * n;
         for (int dt = 0; dt < 3; dt++)
@@ -258,14 +292,17 @@ static void cn_item(void *arg, int i, int th) {
                     memcpy(o, j->in + ((size_t)ti * j->Fi + (size_t)fi) * C, C * sizeof *o);
             }
     }
-    float *out = j->out + ((size_t)t * Fo + f0) * C;
-    if (j->m->f) {
-        pk_k_gemm_f32(out, C, j->m->f, n, C, n, w->patch, n, nf, j->b, 0, 0);
-    } else {
-        pk_act a = { w->aq, w->ad, n, QW_QB, nf };
-        pk_k_quantize(&a, w->patch, n);
-        pk_k_gemm_q8(out, C, j->m->q.q, j->m->q.s, j->b, C, &a, 0);
+    if (j->act) {
+        const size_t row0 = (size_t)t * Fo + f0;
+        pk_act sub = *j->act;
+        sub.q += row0 * n;
+        sub.d += row0 * (n / QW_QB);
+        sub.T = nf;
+        pk_k_quantize(&sub, w->patch, n);
+        return;
     }
+    float *out = j->out + ((size_t)t * Fo + f0) * C;
+    pk_k_gemm_f32(out, C, j->m->f, n, C, n, w->patch, n, nf, j->b, 0, 0);
     pk_k_gelu(out, (size_t)nf * C);
 }
 
@@ -277,34 +314,58 @@ typedef struct {
     uint32_t T, n;
     const float *w, *b;
     float eps;
+    const pk_act *act;
 } norm_job;
 
 static void norm_item(void *arg, int i, int th) {
     (void)th;
     norm_job *j = arg;
-    const uint32_t t0 = (uint32_t)i * 16;
+    const uint32_t t0 = (uint32_t)i * 16, nt = min32(16, j->T - t0);
     pk_k_layernorm(j->out + (size_t)t0 * j->n, j->n, j->x + (size_t)t0 * j->n, j->n,
-                   min32(16, j->T - t0), j->n, j->w, j->b, j->eps);
+                   nt, j->n, j->w, j->b, j->eps);
+    if (j->act)
+        qw_quantize_rows(j->act, j->out, j->n, t0, nt);
 }
 
-static void layernorm(pk_qwen *q, float *out, const float *x, uint32_t T, uint32_t n,
-                      const float *w, const float *b) {
-    norm_job j = { x, out, T, n, w, b, q->w->ln_eps };
-    pk_pool_run(q->pool, norm_item, &j, (int)((T + 15) / 16));
+static int layernorm_q(pk_qwen *q, pk_act *act, float *out, const float *x, uint32_t T, uint32_t n,
+                       const float *w, const float *b, int need_q) {
+    if (need_q && qw_act(q, act, T, n))
+        return -1;
+    norm_job j = { x, out, T, n, w, b, q->w->ln_eps, need_q ? act : NULL };
+    if (T <= 16)
+        norm_item(&j, 0, 0);
+    else
+        pk_pool_run(q->pool, norm_item, &j, (int)((T + 15) / 16));
+    return 0;
 }
 
-typedef struct { float *x; size_t n; } gelu_job;
+typedef struct { float *x; uint32_t T, n, step; const pk_act *act; } gelu_q_job;
 
-static void gelu_item(void *arg, int i, int th) {
+static void gelu_q_item(void *arg, int i, int th) {
     (void)th;
-    gelu_job *j = arg;
-    const size_t at = (size_t)i * 4096;
-    pk_k_gelu(j->x + at, j->n - at < 4096 ? j->n - at : 4096);
+    gelu_q_job *j = arg;
+    const uint32_t t0 = (uint32_t)i * j->step, nt = min32(j->step, j->T - t0);
+    pk_k_gelu(j->x + (size_t)t0 * j->n, (size_t)nt * j->n);
+    if (j->act)
+        qw_quantize_rows(j->act, j->x, j->n, t0, nt);
 }
 
-static void gelu_par(pk_qwen *q, float *x, size_t n) {
-    gelu_job j = { x, n };
-    pk_pool_run(q->pool, gelu_item, &j, (int)((n + 4095) / 4096));
+static int gelu_quant_into(pk_qwen *q, const pk_act *act, float *x, uint32_t T, uint32_t n) {
+    if (!T)
+        return 0;
+    const uint32_t step = T > 16 ? 16 : 1;
+    gelu_q_job j = { x, T, n, step, act };
+    if (T <= 1)
+        gelu_q_item(&j, 0, 0);
+    else
+        pk_pool_run(q->pool, gelu_q_item, &j, (int)((T + step - 1) / step));
+    return 0;
+}
+
+static int gelu_quant(pk_qwen *q, pk_act *act, float *x, uint32_t T, uint32_t n, int need_q) {
+    if (need_q && qw_act(q, act, T, n))
+        return -1;
+    return gelu_quant_into(q, need_q ? act : NULL, x, T, n);
 }
 
 typedef struct { pk_qwen *q; uint32_t A, nw; } att_job;
@@ -349,35 +410,38 @@ static int encoder_layers(pk_qwen *q) {
     float *x = q->ex, *n = q->en;
     for (uint32_t l = 0; l < w->enc_layers; l++) {
         const pk_qw_enc *L = &w->el[l];
-        layernorm(q, n, x, A, D, L->n1w, L->n1b);
-        if ((!L->q.f || !L->k.f || !L->v.f) && qw_quantize(q, &a, n, D, A, D))
+        if (layernorm_q(q, &a, n, x, A, D, L->n1w, L->n1b, !L->q.f || !L->k.f || !L->v.f))
             return -1;
-        qw_product(q, q->eq, D, &L->q, L->qb, &a, n, D, A);
-        qw_product(q, q->ek, D, &L->k, L->kb, &a, n, D, A);
-        qw_product(q, q->ev, D, &L->v, L->vb, &a, n, D, A);
+        if (!L->q.f && !L->q.lo.q && !L->k.f && !L->k.lo.q && !L->v.f && !L->v.lo.q) {
+            pk_gemm_job j[3];
+            const pk_part p[3] = {
+                pk_gemm_part(&j[0], q->pool, &q->packed, q->eq, D, &L->q.q, L->qb, &a, 0, 0, 0, NULL, NULL),
+                pk_gemm_part(&j[1], q->pool, &q->packed, q->ek, D, &L->k.q, L->kb, &a, 0, 0, 0, NULL, NULL),
+                pk_gemm_part(&j[2], q->pool, &q->packed, q->ev, D, &L->v.q, L->vb, &a, 0, 0, 0, NULL, NULL),
+            };
+            pk_parts_on(q->pool, p, 3);
+        } else {
+            qw_product(q, q->eq, D, &L->q, L->qb, &a, n, D, A);
+            qw_product(q, q->ek, D, &L->k, L->kb, &a, n, D, A);
+            qw_product(q, q->ev, D, &L->v, L->vb, &a, n, D, A);
+        }
         att_job aj = { q, A, (A + w->window - 1) / w->window };
         pk_pool_run(q->pool, att_item, &aj, (int)(aj.nw * w->enc_heads));
         if (!L->o.f && qw_quantize(q, &a, q->ea, D, A, D))
             return -1;
-        qw_product(q, n, D, &L->o, L->ob, &a, q->ea, D, A);
-        add_rows(x, n, (size_t)A * D);
+        qw_product_add(q, x, n, D, &L->o, L->ob, &a, q->ea, D, A);
 
-        layernorm(q, n, x, A, D, L->n2w, L->n2b);
-        if (!L->fc1.f && qw_quantize(q, &a, n, D, A, D))
+        if (layernorm_q(q, &a, n, x, A, D, L->n2w, L->n2b, !L->fc1.f))
             return -1;
         qw_product(q, q->eq, F, &L->fc1, L->fc1b, &a, n, D, A);
-        gelu_par(q, q->eq, (size_t)A * F);
-        if (!L->fc2.f && qw_quantize(q, &a, q->eq, F, A, F))
+        if (gelu_quant(q, &a, q->eq, A, F, !L->fc2.f))
             return -1;
-        qw_product(q, n, D, &L->fc2, L->fc2b, &a, q->eq, F, A);
-        add_rows(x, n, (size_t)A * D);
+        qw_product_add(q, x, n, D, &L->fc2, L->fc2b, &a, q->eq, F, A);
     }
-    layernorm(q, n, x, A, D, w->post_w, w->post_b);
-    if (!w->proj1.f && qw_quantize(q, &a, n, D, A, D))
+    if (layernorm_q(q, &a, n, x, A, D, w->post_w, w->post_b, !w->proj1.f))
         return -1;
     qw_product(q, x, D, &w->proj1, w->proj1_b, &a, n, D, A);
-    gelu_par(q, x, (size_t)A * D);
-    if (!w->proj2.f && qw_quantize(q, &a, x, D, A, D))
+    if (gelu_quant(q, &a, x, A, D, !w->proj2.f))
         return -1;
     qw_product(q, q->audio, w->enc_out, &w->proj2, w->proj2_b, &a, x, D, A);
     return 0;
@@ -402,23 +466,75 @@ int qw_encode(pk_qwen *q) {
     q->audio = q->ea + cap / sizeof(float);
 
     /* a chunk at a time, so the stages' buffers are one chunk's whatever the
-     * audio's length, and each stage over the pool */
-    pk_act a;
+     * audio's length, and each stage over the pool. For int8 weights, conv1
+     * and conv2 run one batched GEMM per 1s chunk (T=800 and T=208) and the
+     * linear projector w->out runs once over all A frames, so weights are read
+     * once and packed/SME2 GEMM engages. */
+    const uint32_t out_n = F3 * C;
+    pk_act a, s3_act = { 0 };
+    if (!w->out.f && A > 0) {
+        if (qw_grow((void **)&q->s3q, &q->s3q_cap, (size_t)A * out_n)
+            || qw_grow((void **)&q->s3d, &q->s3d_cap, (size_t)A * (out_n / QW_QB) * sizeof(float)))
+            return -1;
+        s3_act = (pk_act){ q->s3q, q->s3d, out_n, QW_QB, A };
+    }
     uint32_t at = 0;
     for (uint32_t c = 0; c < q->C; c++) {
         const uint32_t left = q->T - c * P, valid = qw_audio_tokens(left < P ? left : P);
         c0_job c0 = { q, q->mel + (size_t)c * P * M };
         pk_pool_run(q->pool, c0_item, &c0, (int)((T1 + 7) / 8));
-        cn_job c1 = { q, q->s1, q->s2, T1, F1, &w->conv1, w->conv1_b };
-        pk_pool_run(q->pool, cn_item, &c1, (int)(T2 * ((F2 + 7) / 8)));
-        cn_job c2 = { q, q->s2, q->s3, T2, F2, &w->conv2, w->conv2_b };
-        pk_pool_run(q->pool, cn_item, &c2, (int)(T3 * ((F3 + 7) / 8)));
-        const float *s3 = q->s3;
-        if (!w->out.f && qw_quantize(q, &a, s3, (size_t)F3 * C, valid, F3 * C))
-            return -1;
-        qw_product(q, q->ex + (size_t)at * D, D, &w->out, NULL, &a, s3, (size_t)F3 * C, valid);
-        add_rows(q->ex + (size_t)at * D, w->pos, (size_t)valid * D);
+        if (!w->conv1.f) {
+            if (qw_act(q, &a, T2 * F2, 9 * C))
+                return -1;
+            cn_job c1 = { q, q->s1, q->s2, T1, F1, &w->conv1, w->conv1_b, &a };
+            pk_pool_run(q->pool, cn_item, &c1, (int)(T2 * ((F2 + 7) / 8)));
+            qw_product(q, q->s2, C, &w->conv1, w->conv1_b, &a, NULL, 9 * C, T2 * F2);
+            gelu_quant_into(q, NULL, q->s2, T2 * F2, C);
+        } else {
+            cn_job c1 = { q, q->s1, q->s2, T1, F1, &w->conv1, w->conv1_b, NULL };
+            pk_pool_run(q->pool, cn_item, &c1, (int)(T2 * ((F2 + 7) / 8)));
+        }
+        if (!w->conv2.f) {
+            if (qw_act(q, &a, T3 * F3, 9 * C))
+                return -1;
+            cn_job c2 = { q, q->s2, q->s3, T2, F2, &w->conv2, w->conv2_b, &a };
+            pk_pool_run(q->pool, cn_item, &c2, (int)(T3 * ((F3 + 7) / 8)));
+            qw_product(q, q->s3, C, &w->conv2, w->conv2_b, &a, NULL, 9 * C, T3 * F3);
+            if (!w->out.f) {
+                pk_act sub = s3_act;
+                sub.q += (size_t)at * out_n;
+                sub.d += (size_t)at * (out_n / QW_QB);
+                sub.T = valid;
+                gelu_quant_into(q, &sub, q->s3, valid, out_n);
+            } else {
+                gelu_quant_into(q, NULL, q->s3, valid, out_n);
+            }
+        } else {
+            cn_job c2 = { q, q->s2, q->s3, T2, F2, &w->conv2, w->conv2_b, NULL };
+            pk_pool_run(q->pool, cn_item, &c2, (int)(T3 * ((F3 + 7) / 8)));
+            if (!w->out.f && valid) {
+                pk_act sub = s3_act;
+                sub.q += (size_t)at * out_n;
+                sub.d += (size_t)at * (out_n / QW_QB);
+                sub.T = valid;
+                pk_k_quantize(&sub, q->s3, out_n);
+            }
+        }
+        if (w->out.f) {
+            qw_product(q, q->ex + (size_t)at * D, D, &w->out, NULL, NULL, q->s3, out_n, valid);
+            add_rows(q->ex + (size_t)at * D, w->pos, (size_t)valid * D);
+        }
         at += valid;
+    }
+    if (!w->out.f && A > 0) {
+        qw_pack_ensure(q, A, out_n);
+        qw_product(q, q->ex, D, &w->out, NULL, &s3_act, NULL, out_n, A);
+        at = 0;
+        for (uint32_t c = 0; c < q->C; c++) {
+            const uint32_t left = q->T - c * P, valid = qw_audio_tokens(left < P ? left : P);
+            add_rows(q->ex + (size_t)at * D, w->pos, (size_t)valid * D);
+            at += valid;
+        }
     }
     return encoder_layers(q);
 }

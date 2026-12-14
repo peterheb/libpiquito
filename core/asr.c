@@ -608,6 +608,21 @@ const char *pk_heard_language(const pk_asr *a, long nt) {
     return qw_language_code(a->qw->lang);
 }
 
+int pk_asr_qwen_times(const pk_asr *a, double *mel, double *enc, double *pre, double *gen,
+                      size_t *toks, double *align) {
+    if (!a || !a->qw)
+        return 0;
+    pk_qwen_times(a->qw, mel, enc, pre, gen, toks);
+    if (align) {
+        double am = 0, ae = 0, ap = 0, ag = 0;
+        size_t at = 0;
+        if (a->aligner)
+            pk_qwen_times(a->aligner, &am, &ae, &ap, &ag, &at);
+        *align = am + ae + ap + ag;
+    }
+    return 1;
+}
+
 long pk_asr_run(pk_asr *a, const float *x, size_t n, const pk_ask *ask, pk_heard *out) {
     const pk_ftok *t;
     if (n > INT32_MAX || pk_asr_set_ask(a, ask))

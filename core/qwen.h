@@ -14,6 +14,7 @@
 #define PK_QWEN_H
 
 #include "model.h"
+#include "passes.h"
 #include "pool.h"
 
 /* ------------------------------------------------------------ the engine ---
@@ -81,8 +82,6 @@ void pk_qwen_times(const pk_qwen *q, double *mel, double *encoder, double *prefi
 
 typedef struct {
     float  *patch;             /* the subsampling's matrix inputs: a block of (t, f) */
-    int8_t *aq;
-    float  *ad;
     float  *spec;              /* the DFT of a block of frames */
     float  *kp, *vp, *sc;      /* an encoder head's window, as panels; its scores */
     float  *dsc;               /* a decoder head's scores for a block of queries */
@@ -112,6 +111,9 @@ struct pk_qwen {
 
     /* the encoder */
     float *s1, *s2, *s3;       /* a chunk's stages, channel-last */
+    int8_t *s3q;
+    float *s3d;
+    size_t s3q_cap, s3d_cap;
     float *ex, *en, *eq, *ek, *ev, *ea;
     size_t ex_cap;
     uint32_t A;                /* audio tokens */
@@ -121,6 +123,7 @@ struct pk_qwen {
     int8_t *aq;
     float *ad;
     size_t aq_cap, ad_cap;
+    pk_packed packed;
 
     /* the decoder */
     float *h, *dn, *dq, *dk, *dv, *da, *dg, *du, *rc, *rs;
@@ -157,6 +160,10 @@ struct pk_qwen {
     size_t probs_cap, sp_cap, fit_cap, tid_cap, ft_cap;
 };
 
+/* 64-byte aligned allocation: posix_memalign / _aligned_malloc */
+void *qw_alloc(size_t bytes);
+void  qw_free(void *p);
+
 /* A buffer of at least bytes, 64-byte aligned, its old contents gone: 0, or
  * -1 out of memory, with *p and *cap as they were. */
 int qw_grow(void **p, size_t *cap, size_t bytes);
@@ -165,6 +172,12 @@ int qw_grow(void **p, size_t *cap, size_t bytes);
  * blocks (qw_quantize), or NULL for a float32 matrix. */
 void qw_product(pk_qwen *q, float *out, size_t os, const pk_mat *m, const float *bias,
                 const pk_act *act, const float *x, size_t xs, uint32_t T);
+void qw_product_add(pk_qwen *q, float *x, float *tmp, size_t os, const pk_mat *m, const float *bias,
+                    const pk_act *act, const float *in, size_t xs, uint32_t T);
+
+/* Reserve activation buffers (and pack buffer when backend packs) for T x n. */
+int  qw_act(pk_qwen *q, pk_act *act, uint32_t T, uint32_t n);
+void qw_quantize_rows(const pk_act *act, const float *x, size_t xs, uint32_t t0, uint32_t nt);
 
 /* x as int8 into q's buffers: T columns of n, column t at x + t xs */
 int qw_quantize(pk_qwen *q, pk_act *act, const float *x, size_t xs, uint32_t T, uint32_t n);

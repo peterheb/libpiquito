@@ -2661,13 +2661,30 @@ static int bench(const opts *o, pk_model *m) {
     double best = 1e30;
     long ntok = 0;
     const pk_ask ask = ask_of(o);
+    double qm0, qe0, qp0, qg0, qa0, qm1, qe1, qp1, qg1, qa1;
+    double bqm = 0, bqe = 0, bqp = 0, bqg = 0, bqa = 0;
+    size_t qt0 = 0, qt1 = 0, bqt = 0;
+    int is_qwen = 0;
     for (int rep = 0; rep < 5; rep++) {
+        is_qwen = pk_asr_qwen_times(a, &qm0, &qe0, &qp0, &qg0, &qt0, &qa0);
         double t0 = pk_os_now();
         ntok = 0;
         if (pk_asr_run_chunks(a, &x, c, nc, &ask, count_tokens, &ntok))
             run_failed(m);
         double dt = pk_os_now() - t0;
-        best = dt < best ? dt : best;
+        if (is_qwen)
+            pk_asr_qwen_times(a, &qm1, &qe1, &qp1, &qg1, &qt1, &qa1);
+        if (dt < best) {
+            best = dt;
+            if (is_qwen) {
+                bqm = qm1 - qm0;
+                bqe = qe1 - qe0;
+                bqp = qp1 - qp0;
+                bqg = qg1 - qg0;
+                bqt = qt1 - qt0;
+                bqa = qa1 - qa0;
+            }
+        }
     }
     double audio = (double)n / rate;
 #ifdef PK_PROFILE
@@ -2693,6 +2710,9 @@ static int bench(const opts *o, pk_model *m) {
     printf("compiler  %s\n", pk_compiler());
     printf("audio     %.1f s in %zu chunk%s, %ld tokens\n", audio, nc, nc == 1 ? "" : "s", ntok);
     printf("best of 5 %.3f s  %.1fx real time  (VAD %.3f s more)\n", best, audio / best, vad_s);
+    if (is_qwen)
+        printf("stages    mel %.3f, encoder %.3f, prefill %.3f, tokens %.3f s (%zu, %.2f ms a token), align %.3f\n",
+               bqm, bqe, bqp, bqg, bqt, bqt ? 1e3 * bqg / (double)bqt : 0.0, bqa);
     if (rs_s > 0)
         printf("resample  %u Hz to %d, best of 5 %.1f ms\n", (unsigned)from, rate, rs_s * 1e3);
     free(c);
