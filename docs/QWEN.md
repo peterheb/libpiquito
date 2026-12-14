@@ -363,6 +363,69 @@ rest differ in kind:
 - **Mapping the file** costs 64 ms to touch the 2 GB model's 125041 pages with
   the file in the page cache. A cold cache was not measured.
 
+## CPU optimization and batched decoding (2026-12-14)
+
+Three changes on top of the rebased tree (`82485a3`, onto `main` `798112e`) cut
+Qwen's CPU time by 1.85–2.87x on Apple M4 Pro (`8P+4E`, `neon-sme`) while
+preserving byte-for-byte identical `--json` output (with and without the
+aligner, and down a pipe):
+
+1. **Single-chunk packing, fusion, and batched subsampling (`67a07b4`):** route
+   int8 GEMMs through `pk_gemm_on` with shared `pk_packed` activations and
+   fused residual adds; batch the subsampling `conv1` (`T=800`), `conv2`
+   (`T=208`), and `enc.out` projections into single GEMMs (cutting subsampling
+   weight reads up to 100x and engaging SME2 `SMOPA`); fuse Q+K+V and Gate+Up
+   through `pk_parts_on`; fuse LayerNorm/RMSNorm/GELU/SwiGLU with int8
+   quantization; use main's SIMD `pk_k_rmsnorm`, KV-head-grouped GQA, and
+   parallel branchless argmax.
+2. **Bit-exact multi-chunk batched CPU decoding (`bcd8529`):** add
+   `qw_run_chunks` and streaming `qw_run_source` (growing wave sizes
+   `1, 2, 4, 8, ..., B` down a pipe). A wave's chunks decode together in
+   lockstep (`qw_slots_step`), amortizing the 581 MB (0.6B) and 1.67 GB (1.7B)
+   per-token decoder weight reads across up to `B` chunks while fusing
+   Q/K-norm, RoPE, KV append, and GQA attention per `(slot, kv_head)` into a
+   single pool pass (`batch_kv_att_item`). Slots allocate lazy KV headroom
+   (`QW_SLOT_HEADROOM = 192` tokens beyond prompt), grow their panels on demand,
+   and zero only trailing panel lanes so untouched KV pages are not faulted.
+   Default `PIQUITO_QWEN_BATCH` (1–16): `12` for 0.6B (`H <= 1024`) and `16` for
+   1.7B (`H > 1024`), clamped by `pk_os_memory()` on low-RAM boards.
+3. **Multi-lane encode+prefill and forced alignment (`7cd1455`):** allocate
+   `pk_qwen` with all physical cores (`q->nth`) while keeping single-chunk work
+   and lockstep batched decode on `fast_nth = pk_os_cores_but_slowest()` so
+   efficiency cores never stall decode barriers. Multi-chunk waves pull chunks
+   from atomic queues across `L` independent lanes for Phase 1 (VAD + mel +
+   encoder + decoder prefill) and Phase 3 (forced aligner + `qw_fit_words`),
+   emitting chunks strictly in order. Default `PIQUITO_QWEN_LANES` (1–4): `4` on
+   `>= 12` cores, `2` on `>= 8`, `1` otherwise, clamped on `< 4/6/8 GB` RAM.
+
+M4 Pro (`8P+4E`, `neon-sme`, 2026-12-14). `tests/data/test.wav` (60 s, 3 chunks)
+is `piquito-c bench` best of 5; `ch01.wav` (640.5 s, 23 chunks) is `-v` wall
+time. Every row produces the exact `--json` bytes of `82485a3`:
+
+| Benchmark                    | Baseline (`82485a3`) | Stage 1 (`67a07b4`) | Stage 2 (`bcd8529`) | Stage 3 (`7cd1455`) |   Speedup |
+| ---------------------------- | -------------------: | ------------------: | ------------------: | ------------------: | --------: |
+| `test.wav` 0.6B `--no-align` |      1.238 s (48.5x) |     0.984 s (61.0x) |     0.762 s (78.8x) | **0.638 s (94.0x)** | **1.94x** |
+| `test.wav` 0.6B + aligner    |      2.003 s (30.0x) |     1.575 s (38.1x) |     1.343 s (44.7x) | **1.084 s (55.4x)** | **1.85x** |
+| `test.wav` 1.7B `--no-align` |      2.922 s (20.5x) |     2.193 s (27.4x) |     1.577 s (38.1x) | **1.373 s (43.7x)** | **2.13x** |
+| `test.wav` 1.7B + aligner    |      3.611 s (16.6x) |     2.785 s (21.5x) |     2.158 s (27.8x) | **1.821 s (32.9x)** | **1.98x** |
+| `ch01.wav` 0.6B `--no-align` |      18.74 s (34.2x) |     15.29 s (41.9x) |      8.76 s (73.2x) |  **6.94 s (92.4x)** | **2.70x** |
+| `ch01.wav` 0.6B + aligner    |      30.90 s (20.7x) |     23.31 s (27.5x) |     16.06 s (39.9x) | **12.30 s (52.1x)** | **2.51x** |
+| `ch01.wav` 1.7B `--no-align` |      39.42 s (16.2x) |     33.57 s (19.1x) |     16.30 s (39.3x) | **13.72 s (46.7x)** | **2.87x** |
+| `ch01.wav` 1.7B + aligner    |      52.16 s (12.3x) |     40.63 s (15.8x) |     23.88 s (26.8x) | **18.81 s (34.0x)** | **2.77x** |
+
+Stage 3 breakdowns on `ch01.wav` (640.5 s, 23 chunks, 12 threads, `L=4`):
+
+- `0.6B + aligner`: mel 0.014 s, encoder 1.493 s, prefill 1.789 s, tokens 3.460 s (2,695 tok, 1.28 ms/tok), align 5.414 s.
+- `1.7B + aligner`: mel 0.014 s, encoder 2.028 s, prefill 4.667 s, tokens 6.517 s (2,698 tok, 2.42 ms/tok), align 5.460 s.
+
+Batch-size sweep on `ch01.wav --max-chunk 16` (~42 chunks, `L=1`): 0.6B peaked
+at `B=12` (8.24 s, 1.05 ms/tok vs 8.56 s at `B=8` and 8.90 s at `B=16`, where
+FP32 KV bandwidth overtakes weight amortization), while 1.7B scaled to `B=16`
+(15.54 s, 1.97 ms/tok vs 16.08 s at `B=12` and 16.77 s at `B=8`). Multi-lane
+sweep on `ch01.wav` + aligner: 0.6B improved from 15.88 s (`L=1`) to 14.63 s
+(`-t 8 L=2`, cluster isolation) to 13.20 s (`L=4`, all 12 cores); 1.7B improved
+from 24.13 s (`L=1`) to 21.05 s (`-t 8 L=2`) to 19.43 s (`L=4`, all 12 cores).
+
 ## What differs from upstream
 
 - With every matrix and the embedding in float32, transcripts equal transformers'
@@ -390,8 +453,6 @@ rest differ in kind:
 - Captions are one cue a chunk, or a turn of one with speakers, with no CJK
   sentence profile; no retry of dropped
   speech; no streaming, `--segments` or `--probs`.
-- A kernel for RMS norm: it runs in core, one element at a time. (GELU is
-  main's `pk_k_gelu`, the diarizer's, vectorized to ref's bits.)
 - Runs on other boards and the x86 backends, and a kcheck-level hold on
   those paths' bits for the full-size models.
 - A bound on the decoder's memory that a caller can state: the KV cache grows

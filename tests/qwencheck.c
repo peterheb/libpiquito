@@ -379,6 +379,256 @@ static void hosted(const pk_model *m, const pk_model *fm) {
     pk_asr_free(a);
 }
 
+typedef struct {
+    long n_toks, n_words;
+    pk_tok *toks;
+    pk_word *words;
+    char *text;
+    char language[32];
+    int has_lang;
+} batch_snap;
+
+static void snap_free(batch_snap *s) {
+    free(s->toks);
+    free(s->words);
+    free(s->text);
+    memset(s, 0, sizeof *s);
+}
+
+static void snap_copy(batch_snap *dst, const pk_heard *h) {
+    memset(dst, 0, sizeof *dst);
+    dst->n_toks = h->n_toks;
+    dst->n_words = h->n_words;
+    if (h->n_toks > 0) {
+        dst->toks = malloc((size_t)h->n_toks * sizeof *dst->toks);
+        if (!dst->toks)
+            exit(2);
+        memcpy(dst->toks, h->toks, (size_t)h->n_toks * sizeof *dst->toks);
+    }
+    if (h->n_words > 0) {
+        dst->words = malloc((size_t)h->n_words * sizeof *dst->words);
+        if (!dst->words)
+            exit(2);
+        memcpy(dst->words, h->words, (size_t)h->n_words * sizeof *dst->words);
+    }
+    dst->text = malloc(h->text_len + 1);
+    if (!dst->text)
+        exit(2);
+    if (h->text_len)
+        memcpy(dst->text, h->text, h->text_len);
+    dst->text[h->text_len] = 0;
+    if (h->language) {
+        dst->has_lang = 1;
+        snprintf(dst->language, sizeof dst->language, "%s", h->language);
+    }
+}
+
+static int snap_equal(const char *tag, size_t idx, const batch_snap *got, const batch_snap *want) {
+    if (got->n_toks != want->n_toks || got->n_words != want->n_words || got->has_lang != want->has_lang
+        || (got->has_lang && strcmp(got->language, want->language)) || strcmp(got->text, want->text)) {
+        printf("batched (%s) chunk %zu: toks %ld/%ld words %ld/%ld lang %d(%s)/%d(%s)\n", tag, idx,
+               got->n_toks, want->n_toks, got->n_words, want->n_words, got->has_lang, got->language,
+               want->has_lang, want->language);
+        return 0;
+    }
+    for (long i = 0; i < want->n_toks; i++)
+        if (got->toks[i].id != want->toks[i].id || got->toks[i].start != want->toks[i].start
+            || got->toks[i].end != want->toks[i].end) {
+            printf("batched (%s) chunk %zu tok %ld: (%d,%d,%d) != (%d,%d,%d)\n", tag, idx, i,
+                   (int)got->toks[i].id, (int)got->toks[i].start, (int)got->toks[i].end,
+                   (int)want->toks[i].id, (int)want->toks[i].start, (int)want->toks[i].end);
+            return 0;
+        }
+    for (long i = 0; i < want->n_words; i++)
+        if (got->words[i].text != want->words[i].text || got->words[i].len != want->words[i].len
+            || got->words[i].start != want->words[i].start || got->words[i].end != want->words[i].end
+            || got->words[i].said != want->words[i].said || got->words[i].tok != want->words[i].tok
+            || got->words[i].ntok != want->words[i].ntok) {
+            printf("batched (%s) chunk %zu word %ld differs\n", tag, idx, i);
+            return 0;
+        }
+    return 1;
+}
+
+typedef struct {
+    batch_snap chunks[6];
+    size_t count;
+    int stop_at;
+    int order_bad;
+} batch_col;
+
+static int batch_seen(void *arg, const pk_chunk_out *c) {
+    batch_col *col = arg;
+    if (c->i != col->count || col->count >= 6) {
+        col->order_bad = 1;
+        return 1;
+    }
+    snap_copy(&col->chunks[col->count], &c->heard);
+    col->count++;
+    if (col->stop_at >= 0 && (int)c->i == col->stop_at)
+        return 1;
+    return 0;
+}
+
+static void batched(const pk_model *m, const pk_model *fm) {
+    static const pk_seg segs[6] = {
+        { 0, 48000 },       /* 3.0 s */
+        { 48000, 80000 },   /* 2.0 s pure silence */
+        { 80000, 160000 },  /* 5.0 s */
+        { 160000, 184000 }, /* 1.5 s */
+        { 184000, 248000 }, /* 4.0 s */
+        { 248000, 256000 }, /* 0.5 s */
+    };
+    const size_t total = 256000;
+    float *x = calloc(total, sizeof *x);
+    if (!x)
+        exit(2);
+    for (size_t c = 0; c < 6; c++) {
+        if (c == 1)
+            continue;
+        for (int64_t i = segs[c].start; i < segs[c].end; i++)
+            x[i] = ((size_t)(i - segs[c].start) / 4000 + c) % 3
+                 ? ((float)(rng() % 2001) - 1000) / (c % 2 ? 1000 : 3000) : 0.0f;
+    }
+    pk_asr *ref = pk_asr_new(m, 2), *a = pk_asr_new(m, 8);
+    if (!ref || !a)
+        exit(2);
+    const pk_audio au = pk_audio_floats(x, total);
+    const int n_passes = fm ? 3 : 1;
+    for (int pass = 0; pass < n_passes; pass++) {
+        char err[256];
+        if (pass == 1 && (pk_asr_use_aligner(ref, fm, err, sizeof err) || pk_asr_use_aligner(a, fm, err, sizeof err)))
+            exit(2);
+        const pk_ask ask = pass == 0 ? (pk_ask){ NULL, "hello 世界", PK_STYLE_DEFAULT }
+                         : pass == 1 ? (pk_ask){ NULL, NULL, PK_STYLE_DEFAULT }
+                                     : (pk_ask){ "zh", "context", PK_STYLE_DEFAULT };
+        const char *tag = pass == 0 ? "no-align" : pass == 1 ? "align-auto" : "align-zh";
+        batch_snap want[6];
+        memset(want, 0, sizeof want);
+        for (size_t i = 0; i < 6; i++) {
+            pk_heard h;
+            const size_t cn = (size_t)(segs[i].end - segs[i].start);
+            if (pk_asr_run(ref, x + segs[i].start, cn, &ask, &h) < 0)
+                exit(2);
+            snap_copy(&want[i], &h);
+        }
+        batch_col col;
+        memset(&col, 0, sizeof col);
+        col.stop_at = -1;
+        const int rc = pk_asr_run_chunks(a, &au, segs, 6, &ask, batch_seen, &col);
+        if (rc != 0 || col.order_bad || col.count != 6) {
+            printf("batched (%s): rc=%d order_bad=%d count=%zu\n", tag, rc, col.order_bad, col.count);
+            failures++;
+        } else {
+            for (size_t i = 0; i < 6; i++)
+                if (!snap_equal(tag, i, &col.chunks[i], &want[i]))
+                    failures++;
+        }
+        for (size_t i = 0; i < col.count; i++)
+            snap_free(&col.chunks[i]);
+        if (pass == n_passes - 1) {
+            /* Early stop at chunk 2, then reuse the same transcriber and its slots. */
+            memset(&col, 0, sizeof col);
+            col.stop_at = 2;
+            const int src = pk_asr_run_chunks(a, &au, segs, 6, &ask, batch_seen, &col);
+            if (src != 1 || col.order_bad || col.count != 3) {
+                printf("batched (stop): rc=%d order_bad=%d count=%zu\n", src, col.order_bad, col.count);
+                failures++;
+            } else {
+                for (size_t i = 0; i < 3; i++)
+                    if (!snap_equal("stop", i, &col.chunks[i], &want[i]))
+                        failures++;
+            }
+            for (size_t i = 0; i < col.count; i++)
+                snap_free(&col.chunks[i]);
+            memset(&col, 0, sizeof col);
+            col.stop_at = -1;
+            const int rrc = pk_asr_run_chunks(a, &au, segs, 6, &ask, batch_seen, &col);
+            if (rrc != 0 || col.order_bad || col.count != 6) {
+                printf("batched (reuse): rc=%d order_bad=%d count=%zu\n", rrc, col.order_bad, col.count);
+                failures++;
+            } else {
+                for (size_t i = 0; i < 6; i++)
+                    if (!snap_equal("reuse", i, &col.chunks[i], &want[i]))
+                        failures++;
+            }
+            for (size_t i = 0; i < col.count; i++)
+                snap_free(&col.chunks[i]);
+        }
+        for (size_t i = 0; i < 6; i++)
+            snap_free(&want[i]);
+    }
+    pk_asr_free(a);
+    pk_asr_free(ref);
+
+    /* Direct slot KV-cache growth test (max_new > QW_SLOT_HEADROOM = 192) on
+     * three unequal non-16-aligned prompts (two staying active across growth
+     * at different steps, one finishing early), bit-exact to qw_generate. */
+    pk_qwen *q = pk_qwen_new(m, 4);
+    if (!q)
+        exit(2);
+    if (qw_mel(q, x, 32000) || qw_encode(q))
+        exit(2);
+    const size_t plens[3] = { 15, 23, 17 };
+    uint32_t prompts[3][23];
+    for (int s = 0; s < 3; s++) {
+        for (size_t i = 0; i < plens[s]; i++) {
+            uint32_t id = (uint32_t)((i * 7 + (size_t)(s == 1 ? 13 : 0) + 3) % q->w->V);
+            if (id == q->w->audio_pad || id == q->w->eos0 || id == q->w->eos1)
+                id = (id + 5) % q->w->V;
+            prompts[s][i] = id;
+        }
+        if (q->A > 0)
+            prompts[s][2] = q->w->audio_pad;
+    }
+    const size_t max_new = 240;
+    uint32_t ref_ids[3][240];
+    size_t ref_n[3] = { 0, 0, 0 };
+    for (int s = 0; s < 3; s++) {
+        const long got = qw_generate(q, prompts[s], plens[s], max_new);
+        if (got < 0)
+            exit(2);
+        ref_n[s] = (size_t)got;
+        memcpy(ref_ids[s], q->ids, ref_n[s] * sizeof(uint32_t));
+    }
+    qw_slot slots[3];
+    memset(slots, 0, sizeof slots);
+    size_t cap0[3];
+    for (int s = 0; s < 3; s++) {
+        if (qw_slot_prefill(q, &slots[s], prompts[s], plens[s], max_new))
+            exit(2);
+        cap0[s] = slots[s].cache_cap;
+    }
+    while (slots[0].active || slots[1].active || slots[2].active) {
+        qw_slot *act[3];
+        uint32_t nact = 0;
+        for (int s = 0; s < 3; s++)
+            if (slots[s].active)
+                act[nact++] = &slots[s];
+        if (qw_slots_step(q, act, nact))
+            exit(2);
+    }
+    int grown = 0;
+    for (int s = 0; s < 3; s++) {
+        if (slots[s].cache_cap > cap0[s])
+            grown++;
+        if (slots[s].n_ids != ref_n[s]
+            || (ref_n[s] && memcmp(slots[s].ids, ref_ids[s], ref_n[s] * sizeof(uint32_t)))) {
+            printf("batched (kv-grow) slot %d: %zu tokens != %zu ref\n", s, slots[s].n_ids, ref_n[s]);
+            failures++;
+        }
+        qw_slot_free(&slots[s]);
+    }
+    if (grown < 1) {
+        printf("batched (kv-grow): expected KV growth on at least one slot\n");
+        failures++;
+    }
+    printf("batched (%s): 6 chunks x %d passes + stop/reuse matched pk_asr_run; kv slots %zu,%zu,%zu tok (%d grew)\n",
+           fm ? "asr+fa" : "mix", n_passes, ref_n[0], ref_n[1], ref_n[2], grown);
+    pk_qwen_free(q);
+    free(x);
+}
+
 static void text_checks(void) {
     static const struct { const char *in, *lang, *text; int forced; } cases[] = {
         { "language Chinese<asr_text>甚至出现。", "Chinese", "甚至出现。", 0 },
@@ -584,6 +834,7 @@ int main(int argc, char **argv) {
         text_checks();
         engine(m, f);
         hosted(m, f);
+        batched(m, f);
         /* A layer of both types runs, and in bounds. This does not hold the products
          * right: an activation left unquantized here reads the last product's, valid
          * memory and no crash, and these random weights have no right answer. */
@@ -594,6 +845,7 @@ int main(int argc, char **argv) {
                 return 2;
             }
             engine(mix, NULL);
+            batched(mix, NULL);
             pk_model_free(mix);
             corrupt(argv[4], argv[3]);
             printf("mixed float32 and int8 in one layer: ran in bounds\n");

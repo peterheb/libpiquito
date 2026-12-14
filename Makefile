@@ -379,7 +379,9 @@ check-qwen: tests/qwencheck tests/qwencheck-san tests/piquito-c-san
 	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) --diarizer $(TINY_DIAR) tests/data/conv2.wav tests/data/test.wav > /dev/null
 	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) --diarizer $(TINY_DIAR) --json tests/data/conv2.wav > /dev/null
 	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) --diarizer $(TINY_DIAR) --vtt tests/data/conv2.wav > /dev/null
-	@echo "check-qwen: piquito-c's Qwen path on the tiny models, speakers too, under ASan and UBSan"
+	PIQUITO_QWEN_BATCH=6 PIQUITO_QWEN_LANES=3 ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) -t 12 --max-chunk 8 tests/data/test.wav > /dev/null
+	cat tests/data/test.wav | PIQUITO_QWEN_BATCH=4 PIQUITO_QWEN_LANES=2 ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) -t 8 --max-chunk 8 --json - > /dev/null
+	@echo "check-qwen: piquito-c's Qwen path on the tiny models, batched and multi-lane, speakers too, under ASan and UBSan"
 # transcheck includes core/transcribe.c itself, for its static parts
 tests/transcheck: tests/transcheck.c core/transcribe.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/transcheck.c $(filter-out core/transcribe.o,$(LIB_OBJ)) $(LDLIBS)
@@ -561,6 +563,13 @@ check-tsan:
 	  --max-chunk 8 -m $(TINY_COHERE) tests/data/test.wav > /dev/null
 	cat tests/data/test.wav | PIQUITO_COHERE_BATCH=5 PIQUITO_COHERE_LANES=2 TSAN_OPTIONS=halt_on_error=1 \
 	  ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 -m $(TINY_COHERE) - > /dev/null
+	@# Qwen's batched decoder and multi-lane encode+prefill and aligner, on
+	@# default threads, on 3 lanes of 12 threads, and down a pipe
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan $(QWEN_TINY) tests/data/test.wav > /dev/null
+	PIQUITO_QWEN_BATCH=6 PIQUITO_QWEN_LANES=3 TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan $(QWEN_TINY) \
+	  -t 12 --max-chunk 8 tests/data/test.wav > /dev/null
+	cat tests/data/test.wav | PIQUITO_QWEN_BATCH=4 PIQUITO_QWEN_LANES=2 TSAN_OPTIONS=halt_on_error=1 \
+	  ./tests/piquito-c-tsan $(QWEN_TINY) -t 8 --max-chunk 8 --json - > /dev/null
 	@# the diarizer's passes, on the tiny models: with a transcript, down a
 	@# pipe beside two lanes, and alone, on six threads and on the default,
 	@# where a chip of two kinds of core takes its steps on every core and on
