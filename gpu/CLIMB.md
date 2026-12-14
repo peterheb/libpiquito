@@ -1931,3 +1931,133 @@ Qwen's windowed Conv2d + ViT audio encoder to CUDA would shave another ~1.0–1.
 off `ch01.wav` (especially on short 1–3 chunk clips or slower host CPUs beside a
 discrete GPU like an RTX 5090), where a 4–8x faster GPU encoder would cut
 `test.wav` 0.6B from `0.52 s` toward `~0.35 s`.
+
+## 2026-12-14 — CUDA Qwen3-ASR & ForcedAligner audio encoder + INT8-KV Split-K climb (RTX 5090, RTX A4000, GB10)
+
+Extended Qwen's CUDA path to run the entire Conv2d + windowed ViT audio encoder
+zero-copy on GPU (`gpu/cuda/qwen_enc.cu`, `gpu/cu_qwen.c`, `core/qwen.c`,
+`core/asr.c`) and climbed both the audio encoder and decode attention across
+three NVIDIA architectures:
+
+- **RTX 5090** (`sm_120`, 170 SMs, 32 GB GDDR7, Ryzen 9 9950X 16c AVX-512 VNNI,
+  CUDA 13.4, WSL2)
+- **RTX A4000** (`sm_86`, 48 SMs, 16 GB GDDR6, Ryzen 7 5700X 8c AVX2, CUDA 13.0,
+  Linux, gcc 11.4.0)
+- **DGX Spark GB10** (`sm_121`, 48 SMs, unified LPDDR5X, 20c ARM `neon-sve`
+  `SMMLA`, CUDA 13.0, gcc 13.3.0; idle `VLLM::Worker_TP2` holding ~99 GB RAM)
+
+### Progression
+
+1. **Full CUDA audio encoder (v1):** added `gpu/cuda/qwen_enc.cu` (PTX 7.0,
+   compiled with Ubuntu `clang-18`, 0 bytes stack frame and 0 spills across all
+   kernels via `ptxas -v`), fused `3*D x D` ViT QKV weight packing in
+   `upload_qw_model` (graceful decoder-only fallback if VRAM is tight), zero-copy
+   `pk_gpu_qwen_encode_prefill` / `pk_gpu_qwen_encode_align` (writing directly
+   into `b_pf_audio`), aligner mel-buffer sharing in `core/qwen.c` (zero second
+   PCM read or `qw_mel`), and `pk_pool_aside` overlap of Wave `w+1` VAD+mel
+   during GPU decode. On RTX A4000 (`ch01.wav` 0.6B), audio encoder time dropped
+   **23.3x** (`5.652 -> 0.243 s`), cutting total 0.6B `+ aligner` wall time from
+   `14.76 s (43.4x)` to `3.24 s (197.7x)`. On RTX 5090, `ch01.wav` 0.6B
+   `--no-align` dropped from `1.53 s (419.7x)` to `0.97 s (661.5x)` and `0.6B +
+aligner` from `2.83 s` to `1.41 s`.
+2. **Pre-climb `nsys` diagnosis on RTX 5090 (`ch01.wav` 0.6B):**
+   - Decode self-attention `qw_dec_self_attn_g2` took **168 ms** (`23 us`/call)
+     because `grid = KH * n_run = 8 * 12 = 96` CTAs left 44% of the 5090's 170
+     SMs idle (and 86% idle on `test.wav` at `n_run = 3`, only 24 CTAs) while
+     reading FP16 KV (256 B/tok/head).
+   - Encoder `conv0` + `conv1` im2col (`FP32` `s1` buffer, ~48 MB) took **38 ms**
+     of non-GEMM time.
+   - `pk_asr_ensure_gpu` only pre-opened `a->qw`, leaving the ForcedAligner's
+     first-call CUDA weight upload (`0.10–0.45 s`) inside timed transcription.
+   - Rejected: lowering the `128x64` vs `64x32` GEMM SM-occupancy threshold in
+     `gpu/cu_device.c` (`100%, 75%, 50%, 35%, 25%` sweep on RTX 5090) showed
+     `100%`/`75%` tied best (`1.40–1.41 s`) and lower thresholds slower
+     (`1.46–1.53 s`); kept `100%`.
+3. **Move 1 — `qb=32` INT8 self-KV + dynamic Split-K decode (`gpu/cuda/qwen_dec.cu`):**
+   upgraded self-KV storage from FP16 (256 B/tok/head) to per-block `qb=32` INT8
+   (128 coalesced int8 bytes + 4 FP16 scales = 136 B/tok/head, **1.88x** less KV
+   bandwidth and **~880 MB** less VRAM at 16 slots) via 1-warp zero-barrier
+   `qw_prefill_kv_store` (32 regs) and `qw_dec_self_kv_store` (32 regs). Added
+   dynamic Split-K (`n_splits = 1..8`, chosen per `n_run` at CUDA Graph capture
+   time so `KH * n_run * n_splits >= sm_count`, keeping `n_splits = 1` with zero
+   reduce launch when already saturated): `qw_dec_self_attn_g2` (53 regs, 8,320 B
+   smem, 1 barrier, 0 spills) + `qw_dec_self_attn_reduce` (32 regs, 0 barriers,
+   0 spills).
+4. **Move 2 — Fused `qw_conv0_gelu_q8` + `qw_im2col_copy_q8` + aligner pre-open:**
+   fused Conv0 + bias + exact GELU + warp-level `PK_Q8` (`qb=32`) straight into
+   `s1u/s1d` (40 regs, 0 spills, 3.55x smaller than FP32 `s1`, -35 MB VRAM,
+   bit-exact to `ref`) paired with zero-math `qw_im2col_copy_q8` (18 regs,
+   0 spills, bit-exact to `ref`), plus `qw_im2col_q8` (22 regs),
+   `qw_enc_add_pos` (14 regs), and `qw_enc_attn_tf32_dk64` (151 regs, 8 KB smem,
+   0 barriers, 0 spills). Updated `pk_asr_ensure_gpu` in `core/asr.c` to also
+   pre-open `a->aligner`'s GPU weights upfront.
+
+### Post-v2 `nsys` kernel profile (RTX 5090, `ch01.wav` 0.6B `--no-align`, `--cuda-graph-trace=node`)
+
+Total GPU kernel time across all 23 chunks (encoder + prefill + 277 batched
+decode steps, 2,696 tokens) = **603.7 ms** (out of 850 ms unprofiled wall time):
+
+- Tensor Core GEMMs (`gemm_q8_mma_*` + `dec_gemm_q8*_mma`): **386.1 ms (64.0%)**
+- Decode attention (`qw_dec_self_attn_g2` **93.9 ms**, `12.1 us` avg + `reduce`
+  **10.8 ms**, `1.39 us` avg): **104.6 ms (17.3%)** — down **63.4 ms** from
+  168 ms FP16 non-split-K
+- Prefill FlashAttention (`qw_prefill_attn_tf32_dk128`): **22.3 ms (3.7%)**
+- All audio-encoder non-GEMM kernels combined (`qw_conv0_gelu_q8` 5.9 ms +
+  `qw_im2col_copy_q8` 2.5 ms + `qw_im2col_q8` 0.8 ms + `qw_enc_attn_tf32_dk64`
+  3.8 ms + `qw_enc_add_pos` 0.05 ms): **13.1 ms (2.2% of GPU time)**
+
+### Benchmark progression across all 3 NVIDIA GPUs (2026-12-14)
+
+`ch01.wav` (640.5 s, 23 chunks, `-v` wall time):
+
+| GPU (CPU)     | Model             | CPU (same host) |   Dec-only CUDA | Full Enc+Dec v1 | **v2 (INT8 KV + Split-K + Conv0-Q8)** |    vs CPU |
+| ------------- | ----------------- | --------------: | --------------: | --------------: | ------------------------------------: | --------: |
+| **RTX 5090**  | 0.6B `--no-align` | 10.53 s (60.8x) | 1.53 s (419.7x) | 0.97 s (661.5x) |                   **0.85 s (749.5x)** | **12.4x** |
+| (9950X 16c)   | 0.6B + aligner    |                 | 2.83 s (226.3x) | 1.41 s (453.0x) |                   **1.18 s (542.6x)** |           |
+|               | 1.7B `--no-align` |                 | 2.07 s (309.5x) | 1.29 s (494.6x) |                   **1.22 s (525.8x)** |           |
+|               | 1.7B + aligner    |                 | 3.17 s (202.2x) | 1.75 s (366.6x) |                   **1.55 s (413.3x)** |           |
+| **RTX A4000** | 0.6B `--no-align` | 26.61 s (24.1x) |  6.63 s (96.7x) | 1.87 s (342.1x) |                   **1.78 s (359.2x)** | **14.9x** |
+| (5700X 8c)    | 0.6B + aligner    |                 | 14.76 s (43.4x) | 3.24 s (197.7x) |                   **2.70 s (236.8x)** |           |
+|               | 1.7B `--no-align` |                 |  9.35 s (68.5x) | 3.25 s (196.8x) |                   **3.16 s (202.6x)** |           |
+|               | 1.7B + aligner    |                 | 16.70 s (38.4x) | 4.64 s (138.0x) |                   **4.10 s (156.2x)** |           |
+| **DGX GB10**  | 0.6B `--no-align` | 10.33 s (62.0x) | 3.08 s (208.0x) | 2.34 s (274.0x) |                   **2.05 s (312.9x)** | **5.04x** |
+| (20c SMMLA)   | 0.6B + aligner    | 15.10 s (42.4x) | 4.83 s (132.5x) | 3.25 s (197.3x) |                   **2.85 s (224.8x)** | **5.30x** |
+|               | 1.7B `--no-align` | 16.76 s (38.2x) | 5.06 s (126.5x) | 4.10 s (156.3x) |                   **3.80 s (168.6x)** | **4.41x** |
+|               | 1.7B + aligner    | 20.66 s (31.0x) |  6.56 s (97.6x) | 5.02 s (127.7x) |                   **4.59 s (139.5x)** | **4.50x** |
+
+`tests/data/test.wav` (60.0 s, 3 chunks, `piquito-c bench` best of 5):
+
+| GPU           |  0.6B `--no-align` |     0.6B + aligner |  1.7B `--no-align` |     1.7B + aligner |
+| ------------- | -----------------: | -----------------: | -----------------: | -----------------: |
+| **RTX 5090**  | **0.123 s (488x)** | **0.159 s (378x)** | **0.208 s (289x)** | **0.244 s (246x)** |
+| **RTX A4000** | **0.259 s (231x)** | **0.339 s (177x)** | **0.567 s (106x)** |  **0.646 s (93x)** |
+| **DGX GB10**  | **0.329 s (182x)** | **0.415 s (145x)** |  **0.782 s (77x)** |  **0.866 s (69x)** |
+
+(RTX 5090 CPU `test.wav` baselines: `1.247 s` for 0.6B -> **10.1x** speedup,
+`2.938 s` for 1.7B -> **14.1x** speedup. Cohere CUDA regression checks on
+`ch01.wav`: RTX 5090 Nano `0.45 s (1,424x)` / 2B `0.77 s (831x)`; RTX A4000
+Nano `0.99 s (646x)` / 2B `2.02 s (318x)` — zero regression.)
+
+### Verification & parity (2026-12-14)
+
+- **PTX & kernels:** `python3 gpu/gen_ptx.py --check` passed on GB10 (301,053 B
+  LZ4 / 1,040,892 B raw, Ubuntu clang 18.1.3); all encoder & decoder kernels
+  compiled with 0 bytes stack frame and 0 spills (`ptxas -v`); `tests/cucheck`
+  passed **200/200** on RTX 5090, RTX A4000, and GB10.
+- **Accuracy vs CPU (`--json`):**
+  - `test.wav` (116 words): **0 normalized diffs (0.000% WER)** and `0.00 ms`
+    timestamp diff on both 0.6B (byte-exact) and 1.7B (1 trailing period
+    `'I'` -> `'I.'`).
+  - `ch01.wav` (~2,195 words): **1 normalized word diff (0.046% WER)** on 0.6B
+    (`know` -> `knew`, remaining diffs punctuation/case, `mean_dt 0.15–0.24 ms`,
+    `max_dt 80.0 ms`) and **1 normalized diff (0.046% WER)** on 1.7B
+    (`dinah'll` -> `dinah will`, `mean_dt 0.26–0.37 ms`, `max_dt 120.0 ms`)
+    consistently across RTX 5090, RTX A4000, and GB10.
+- **Determinism, streaming, fallback & sanitizers:** 3/3 byte-exact determinism,
+  exact file-vs-pipe parity, `tests/gpucheck` (0.6B & 1.7B), `tests/lostcheck`
+  (0.6B & 1.7B), mid-wave `PKTITO_GPU_STALL=15` CPU fallback (with & without
+  aligner), and `--cpu` bit-exactness passed on all 3 GPUs. On GB10, TSan (5/5
+  configs: single-wave, multi-wave `B=2`, with/without aligner, pipe) and
+  ASan+UBSan (`cucheck`, single-wave, multi-wave, mid-wave stall, `lostcheck`)
+  passed with zero errors; on Apple M4 Pro, `make check-qwen`, `tests/kcheck`,
+  and `./scripts/fmt.sh --check` passed cleanly.

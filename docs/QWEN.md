@@ -482,6 +482,57 @@ Parity and stability on GB10 (2026-12-14):
   pass across single-wave and multi-wave pipelined runs. See `gpu/CLIMB.md` for
   per-kernel `nsys` profiles and bandwidth measurements.
 
+## Full CUDA audio encoder + INT8-KV Split-K decoder (2026-12-14)
+
+Moving Qwen's Conv2d subsampling + windowed ViT audio encoder onto CUDA
+(`gpu/cuda/qwen_enc.cu`, zero host round-trip into `b_pf_audio`) alongside
+per-block `qb=32` INT8 self-KV caching and dynamic Split-K decode attention
+(`gpu/cuda/qwen_dec.cu`) puts the entire Qwen3-ASR and Qwen3-ForcedAligner
+pipeline on NVIDIA `sm_80+` GPUs:
+
+- **CUDA audio encoder (`gpu/cuda/qwen_enc.cu`):** five PTX 7.0 kernels (all
+  0 spills, 0 stack frame): fused Conv0 + bias + exact GELU + warp-level `PK_Q8`
+  (`qw_conv0_gelu_q8`), zero-math pre-quantized im2col (`qw_im2col_copy_q8`),
+  fused im2col + `PK_Q8` (`qw_im2col_q8`), chunk-periodic positional add
+  (`qw_enc_add_pos`), and 1-warp `sm_80+` TF32 Tensor Core windowed bidirectional
+  FlashAttention (`qw_enc_attn_tf32_dk64`, `dk=64`, double-buffered `cp.async16`,
+  fused `PK_Q8` output). Encoder projections reuse `gemm_q8_mma_*` with fused
+  `3*D x D` QKV weights and fused bias+GELU/residual epilogues.
+- **Zero-copy encoder -> decoder & aligner mel sharing:** `pk_gpu_qwen_encode_prefill`
+  and `pk_gpu_qwen_encode_align` feed encoder output straight into `b_pf_audio`;
+  when ASR and aligner share identical mel parameters, the aligner reuses the
+  ASR wave's mel buffer directly (no second PCM read or `qw_mel`), and
+  `pk_asr_ensure_gpu` pre-opens the aligner GPU weights upfront.
+- **`qb=32` INT8 self-KV + dynamic Split-K decode (`gpu/cuda/qwen_dec.cu`):**
+  stores each token's 128-dim K/V head as 128 coalesced int8 bytes + 4 FP16
+  block scales (136 B vs 256 B FP16, saving ~880 MB VRAM at 16 slots and 1.88x
+  KV bandwidth), and splits KV sequence length across `n_splits = 1..8` CTAs
+  (chosen per `n_run` at CUDA Graph capture time) so high-SM GPUs like the
+  RTX 5090 (170 SMs) stay saturated even at small batch sizes (`qw_dec_self_attn_g2`
+  - `qw_dec_self_attn_reduce`).
+
+Measured across three NVIDIA architectures (`test.wav` 60.0 s `bench` best of 5;
+`ch01.wav` 640.5 s `-v` wall time, 2026-12-14):
+
+| GPU (Host CPU)                        | 0.6B `--no-align` |    0.6B + aligner | 1.7B `--no-align` |    1.7B + aligner |
+| ------------------------------------- | ----------------: | ----------------: | ----------------: | ----------------: |
+| **RTX 5090** (`sm_120`, 9950X) `ch01` | **0.85 s (749x)** | **1.18 s (543x)** | **1.22 s (526x)** | **1.55 s (413x)** |
+| RTX 5090 `test.wav` (60 s)            |    0.123 s (488x) |    0.159 s (378x) |    0.208 s (289x) |    0.244 s (246x) |
+| **RTX A4000** (`sm_86`, 5700X) `ch01` | **1.78 s (359x)** | **2.70 s (237x)** | **3.16 s (203x)** | **4.10 s (156x)** |
+| RTX A4000 `test.wav` (60 s)           |    0.259 s (231x) |    0.339 s (177x) |    0.567 s (106x) |     0.646 s (93x) |
+| **DGX Spark GB10** (`sm_121`) `ch01`  | **2.05 s (313x)** | **2.85 s (225x)** | **3.80 s (169x)** | **4.59 s (140x)** |
+| DGX Spark GB10 `test.wav` (60 s)      |    0.329 s (182x) |    0.415 s (145x) |     0.782 s (77x) |     0.866 s (69x) |
+
+Against the CPU on `ch01.wav` 0.6B `--no-align`, full CUDA runs **12.4x** faster
+than the 16-core AVX-512 VNNI 9950X (`10.53 -> 0.85 s`), **14.9x** faster than
+the 8-core AVX2 5700X (`26.61 -> 1.78 s`), and **4.6–5.0x** faster than the
+20-core ARM SMMLA GB10 (`9.33–10.33 -> 2.05 s`). Normalized accuracy against
+the CPU is **0.000% WER** on `test.wav` (0 normalized diffs on 0.6B and 1.7B)
+and **0.046% WER** on `ch01.wav` (1 normalized word diff in ~2,195 words on
+0.6B and 1.7B, mean word timestamp diff `0.15–0.37 ms`) across all three GPUs.
+See `gpu/CLIMB.md` for full progression tables, `nsys` kernel profiles, and
+verification results.
+
 ## What differs from upstream
 
 - With every matrix and the embedding in float32, transcripts equal transformers'
