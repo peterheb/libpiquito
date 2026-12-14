@@ -324,6 +324,65 @@ static int fast_cpus(cpu_set_t *fast, int *cores) {
         }
     return k;
 }
+
+/* The CPU time the process may have, as a count of CPUs: the least cgroup
+ * v2 cpu.max of its cgroup and those above it, each "QUOTA PERIOD" in
+ * microseconds ("max PERIOD" where nothing is set), to the nearest CPU and
+ * at least 1; 0 where none limits it. Docker's --cpus, a Kubernetes
+ * container's CPU limit and systemd's CPUQuota= each write one. It limits
+ * time, not cores: the mask (allowed_cores) still has every core in it,
+ * and threads past the quota spend it sooner and then all wait out the
+ * period. A vast.ai container on two Xeon Platinum 8568Y+ had 96 cores in
+ * its mask and cpu.max 2304000 100000 (23.04 CPUs): AliceBench on Ultra's
+ * CPU took 42.26 s at 96 threads, 25.65 s at 23 (backend/avx2/CLIMB.md,
+ * 2026-12-14). The nearest CPU, not the next or the last: on the
+ * 12900HK's six P-cores, wonderland_ch_12 on Ultra took 17.6 s at 3
+ * threads and 18.0 s at 4 under 3.2 CPUs, 17.6 and 16.4 s under 3.5, and
+ * 17.5 and 15.1 s under 3.8 (the same record). cgroup v1's
+ * cpu.cfs_quota_us is not read. */
+static int quota_cpus(void) {
+    char path[4096] = "/sys/fs/cgroup", line[4000];
+    const size_t root = strlen(path);
+    FILE *f = fopen("/proc/self/cgroup", "r");
+    if (!f)
+        return 0;
+    int found = 0;
+    while (!found && fgets(line, sizeof line, f))
+        found = !strncmp(line, "0::/", 4);      /* cgroup v2's line: 0::/its/path */
+    fclose(f);
+    if (!found)
+        return 0;
+    line[strcspn(line, "\n")] = '\0';
+    if (strcmp(line + 3, "/"))                  /* "/" in a container's own namespace */
+        snprintf(path + root, sizeof path - root, "%s", line + 3);
+    double least = 0;
+    for (;;) {                                  /* its cgroup, then each above it */
+        const size_t len = strlen(path);
+        long long quota, period;
+        snprintf(path + len, sizeof path - len, "/cpu.max");
+        FILE *m = fopen(path, "r");
+        path[len] = '\0';
+        if (m) {
+            if (fscanf(m, "%lld %lld", &quota, &period) == 2 && quota > 0 && period > 0 &&
+                (least == 0 || (double)quota / (double)period < least))
+                least = (double)quota / (double)period;
+            fclose(m);
+        }
+        char *up = strrchr(path + root, '/');
+        if (!up)
+            break;
+        *up = '\0';
+    }
+    if (least == 0 || least > 4096)
+        return 0;
+    return least < 1.5 ? 1 : (int)(least + 0.5);
+}
+
+/* n threads, or the CPUs' worth of time the process may have if less */
+static int within_quota(int n) {
+    const int q = quota_cpus();
+    return q > 0 && q < n ? q : n;
+}
 #endif
 
 /* One thread a physical core, of every kind. On a chip with two kinds of
@@ -342,7 +401,8 @@ static int fast_cpus(cpu_set_t *fast, int *cores) {
  * (SMT) measured nothing (the 12900HK on 20: 0.91 to 0.93 s), so siblings
  * count once. Only the cores the process may run on count: under systemd's
  * CPUAffinity=10 13-19 on a GB10, every core counted gave pktito-server 20
- * threads for those 8 (spark-a80d, 2026-11-04). */
+ * threads for those 8 (spark-a80d, 2026-11-04). On Linux, no more of them
+ * than the CPU time a cgroup gives the process (quota_cpus says why). */
 int pk_os_cores(void) {
 #ifdef __APPLE__
     int phys = 0;
@@ -354,11 +414,11 @@ int pk_os_cores(void) {
     long cpu[1024];
     int cores = allowed_cores(cpu, 1024);
     if (cores > 0)
-        return cores;
+        return within_quota(cores);
     /* no topology to read: the mask's CPUs, siblings and all */
     cpu_set_t mask;
     if (sched_getaffinity(0, sizeof mask, &mask) == 0 && CPU_COUNT(&mask) > 0)
-        return CPU_COUNT(&mask);
+        return within_quota(CPU_COUNT(&mask));
 #endif
     long n = sysconf(_SC_NPROCESSORS_ONLN);
     return n < 1 ? 1 : (int)n;
@@ -414,7 +474,7 @@ int pk_os_fast_cores(void) {
     cpu_set_t fast;
     int cores, n = fast_cpus(&fast, &cores);
     if (n > 0)
-        return n;
+        return within_quota(n);
 #endif
     return pk_os_cores();
 }
@@ -447,7 +507,7 @@ int pk_os_cores_but_slowest(void) {
     for (int i = 0; i < n; i++)
         k += speed[i] * 10 > low * 11;
     if (k > 0)
-        return k;
+        return within_quota(k);
 #endif
     return pk_os_cores();
 }
@@ -505,6 +565,7 @@ int pk_os_on_fast_cores(int (*fn)(void *, int, int), void *arg) {
     if (!want)                              /* no speeds in sysfs: every core, one kind */
         for (int n = allowed_cores(all, PK_OS_ON_FAST); want < n; want++)
             o.cpu[want] = (int)all[want];
+    want = within_quota(want);              /* as many as a transcription would have */
     for (; made < want; made++) {
         a[made] = (on_fast_arg){ &o, made };
         if (pthread_create(&t[made], NULL, on_fast_main, &a[made]))

@@ -50,7 +50,8 @@ FILE *pk_os_temp(void);
 int pk_os_rename(const char *from, const char *to);
 int pk_os_remove(const char *path);
 
-/* Cores this process may use: what -t defaults from. 1 when unknown. */
+/* Cores this process may use, and on Linux no more than the CPU time a
+ * cgroup gives it, in CPUs: what -t defaults from. 1 when unknown. */
 int pk_os_cores(void);
 
 /* Of those, the fastest kind's, where the cores are of two kinds (P and E,

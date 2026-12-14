@@ -218,9 +218,11 @@ kernel is benched under two compilers.
 
 The default thread count is one a physical core of every kind (a second
 thread on an SMT core adds nothing), of those the process may run on
-(`taskset`, `CPUAffinity=`, a container's CPU set, `start /affinity`); a
-chip's slower cores take fewer of each pass's items and still add their
-share. On 8 threads or more `pk_asr_run_chunks` runs up to a chunk for each
+(`taskset`, `CPUAffinity=`, a container's CPU set, `start /affinity`), and
+on Linux no more than the CPUs' worth of time a cgroup v2 gives it
+(Docker's `--cpus`, a Kubernetes CPU limit, `CPUQuota=`; core/os.c,
+quota_cpus); a chip's slower cores take fewer of each pass's items and
+still add their share. On 8 threads or more `pk_asr_run_chunks` runs up to a chunk for each
 four threads at once, each on its share of them, and gives them to its
 caller in order, the same bits: one transcription's passes each wait for
 their slowest item, and on many cores they wait more than they work. These

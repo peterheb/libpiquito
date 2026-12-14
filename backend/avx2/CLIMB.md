@@ -5342,3 +5342,74 @@ The `check-c` comparisons to CPU are separate. With forced
 GPU both Intel machines passed 127 Vulkan cases on both
 builds. The Vivobook passed 136 on the Radeon 880M. The
 default there still declines the GPU.
+
+## 2026-12-14 — threads under a cgroup's CPU quota
+
+pk_os_cores counted the physical cores in the process's mask. A cgroup v2
+cpu.max quota limits CPU time, not the mask, so a container given 23 CPUs'
+time on a 96-core machine got 96 threads, which spent each period's quota
+in about a quarter of it and then all waited out the rest.
+
+A vast.ai container on an H100 80GB and two Xeon Platinum 8568Y+ (96 cores
+in its mask, `cpu.max` 2304000 100000: 23.04 CPUs), Ubuntu 24.04, gcc 13.3,
+cbfa9bf, `amx-int8`. AliceBench (the twelve chapters, 10,731.4 s), best of
+three rounds:
+
+| Path          | Threads | nano          | 2B           | Ultra        |
+| ------------- | ------: | ------------- | ------------ | ------------ |
+| the CPU       |      96 |               |              | 42.26 (254x) |
+| the CPU       |      23 | 25.13 (427x)  | 72.24 (149x) | 25.65 (418x) |
+| the GPU, CUDA |      96 | 11.04 (972x)  | 17.80 (603x) | 12.81 (838x) |
+| the GPU, CUDA |      23 | 8.88 (1,208x) | 14.18 (757x) | 12.07 (889x) |
+
+The CPU's rounds were within 6.4% of their best, the GPU's within 22%
+(other tenants on the host). Its cpu.stat had counted 2,851 throttled
+periods by the end. Ultra's CPU transcript was the same bytes at 96 and 23
+threads, and the fourteen machines' (`45c5e167c819`; nano `af661622ee69`,
+2B `cc349e4ccb85`); CUDA's were the RTX 5090's, nano included
+(`c2210bf8d4b0`, `7f0ed297a0b9`, `93f5ee2255cf`).
+
+Change: core/os.c's quota_cpus reads cpu.max on the process's cgroup and
+each above it (the path from /proc/self/cgroup's `0::` line; `/` inside a
+container's own namespace, where /sys/fs/cgroup is its own), takes the
+least, and rounds it to the nearest CPU, at least 1. pk_os_cores,
+pk_os_fast_cores and pk_os_cores_but_slowest give no more than that, and
+pk_os_on_fast_cores's probe runs on no more cores than a transcription
+would have. cgroup v1's cpu.cfs_quota_us is not read.
+
+The rounding, on the i9-12900HK (Ubuntu 26.04, Linux 7.0, gcc 15.2,
+`avx2-vnni`): its six P-cores (`taskset -c 0-11`), Ultra's CPU on
+wonderland_ch_12 (772.3 s) under `systemd-run --user --scope -p
+CPUQuota=`, two rounds each, in seconds:
+
+| Quota (CPUs) | 3 threads    | 4 threads    | nearest |
+| -----------: | ------------ | ------------ | ------- |
+|          3.2 | 17.55, 17.65 | 17.96, 17.95 | 3       |
+|          3.5 | 17.63, 17.64 | 16.45, 16.43 | 4       |
+|          3.8 | 17.51, 17.57 | 15.14, 15.15 | 4       |
+
+The nearest was the faster each time. The next CPU up loses 2.3% at 3.2;
+the last whole one loses 7% at 3.5 and 16% at 3.8.
+
+Main (de51540) against the change, the same chapter on every core, three
+rounds:
+
+| Quota | main                         | the change                   |
+| ----- | ---------------------------- | ---------------------------- |
+| 4.0   | 36.77, 37.20, 37.74 (14 thr) | 14.53, 14.52, 14.50 (4 thr)  |
+| none  | 10.75, 10.33, 10.60 (14 thr) | 10.30, 10.39, 10.65 (14 thr) |
+
+In Docker 29 on the 9950X (WSL, `archlinux:latest`), `piquito-c info`'s
+count: no limit 16; `--cpus 4` 4; `--cpus 2.5` 3; `--cpus 0.5` 1; `--cpus
+23.04` 16 (the cores are fewer); `--cpuset-cpus 0-7 --cpus 8` 4 (eight
+CPUs are four cores).
+
+pktito-server (ac45d79) takes its default `-t` from this count and a
+worker for each 4 of it. Built against main's libpktito.a and the
+change's on the 12900HK, its `/health` under `CPUQuota=`: at 4 CPUs main
+had 3 workers (5, 5 and 4 threads), the change 1 of 4; at 2.5 CPUs 1 of
+3; at 0.5, 1 of 1; with no quota 3 of 5, 5 and 4, as before.
+
+check-c passed on the 12900HK, and the server's cargo test (33 tests)
+against the change's libpktito.a, with `pktito-c` linked to piquito-c,
+the name its tests still run.
