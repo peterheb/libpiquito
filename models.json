@@ -446,7 +446,7 @@
               "by": "pktito-qnn-cohere 1, libpktito cohere-npu 9912d79, from the CPU edition's file",
               "with": "QAIRT 2.51.0.260929",
               "on": "2026-12-09",
-              "note": "compiled for X1E80100 V73 (Windows laptops); same graph verified 498/498 on X2 Elite V81. On an X1E-78-100 (Windows, 2026-12-12, QAIRT 2.51.0.260929) it finishes AliceBench cleanly when awake (~57.4x vs CPU 44.4x, 6 of 27,181 words from the CPU's, 468 ms/chunk on HTP); in Windows Modern Standby (screen off) V73 is throttled ~4x (>2 s/chunk), and a run there froze into a hardware-watchdog reset (Kernel-Power 41 and 142) on chapter 12. the Piquito app keeps the display on while an NPU loads and runs the encoder, so the screen's idle timeout does not take the laptop into standby mid-run (tools/qnn/CLIMB.md, 2026-12-13)"
+              "note": "compiled for X1E80100 V73 (Windows laptops); same graph verified 498/498 on X2 Elite V81. On an X1E-78-100 (Windows, 2026-12-12, QAIRT 2.51.0.260929) it finishes AliceBench cleanly when awake (~57.4x vs CPU 44.4x, 6 of 27,181 words from the CPU's, 468 ms/chunk on HTP); in Windows Modern Standby (screen off) V73 is throttled ~4x (>2 s/chunk), and a run there froze into a hardware-watchdog reset (Kernel-Power 41 and 142) on chapter 12. The Piquito app keeps the display on while an NPU loads and runs the encoder, so the screen's idle timeout does not take the laptop into standby mid-run (tools/qnn/CLIMB.md, 2026-12-13)"
             }
           }
         },

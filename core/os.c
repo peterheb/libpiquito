@@ -812,7 +812,7 @@ int pk_os_on_fast_cores(int (*fn)(void *, int, int), void *arg) {
  * efficient, on a Snapdragon X Elite 4 of its 12 identical cores.
  * `piquito-c bench` over ssh there had its 8 threads on those 4 a few
  * seconds in, the screen off or on: 8.9 to 11.4 s for ten minutes of
- * audio, against 5.8 to 6.4 s with them opted out. the Piquito app never
+ * audio, against 5.8 to 6.4 s with them opted out. The Piquito app never
  * packed on AC, focused or minimised, but minimised on battery took 4.7
  * times as long as focused, and within 8% of it with its process opted
  * out; the threads' opt-out alone was not measured on battery

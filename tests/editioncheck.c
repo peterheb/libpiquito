@@ -5,7 +5,7 @@
  * made-up models of tests/editions-rules.json (tests/rules-catalog.c),
  * whose preview and too-new editions hold choose() to its rules. The
  * order of versions, and what naming a model lifts, are checked on
- * literal cases, which no catalog's entries go stale against. the Piquito
+ * literal cases, which no catalog's entries go stale against. The Piquito
  * app's cargo test reads the same files.
  *
  * And ed_best, the transcriber for the languages someone speaks:

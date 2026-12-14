@@ -128,7 +128,7 @@ static const ed_edition model1[] = {
         .systems = on_windows,
         .model = { "cohere-transcribe-2.0-slim.pkf", 239905412u, "f217a22fdd8b29d05b407836552b77c31747468014a0144c2b6c5eaed69a0a72" },
         .encoder = { "cohere-transcribe-2.0-x1e80100.qnn", 2055574208u, "3390ef611fbdbc1d01dfd1d994f1bbacfc5409a1f4f2161d228317c0776b967b" },
-        .note = "compiled for X1E80100 V73 (Windows laptops); same graph verified 498/498 on X2 Elite V81. On an X1E-78-100 (Windows, 2026-12-12, QAIRT 2.51.0.260929) it finishes AliceBench cleanly when awake (~57.4x vs CPU 44.4x, 6 of 27,181 words from the CPU's, 468 ms/chunk on HTP); in Windows Modern Standby (screen off) V73 is throttled ~4x (>2 s/chunk), and a run there froze into a hardware-watchdog reset (Kernel-Power 41 and 142) on chapter 12. the Piquito app keeps the display on while an NPU loads and runs the encoder, so the screen's idle timeout does not take the laptop into standby mid-run (tools/qnn/CLIMB.md, 2026-12-13)",
+        .note = "compiled for X1E80100 V73 (Windows laptops); same graph verified 498/498 on X2 Elite V81. On an X1E-78-100 (Windows, 2026-12-12, QAIRT 2.51.0.260929) it finishes AliceBench cleanly when awake (~57.4x vs CPU 44.4x, 6 of 27,181 words from the CPU's, 468 ms/chunk on HTP); in Windows Modern Standby (screen off) V73 is throttled ~4x (>2 s/chunk), and a run there froze into a hardware-watchdog reset (Kernel-Power 41 and 142) on chapter 12. The Piquito app keeps the display on while an NPU loads and runs the encoder, so the screen's idle timeout does not take the laptop into standby mid-run (tools/qnn/CLIMB.md, 2026-12-13)",
     },
     {
         .id = "qnn-sc8480xp",
