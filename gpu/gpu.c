@@ -39,6 +39,7 @@ enum {
 struct pk_gpu_asr    { int be; void *impl; };
 struct pk_gpu_diar   { int be; void *impl; };
 struct pk_gpu_cohere { int be; void *impl; };
+struct pk_gpu_qwen   { int be; void *impl; };
 
 #if defined(PK_CUDA) || defined(PK_VULKAN)
 /* ---------------------------------------------------------- CPU baseline --- */
@@ -660,5 +661,140 @@ int pk_gpu_cohere_decode_step(pk_gpu_cohere *g, uint32_t n_run,
     }
 #endif
     (void)n_run; (void)slots; (void)in_toks; (void)pos; (void)out_toks;
+    return -1;
+}
+
+/* ----------------------------------------------------- Qwen3 --- */
+
+pk_gpu_qwen *pk_gpu_qwen_open(const pk_model *m, int mode, pk_gpu_info *info_out) {
+    if (info_out) memset(info_out, 0, sizeof *info_out);
+    if (mode == PK_GPU_MODE_OFF) {
+        if (info_out) {
+            info_out->status = PK_GPU_OFF;
+            snprintf(info_out->reason, sizeof info_out->reason, "off: the caller's mode");
+        }
+        return NULL;
+    }
+#ifdef PK_CUDA
+    if (env_off(info_out))
+        return NULL;
+    pk_gpu_qwen *g = malloc(sizeof *g);
+    if (!g)
+        return NULL;
+    pk_gpu_info ci;
+    memset(&ci, 0, sizeof ci);
+    pk_cu_enter();
+    g->impl = pk_cu_qwen_open(m, mode, &ci);
+    pk_cu_leave();
+    if (g->impl) {
+        g->be = PK_GPU_BE_CUDA;
+        if (info_out) *info_out = ci;
+        return g;
+    }
+    if (info_out) *info_out = ci;
+    free(g);
+#elif defined(PK_VULKAN)
+    if (env_off(info_out))
+        return NULL;
+    (void)m;
+    if (info_out) {
+        info_out->status = PK_GPU_REJECTED;
+        snprintf(info_out->reason, sizeof info_out->reason, "Qwen GPU decoder requires CUDA");
+    }
+#else
+    (void)m;
+    if (info_out) {
+        info_out->status = PK_GPU_OFF;
+        snprintf(info_out->reason, sizeof info_out->reason, "built without GPU support");
+    }
+#endif
+    return NULL;
+}
+
+void pk_gpu_qwen_free(pk_gpu_qwen *g) {
+    if (!g) return;
+#ifdef PK_CUDA
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        pk_cu_qwen_free((pk_cu_qwen *)g->impl);
+        pk_cu_leave();
+    }
+#endif
+    free(g);
+}
+
+int pk_gpu_qwen_info(const pk_gpu_qwen *g, pk_gpu_info *out) {
+    if (!g) {
+        if (out) pk_gpu_probe(out);
+        return 0;
+    }
+#ifdef PK_CUDA
+    if (g->be == PK_GPU_BE_CUDA) return pk_cu_qwen_info((const pk_cu_qwen *)g->impl, out);
+#endif
+    return 0;
+}
+
+int pk_gpu_qwen_decode_setup(pk_gpu_qwen *g, uint32_t n_slots, uint32_t max_tokens) {
+    if (!g) return -1;
+#ifdef PK_CUDA
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const int r = pk_cu_qwen_decode_setup((pk_cu_qwen *)g->impl, n_slots, max_tokens);
+        pk_cu_leave();
+        return r;
+    }
+#endif
+    (void)n_slots; (void)max_tokens;
+    return -1;
+}
+
+int pk_gpu_qwen_prefill(pk_gpu_qwen *g, uint32_t slot,
+                        const uint32_t *prompt, uint32_t P,
+                        const float *audio, uint32_t A,
+                        uint32_t *first_tok_out) {
+    if (!g) return -1;
+#ifdef PK_CUDA
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const int r = pk_cu_qwen_prefill((pk_cu_qwen *)g->impl, slot, prompt, P, audio, A, first_tok_out);
+        pk_cu_leave();
+        return r;
+    }
+#endif
+    (void)slot; (void)prompt; (void)P; (void)audio; (void)A; (void)first_tok_out;
+    return -1;
+}
+
+int pk_gpu_qwen_decode_step(pk_gpu_qwen *g, uint32_t n_run,
+                            const uint32_t *slots, const uint32_t *in_toks,
+                            const uint32_t *pos, uint32_t *out_toks) {
+    if (!g) return -1;
+#ifdef PK_CUDA
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const int r = pk_cu_qwen_decode_step((pk_cu_qwen *)g->impl, n_run, slots, in_toks, pos, out_toks);
+        pk_cu_leave();
+        return r;
+    }
+#endif
+    (void)n_run; (void)slots; (void)in_toks; (void)pos; (void)out_toks;
+    return -1;
+}
+
+int pk_gpu_qwen_align_pass(pk_gpu_qwen *g,
+                           const uint32_t *prompt, uint32_t P,
+                           const float *audio, uint32_t A,
+                           const uint32_t *ts_pos, uint32_t n_ts,
+                           uint32_t *pred_out) {
+    if (!g) return -1;
+#ifdef PK_CUDA
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const int r = pk_cu_qwen_align_pass((pk_cu_qwen *)g->impl, prompt, P, audio, A, ts_pos, n_ts, pred_out);
+        pk_cu_leave();
+        return r;
+    }
+#endif
+    (void)prompt; (void)P; (void)audio; (void)A; (void)ts_pos; (void)n_ts; (void)pred_out;
     return -1;
 }

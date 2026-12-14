@@ -542,6 +542,8 @@ void qw_slot_free(qw_slot *s) {
     qw_free(s->text);
     qw_free(s->lang);
     qw_free(s->words);
+    qw_free(s->audio);
+    qw_free(s->prompt);
     memset(s, 0, sizeof *s);
 }
 

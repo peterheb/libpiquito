@@ -159,7 +159,7 @@ pk_asr *pk_asr_new(const pk_model *m, int threads) {
         c->pool = c->qw->pool;
         c->nth = c->wide = c->qw->nth;
         c->fast = c->qw->fast_nth;
-        c->gpu_mode = PK_GPU_MODE_OFF;
+        c->gpu_mode = PK_GPU_MODE_AUTO;
         return c;
     }
     if (m->co) {                            /* its own engine, on its own pool */
@@ -193,10 +193,12 @@ const pk_model *pk_asr_model(const pk_asr *a) { return a->m; }
 void pk_asr_set_fast_mode(pk_asr *a, int on) { a->qb64 = on != 0; }
 
 int pk_asr_ensure_gpu(pk_asr *a) {
-    if (!a || a->qw || a->ane || a->qnn || a->gpu_mode == PK_GPU_MODE_OFF)
+    if (!a || a->ane || a->qnn || a->gpu_mode == PK_GPU_MODE_OFF)
         return 0;
     if (a->co)
         return pk_cohere_ensure_gpu(a->co);
+    if (a->qw)
+        return pk_qwen_ensure_gpu(a->qw);
     if (!a->gpu_tried) {
         a->gpu_tried = 1;
         a->gpu = pk_gpu_asr_open(a->m, a->gpu_mode, &a->gpu_info);
@@ -208,6 +210,12 @@ void pk_asr_drop_gpu(pk_asr *a, const char *reason) {
     if (!a) return;
     if (a->co) {
         pk_cohere_drop_gpu(a->co, reason);
+        return;
+    }
+    if (a->qw) {
+        pk_qwen_drop_gpu(a->qw, reason);
+        if (a->aligner)
+            pk_qwen_drop_gpu(a->aligner, reason);
         return;
     }
     if (a->gpu) {
@@ -222,9 +230,13 @@ void pk_asr_drop_gpu(pk_asr *a, const char *reason) {
 }
 
 int pk_asr_set_gpu(pk_asr *a, int mode) {
-    if (!a) return -1;
-    if (a->qw) return mode == PK_GPU_MODE_OFF ? 0 : -1;   /* Qwen runs on the CPU alone */
-    if (mode < 0 || mode > 2) return -1;
+    if (!a || mode < 0 || mode > 2) return -1;
+    if (a->qw) {
+        a->gpu_mode = mode;
+        if (a->aligner)
+            pk_qwen_set_gpu(a->aligner, mode);
+        return pk_qwen_set_gpu(a->qw, mode);
+    }
     if (a->co) {
         a->gpu_mode = mode;
         return pk_cohere_set_gpu(a->co, mode);
@@ -254,6 +266,8 @@ int pk_asr_gpu(const pk_asr *a, pk_gpu_info *out) {
     }
     if (a->co)
         return pk_cohere_gpu(a->co, out);
+    if (a->qw)
+        return pk_qwen_gpu(a->qw, out);
     if (a->gpu_mode == PK_GPU_MODE_OFF) {
         if (out) {
             memset(out, 0, sizeof *out);
@@ -587,6 +601,7 @@ int pk_asr_use_aligner(pk_asr *a, const pk_model *aligner, char *err, size_t err
                 snprintf(err, errlen, "out of memory");
             return -1;
         }
+        pk_qwen_set_gpu(al, a->gpu_mode);
     }
     pk_qwen_free(a->aligner);
     a->aligner = al;

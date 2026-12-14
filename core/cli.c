@@ -3546,8 +3546,8 @@ int main(int argc, char **argv) {
                     caps.word_times ? " with --no-align" : "");
             if (o.stream && !caps.streams)
                 bad("%s does not hear a recording as it arrives: --stream is not for it", pk_model_name(m));
-            if (caps.word_times == 2 && (o.dev > DEV_CPU || o.npu))
-                bad("%s runs on the CPU alone: with --cpu or no device named", pk_model_name(m));
+            if (caps.word_times == 2 && (o.dev == DEV_NPU || o.npu))
+                bad("%s has no NPU encoder: with --cpu, --gpu or no device named", pk_model_name(m));
             if (caps.max_chunk_s > 0 && o.max_chunk > caps.max_chunk_s)
                 bad("--max-chunk %g: %s hears %g s at most", o.max_chunk, pk_model_name(m), caps.max_chunk_s);
             rc = !strcmp(o.cmd, "bench") ? bench(&o, m)

@@ -69,6 +69,14 @@ typedef struct {
     CUfunction dec_cross_kv_pack;
     CUfunction dec_cross_attn_q8;
     CUfunction dec_argmax;
+
+    /* Qwen3-ASR / ForcedAligner decoder kernels */
+    CUfunction qw_embed_prompt;
+    CUfunction qw_prefill_kv_store;
+    CUfunction qw_prefill_attn_tf32_dk128;
+    CUfunction qw_dec_self_attn_g2;
+    CUfunction qw_gather_rows;
+    CUfunction qw_argmax_strided;
 } pk_cu_funcs;
 
 typedef struct pk_cu_ctx {
@@ -181,6 +189,7 @@ void       pk_cu_model_release(const pk_model *m);
 void       pk_cu_parakeet_release(const pk_model *m);
 void       pk_cu_diar_release(const pk_model *m);
 void       pk_cu_cohere_release(const pk_model *m);
+void       pk_cu_qwen_release(const pk_model *m);
 
 /* Parakeet Conformer encoder */
 typedef struct pk_cu_asr pk_cu_asr;
@@ -221,5 +230,24 @@ int           pk_cu_cohere_decode_admit(pk_cu_cohere *g, uint32_t slot,
 int           pk_cu_cohere_decode_step(pk_cu_cohere *g, uint32_t n_run,
                                        const uint32_t *slots, const uint32_t *in_toks,
                                        const uint32_t *pos, uint32_t *out_toks);
+
+/* Qwen3-ASR / ForcedAligner CUDA decoder */
+typedef struct pk_cu_qwen pk_cu_qwen;
+pk_cu_qwen *pk_cu_qwen_open(const pk_model *m, int mode, pk_gpu_info *info_out);
+void        pk_cu_qwen_free(pk_cu_qwen *g);
+int         pk_cu_qwen_info(const pk_cu_qwen *g, pk_gpu_info *out);
+int         pk_cu_qwen_decode_setup(pk_cu_qwen *g, uint32_t n_slots, uint32_t max_tokens);
+int         pk_cu_qwen_prefill(pk_cu_qwen *g, uint32_t slot,
+                               const uint32_t *prompt, uint32_t P,
+                               const float *audio, uint32_t A,
+                               uint32_t *first_tok_out);
+int         pk_cu_qwen_decode_step(pk_cu_qwen *g, uint32_t n_run,
+                                   const uint32_t *slots, const uint32_t *in_toks,
+                                   const uint32_t *pos, uint32_t *out_toks);
+int         pk_cu_qwen_align_pass(pk_cu_qwen *g,
+                                  const uint32_t *prompt, uint32_t P,
+                                  const float *audio, uint32_t A,
+                                  const uint32_t *ts_pos, uint32_t n_ts,
+                                  uint32_t *pred_out);
 
 #endif /* PK_CU_INTERNAL_H */

@@ -224,7 +224,7 @@ endif
 # of System32's nvcuda.dll.
 CUDA ?= $(if $(or $(filter Darwin,$(UNAME_S)),$(IS_ANDROID),$(if $(IS_64BIT),,32)),0,1)
 ifeq ($(CUDA),1)
-  LIB_OBJ += gpu/cu_device.o gpu/cu_parakeet.o gpu/cu_diar.o gpu/cu_cohere.o
+  LIB_OBJ += gpu/cu_device.o gpu/cu_parakeet.o gpu/cu_diar.o gpu/cu_cohere.o gpu/cu_qwen.o
   CFLAGS  += -DPK_CUDA
   ifeq ($(filter MINGW% MSYS% UCRT% CLANG% Darwin,$(UNAME_S)),)
     ifneq ($(VULKAN),1)

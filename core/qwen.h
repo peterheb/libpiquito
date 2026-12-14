@@ -13,6 +13,7 @@
 #ifndef PK_QWEN_H
 #define PK_QWEN_H
 
+#include "gpu.h"
 #include "model.h"
 #include "passes.h"
 #include "pool.h"
@@ -49,6 +50,11 @@ int      pk_model_is_qwen(const pk_model *m);
 int      pk_qwen_is_aligner(const pk_model *m);
 pk_qwen *pk_qwen_new(const pk_model *m, int threads);   /* threads 0: one a core of every kind but the slowest */
 void     pk_qwen_free(pk_qwen *q);
+int      pk_qwen_set_gpu(pk_qwen *q, int mode);
+int      pk_qwen_gpu(const pk_qwen *q, pk_gpu_info *out);
+int      pk_qwen_gpu_open(pk_qwen *q, pk_gpu_info *out);
+int      pk_qwen_ensure_gpu(pk_qwen *q);
+void     pk_qwen_drop_gpu(pk_qwen *q, const char *reason);
 
 /* One chunk through the recognizer: how many ids, *ids good until the next
  * call on q; -1 out of memory. The low level: what transformers' generate gives
@@ -116,6 +122,13 @@ typedef struct {
     pk_qwen_word *words;
     size_t words_cap;
     long nw;
+    /* stashed encoded audio & prompt for main-thread GPU prefill / align */
+    float *audio;
+    size_t audio_cap;
+    uint32_t A;
+    uint32_t *prompt;
+    size_t prompt_cap;
+    size_t P;
 } qw_slot;
 
 typedef struct {
@@ -194,6 +207,12 @@ struct pk_qwen {
     /* persistent batched-decoding slot pool */
     qw_slot *slots;
     int n_slots;
+
+    /* optional CUDA decoder (ASR or ForcedAligner) */
+    pk_gpu_qwen *gpu;
+    int gpu_mode;
+    int gpu_tried;
+    pk_gpu_info gpu_info;
 };
 
 /* 64-byte aligned allocation: posix_memalign / _aligned_malloc */

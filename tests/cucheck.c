@@ -1307,6 +1307,316 @@ static void test_cohere_dec(pk_cu_ctx *c) {
     }
 }
 
+/* --------------------------------------------------- Qwen3 decoder --- */
+
+static void test_qwen_dec(pk_cu_ctx *c) {
+    /* 1. qw_embed_prompt (Q8 embedding + spliced audio frames + RoPE, bit-exact) */
+    {
+        uint32_t V = 128, H = 128, HD = 128, P = 19, A = 7, pos0 = 5;
+        int8_t *wq = xmalloc((size_t)V * H);
+        float  *ws = xmalloc(V * sizeof(float));
+        float  *rope = xmalloc((HD / 2u) * sizeof(float));
+        float  *F = xmalloc((V + HD / 2u) * sizeof(float));
+        float  *audio = xmalloc((size_t)A * H * sizeof(float));
+        uint32_t prompt[19], aidx[19];
+        for (size_t i = 0; i < (size_t)V * H; i++) wq[i] = (int8_t)((int)(rnd32() % 255u) - 127);
+        for (uint32_t i = 0; i < V; i++) ws[i] = frand(0.05f);
+        for (uint32_t i = 0; i < HD / 2u; i++) rope[i] = powf(1e6f, -2.0f * (float)i / (float)HD);
+        memcpy(F, ws, V * sizeof(float));
+        memcpy(F + V, rope, (HD / 2u) * sizeof(float));
+        for (size_t i = 0; i < (size_t)A * H; i++) audio[i] = frand(2.0f);
+        uint32_t an = 0;
+        for (uint32_t t = 0; t < P; t++) {
+            prompt[t] = rnd32() % V;
+            if (t >= 4 && t < 4 + A) aidx[t] = an++;
+            else                     aidx[t] = UINT32_MAX;
+        }
+        float *ref_h = xmalloc((size_t)P * H * sizeof(float));
+        float *ref_c = xmalloc((size_t)P * (HD / 2u) * sizeof(float));
+        float *ref_s = xmalloc((size_t)P * (HD / 2u) * sizeof(float));
+        for (uint32_t t = 0; t < P; t++) {
+            if (aidx[t] != UINT32_MAX) {
+                memcpy(ref_h + (size_t)t * H, audio + (size_t)aidx[t] * H, H * sizeof(float));
+            } else {
+                uint32_t r = prompt[t], pan = r / 16u, loc = r % 16u;
+                const int8_t *pp = wq + (size_t)pan * H * 16u;
+                for (uint32_t k = 0; k < H; k++)
+                    ref_h[(size_t)t * H + k] = (float)pp[(k / 4u) * 64u + loc * 4u + (k % 4u)] * ws[r];
+            }
+            for (uint32_t i = 0; i < HD / 2u; i++)
+                pk_sincosf((float)(pos0 + t) * rope[i], &ref_s[(size_t)t * (HD / 2u) + i],
+                           &ref_c[(size_t)t * (HD / 2u) + i]);
+        }
+        pk_cu_buf bw, bf, bp, ba, bau, bh, bc, bs;
+        pk_cu_buf_alloc(c, &bw,  (size_t)V * H);
+        pk_cu_buf_alloc(c, &bf,  (V + HD / 2u) * sizeof(float));
+        pk_cu_buf_alloc(c, &bp,  sizeof prompt);
+        pk_cu_buf_alloc(c, &ba,  sizeof aidx);
+        pk_cu_buf_alloc(c, &bau, (size_t)A * H * sizeof(float));
+        pk_cu_buf_alloc(c, &bh,  (size_t)P * H * sizeof(float));
+        pk_cu_buf_alloc(c, &bc,  (size_t)P * (HD / 2u) * sizeof(float));
+        pk_cu_buf_alloc(c, &bs,  (size_t)P * (HD / 2u) * sizeof(float));
+        pk_cu_upload(c, bw.ptr,  wq, (size_t)V * H);
+        pk_cu_upload(c, bf.ptr,  F,  (V + HD / 2u) * sizeof(float));
+        pk_cu_upload(c, bp.ptr,  prompt, sizeof prompt);
+        pk_cu_upload(c, ba.ptr,  aidx,   sizeof aidx);
+        pk_cu_upload(c, bau.ptr, audio,  (size_t)A * H * sizeof(float));
+        uint32_t ew = 0, ews = 0, ro = V, isf = 0;
+        void *p[16] = { &bw.ptr, &bf.ptr, &bp.ptr, &ba.ptr, &bau.ptr,
+                        &bh.ptr, &bc.ptr, &bs.ptr,
+                        &P, &H, &HD, &pos0, &ew, &ews, &ro, &isf };
+        c->cuLaunchKernel(c->fn.qw_embed_prompt, P, 1, 1, 256, 1, 1, 0, c->xfer_stream, p, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        float *gh = xmalloc((size_t)P * H * sizeof(float));
+        float *gc = xmalloc((size_t)P * (HD / 2u) * sizeof(float));
+        float *gs = xmalloc((size_t)P * (HD / 2u) * sizeof(float));
+        pk_cu_download(c, gh, bh.ptr, (size_t)P * H * sizeof(float));
+        pk_cu_download(c, gc, bc.ptr, (size_t)P * (HD / 2u) * sizeof(float));
+        pk_cu_download(c, gs, bs.ptr, (size_t)P * (HD / 2u) * sizeof(float));
+        check_exact("qw_embed_prompt h",   gh, ref_h, (size_t)P * H * sizeof(float));
+        check_exact("qw_embed_prompt cos", gc, ref_c, (size_t)P * (HD / 2u) * sizeof(float));
+        check_exact("qw_embed_prompt sin", gs, ref_s, (size_t)P * (HD / 2u) * sizeof(float));
+        pk_cu_buf_free(c, &bw); pk_cu_buf_free(c, &bf); pk_cu_buf_free(c, &bp);
+        pk_cu_buf_free(c, &ba); pk_cu_buf_free(c, &bau); pk_cu_buf_free(c, &bh);
+        pk_cu_buf_free(c, &bc); pk_cu_buf_free(c, &bs);
+        free(wq); free(ws); free(rope); free(F); free(audio);
+        free(ref_h); free(ref_c); free(ref_s); free(gh); free(gc); free(gs);
+    }
+
+    /* 2. qw_prefill_kv_store + qw_prefill_attn_tf32_dk128 (causal GQA, multiple T) */
+    const uint32_t ts_cases[] = { 1, 15, 16, 17, 37, 100 };
+    for (size_t ci = 0; ci < sizeof ts_cases / sizeof ts_cases[0]; ci++) {
+        uint32_t T = ts_cases[ci], QH = 4, KH = 2, HD = 128, DL = 2, MT = 128;
+        uint32_t Qdim = QH * HD, Kdim = KH * HD, nb = Qdim / 32u;
+        uint32_t slot = 1, layer = 1, pos0 = 0;
+        float eps = 1e-6f, scale = 1.0f / sqrtf((float)HD);
+
+        float *Q    = xmalloc((size_t)T * Qdim * sizeof(float));
+        float *K    = xmalloc((size_t)T * Kdim * sizeof(float));
+        float *V    = xmalloc((size_t)T * Kdim * sizeof(float));
+        float *par  = xmalloc(2u * HD * sizeof(float));
+        float *cosr = xmalloc((size_t)T * (HD / 2u) * sizeof(float));
+        float *sinr = xmalloc((size_t)T * (HD / 2u) * sizeof(float));
+        for (size_t i = 0; i < (size_t)T * Qdim; i++) Q[i] = frand(1.2f);
+        for (size_t i = 0; i < (size_t)T * Kdim; i++) { K[i] = frand(1.2f); V[i] = frand(1.2f); }
+        for (uint32_t i = 0; i < 2u * HD; i++) par[i] = frand(1.0f) + 1.0f;
+        for (uint32_t t = 0; t < T; t++)
+            for (uint32_t i = 0; i < HD / 2u; i++) {
+                float f = powf(1e6f, -2.0f * (float)i / (float)HD);
+                pk_sincosf((float)t * f, &sinr[t * (HD / 2u) + i], &cosr[t * (HD / 2u) + i]);
+            }
+
+        /* CPU reference: QK RMSNorm + RoPE + causal GQA attention */
+        float *Qr = xmalloc((size_t)T * Qdim * sizeof(float));
+        float *Kr = xmalloc((size_t)T * Kdim * sizeof(float));
+        memcpy(Qr, Q, (size_t)T * Qdim * sizeof(float));
+        memcpy(Kr, K, (size_t)T * Kdim * sizeof(float));
+        for (uint32_t t = 0; t < T; t++) {
+            const float *cc = cosr + t * (HD / 2u), *ss = sinr + t * (HD / 2u);
+            for (uint32_t h = 0; h < QH; h++) {
+                float *x = Qr + (size_t)t * Qdim + h * HD;
+                kr->rmsnorm(x, HD, x, HD, 1, HD, par, eps);
+                for (uint32_t i = 0; i < HD / 2u; i++) {
+                    float a = x[i], b = x[i + HD / 2u];
+                    x[i] = a * cc[i] - b * ss[i];
+                    x[i + HD / 2u] = b * cc[i] + a * ss[i];
+                }
+            }
+            for (uint32_t h = 0; h < KH; h++) {
+                float *x = Kr + (size_t)t * Kdim + h * HD;
+                kr->rmsnorm(x, HD, x, HD, 1, HD, par + HD, eps);
+                for (uint32_t i = 0; i < HD / 2u; i++) {
+                    float a = x[i], b = x[i + HD / 2u];
+                    x[i] = a * cc[i] - b * ss[i];
+                    x[i + HD / 2u] = b * cc[i] + a * ss[i];
+                }
+            }
+        }
+        float *ref_o = xmalloc((size_t)T * Qdim * sizeof(float));
+        float *sc = xmalloc(T * sizeof(float));
+        for (uint32_t qh = 0; qh < QH; qh++) {
+            uint32_t kh = qh / (QH / KH);
+            for (uint32_t i = 0; i < T; i++) {
+                const float *qi = Qr + (size_t)i * Qdim + qh * HD;
+                for (uint32_t j = 0; j <= i; j++) {
+                    const float *kj = Kr + (size_t)j * Kdim + kh * HD;
+                    float dot = 0.0f;
+                    for (uint32_t d = 0; d < HD; d++) dot = pk_fmaf(qi[d], kj[d], dot);
+                    sc[j] = dot;
+                }
+                kr->softmax(sc, i + 1u, scale);
+                float *oi = ref_o + (size_t)i * Qdim + qh * HD;
+                for (uint32_t d = 0; d < HD; d++) {
+                    float acc = 0.0f;
+                    for (uint32_t j = 0; j <= i; j++)
+                        acc = pk_fmaf(sc[j], V[(size_t)j * Kdim + kh * HD + d], acc);
+                    oi[d] = acc;
+                }
+            }
+        }
+        free(sc);
+
+        size_t kv_bytes = (size_t)2u * DL * KH * MT * HD * sizeof(float);
+        pk_cu_buf bq, bk, bv, bpar, bc, bs, bsk, bsv, bo, bau, bad;
+        pk_cu_buf_alloc(c, &bq,   (size_t)T * Qdim * sizeof(float));
+        pk_cu_buf_alloc(c, &bk,   (size_t)T * Kdim * sizeof(float));
+        pk_cu_buf_alloc(c, &bv,   (size_t)T * Kdim * sizeof(float));
+        pk_cu_buf_alloc(c, &bpar, 2u * HD * sizeof(float));
+        pk_cu_buf_alloc(c, &bc,   (size_t)T * (HD / 2u) * sizeof(float));
+        pk_cu_buf_alloc(c, &bs,   (size_t)T * (HD / 2u) * sizeof(float));
+        pk_cu_buf_alloc(c, &bsk,  kv_bytes);
+        pk_cu_buf_alloc(c, &bsv,  kv_bytes);
+        pk_cu_buf_alloc(c, &bo,   (size_t)T * Qdim * sizeof(float));
+        pk_cu_buf_alloc(c, &bau,  (size_t)T * Qdim);
+        pk_cu_buf_alloc(c, &bad,  (size_t)T * nb * sizeof(float));
+        pk_cu_upload(c, bq.ptr,   Q,    (size_t)T * Qdim * sizeof(float));
+        pk_cu_upload(c, bk.ptr,   K,    (size_t)T * Kdim * sizeof(float));
+        pk_cu_upload(c, bv.ptr,   V,    (size_t)T * Kdim * sizeof(float));
+        pk_cu_upload(c, bpar.ptr, par,  2u * HD * sizeof(float));
+        pk_cu_upload(c, bc.ptr,   cosr, (size_t)T * (HD / 2u) * sizeof(float));
+        pk_cu_upload(c, bs.ptr,   sinr, (size_t)T * (HD / 2u) * sizeof(float));
+
+        uint32_t qno = 0, kno = HD;
+        void *pkv[20] = { &bq.ptr, &bk.ptr, &bv.ptr, &bsk.ptr, &bsv.ptr, &bpar.ptr,
+                          &bc.ptr, &bs.ptr, &T, &slot, &layer, &DL, &QH, &KH, &HD, &MT,
+                          &pos0, &qno, &kno, &eps };
+        c->cuLaunchKernel(c->fn.qw_prefill_kv_store, QH + KH, T, 1, 128, 1, 1, 0, c->xfer_stream, pkv, NULL);
+
+        CUdeviceptr zptr = 0;
+        void *paf[10] = { &bq.ptr, &bk.ptr, &bv.ptr, &bo.ptr, &zptr, &zptr, &T, &QH, &KH, &scale };
+        c->cuLaunchKernel(c->fn.qw_prefill_attn_tf32_dk128, QH, (T + 15u) / 16u, 1,
+                          32, 1, 1, 0, c->xfer_stream, paf, NULL);
+        void *paq[10] = { &bq.ptr, &bk.ptr, &bv.ptr, &bo.ptr, &bau.ptr, &bad.ptr, &T, &QH, &KH, &scale };
+        c->cuLaunchKernel(c->fn.qw_prefill_attn_tf32_dk128, QH, (T + 15u) / 16u, 1,
+                          32, 1, 1, 0, c->xfer_stream, paq, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+
+        float  *got_o = xmalloc((size_t)T * Qdim * sizeof(float));
+        int8_t *gq    = xmalloc((size_t)T * Qdim);
+        float  *gd    = xmalloc((size_t)T * nb * sizeof(float));
+        float  *got_q = xmalloc((size_t)T * Qdim * sizeof(float));
+        pk_cu_download(c, got_o, bo.ptr,  (size_t)T * Qdim * sizeof(float));
+        pk_cu_download(c, gq,    bau.ptr, (size_t)T * Qdim);
+        pk_cu_download(c, gd,    bad.ptr, (size_t)T * nb * sizeof(float));
+        for (uint32_t t = 0; t < T; t++)
+            for (uint32_t b = 0; b < nb; b++)
+                for (uint32_t i = 0; i < 32u; i++)
+                    got_q[(size_t)t * Qdim + b * 32u + i] = (float)gq[(size_t)t * Qdim + b * 32u + i] * gd[(size_t)t * nb + b];
+
+        char lbl[96];
+        snprintf(lbl, sizeof lbl, "qw_prefill_attn_tf32 T=%u f32", T);
+        check_close(lbl, got_o, ref_o, (size_t)T * Qdim, 2e-3f, 5e-3f);
+        snprintf(lbl, sizeof lbl, "qw_prefill_attn_tf32 T=%u q8", T);
+        check_close(lbl, got_q, ref_o, (size_t)T * Qdim, 2e-2f, 3e-2f);
+
+        /* Also test SK == NULL mode (ForcedAligner) + qw_dec_self_attn_g2 against stored KV! */
+        if (T == 37) {
+            void *pkv0[20] = { &bq.ptr, &bk.ptr, &bv.ptr, &zptr, &zptr, &bpar.ptr,
+                               &bc.ptr, &bs.ptr, &T, &slot, &layer, &DL, &QH, &KH, &HD, &MT,
+                               &pos0, &qno, &kno, &eps };
+            c->cuLaunchKernel(c->fn.qw_prefill_kv_store, QH + KH, T, 1, 128, 1, 1, 0, c->xfer_stream, pkv0, NULL);
+
+            /* Test qw_dec_self_attn_g2 over the KV cache populated above on 3 positions: 0, 6, 36 */
+            uint32_t n_run = 3;
+            uint32_t sls[3] = { slot, slot, slot }, poss[3] = { 0, 6, 36 };
+            float *Qd = xmalloc((size_t)n_run * Qdim * sizeof(float));
+            float *rd = xmalloc((size_t)n_run * Qdim * sizeof(float));
+            for (uint32_t r = 0; r < n_run; r++) {
+                memcpy(Qd + (size_t)r * Qdim, Qr + (size_t)poss[r] * Qdim, Qdim * sizeof(float));
+                memcpy(rd + (size_t)r * Qdim, ref_o + (size_t)poss[r] * Qdim, Qdim * sizeof(float));
+            }
+            pk_cu_buf bqd, bsl, bpos, bdu, bdd;
+            pk_cu_buf_alloc(c, &bqd,  (size_t)n_run * Qdim * sizeof(float));
+            pk_cu_buf_alloc(c, &bsl,  sizeof sls);
+            pk_cu_buf_alloc(c, &bpos, sizeof poss);
+            pk_cu_buf_alloc(c, &bdu,  (size_t)n_run * Qdim);
+            pk_cu_buf_alloc(c, &bdd,  (size_t)n_run * nb * sizeof(float));
+            pk_cu_upload(c, bqd.ptr,  Qd,   (size_t)n_run * Qdim * sizeof(float));
+            pk_cu_upload(c, bsl.ptr,  sls,  sizeof sls);
+            pk_cu_upload(c, bpos.ptr, poss, sizeof poss);
+            void *pda[13] = { &bqd.ptr, &bsk.ptr, &bsv.ptr, &bdu.ptr, &bdd.ptr,
+                              &bsl.ptr, &bpos.ptr, &layer, &DL, &QH, &KH, &MT, &scale };
+            c->cuLaunchKernel(c->fn.qw_dec_self_attn_g2, KH, n_run, 1, 256, 1, 1, 0, c->xfer_stream, pda, NULL);
+            pk_cu_stream_sync(c, c->xfer_stream);
+
+            int8_t *dq  = xmalloc((size_t)n_run * Qdim);
+            float  *dd  = xmalloc((size_t)n_run * nb * sizeof(float));
+            float  *do_ = xmalloc((size_t)n_run * Qdim * sizeof(float));
+            pk_cu_download(c, dq, bdu.ptr, (size_t)n_run * Qdim);
+            pk_cu_download(c, dd, bdd.ptr, (size_t)n_run * nb * sizeof(float));
+            for (uint32_t r = 0; r < n_run; r++)
+                for (uint32_t b = 0; b < nb; b++)
+                    for (uint32_t i = 0; i < 32u; i++)
+                        do_[(size_t)r * Qdim + b * 32u + i] = (float)dq[(size_t)r * Qdim + b * 32u + i] * dd[(size_t)r * nb + b];
+            check_close("qw_dec_self_attn_g2 pos=0,6,36", do_, rd, (size_t)n_run * Qdim, 2e-2f, 3e-2f);
+            pk_cu_buf_free(c, &bqd); pk_cu_buf_free(c, &bsl); pk_cu_buf_free(c, &bpos);
+            pk_cu_buf_free(c, &bdu); pk_cu_buf_free(c, &bdd);
+            free(Qd); free(rd); free(dq); free(dd); free(do_);
+        }
+
+        pk_cu_buf_free(c, &bq); pk_cu_buf_free(c, &bk); pk_cu_buf_free(c, &bv);
+        pk_cu_buf_free(c, &bpar); pk_cu_buf_free(c, &bc); pk_cu_buf_free(c, &bs);
+        pk_cu_buf_free(c, &bsk); pk_cu_buf_free(c, &bsv); pk_cu_buf_free(c, &bo);
+        pk_cu_buf_free(c, &bau); pk_cu_buf_free(c, &bad);
+        free(Q); free(K); free(V); free(par); free(cosr); free(sinr);
+        free(Qr); free(Kr); free(ref_o); free(got_o); free(gq); free(gd); free(got_q);
+    }
+
+    /* 3. qw_gather_rows (exact) */
+    {
+        uint32_t P = 41, N = 11, H = 1024;
+        float *in  = xmalloc((size_t)P * H * sizeof(float));
+        float *ref = xmalloc((size_t)N * H * sizeof(float));
+        float *got = xmalloc((size_t)N * H * sizeof(float));
+        uint32_t idx[11] = { 0, 3, 7, 12, 13, 19, 25, 30, 31, 39, 40 };
+        for (size_t i = 0; i < (size_t)P * H; i++) in[i] = frand(3.0f);
+        for (uint32_t i = 0; i < N; i++) memcpy(ref + (size_t)i * H, in + (size_t)idx[i] * H, H * sizeof(float));
+        pk_cu_buf bi, bx, bo;
+        pk_cu_buf_alloc(c, &bi, (size_t)P * H * sizeof(float));
+        pk_cu_buf_alloc(c, &bx, sizeof idx);
+        pk_cu_buf_alloc(c, &bo, (size_t)N * H * sizeof(float));
+        pk_cu_upload(c, bi.ptr, in, (size_t)P * H * sizeof(float));
+        pk_cu_upload(c, bx.ptr, idx, sizeof idx);
+        void *p[5] = { &bi.ptr, &bx.ptr, &bo.ptr, &N, &H };
+        c->cuLaunchKernel(c->fn.qw_gather_rows, N, 1, 1, 256, 1, 1, 0, c->xfer_stream, p, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, got, bo.ptr, (size_t)N * H * sizeof(float));
+        check_exact("qw_gather_rows", got, ref, (size_t)N * H * sizeof(float));
+        pk_cu_buf_free(c, &bi); pk_cu_buf_free(c, &bx); pk_cu_buf_free(c, &bo);
+        free(in); free(ref); free(got);
+    }
+
+    /* 4. qw_argmax_strided (exact, including padded tail > all real values & ties) */
+    {
+        uint32_t N = 5, lstride = 5008, nc = 5000;
+        float *logits = xmalloc((size_t)N * lstride * sizeof(float));
+        uint32_t ref[5], got[5];
+        for (uint32_t r = 0; r < N; r++) {
+            float *row = logits + (size_t)r * lstride;
+            for (uint32_t j = 0; j < nc; j++) row[j] = (r == 1) ? (-10.0f - frand(5.0f)) : frand(5.0f);
+            /* Zero-padded tail is strictly greater than all real values on row 1 */
+            for (uint32_t j = nc; j < lstride; j++) row[j] = 0.0f;
+            if (r == 2) { row[1234] = 99.0f; row[4321] = 99.0f; } /* first-max tiebreak */
+            if (r == 3) { row[nc - 1] = 100.0f; }                 /* last valid col */
+            if (r == 4) { row[0] = 100.0f; }                      /* first valid col */
+            uint32_t best = 0;
+            for (uint32_t j = 1; j < nc; j++) if (row[j] > row[best]) best = j;
+            ref[r] = best;
+        }
+        pk_cu_buf bl, bo;
+        pk_cu_buf_alloc(c, &bl, (size_t)N * lstride * sizeof(float));
+        pk_cu_buf_alloc(c, &bo, sizeof got);
+        pk_cu_upload(c, bl.ptr, logits, (size_t)N * lstride * sizeof(float));
+        void *p[5] = { &bl.ptr, &bo.ptr, &N, &lstride, &nc };
+        c->cuLaunchKernel(c->fn.qw_argmax_strided, N, 1, 1, 256, 1, 1, 0, c->xfer_stream, p, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, got, bo.ptr, sizeof got);
+        check_exact("qw_argmax_strided", got, ref, sizeof got);
+        pk_cu_buf_free(c, &bl); pk_cu_buf_free(c, &bo);
+        free(logits);
+    }
+}
+
 static void check_that(const char *what, int ok) {
     g_cases++;
     if (!ok) {
@@ -1384,6 +1694,7 @@ int main(void) {
     test_layernorm(c);
     test_conv_pos_diar(c);
     test_cohere_dec(c);
+    test_qwen_dec(c);
     test_caller_context(c);
 
     if (g_fail) {
