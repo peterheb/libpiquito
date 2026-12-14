@@ -18,7 +18,8 @@ typedef struct {
 } ed_part;
 
 enum { ED_CPU, ED_COREML, ED_QNN };
-enum { ED_TRANSCRIBE, ED_DIARIZE, ED_EMBED };
+/* ED_ALIGN: a forced aligner, the word times of a recognizer that names it */
+enum { ED_TRANSCRIBE, ED_DIARIZE, ED_EMBED, ED_ALIGN };
 /* stable: offered and chosen by default. preview: listed by piquito-c
  * models --all, and run only when named */
 enum { ED_STABLE, ED_PREVIEW };
@@ -65,10 +66,13 @@ typedef struct {
 
 typedef struct {
     const char *name, *about;
-    int task, status;                 /* ED_TRANSCRIBE, ED_DIARIZE or ED_EMBED; ED_STABLE or ED_PREVIEW */
+    int task, status;                 /* ED_TRANSCRIBE, ED_DIARIZE, ED_EMBED or ED_ALIGN; ED_STABLE or ED_PREVIEW */
     const char *needs;                /* the lowest libpiquito that loads its files; NULL: any */
     const ed_edition *editions;
     int n_editions;
+    const char *word_times_from;      /* the aligner a recognizer's word times are from
+                                         (pk_asr_use_aligner), a model of this catalog;
+                                         NULL: its own */
     const char *by;                   /* who the model is by: its vendor */
     const char *released;             /* the day or month its checkpoint was published,
                                          "2025-08" or "2025-08-14"; NULL: not written */
@@ -211,6 +215,10 @@ double ed_everyday(const ed_model *m, const char *language);
 
 /* Whether m is offered for language: listed, and not withheld. 1 or 0 */
 int ed_offers(const ed_model *m, const char *language);
+
+/* The aligner m's word times are from, of catalog's n models: NULL where
+ * they are its own, or the catalog has none of that name. */
+const ed_model *ed_aligner(const ed_model *catalog, int n, const ed_model *m);
 
 /* m's row for a language, or NULL */
 const ed_measured *ed_row(const ed_model *m, const char *language);

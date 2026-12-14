@@ -2,7 +2,8 @@
  * Silero VAD that cuts long recordings into its input, in one file, with a
  * table saying where every number in it came from; or a diarizer's, the
  * "sortformer" architecture, or a speaker embedder's, "redimnet2", or a
- * Cohere Transcribe 2 model's, "cohere-asr", each at the end. Plain C11;
+ * Cohere Transcribe 2 model's, "cohere-asr", or a Qwen3-ASR model's,
+ * "qwen3-asr", each at the end. Plain C11;
  * tools/piquito_tools/pkf.py mirrors these structs and writes the file.
  *
  *   [pk_header]                      256 bytes
@@ -287,6 +288,48 @@
  *                                     apart; one in none is 0, kept
  *   align.compose [n][3] i32          a character and the mark after it, and the one
  *                                     character NFC makes of them; sorted; ends 0 0 0
+ * ----------------------------------------------------- arch "qwen3-asr" --
+ *
+ * Qwen3-ASR and Qwen3-ForcedAligner (core/qwen.h; the experiment's own
+ * branch). The same header, tables and validation, with its own params
+ * (core/model.c, bind_qwen, lists them) and these differences:
+ *
+ * A piece is raw bytes, which may hold a NUL and need not be UTF-8 alone:
+ * byte-level BPE cuts characters across tokens. There is no punctuation.
+ * Ids no token uses are empty pieces of type PK_PIECE_UNUSED. Its metadata
+ * says its `languages`, `license`, `source_sha256` and `pktito_min`, as a
+ * "cohere-asr" file's does, and a file without one of them is refused; the
+ * languages are codes ("zh,en,yue"), which core/qwen.c's QW_LANG turns
+ * into the names Qwen's prompt says them by.
+ *
+ * A matrix is PK_Q8 as above, or PK_F32 in pk_k_gemm_f32's panels, W(k, r)
+ * at ((r / 16) cols + k) 16 + r % 16 (tools/piquito_tools/qwen.py, --f32).
+ *
+ * D = enc_d, F = enc_ff, O = enc_out, C = sub_channels, M = n_mels,
+ * H = dec_hidden, P = dec_mlp, Q = dec_heads * dec_head_dim, K =
+ * dec_kv_heads * dec_head_dim, V = vocab, B = n_fft/2 + 1:
+ *
+ *   mel.fb [M][B] f32                the filterbank
+ *   mel.dft [2B, up to 16][n_fft]    Hann window times cos and -sin, panels
+ *   enc.conv0.w [C][9], .b [C] f32   3x3 stride 2 from one channel
+ *   enc.conv1.w [C][9C] mat, .b [C]  3x3 stride 2 as a matrix over its taps,
+ *   enc.conv2.w [C][9C] mat, .b [C]  time-major, then channels
+ *   enc.out [D][M/8 C] mat           frequency-major, then channels
+ *   enc.pos [13][D] f32              the sinusoids of a second's 13 frames
+ *   enc.l<i>.n1.w, .b  .n2.w, .b [D] the layer norms
+ *   enc.l<i>.q, .k, .v, .o [D][D] mat, each with .b [D]
+ *   enc.l<i>.fc1 [F][D], .fc2 [D][F] mat, each with .b
+ *   enc.post.w, .b [D]  enc.proj1 [D][D] mat, .b  enc.proj2 [O][D] mat, .b
+ *   dec.embed [V][H] q8              embed_tokens
+ *   dec.lm [V][H] mat                lm_head where it is not one int8 matrix
+ *                                    with dec.embed; the aligner's is its
+ *                                    classes, zero rows up to a multiple of 16
+ *   dec.l<i>.in, .post [H]  .qn, .kn [dec_head_dim] f32    the RMS norms' weights
+ *   dec.l<i>.q [Q][H], .k, .v [K][H], .o [H][Q] mat
+ *   dec.l<i>.gate, .up [P][H], .down [H][P] mat
+ *   dec.norm [H], dec.rope [dec_head_dim / 2] f32
+ *   tok.merges [n_merges][3] u32     BPE: left, right, merged id, by rank
+ *   vad.*                            as above; absent from an aligner
  */
 #ifndef PK_PKF_H
 #define PK_PKF_H
@@ -301,7 +344,7 @@
 #define PK_QR       16            /* rows in a q8 panel */
 #define PK_QG       4             /* inputs in a q8 group */
 
-enum { PK_F32 = 0, PK_Q8 = 1, PK_I32 = 2, PK_BF16 = 3, PK_NTYPES };
+enum { PK_F32 = 0, PK_Q8 = 1, PK_I32 = 2, PK_BF16 = 3, PK_U32 = 4, PK_NTYPES };
 enum { PK_PARAM_U32 = 0, PK_PARAM_I32 = 1, PK_PARAM_F32 = 2 };
 enum { PK_PIECE_NORMAL = 1, PK_PIECE_UNKNOWN = 2, PK_PIECE_CONTROL = 3,
        PK_PIECE_USER = 4, PK_PIECE_UNUSED = 5,
@@ -329,11 +372,12 @@ typedef struct {
 
 typedef struct {
     char     name[PK_NAME];       /* NUL-terminated, NUL-padded */
-    uint32_t type;                /* PK_F32, PK_Q8, or in a "cohere-asr" file PK_I32 or PK_BF16 */
+    uint32_t type;                /* PK_F32, PK_Q8, in a "cohere-asr" file PK_I32 or PK_BF16,
+                                     in a "qwen3-asr" file PK_U32 */
     uint32_t ndim;                /* 1 or 2 */
     uint32_t dims[2];             /* rows, cols; cols is 1 when ndim is 1 */
     uint64_t offset;              /* from the start of the file, PK_ALIGN-aligned */
-    uint64_t bytes;               /* 4 rows cols for f32 and i32, rows cols for q8, 2 for bf16 */
+    uint64_t bytes;               /* 4 rows cols for f32, i32 and u32, rows cols for q8, 2 for bf16 */
     uint64_t reserved[2];         /* zero */
 } pk_tensor;
 

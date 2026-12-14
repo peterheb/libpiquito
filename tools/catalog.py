@@ -23,8 +23,9 @@ holds choose()'s rules to:
 
 A model has:
 - a name;
-- its task: transcribe, diarize or embed (a speaker embedder: a voice as
-  numbers, piquito-c embed);
+- its task: transcribe, diarize, embed (a speaker embedder: a voice as
+  numbers, piquito-c embed) or align (a forced aligner: the word times of
+  a recognizer that names it in word_times.from, pk_asr_use_aligner);
 - its status: stable, offered by default, or preview, which piquito-c
   models --all lists and piquito-c runs only when it is named;
 - what it needs: the lowest libpiquito that loads its files (absent: any);
@@ -65,8 +66,10 @@ the rates and the block from the set's aggregate table, never a hand.
 The rules:
 - A transcriber has one CPU edition, its whole .pkf named after it. Every
   other edition is the model's slim file and an encoder: a Core ML archive
-  (.mlmodelc.aar) or a QNN graph (.qnn). A diarizer and an embedder have
-  the CPU edition alone.
+  (.mlmodelc.aar) or a QNN graph (.qnn). A diarizer, an embedder and an
+  aligner have the CPU edition alone.
+- A transcriber's word_times.from is an aligner of this catalog, of its
+  own family where both say theirs.
 - An edition's id appears in its model once.
 - A file is its bytes and a SHA-256, the same wherever its name appears.
 - A QNN chip is five numbers, with the systems it runs on. A QNN edition
@@ -109,8 +112,9 @@ CATALOGS = [  # (source, C file, the C names' prefix)
 ]
 MODELS = TOP / "models"
 SYSTEMS = {"android", "windows", "linux", "macos", "ios"}
-TASKS = ("transcribe", "diarize", "embed")
+TASKS = ("transcribe", "diarize", "embed", "align")
 VOICES = {"diarize": "a diarizer", "embed": "an embedder"}  # the tasks that hear voices
+CPU_ONLY = {**VOICES, "align": "an aligner"}  # the tasks with the CPU's edition alone
 STATUSES = ("stable", "preview")
 CHANGES = ("int8",)
 PKF_MAGIC = b"PKF\x01"
@@ -296,8 +300,25 @@ def check(d, src, langs):
         kinds = [e["runtime"]["kind"] for e in m["editions"]]
         if kinds.count("cpu") != 1:
             fail(f"{name}: not one CPU edition")
-        if m["task"] in VOICES and kinds != ["cpu"]:
-            fail(f"{name}: {VOICES[m['task']]}'s one edition is the CPU's")
+        if m["task"] in CPU_ONLY and kinds != ["cpu"]:
+            fail(f"{name}: {CPU_ONLY[m['task']]}'s one edition is the CPU's")
+        if "word_times" in m:
+            frm = (
+                m["word_times"].get("from")
+                if isinstance(m["word_times"], dict)
+                else None
+            )
+            al = next((x for x in d["models"] if x["name"] == frm), None)
+            if m["task"] != "transcribe" or set(m["word_times"]) != {"from"}:
+                fail(
+                    f"{name}: word_times is a transcriber's, and is from, an aligner's name"
+                )
+            if al is None or al.get("task") != "align":
+                fail(f"{name}: word_times from {frm!r}, not an aligner of this catalog")
+            if "family" in m and "family" in al and m["family"] != al["family"]:
+                fail(
+                    f"{name}: word_times from {frm}, of family {al['family']!r}, not its own"
+                )
         for e in m["editions"]:
             where, rt = f"{name} {e['id']}", e["runtime"]
             if not e.get("about"):
@@ -511,6 +532,7 @@ def write(d, src, prefix):
             f"        .needs = {c_str(m.get('needs'))},",
             f"        .editions = model{i},",
             f"        .n_editions = {len(m['editions'])},",
+            f"        .word_times_from = {c_str(m.get('word_times', {}).get('from'))},",
             f"        .by = {c_str(m['by'])},",
             f"        .released = {c_str(m.get('released'))},",
             f"        .family = {c_str(m.get('family'))},",

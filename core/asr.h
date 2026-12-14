@@ -100,10 +100,15 @@ struct pk_asr {
      * then pool is its pool, and nothing below but ask, vad and pcm is
      * used */
     struct pk_cohere *co;
+    /* A Qwen3-ASR model's engine (core/qwen.h), hosted the same way, and
+     * the forced aligner's that times its words (pk_asr_use_aligner), or
+     * NULL: both freed with the transcriber */
+    struct pk_qwen *qw, *aligner;
     /* What the caller said of the recording (pk_asr_set_ask); language is a
      * copy */
     pk_ask ask;
     char ask_language[16];
+    char *ask_context;          /* a copy too, for a model that takes one */
     /* Every core, or the fast kind alone (pk_os_fast_cores, `fast` of them)
      * where the cores are of two kinds and the threads are libpiquito's choice:
      * `tune` the long recordings until the one that times the encoder's
@@ -244,6 +249,10 @@ void pk_audio_turns_free(pk_turns *t);
  * progress, its joint half in spare: its tokens in *toks, the count, or -1. */
 long pk_retry_run(pk_asr *a, const float *x, size_t n, float *spare, const pk_ftok **toks);
 
+/* The language of the nt tokens a has just heard: the one asked, or the one
+ * a model that tells it said; NULL where neither is. */
+const char *pk_heard_language(const pk_asr *a, long nt);
+
 /* pk_vad_probs with Silero's encoder over the pool's active threads, a run
  * of blocks at a time, and the LSTM on the calling thread after each run:
  * the same bits, since a block's encoder needs only its own samples and the
@@ -251,6 +260,12 @@ long pk_retry_run(pk_asr *a, const float *x, size_t n, float *spare, const pk_ft
  * pk_vad_probs itself where the pool is one thread, or the threads' memory
  * cannot be had. */
 void pk_vad_probs_on(pk_vad *v, pk_pool *pool, const float *x, size_t n, float *probs);
+
+/* Silero's probability for each 32 ms frame of x, read a run of frames at a
+ * time (pk_vad_run_frames) and the stream made new first: pk_asr_vad's, and
+ * Qwen's (core/qwen.c). The frame count, or -1 if a read fails or memory
+ * runs out. */
+long pk_vad_audio(pk_vad *v, pk_pool *pool, const pk_audio *x, float *probs);
 
 /* The frames one of pk_vad_probs_on's runs takes on this pool: a call
  * given a multiple of it runs whole runs, as one call over the recording

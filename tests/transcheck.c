@@ -560,6 +560,24 @@ int main(int argc, char **argv) {
             CHECK(ok, refused[k].what);
             pk_steps_free(st);
         }
+        /* a chunk put with the language its model said has it in its
+         * heard, where none was asked; put with none, none */
+        for (int said = 0; said < 2 && nt > 0; said++) {
+            pk_job h;
+            int rc, ok = 1;
+            st = pk_steps_new(a, &X, NULL);
+            while (ok && st && (rc = pk_steps_job(st, &h)) == 1) {
+                pk_heard more = heard;
+                more.language = said ? "zh" : NULL;
+                if (h.chunk || h.retry)
+                    ok = pk_asr_run(a, x + h.at.start, (size_t)(h.at.end - h.at.start), NULL, &more) >= 0;
+                ok = ok && pk_steps_put(st, &h, &more) == 0;
+            }
+            ok = ok && st && pk_steps_take(st, &c) == 1 && c.i == 0;
+            const char *l = ok ? c.heard.language : NULL;
+            CHECK(ok && (said ? l && !strcmp(l, "zh") : !l), "steps: a chunk's language is the one it was put with");
+            pk_steps_free(st);
+        }
         free(t);
     }
 

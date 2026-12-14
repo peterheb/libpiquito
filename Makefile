@@ -152,7 +152,8 @@ INC := -Icore -Ibackend -Inpu -Igpu
 LIB_SRC := core/model.c core/env.c core/os.c core/pool.c core/passes.c core/mel.c core/encoder.c core/diar.c core/speakers.c core/hold.c core/decoder.c \
            core/tokens.c core/asr.c core/transcribe.c core/vad.c core/segment.c core/wav.c core/resample.c core/captions.c core/sentences.c \
            core/language.c core/marks.c core/embed.c core/voices.c gpu/gpu.c \
-           core/cohere.c core/cohere_encoder.c core/cohere_decoder.c core/cohere_align.c
+           core/cohere.c core/cohere_encoder.c core/cohere_decoder.c core/cohere_align.c \
+           core/qwen.c core/qwen_encoder.c core/qwen_decoder.c core/qwen_text.c
 BACK_OBJ := $(foreach b,$(BACKENDS) ref,backend/$(b)/kernels.o) backend/kernels.o
 LIB_OBJ := $(LIB_SRC:.c=.o) $(BACK_OBJ)
 HAVE := $(foreach b,$(BACKENDS),-DPK_HAVE_$(subst -,_,$(b)))
@@ -350,6 +351,35 @@ tests/gpucheck: tests/gpucheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/gpucheck.c $(LIB_OBJ) $(LDLIBS)
 tests/lostcheck: tests/lostcheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/lostcheck.c $(LIB_OBJ) $(LDLIBS)
+
+# held to transformers' Qwen3-ASR on what tools/qwen_golden.py wrote
+tests/qwenscore: tests/qwenscore.c $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(INC) -o $@ tests/qwenscore.c $(LIB_OBJ) $(LDLIBS)
+tests/qwencheck: tests/qwencheck.c $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/qwencheck.c $(LIB_OBJ) $(LDLIBS)
+
+# the engine on the tiny Qwen models under the sanitizers, ref's kernels
+tests/qwencheck-san: tests/qwencheck.c $(LIB_SRC)
+	$(CC) $(SAN) -std=c11 -ffp-contract=off -Wall -Wextra $(PLATFLAGS) $(INC) -o $@ \
+	  tests/qwencheck.c $(LIB_SRC) backend/ref/kernels.c backend/kernels.c $(LDLIBS)
+# and piquito-c under them, the tiny models through its whole Qwen path: the
+# VAD's chunks, the aligner, the words' times fitted, and their speakers
+tests/piquito-c-san: core/cli.c core/editions.c core/catalog.c $(LIB_SRC)
+	$(CC) $(SAN) -std=c11 -ffp-contract=off -Wall -Wextra $(PLATFLAGS) $(INC) -o $@ \
+	  core/cli.c core/editions.c core/catalog.c $(LIB_SRC) backend/ref/kernels.c backend/kernels.c $(LDLIBS)
+QWEN_TINY := -m tests/data/qwen-tiny.pkf --align tests/data/qwen-tiny-fa.pkf
+check-qwen: tests/qwencheck tests/qwencheck-san tests/piquito-c-san
+	./tests/qwencheck -m
+	./tests/qwencheck -t tests/data/qwen-tiny.pkf tests/data/qwen-tiny-fa.pkf tests/data/qwen-tiny-mix.pkf
+	ASAN_OPTIONS=detect_leaks=0 ./tests/qwencheck-san -t tests/data/qwen-tiny.pkf tests/data/qwen-tiny-fa.pkf tests/data/qwen-tiny-mix.pkf
+	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) tests/data/conv2.wav > /dev/null
+	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) --srt tests/data/conv2.wav > /dev/null
+	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) --stream tests/data/conv2.wav > /dev/null
+	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san -m tests/data/qwen-tiny.pkf --no-align tests/data/conv2.wav > /dev/null
+	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) --diarizer $(TINY_DIAR) tests/data/conv2.wav tests/data/test.wav > /dev/null
+	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) --diarizer $(TINY_DIAR) --json tests/data/conv2.wav > /dev/null
+	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) --diarizer $(TINY_DIAR) --vtt tests/data/conv2.wav > /dev/null
+	@echo "check-qwen: piquito-c's Qwen path on the tiny models, speakers too, under ASan and UBSan"
 # transcheck includes core/transcribe.c itself, for its static parts
 tests/transcheck: tests/transcheck.c core/transcribe.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/transcheck.c $(filter-out core/transcribe.o,$(LIB_OBJ)) $(LDLIBS)

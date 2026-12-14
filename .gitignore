@@ -11,6 +11,9 @@
 /tests/vkcheck
 /tests/cucheck
 /tests/q8check
+/tests/qwencheck
+/tests/qwenscore
+/tests/qwencheck-san
 /tests/mathcheck
 /tests/pkfcheck
 /tests/cocheck

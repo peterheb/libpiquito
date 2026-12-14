@@ -146,8 +146,9 @@ size that happens to differ.
 
 ## The model file
 
-- Tensor types: `PK_F32 0, PK_Q8 1, PK_I32 2, PK_U32 3`. The `qwen` branch
-  has its unsigned tables at 2 and moves them to 3.
+- Tensor types: `PK_F32 0, PK_Q8 1, PK_I32 2, PK_BF16 3, PK_U32 4`: bf16
+  is the Cohere CTC head's (c895d0f), which took 3 in the files 1.0
+  publishes, so Qwen's unsigned tables, 3 on the branch, are 4.
 - Piece types: 1 to 5 as SentencePiece's, and `PK_PIECE_BYTE 6`, a piece
   that is raw bytes and may be part of a character. Cohere's `<0xNN>`
   pieces become that one byte in the file, and Qwen's byte-level pieces
@@ -367,6 +368,40 @@ EDITION` writes a row. A rate is a fraction (0.0192), not the 0.0 of the
 - Not built: pktito-app's editions.rs, which mirrors core/editions.c; and an entry
   for any Cohere or Qwen file, none being published.
 
+### An aligner in the catalog (built with step 4, 2026-12-08)
+
+A Qwen recognizer's word times are a second file's, so the catalog says
+which:
+
+```json
+{"name": "qwen3-fa-0.6b", "task": "align", "family": "qwen3-asr", "by": "Alibaba Cloud", "...": "..."},
+{"name": "qwen3-asr-0.6b", "task": "transcribe", "family": "qwen3-asr",
+ "word_times": {"from": "qwen3-fa-0.6b"}}
+```
+
+- An aligner is a model of its own, task `align` (`ED_ALIGN`,
+  `PK_TASK_ALIGN`), with the CPU's edition alone and its licence and
+  source as any other: one aligner serves every recognizer that names
+  it, and is downloaded once. Its size is its own entry's.
+- A recognizer whose `pk_model_caps.word_times` is 2 names the aligner
+  it takes in `word_times.from` (`ed_model.word_times_from`,
+  `ed_aligner`). Without that file it still transcribes (`--no-align`:
+  text and sentences, no word times, so no captions and no speakers by
+  word), and Manage models can say what the second download buys and
+  what it weighs before it is taken.
+- tools/catalog.py holds `word_times.from` to an aligner of the same
+  catalog and, where both say one, the same family. tests/editioncheck
+  holds `ed_aligner` to two made-up models, and an aligner out of
+  `ed_best`. `piquito-c models --all` says which aligner a model's word
+  times are from.
+- Not built: piquito-c finding the aligner by the catalog (it looks for
+  qwen3-fa-0.6b.pkf beside the model, or takes `--align`), and the app's
+  side.
+
+Nothing of Cohere's or Qwen's is in models.json: an entry is a file on
+models.piquito.net with its bytes and digest, and none of these files is
+published.
+
 ## What is built (branch `cohere`, 2026-12-07)
 
 Steps 1 to 3 of the order below:
@@ -447,10 +482,9 @@ Against the sketch above, as built:
 
 ### Step 4, as the branches stand (2026-12-08)
 
-Done since, on branch `cohere-qwen` (this branch with `qwen` merged in,
-then Qwen hosted in `pk_asr`): that branch's copy of this file says what
-was built, and its docs/QWEN.md what was measured. What follows is the
-state the merge started from.
+Done since, on this branch: "Step 4, the merge" and "Step 4, Qwen in
+pk_asr" below say what was built, and docs/QWEN.md what was measured.
+What follows is the state the merge started from.
 
 `qwen` (e6c452f, nine commits from be9c1f0, 5338 lines) is not rebased
 here: it is another session's, and is left as it is. A merge of it into
@@ -486,3 +520,75 @@ What each meets:
 - core/transcribe.c, core/vad.c: its 17 lines merge without conflict and
   are to be read against the cut this branch measured for Cohere
   (docs/COHERE.md, "The recording's cut").
+
+### Step 4, the merge (branch `cohere-qwen`, 2026-12-08)
+
+`cohere-qwen` is `cohere` with `qwen` (e6c452f) merged in; `qwen` itself
+is as it was. This much is done, and `make check-qwen` passes on it:
+
+- One file format for both. `PK_I32` stays 2 and Qwen's `PK_U32` is 3
+  (4 since the rebase onto 1.0, where bf16 is 3),
+  each refused outside its own architecture's files. A "qwen3-asr"
+  file's pieces stay raw bytes under types 1 to 5 (`validate_vocab`'s
+  `raw`), not type 6: the one rule for both sketched above would have
+  changed every Qwen piece's type and the BPE's reading of them, for a
+  validator no simpler. A "qwen3-asr" file says its `languages`,
+  `license`, `source_sha256` and `pktito_min` or is refused;
+  tools/piquito_tools/qwen.py writes `pktito_min`, and the three tiny
+  files are written again. A Qwen .pkf converted before this is refused
+  (its merges are type 2) and is converted again.
+- piquito-c: one `-m`, the diarizer's model by `--diarizer`, and
+  `--language` one flag for both families (a code for Cohere, a name
+  for Qwen). `--max-chunk` unset is the model's own, 30.72 s.
+  `pk_speakers` takes the words' samples and no frame.
+- The transcripts of the tiny models are the bytes `qwen`'s own build
+  writes: text, `--json`, `--srt`, `--raw-times --vtt`, `--no-align`,
+  and with a diarizer text, `--json` and `--vtt`, on tests/data's two
+  recordings. The real checkpoints are not on this machine, so the
+  merge is unmeasured on them.
+
+With the real 0.6B checkpoints (downloaded and converted here), the
+merge writes what `qwen`'s own build writes on 23 recordings, words and
+times included (`--json`).
+
+### Step 4, Qwen in pk_asr (branch `cohere-qwen`, 2026-12-08)
+
+Built on the merge; docs/QWEN.md, "In pk_asr", has the measurements.
+
+- `pk_asr_new` takes a Qwen recognizer and hosts it as it hosts Cohere:
+  a chunk is `qw_chunk`'s tokens in 10 ms steps, the text's own tokens
+  with the aligner's words' times. `pk_ftext` and `pk_fwords` have a
+  Qwen model's text and words (`qw_tok_text`, `qw_tok_words`).
+- `pk_asr_use_aligner(a, model, err, errlen)` and `pk_asr_has_aligner`;
+  `PK_TASK_ALIGN`; `pk_model_caps.word_times` 2. An aligner's model is
+  no recognizer's (`pk_asr_new` NULL, `pk_asr_check` says so).
+- `pk_ask.context` reaches a model that takes one (`takes_context`), and
+  `pk_ask.language` is a code for Qwen too. `pk_heard.language` from
+  `pk_asr_run` is the language Qwen says it heard where none was asked;
+  `pk_asr_transcribe`'s chunks do not carry it yet.
+- `pk_qwen_*` are out of core/piquito.h (core/qwen.h, for the checks);
+  `pk_qwen_transcribe`, its chunk type and `raw_times` are gone, and
+  piquito-c's Qwen path with them (core/cli.c is 304 lines shorter): `--align`, `--no-align`
+  and `--context` stay, `--raw-times` does not, and the JSON is
+  pktito/2 with `"times": {"from": "aligner"}`.
+- tests/qwencheck.c holds the hosted recognizer to the engine's own text
+  on the tiny models, its tokens to spelling that text, and its words to
+  times in order inside the chunk; `make check-qwen` runs piquito-c's
+  text, `--srt`, `--stream`, `--no-align` and speakers under ASan.
+
+Every way of hearing gives a chunk the language the model said where
+none was asked: `pk_asr_run`, `pk_asr_run_chunks`, `pk_asr_transcribe`
+and the steps a caller drives, which keep the language of the `pk_heard`
+each chunk is put with (`pk_steps_put`). 0.6B, 2026-12-08: "de", "en" and
+"zh" for a German, an English and a Mandarin stretch as a run and as a
+chunk; a recording of Mandarin then English and German, 56 s, "zh" for
+its second chunk and "de" for its third from `pk_asr_transcribe` and
+from the steps, and "de" for all three when asked for German. The tiny
+files' random weights name no language, so tests/qwencheck holds only
+that a chunk agrees with a run, and tests/transcheck that a chunk put
+with a language has it. piquito-c still reads a document's language from
+its words (`pk_language_guess`), for every model. Left of step 4: the
+catalog and editions for an aligner's file (which model takes which).
+`pk_qwen_new`'s threads are a core of every kind but the slowest, as
+Cohere's pool: 12 to 15% quicker on the 12900HK (backend/avx2/CLIMB.md,
+2026-12-08), and 1.24 s against 1.95 on the M4 Pro (backend/neon/CLIMB.md).

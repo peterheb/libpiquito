@@ -230,6 +230,45 @@ typedef struct {
     int      has_align;        /* the file has word times' heads and tables */
     pk_co_align al;
 } pk_coherew;
+typedef struct {
+    const float *n1w, *n1b, *n2w, *n2b, *qb, *kb, *vb, *ob, *fc1b, *fc2b;
+    pk_mat q, k, v, o, fc1, fc2;
+} pk_qw_enc;
+
+typedef struct {
+    const float *in, *post, *qn, *kn;
+    pk_mat q, k, v, o, gate, up, down;
+} pk_qw_dec;
+
+typedef struct {
+    int      aligner;          /* a forced aligner: no generation, a head of classes */
+    uint32_t n_samples_min, bins, dft_rows;
+    const float *dft;          /* [dft_rows][n_fft] panels */
+
+    uint32_t enc_layers, enc_d, enc_heads, enc_ff, enc_out, sub_channels;
+    uint32_t chunk_mels, window;   /* mels a chunk; frames an attention window */
+    float    ln_eps;
+    const float *conv0_w, *conv0_b, *conv1_b, *conv2_b, *pos;
+    pk_mat   conv1, conv2, out;
+    pk_qw_enc *el;
+    const float *post_w, *post_b, *proj1_b, *proj2_b;
+    pk_mat   proj1, proj2;
+
+    uint32_t dec_layers, H, P, QH, KH, HD, V;
+    float    rms_eps;
+    pk_q8    embed;
+    const float *embedf;       /* dec.embedf, [V][H], where the rows are float32 */
+    pk_mat   lm;               /* dec.lm, or dec.embed's bytes as a matrix */
+    uint32_t n_classes;        /* the head's real rows */
+    pk_qw_dec *dl;
+    const float *norm, *rope;
+
+    uint32_t eos0, eos1, im_start, im_end, audio_start, audio_pad, audio_end, asr_text;
+    uint32_t timestamp, timestamp_ms;
+    uint32_t n_merges;
+    const uint32_t *merges;    /* [n_merges][3] */
+    int      has_vad;
+} pk_qwenw;
 
 /* ------------------------------------------------------------ a model --- */
 
@@ -244,6 +283,8 @@ struct pk_model {
     char id[65];                   /* the file's digest (core/pkf.h) in hex: pk_model_caps' id */
     int    diar;               /* a diarizer's ("sortformer"): the features, the encoder's
                                   shapes and dw below; no decoder, vocabulary or VAD */
+
+    pk_qwenw *qwen;            /* a Qwen3-ASR model, or NULL: core/qwen.h runs it */
 
     /* the features */
     uint32_t sample_rate, n_fft, win_length, hop, n_mels;

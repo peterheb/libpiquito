@@ -632,6 +632,61 @@
           }
         }
       ]
+    },
+    {
+      "name": "rules-aligner",
+      "task": "align",
+      "status": "stable",
+      "about": "a made-up model for ed_aligner",
+      "languages": ["en", "de"],
+      "by": "nobody",
+      "license": "MIT",
+      "license_url": "https://example.invalid/license",
+      "source": "https://example.invalid/rules-aligner",
+      "family": "qwen3-asr",
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "rules-aligner.pkf",
+            "bytes": 400,
+            "sha256": "443f4125f17d75f57eee9f4e86cfed04ee6ea8e149a4bfd3b95bc263716014c4"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rules-aligned",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "a made-up model for ed_aligner",
+      "languages": ["en", "de"],
+      "by": "nobody",
+      "license": "MIT",
+      "license_url": "https://example.invalid/license",
+      "source": "https://example.invalid/rules-aligned",
+      "family": "qwen3-asr",
+      "word_times": {
+        "from": "rules-aligner"
+      },
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "rules-aligned.pkf",
+            "bytes": 400,
+            "sha256": "dfdea674368f6b870b441f56577759561fffa5f85a0402790014179bdac7a663"
+          }
+        }
+      ]
     }
   ]
 }

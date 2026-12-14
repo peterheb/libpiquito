@@ -7,21 +7,23 @@
 # column here because every model of the catalog has one: each has the
 # CPU's edition alone but rules-best-big, with Core ML's and the S25's;
 # its preview and its too-new model run on nothing unasked.
+# rules-aligned, a recognizer whose word times are an aligner's, has the
+# CPU's too; rules-aligner, which transcribes nothing, has no column.
 # The columns are editions.tsv's; both test suites read this file too.
-device	system	os	qnn	rules-preview-npu	rules-too-new-npu	rules-preview-model	rules-best-small	rules-best-same	rules-best-big	rules-best-bigger	rules-best-cs-a	rules-best-cs-b	rules-best-undated	rules-best-older	rules-best-dated	rules-best-withholds	rules-best-et	rules-best-preview	rules-best-too-new	rules-best-ja
-an M1-M5 Mac	macos	15.0	-	cpu	cpu	-	cpu	cpu	coreml	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
-a Mac on macOS 14	macos	14.7	-	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
-a Mac on macOS 12	macos	12.0	-	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
-an iPhone 16e (A18)	ios	26.7	-	cpu	cpu	-	cpu	cpu	coreml	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
-an M1 iPad	ios	26.5	-	cpu	cpu	-	cpu	cpu	coreml	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
-the S24	android	36.0	57,75,8,1,0	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
-the S25	android	36.0	69,79,8,1,0	qnn-sm8750	qnn-sm8750	-	cpu	cpu	qnn-sm8750	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
-the S26	android	36.0	87,81,8,1,0	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
-an SM8845, which takes the S26's graph and never the X2's	android	36.0	97,81,8,1,0	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
-the Googlebook (X1E80100)	android	37.0	60,73,8,1,1	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
-an Android phone with no NPU	android	34.0	-	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
-snappy (X1E, its QNN naming no SoC)	windows	0.0	2147483647,73,8,1,1	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
-an X2 Elite	windows	0.0	2147483647,81,8,1,1	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
-the 7c (no NPU QNN runs)	windows	0.0	-	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
-an x86 PC	windows	0.0	-	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
-a Pi	linux	0.0	-	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu
+device	system	os	qnn	rules-preview-npu	rules-too-new-npu	rules-preview-model	rules-best-small	rules-best-same	rules-best-big	rules-best-bigger	rules-best-cs-a	rules-best-cs-b	rules-best-undated	rules-best-older	rules-best-dated	rules-best-withholds	rules-best-et	rules-best-preview	rules-best-too-new	rules-best-ja	rules-aligned
+an M1-M5 Mac	macos	15.0	-	cpu	cpu	-	cpu	cpu	coreml	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
+a Mac on macOS 14	macos	14.7	-	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
+a Mac on macOS 12	macos	12.0	-	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
+an iPhone 16e (A18)	ios	26.7	-	cpu	cpu	-	cpu	cpu	coreml	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
+an M1 iPad	ios	26.5	-	cpu	cpu	-	cpu	cpu	coreml	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
+the S24	android	36.0	57,75,8,1,0	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
+the S25	android	36.0	69,79,8,1,0	qnn-sm8750	qnn-sm8750	-	cpu	cpu	qnn-sm8750	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
+the S26	android	36.0	87,81,8,1,0	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
+an SM8845, which takes the S26's graph and never the X2's	android	36.0	97,81,8,1,0	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
+the Googlebook (X1E80100)	android	37.0	60,73,8,1,1	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
+an Android phone with no NPU	android	34.0	-	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
+snappy (X1E, its QNN naming no SoC)	windows	0.0	2147483647,73,8,1,1	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
+an X2 Elite	windows	0.0	2147483647,81,8,1,1	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
+the 7c (no NPU QNN runs)	windows	0.0	-	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
+an x86 PC	windows	0.0	-	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
+a Pi	linux	0.0	-	cpu	cpu	-	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	cpu	-	-	cpu	cpu
