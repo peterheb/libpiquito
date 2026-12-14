@@ -120,14 +120,18 @@ int ed_withholds(const ed_model *m, const char *language) {
     return 0;
 }
 
-/* how many languages m is offered for, where language is one of them; 0
- * where it is not */
-static int lists(const ed_model *m, const char *language) {
-    int n = 0, has = 0;
+int ed_offers(const ed_model *m, const char *language) {
     for (const char *const *l = m->languages; l && *l; l++)
-        if (!ed_withholds(m, *l))
-            n++, has |= !strcmp(*l, language);
-    return has ? n : 0;
+        if (!strcmp(*l, language))
+            return !ed_withholds(m, language);
+    return 0;
+}
+
+double ed_everyday(const ed_model *m, const char *language) {
+    for (int i = 0; i < m->n_everyday; i++)
+        if (!strcmp(m->everyday[i].language, language))
+            return m->everyday[i].rate;
+    return -1;
 }
 
 static uint64_t download(const ed_edition *e) { return e->model.bytes + (e->encoder.file ? e->encoder.bytes : 0); }
@@ -143,89 +147,150 @@ static int newer(const char *a, const char *b) {
     return (c > 0) - (c < 0);
 }
 
-/* ed_best's rule among the models picked as `pick`: the lowest measured
- * rate and the smallest download within ED_BEST_SPREAD of it, or without
- * rows the most languages, the latest released, the smallest download */
-static const ed_model *best_of(const ed_model *catalog, int n, int pick, const char *language,
-                               const ed_device *d, int (*can_run)(const ed_edition *)) {
-    /* the lowest rate of those that may be chosen, for the spread to be from */
-    double low = -1;
-    for (int i = 0; i < n; i++) {
-        const ed_model *m = &catalog[i];
-        const ed_measured *r = ed_row(m, language);
-        if (m->task == ED_TRANSCRIBE && m->pick == pick && r && lists(m, language)
-            && ed_choose(m, d, can_run, 0) && (low < 0 || r->rate < low))
-            low = r->rate;
-    }
-    const ed_model *best = NULL;
-    uint64_t best_bytes = 0;
-    double best_rate = 0;
-    int best_langs = 0;
-    const char *best_at = NULL;
-    for (int i = 0; i < n; i++) {
-        const ed_model *m = &catalog[i];
-        const int langs = lists(m, language);
-        const ed_edition *e =
-            m->task == ED_TRANSCRIBE && m->pick == pick && langs ? ed_choose(m, d, can_run, 0) : NULL;
-        if (!e)
-            continue;
-        const uint64_t bytes = download(e);
-        if (low >= 0) {             /* by the rows */
-            const ed_measured *r = ed_row(m, language);
-            if (!r || r->rate > low + ED_BEST_SPREAD)
-                continue;
-            if (!best || bytes < best_bytes || (bytes == best_bytes && r->rate < best_rate))
-                best = m, best_bytes = bytes, best_rate = r->rate;
-        } else {                    /* by what the models say of themselves */
-            const int later = best ? newer(m->released, best_at) : 0;
-            if (!best || langs > best_langs || (langs == best_langs && (later > 0 || (!later && bytes < best_bytes))))
-                best = m, best_bytes = bytes, best_langs = langs, best_at = m->released;
-        }
-    }
-    return best;
-}
+/* a candidate of ed_best's: a model, the edition d runs it from, and that
+ * edition's download */
+typedef struct {
+    const ed_model *m;
+    const ed_edition *e;
+    uint64_t bytes;
+} candidate;
 
-/* the model models.json's picks start a device of class on in language,
- * where it is one of catalog's n and may run on d: NULL where none is */
-static const ed_model *picked_of(const ed_model *catalog, int n, int class, const char *language,
-                                 const ed_device *d, int (*can_run)(const ed_edition *)) {
-    for (int i = 0; i < n; i++) {
-        const char *const *in = catalog[i].picked[class];
-        for (; in && *in; in++)
-            if (!strcmp(*in, language))
-                return ed_choose(&catalog[i], d, can_run, 0) ? &catalog[i] : NULL;
-    }
-    return NULL;
-}
-
-/* d's pick: a phone's for a phone, a computer's for a computer, but a
- * phone's for a computer ED_SMALL_CORES calls small where the computer's
- * pick would run on its CPU alone */
-static const ed_model *picked(const ed_model *catalog, int n, const char *language, const ed_device *d,
-                              int (*can_run)(const ed_edition *)) {
+/* Whether c runs fast enough on d to be recommended over a smaller model:
+ * an NPU's edition with the memory it asks, or the CPU's on a computer
+ * that is not small (ED_SMALL_CORES) */
+static int fast(const candidate *c, const ed_device *d) {
+    if (c->e->kind != ED_CPU)
+        return !c->e->fast_memory || !d->memory || d->memory >= c->e->fast_memory;
     if (!strcmp(d->system, "android") || !strcmp(d->system, "ios"))
-        return picked_of(catalog, n, ED_PHONE, language, d, can_run);
-    const ed_model *m = picked_of(catalog, n, ED_COMPUTER, language, d, can_run);
-    if (m && d->cores > 0 && d->cores < ED_SMALL_CORES && !d->gpu &&
-        ed_choose(m, d, can_run, 0)->kind == ED_CPU) {
-        const ed_model *small = picked_of(catalog, n, ED_PHONE, language, d, can_run);
-        if (small)
-            return small;
-    }
-    return m;
+        return 0;
+    return d->gpu || d->cores <= 0 || d->cores >= ED_SMALL_CORES;
 }
 
-const ed_model *ed_best(const ed_model *catalog, int n, const char *language, const ed_device *d,
-                        int (*can_run)(const ed_edition *)) {
-    const ed_model *pick = picked(catalog, n, language, d, can_run);
-    if (pick)
+/* a's mean everyday rate against b's, over the languages both have one
+ * for: <0 where a's is lower, 0 where they are equal or share none */
+static int fewer(const candidate *a, const candidate *b, const char *const *languages, int n_languages) {
+    double sa = 0, sb = 0;
+    for (int i = 0; i < n_languages; i++) {
+        const double ra = ed_everyday(a->m, languages[i]), rb = ed_everyday(b->m, languages[i]);
+        if (ra >= 0 && rb >= 0)
+            sa += ra, sb += rb;
+    }
+    return (sa > sb) - (sa < sb);
+}
+
+/* Whether two downloads are one size to ed_best (ED_SAME_SIZE) */
+static int same_size(uint64_t a, uint64_t b) {
+    const uint64_t lo = a < b ? a : b, hi = a < b ? b : a;
+    return (double)(hi - lo) <= ED_SAME_SIZE * (double)lo;
+}
+
+/* The language of the n_languages in which big makes ED_STEP_UP fewer
+ * errors than small, the most fewer where several do: its index, or -1 */
+static int step_up(const candidate *small, const candidate *big, const char *const *languages, int n_languages) {
+    int at = -1;
+    double most = 0;
+    for (int i = 0; i < n_languages; i++) {
+        const double rs = ed_everyday(small->m, languages[i]), rb = ed_everyday(big->m, languages[i]);
+        /* the rates are fractions written to four places: a step of exactly
+         * 1.5 in 100 is 0.015 to within rounding, and counts */
+        if (rs >= 0 && rb >= 0 && rs - rb >= ED_STEP_UP - 1e-9 && rs - rb > most)
+            most = rs - rb, at = i;
+    }
+    return at;
+}
+
+ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, int n_languages,
+                const ed_device *d, int (*can_run)(const ed_edition *)) {
+    ed_pick pick = { NULL, -1, 0 };
+    if (n_languages < 1 || n_languages > ED_MAX_LANGUAGES)
         return pick;
-    const ed_model *def = best_of(catalog, n, ED_PICK_DEFAULT, language, d, can_run);
-    const ed_model *fill = best_of(catalog, n, ED_PICK_FILL, language, d, can_run);
-    if (!def)
-        return fill ? fill : best_of(catalog, n, ED_PICK_MANUAL, language, d, can_run);
-    const ed_measured *rd = ed_row(def, language), *rf = fill ? ed_row(fill, language) : NULL;
-    return rd && rf && rf->rate < rd->rate ? fill : def;
+    /* the languages each model covers, as bits read from the first: the
+     * highest count, then the highest bits, is the set every candidate covers */
+    unsigned want = 0;
+    int want_count = 0;
+    for (int i = 0; i < n; i++) {
+        const ed_model *m = &catalog[i];
+        if (m->task != ED_TRANSCRIBE || !ed_choose(m, d, can_run, 0))
+            continue;
+        unsigned has = 0;
+        int count = 0;
+        for (int k = 0; k < n_languages; k++)
+            if (ed_offers(m, languages[k]))
+                has |= 1u << (ED_MAX_LANGUAGES - 1 - k), count++;
+        if (count > want_count || (count == want_count && has > want))
+            want = has, want_count = count;
+    }
+    if (!want_count)
+        return pick;
+    /* the smallest of those that cover it, by the rules above */
+    candidate best = { 0 };
+    for (int i = 0; i < n; i++) {
+        const ed_model *m = &catalog[i];
+        if (m->task != ED_TRANSCRIBE)
+            continue;
+        const ed_edition *e = ed_choose(m, d, can_run, 0);
+        unsigned has = 0;
+        for (int k = 0; e && k < n_languages; k++)
+            if (ed_offers(m, languages[k]))
+                has |= 1u << (ED_MAX_LANGUAGES - 1 - k);
+        if (!e || has != want)
+            continue;
+        const candidate c = { m, e, download(e) };
+        int better;
+        if (!best.m)
+            better = 1;
+        else if (!same_size(c.bytes, best.bytes))
+            better = c.bytes < best.bytes;
+        else {
+            const int f = fewer(&c, &best, languages, n_languages);
+            better = f ? f < 0 : newer(m->released, best.m->released) > 0;
+        }
+        if (better)
+            best = c;
+    }
+    /* then a larger one that makes enough fewer errors and runs fast here,
+     * the smallest such, again from there until none does */
+    for (;;) {
+        candidate next = { 0 };
+        int next_for = -1;
+        for (int i = 0; i < n; i++) {
+            const ed_model *m = &catalog[i];
+            if (m->task != ED_TRANSCRIBE || m == best.m)
+                continue;
+            const ed_edition *e = ed_choose(m, d, can_run, 0);
+            unsigned has = 0;
+            for (int k = 0; e && k < n_languages; k++)
+                if (ed_offers(m, languages[k]))
+                    has |= 1u << (ED_MAX_LANGUAGES - 1 - k);
+            if (!e || has != want)
+                continue;
+            const candidate c = { m, e, download(e) };
+            if (c.bytes <= best.bytes || same_size(c.bytes, best.bytes) || !fast(&c, d))
+                continue;
+            const int at = step_up(&best, &c, languages, n_languages);
+            if (at < 0)
+                continue;
+            int better;     /* the smallest, by the same rules as the first */
+            if (!next.m)
+                better = 1;
+            else if (!same_size(c.bytes, next.bytes))
+                better = c.bytes < next.bytes;
+            else {
+                const int f = fewer(&c, &next, languages, n_languages);
+                better = f ? f < 0 : newer(m->released, next.m->released) > 0;
+            }
+            if (better)
+                next = c, next_for = at;
+        }
+        if (!next.m)
+            break;
+        best = next, pick.larger_for = next_for;
+    }
+    pick.model = best.m;
+    for (int k = 0; k < n_languages; k++)
+        if (!ed_offers(best.m, languages[k]))
+            pick.lacks |= 1u << k;
+    return pick;
 }
 
 const ed_edition *ed_cpu(const ed_model *m) {
@@ -277,6 +342,24 @@ void ed_this_device(ed_device *d, int (*qnn_chip)(char *chip, unsigned cap)) {
     const long cores = sysconf(_SC_NPROCESSORS_ONLN);
     d->cores = cores > 0 ? (int)cores : 0;
 #endif
+    /* the memory the system reports, in GiB rounded down: an 8 GB iPhone
+     * or iPad reports a little under 8 (the 16e 8,095 MB, the M1 iPad Pro
+     * 7,904), so a floor of 7 holds them and not the 6 GB ones */
+    unsigned long long bytes = 0;
+#ifdef __APPLE__
+    size_t bn = sizeof bytes;
+    if (sysctlbyname("hw.memsize", &bytes, &bn, NULL, 0))
+        bytes = 0;
+#elif defined(_WIN32)
+    MEMORYSTATUSEX ms = { .dwLength = sizeof ms };
+    if (GlobalMemoryStatusEx(&ms))
+        bytes = ms.ullTotalPhys;
+#elif defined(_SC_PHYS_PAGES) && defined(_SC_PAGESIZE)
+    const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGESIZE);
+    if (pages > 0 && page > 0)
+        bytes = (unsigned long long)pages * (unsigned long long)page;
+#endif
+    d->memory = (int)(bytes >> 30);
     if (qnn_chip && qnn_chip(d->qnn, sizeof d->qnn))
         d->qnn[0] = 0;
 }

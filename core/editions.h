@@ -22,15 +22,6 @@ enum { ED_TRANSCRIBE, ED_DIARIZE, ED_EMBED };
 /* stable: offered and chosen by default. preview: listed by piquito-c
  * models --all, and run only when named */
 enum { ED_STABLE, ED_PREVIEW };
-/* how ed_best may pick a transcriber where models.json's picks name none
- * for the language: default, as any; fill, for a language no default
- * model has, or one where it measures lower than the default models' best;
- * manual, never while another lists the language, only as the person
- * names it */
-enum { ED_PICK_DEFAULT, ED_PICK_FILL, ED_PICK_MANUAL };
-/* the device classes of models.json's picks: a phone is Android or iOS,
- * a computer anything else */
-enum { ED_COMPUTER, ED_PHONE };
 
 typedef struct {
     const char *id;                   /* "cpu", "coreml", "qnn-sm8650" */
@@ -46,6 +37,9 @@ typedef struct {
     ed_part model;                    /* the whole .pkf for the CPU's, else the slim one */
     ed_part encoder;                  /* the NPU's; file NULL for the CPU's */
     const char *note;                 /* what models.json says of it, or NULL */
+    int fast_memory;                  /* the memory, in GiB as the device reports it, below
+                                         which ed_best does not count it fast (it runs
+                                         there when asked); 0: any */
 } ed_edition;
 
 /* The error rate a model was measured at in one language: one row a
@@ -61,10 +55,17 @@ typedef struct {
     const char *edition;              /* the edition it was measured on, "cpu" */
 } ed_measured;
 
+/* A transcriber's errors in one language on an internal set of everyday
+ * recordings. ed_best recommends by these. */
+typedef struct {
+    const char *language;
+    double rate;                      /* errors over the words, or characters for ja, zh
+                                         and ko: 0.1071 is 10.71 in 100 */
+} ed_rate;
+
 typedef struct {
     const char *name, *about;
     int task, status;                 /* ED_TRANSCRIBE, ED_DIARIZE or ED_EMBED; ED_STABLE or ED_PREVIEW */
-    int pick;                         /* a transcriber's: ED_PICK_DEFAULT, _FILL or _MANUAL */
     const char *needs;                /* the lowest pktito that loads its files; NULL: any */
     const ed_edition *editions;
     int n_editions;
@@ -77,37 +78,38 @@ typedef struct {
     const char *const *withheld;      /* those of languages it is not offered for: ed_best
                                          never starts on it there (models.json's withheld
                                          says why); NULL-ended, NULL: none */
-    const char *const *picked[2];     /* the languages models.json's picks start a computer
-                                         ([ED_COMPUTER]) and a phone ([ED_PHONE]) on it in,
-                                         NULL-ended; NULL: none */
     const ed_measured *measured;      /* a row a language it was measured in */
     int n_measured;
+    const ed_rate *everyday;          /* a transcriber's rate a language, on everyday speech */
+    int n_everyday;
 } ed_model;
 
 /* core/catalog.c, written from models.json by tools/catalog.py */
 extern const char ed_base[];
+extern const char ed_everyday_by[], ed_everyday_at[];  /* what measured the everyday rates, and when */
 extern const ed_model ed_catalog[];
 extern const int ed_n_models;
 
 /* a device as the rule sees it: its system (as Rust's std::env::consts::OS
  * names them), its version, QNN's name for its NPU ("" for none), its
- * logical CPUs (0 for not known), and whether a transcriber left to choose
- * runs on its GPU (pk_gpu_info.asr) */
+ * logical CPUs (0 for not known), whether a transcriber left to choose
+ * runs on its GPU (pk_gpu_info.asr), and its memory in GiB as it reports
+ * it, rounded down (0 for not known) */
 typedef struct {
     char system[16];
     int os[2];
     char qnn[64];
     int cores;
     int gpu;
+    int memory;
 } ed_device;
 
-/* A computer with fewer logical CPUs than this, no GPU a transcriber runs
- * on, and only the CPU edition of its pick starts on a phone's pick: the
- * smaller model, as a phone does. Peter, 2026-12-10: the 2B runs on a Pi 5
- * or a four-core laptop, only slower, so it stays one choice away (and
- * the app says so); a Mac's Neural Engine, a Snapdragon X's QNN or a GPU
- * runs it at 230x and more (gpu/CLIMB.md: RTX 5090 236x, GB10 232x on
- * AliceBench chapter 1), and any of them keeps the computer's pick. */
+/* A computer with fewer logical CPUs than this and no GPU a transcriber
+ * runs on is not fast for a larger model on its CPU (ed_best): the 2B runs
+ * on a Pi 5 or a four-core laptop, only slower, so it stays one choice
+ * away; a Mac's Neural Engine, a Snapdragon X's QNN or a GPU runs it at
+ * 230x and more (gpu/CLIMB.md: RTX 5090 236x, GB10 232x on AliceBench
+ * chapter 1), and the 9950X's CPU at 59x. */
 #define ED_SMALL_CORES 8
 
 /* How well e fits d: 3 Core ML on a system at its floor or later, or QNN
@@ -130,73 +132,85 @@ int ed_may(const ed_model *m, const ed_edition *e, int named);
  * when none may: a preview model not named, or one too new. */
 const ed_edition *ed_choose(const ed_model *m, const ed_device *d, int (*can_run)(const ed_edition *), int named);
 
-/* Error rates closer than this are one rate to ed_best: 0.1 point, where
- * the sampling error of LibriSpeech test-clean's 52,576 words at 2% is
- * 0.06 (sqrt(p (1 - p) / n)). */
-#define ED_BEST_SPREAD 0.001
+/* Downloads closer than this, as a fraction of the smaller, are one size to
+ * ed_best: Parakeet Ultra and v3 are 128 bytes apart (models.json), and
+ * the smaller of two otherwise equal files is no reason to start on the
+ * one with more errors. */
+#define ED_SAME_SIZE 0.01
 
-/* The transcriber for a language on d, of catalog's n models.
+/* How many fewer errors in 100 words a larger download must make, in one
+ * of the languages asked for, for ed_best to recommend it over a smaller
+ * one: 1.5. On models.json's everyday rates (2026-12-10) the 2B against nano is 6.06 in Chinese, 3.58 in Portuguese,
+ * 2.14 in Greek, 1.80 in Polish and 1.58 in Arabic; then 1.31 in French,
+ * 1.13 in Korean and 1.11 in Vietnamese, under it, and 0.82 in English.
+ * The line keeps the five that the earlier rule's 20% fewer errors or
+ * clearly fewer bad failures gave a computer, and is one sentence a
+ * person can check against the table. */
+#define ED_STEP_UP 0.015
+
+/* The most languages ed_best is asked about at once: lacks is a bit each */
+#define ED_MAX_LANGUAGES 32
+
+/* What ed_best recommends: the model, NULL where no model d may run is
+ * offered for any of the languages; the language, as an index into those
+ * asked about, whose errors took it to a larger model than the smallest
+ * that covers them (-1 for none: the smallest); and those of the
+ * languages it is not offered for, bit i for languages[i] (0: it covers
+ * them all). The apps say why from these. */
+typedef struct {
+    const ed_model *model;
+    int larger_for;
+    unsigned lacks;
+} ed_pick;
+
+/* The transcriber to start on for the languages someone speaks, the first
+ * the one they speak most, of catalog's n models on d.
  *
- * First the measured pick: where models.json's picks name a model for the
- * language and d's class (ED_COMPUTER, ED_PHONE), and that model is one
- * of the n and has an edition ed_choose gives unnamed, that model; a
- * computer small by ED_SMALL_CORES takes the phone's pick instead, where
- * there is one and it can run. The
- * picks are PickBench's (~/pktito-share/pickbench, REPORT-phase1.md and
- * REPORT-phase2.md; Peter, 2026-12-10): each model run on every kind of
- * recording a language has (English nine: read, second-language,
- * meetings, noise, long, phone, songs, numbers, podcasts; German read and
- * parliament), its errors the mean over them, each kind counting equally;
- * the smallest download first, and a model 1.5x larger or more taken over
- * it only for 20% fewer errors, or clearly fewer bad failures (the 95%
- * ranges apart). The mean of each model's rate over the best one's was
- * tried and dropped: one easy read cell decided Japanese with it, the
- * conversation cell a tie.
+ * Of the transcribers that have an edition ed_choose gives unnamed (so no
+ * preview and none too new) and are offered for one of the languages
+ * (listed and not withheld): those offered for the most of them, and of
+ * those, the ones offered for the first language, then the second, and so
+ * on, so that every one left covers the same languages.
  *
- * On a phone the 2B runs under 20x real time, so nano for every language
- * it lists. On a computer, the 2B for Greek (6.98% against nano's 9.12%,
- * 23% fewer), Polish (4.58% against 6.38%), Chinese (8.46% CER against
- * 14.52%), and by bad failures Arabic (12.76% of recordings against
- * 16.04%) and Portuguese (11.77% against 17.83%); nano for English (the
- * 2B's 8% fewer under the bar), German, Spanish, French, Italian, Dutch,
- * Japanese, Korean and Vietnamese (4-15% fewer). Parakeet v3 and Ultra
- * are out for Greek, at ~35% errors and a bad failure in half the
- * recordings, and that is the model's own: NeMo's v3 drops word-final ς
- * as pktito's does, word for word (checked 2026-12-10). The fifteen other
- * European languages only Parakeet lists (bg cs da et fi hr hu lt lv mt
- * ro ru sk sl sv): Ultra everywhere, 0.8-5.5 points under v3 in each.
+ * Of those, the smallest download (the chosen edition's files), downloads
+ * within ED_SAME_SIZE of it counting as one size: of those the lowest mean
+ * everyday rate over the languages both have one for, then the later
+ * released (a model with no date before any with one), then the first.
  *
- * Every other language, and one whose pick cannot run here (not among the
- * n, as piquito-c's models found; too new; no edition for d), keeps the
- * rule PickBench replaces until it measures them. Among the models of
- * one pick (ED_PICK_*) that list the language and have an edition
- * ed_choose gives unnamed (so no preview, and none too new): the lowest
- * measured error rate; of those within ED_BEST_SPREAD of it, the smallest
- * download (the chosen edition's files), then the lower rate, then the
- * first. Where none has a row for the language: the one that
- * lists the most languages, then the latest released (a model with no
- * date before any with one), then the smallest download, then the first.
- * The release comes before the size because Parakeet Ultra and v3 list
- * the same 25 languages in files 128 bytes apart (models.json,
- * 2026-12-08), and Ultra, the later, has the lower rate in each of the
- * nine they were measured in.
+ * Then a larger one, where it makes ED_STEP_UP fewer errors in one of the
+ * languages than the model so far and runs fast here: its edition is an
+ * NPU's, on a device with fast_memory or more, or it is the CPU's on a
+ * computer, not a phone, with ED_SMALL_CORES or a GPU. The smallest such,
+ * and again from there. The fast test stands for 20x real time or more:
+ * the 2B runs at 54x on the S24's QNN, 67x on the S25's and 96x on the
+ * S26's (tools/qnn/CLIMB.md, 2026-12-13), 74x to 106x on the iPhone 16e's
+ * Neural Engine and 22x to 23x on the M1 iPad Pro's (AliceBench chapters
+ * 12 and 1, 2026-12-13), 59x on the 9950X's CPU, and 7.9x to 17.3x on the
+ * phones' CPUs. The 2B's Core ML edition asks 7 GiB: the 8 GB devices,
+ * whose oldest chips are the M1 and the A17 Pro, the M1 the slowest
+ * measured; on the 16e it peaks at 2,468 MB with 1,173 MB of the app's
+ * allowance left, room a 6 GB phone would not have.
  *
- * The default models' best, unless no default model lists the language or
- * the fill models' best has a row lower than its; a manual model only
- * where neither lists it. NULL where no model lists it.
+ * On models.json that is nano for English, German, Spanish, French,
+ * Italian, Dutch, Japanese, Korean and Vietnamese everywhere; the 2B for
+ * Chinese, Portuguese, Greek, Polish and Arabic where it runs fast and
+ * nano elsewhere; Parakeet Ultra for the sixteen European languages only
+ * Parakeet lists (bg cs da et fi hr hu lt lv mt ro ru sk sl sv uk), the
+ * size of v3 and 0.8 to 5.5 fewer errors in 100 in each it has a rate for.
+ * Parakeet v3 and Ultra are not offered for Greek, at ~35% errors and a
+ * bad failure in half the recordings, and that is the model's own: NeMo's
+ * v3 drops word-final ς as pktito's does, word for word (checked
+ * 2026-12-10).
  *
- * Peter, 2026-12-09 (PKT-58, PKT-59), for that rule: Parakeet is the
- * default and Cohere's nano the fill. On FLEURS dev (2026-12-08,
- * docs/COHERE.md) nano is lower than Parakeet Ultra in each of the eight
- * other languages both list, from Polish (5.61% against 5.71%) to Greek
- * (8.40% against 33.50%); on LibriSpeech test-clean v2 stays English's at
- * 1.92% against 1.96%. The two run at one speed on the M4 Pro and evo1
- * (AliceBench chapter 1, 2026-12-09: nano 291x and 364x on the CPU, v2
- * 260x and 378x), and a phone's NPU gave v2 the lead: the S24, 207x
- * against 158x. Equal rates leave the default, so a language goes to the
- * fill only on what it measures. */
-const ed_model *ed_best(const ed_model *catalog, int n, const char *language, const ed_device *d,
-                        int (*can_run)(const ed_edition *));
+ * n_languages is 1 to ED_MAX_LANGUAGES. */
+ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, int n_languages,
+                const ed_device *d, int (*can_run)(const ed_edition *));
+
+/* m's everyday rate for a language, or -1 where it has none */
+double ed_everyday(const ed_model *m, const char *language);
+
+/* Whether m is offered for language: listed, and not withheld. 1 or 0 */
+int ed_offers(const ed_model *m, const char *language);
 
 /* m's row for a language, or NULL */
 const ed_measured *ed_row(const ed_model *m, const char *language);
@@ -212,7 +226,7 @@ const ed_edition *ed_cpu(const ed_model *m);
 const ed_model *ed_find(const char *name);
 
 /* this machine, as far as it can tell: its system and version, its
- * logical CPUs, and QNN's chip where qnn_chip is given and finds one. gpu
+ * logical CPUs, its memory, and QNN's chip where qnn_chip is given and finds one. gpu
  * is left 0: core/ does not open Vulkan, so the caller sets it from
  * pk_gpu_describe where it matters (cores under ED_SMALL_CORES) */
 void ed_this_device(ed_device *d, int (*qnn_chip)(char *chip, unsigned cap));

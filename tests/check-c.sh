@@ -193,12 +193,12 @@ rc 1 env PKTITO_GPU=0 ./piquito-c speakers --gpu --diarizer "$TINY_DIAR" tests/d
 echo "piquito-c: ends 2 for a command line it cannot act on and 1 for a run that failed; PKTITO_GPU=0 keeps --gpu off the GPU"
 
 # With both of NVIDIA's recognizers in models/ and no -m, --language picks
-# the catalog's best for it of the files found (ed_best: tests/best.tsv
-# says Cohere nano for English, models.json's pick from PickBench, and
-# where models/ has no nano the rule's v2; nano, a fill model, for
-# Japanese and German where models/ has it, else Ultra for German, v3
-# where models/ has no Ultra, and no model for Japanese), and nothing
-# else does.
+# the one ed_best recommends of the files found (core/editions.h): the
+# smallest that lists the language, so Cohere nano for English, German
+# and Japanese where models/ has it (Ultra's German is 0.16 fewer errors
+# in 100, under the 1.5 a larger file must make), else v2 for English,
+# Ultra for German (v3's size, fewer errors), v3 where there is no Ultra,
+# and no model for Japanese; and nothing else does.
 if [ -f models/parakeet-tdt-0.6b-v2.pkf ] && [ -f models/parakeet-tdt-0.6b-v3.pkf ] && [ -z "${PKTITO_MODEL:-}" ]; then
   english=parakeet-tdt-0.6b-v2
   german=parakeet-tdt-0.6b-v3

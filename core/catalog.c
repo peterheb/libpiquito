@@ -6,6 +6,8 @@
 #include <stddef.h>
 
 const char ed_base[] = "https://models.pktito.net/";
+const char ed_everyday_by[] = "an internal set of everyday recordings";
+const char ed_everyday_at[] = "2026-12-10";
 
 static const char *const on_android[] = { "android", NULL };
 static const char *const on_android_windows[] = { "android", "windows", NULL };
@@ -109,6 +111,7 @@ static const ed_edition model1[] = {
         .kind = ED_COREML,
         .status = ED_STABLE,
         .needs = "1.0.0",
+        .fast_memory = 7,
         .macos = { 15, 0 },
         .ios = { 18, 0 },
         .model = { "cohere-transcribe-2.0-slim.pkf", 239905412u, "f217a22fdd8b29d05b407836552b77c31747468014a0144c2b6c5eaed69a0a72" },
@@ -417,8 +420,22 @@ static const ed_edition model6[] = {
 };
 
 static const char *const languages0[] = { "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh", NULL };
-static const char *const computer0[] = { "de", "en", "es", "fr", "it", "ja", "ko", "nl", "vi", NULL };
-static const char *const phone0[] = { "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh", NULL };
+static const ed_rate everyday0[] = {
+    { "ar", 0.1887 },
+    { "de", 0.074 },
+    { "el", 0.0912 },
+    { "en", 0.1071 },
+    { "es", 0.0478 },
+    { "fr", 0.1109 },
+    { "it", 0.0955 },
+    { "ja", 0.136 },
+    { "ko", 0.0995 },
+    { "nl", 0.1933 },
+    { "pl", 0.0638 },
+    { "pt", 0.1985 },
+    { "vi", 0.1193 },
+    { "zh", 0.1452 },
+};
 static const ed_measured measured0[] = {
     { "ar", 0.1166, 0, "FLEURS dev, 295 recordings", "2026-12-08", "cpu" },
     { "de", 0.0435, 0, "FLEURS dev, 363 recordings", "2026-12-08", "cpu" },
@@ -436,7 +453,22 @@ static const ed_measured measured0[] = {
     { "zh", 0.0803, 1, "FLEURS dev, 409 recordings", "2026-12-08", "cpu" },
 };
 static const char *const languages1[] = { "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh", NULL };
-static const char *const computer1[] = { "ar", "el", "pl", "pt", "zh", NULL };
+static const ed_rate everyday1[] = {
+    { "ar", 0.1729 },
+    { "de", 0.0634 },
+    { "el", 0.0698 },
+    { "en", 0.0989 },
+    { "es", 0.0406 },
+    { "fr", 0.0978 },
+    { "it", 0.0913 },
+    { "ja", 0.1291 },
+    { "ko", 0.0882 },
+    { "nl", 0.1828 },
+    { "pl", 0.0458 },
+    { "pt", 0.1627 },
+    { "vi", 0.1082 },
+    { "zh", 0.0846 },
+};
 static const ed_measured measured1[] = {
     { "ar", 0.1059, 0, "FLEURS dev, 295 recordings", "2026-12-08", "cpu" },
     { "de", 0.0316, 0, "FLEURS dev, 363 recordings", "2026-12-08", "cpu" },
@@ -455,8 +487,32 @@ static const ed_measured measured1[] = {
 };
 static const char *const languages2[] = { "en", "es", "fr", "de", "bg", "hr", "cs", "da", "nl", "et", "fi", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "sv", "ru", "uk", NULL };
 static const char *const withheld2[] = { "el", NULL };
-static const char *const computer2[] = { "bg", "cs", "da", "et", "fi", "hr", "hu", "lt", "lv", "mt", "ro", "ru", "sk", "sl", "sv", NULL };
-static const char *const phone2[] = { "bg", "cs", "da", "et", "fi", "hr", "hu", "lt", "lv", "mt", "ro", "ru", "sk", "sl", "sv", NULL };
+static const ed_rate everyday2[] = {
+    { "bg", 0.0962 },
+    { "cs", 0.112 },
+    { "da", 0.1583 },
+    { "de", 0.0724 },
+    { "el", 0.3382 },
+    { "en", 0.12 },
+    { "es", 0.0477 },
+    { "et", 0.1411 },
+    { "fi", 0.1209 },
+    { "fr", 0.1098 },
+    { "hr", 0.1056 },
+    { "hu", 0.1223 },
+    { "it", 0.0959 },
+    { "lt", 0.1897 },
+    { "lv", 0.1868 },
+    { "mt", 0.1844 },
+    { "nl", 0.2027 },
+    { "pl", 0.0601 },
+    { "pt", 0.2226 },
+    { "ro", 0.1089 },
+    { "ru", 0.0588 },
+    { "sk", 0.0737 },
+    { "sl", 0.1978 },
+    { "sv", 0.1177 },
+};
 static const ed_measured measured2[] = {
     { "de", 0.0471, 0, "FLEURS dev, 363 recordings", "2026-12-08", "cpu" },
     { "el", 0.335, 0, "FLEURS dev, 271 recordings", "2026-12-08", "cpu" },
@@ -469,11 +525,40 @@ static const ed_measured measured2[] = {
     { "pt", 0.0386, 0, "FLEURS dev, 386 recordings", "2026-12-08", "cpu" },
 };
 static const char *const languages3[] = { "en", NULL };
+static const ed_rate everyday3[] = {
+    { "en", 0.126 },
+};
 static const ed_measured measured3[] = {
     { "en", 0.0192, 0, "LibriSpeech test-clean, 2620 recordings", "2026-12-08", "cpu" },
 };
 static const char *const languages4[] = { "en", "es", "fr", "de", "bg", "hr", "cs", "da", "nl", "et", "fi", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "sv", "ru", "uk", NULL };
 static const char *const withheld4[] = { "el", NULL };
+static const ed_rate everyday4[] = {
+    { "bg", 0.1169 },
+    { "cs", 0.1411 },
+    { "da", 0.1839 },
+    { "de", 0.0806 },
+    { "el", 0.3538 },
+    { "en", 0.126 },
+    { "es", 0.0507 },
+    { "et", 0.1651 },
+    { "fi", 0.1404 },
+    { "fr", 0.1556 },
+    { "hr", 0.1203 },
+    { "hu", 0.154 },
+    { "it", 0.1044 },
+    { "lt", 0.2405 },
+    { "lv", 0.2293 },
+    { "mt", 0.2249 },
+    { "nl", 0.2144 },
+    { "pl", 0.0672 },
+    { "pt", 0.223 },
+    { "ro", 0.1305 },
+    { "ru", 0.0665 },
+    { "sk", 0.0879 },
+    { "sl", 0.2523 },
+    { "sv", 0.1442 },
+};
 static const ed_measured measured4[] = {
     { "de", 0.0574, 0, "FLEURS dev, 363 recordings", "2026-12-08", "cpu" },
     { "el", 0.369, 0, "FLEURS dev, 271 recordings", "2026-12-08", "cpu" },
@@ -492,7 +577,6 @@ const ed_model ed_catalog[] = {
         .about = "14 languages, Chinese, Japanese, Korean and Arabic among them",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_FILL,
         .needs = "1.0.0",
         .editions = model0,
         .n_editions = 7,
@@ -500,7 +584,8 @@ const ed_model ed_catalog[] = {
         .released = "2026-12-07",
         .family = "cohere-asr",
         .languages = languages0,
-        .picked = { computer0, phone0 },
+        .everyday = everyday0,
+        .n_everyday = 14,
         .measured = measured0,
         .n_measured = 14,
     },
@@ -509,7 +594,6 @@ const ed_model ed_catalog[] = {
         .about = "14 languages, larger and more accurate than nano",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_MANUAL,
         .needs = "1.0.0",
         .editions = model1,
         .n_editions = 7,
@@ -517,7 +601,8 @@ const ed_model ed_catalog[] = {
         .released = "2026-12-07",
         .family = "cohere-asr",
         .languages = languages1,
-        .picked = { computer1, NULL },
+        .everyday = everyday1,
+        .n_everyday = 14,
         .measured = measured1,
         .n_measured = 14,
     },
@@ -526,7 +611,6 @@ const ed_model ed_catalog[] = {
         .about = "25 European languages",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_DEFAULT,
         .needs = NULL,
         .editions = model2,
         .n_editions = 7,
@@ -535,7 +619,8 @@ const ed_model ed_catalog[] = {
         .family = "parakeet-tdt",
         .languages = languages2,
         .withheld = withheld2,
-        .picked = { computer2, phone2 },
+        .everyday = everyday2,
+        .n_everyday = 24,
         .measured = measured2,
         .n_measured = 9,
     },
@@ -544,7 +629,6 @@ const ed_model ed_catalog[] = {
         .about = "English",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_DEFAULT,
         .needs = NULL,
         .editions = model3,
         .n_editions = 7,
@@ -552,6 +636,8 @@ const ed_model ed_catalog[] = {
         .released = "2025-05-01",
         .family = "parakeet-tdt",
         .languages = languages3,
+        .everyday = everyday3,
+        .n_everyday = 1,
         .measured = measured3,
         .n_measured = 1,
     },
@@ -560,7 +646,6 @@ const ed_model ed_catalog[] = {
         .about = "25 European languages",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_DEFAULT,
         .needs = NULL,
         .editions = model4,
         .n_editions = 7,
@@ -569,6 +654,8 @@ const ed_model ed_catalog[] = {
         .family = "parakeet-tdt",
         .languages = languages4,
         .withheld = withheld4,
+        .everyday = everyday4,
+        .n_everyday = 24,
         .measured = measured4,
         .n_measured = 9,
     },
@@ -577,7 +664,6 @@ const ed_model ed_catalog[] = {
         .about = "who speaks when, up to 8 speakers",
         .task = ED_DIARIZE,
         .status = ED_STABLE,
-        .pick = ED_PICK_DEFAULT,
         .needs = "0.9.8",
         .editions = model5,
         .n_editions = 1,
@@ -590,7 +676,6 @@ const ed_model ed_catalog[] = {
         .about = "a voice as 192 numbers, to tell speakers apart across recordings",
         .task = ED_EMBED,
         .status = ED_STABLE,
-        .pick = ED_PICK_DEFAULT,
         .needs = "0.9.9",
         .editions = model6,
         .n_editions = 1,

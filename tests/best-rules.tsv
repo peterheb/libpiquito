@@ -1,42 +1,53 @@
-# ed_best on the made-up models of tests/editions-rules.json: the model
-# for a language, "-" for none. en: rules-best-small's 1.99% is within
-# ED_BEST_SPREAD of rules-best-en's 1.92%, the lowest, and it is the
-# smaller download; rules-best-many's 2.16% is not. de: the lowest rate,
-# the preview's 1.00% and the too-new model's 2.00% never chosen. fr: no
-# model has a row, so the one listing the most languages. it: the same,
-# over a smaller download that lists fewer. cs: two list it and three
-# languages each, so the later released (2026-02 over 2025-08-14), the
-# larger download of the two. pl: one model lists it. sv
-# and fi: only models that may not be chosen list them. The pick:
-# rules-best-fill is a fill model and rules-best-manual a manual one. en:
-# the fill's 1.99% is the default models' best rate, not under it, so the
-# default stays; de: its 2.50% is under their 5.00%, so the fill. ja: no default model lists it, so the fill, over the
-# manual model's lower 0.10%; ko the same, by the fill's word alone. ru:
-# the manual model lists it and no other does. uk: none does. et:
-# rules-best-norows lists the most languages but withholds et, so
-# rules-pick-other.
-# The picks: da's computer pick is rules-pick-measured, so a computer
-# takes it over rules-pick-other, which lists more languages, and a phone,
-# with no pick, takes rules-pick-other by the rule; hu's pick is a
-# phone's, so the reverse. pl's computer pick, rules-best-too-new, needs
-# a newer pktito, so the rule's answer stands.
-# Both test suites read this file.
-language	system	os	qnn	cores	gpu	model
-en	linux	0.0	-	-	-	rules-best-small
-de	linux	0.0	-	-	-	rules-best-fill
-fr	linux	0.0	-	-	-	rules-best-norows
-it	linux	0.0	-	-	-	rules-best-norows
-cs	linux	0.0	-	-	-	rules-best-small
-pl	linux	0.0	-	-	-	rules-best-norows-small
-sv	linux	0.0	-	-	-	-
-fi	linux	0.0	-	-	-	-
-et	linux	0.0	-	-	-	rules-pick-other
-ja	linux	0.0	-	-	-	rules-best-fill
-ko	linux	0.0	-	-	-	rules-best-fill
-ru	linux	0.0	-	-	-	rules-best-manual
-uk	linux	0.0	-	-	-	-
-da	linux	0.0	-	-	-	rules-pick-measured
-da	android	36.0	-	-	-	rules-pick-other
-hu	ios	18.0	-	-	-	rules-pick-measured
-hu	windows	0.0	-	-	-	rules-pick-other
-pl	macos	15.0	-	-	-	rules-best-norows-small
+# ed_best on the made-up models of tests/editions-rules.json: languages
+# (the first the one spoken most), the device (memory in GiB), then the
+# model, the language that took it to a larger one and those it lacks.
+# en: rules-best-small (300 bytes) and rules-best-same (301) are one size,
+# and same's 9.8 errors in 100 are under small's 10.0; big's 9.0 and
+# bigger's 8.9 are not 1.5 fewer. de: same's 7.9, big's 6.0 (1.9 fewer)
+# and bigger's 4.0 (2.0 fewer than big's): bigger where its CPU edition
+# runs fast (a computer with 8 cores or more, a GPU, or cores not known),
+# big where only big's NPU edition does (the S25's QNN; Core ML with 7
+# GiB or more, or memory not known), same where neither does. fr: same
+# does not list it, so small; big's 10.5 against small's 12.0 is exactly
+# 1.5 fewer, and counts. en,fr: only small and big list both, and big's
+# step is French's. en,de: the mean over both, same's 8.85 against
+# small's 9.0. cs: rules-best-cs-b (100) over cs-a (200); cs,pl and cs,sv
+# the one that lists both; pl,sv and sv,pl a model lists one of them, so
+# the first language decides, and the other is lacking. pl,sv,cs: cs-a
+# and cs-b list two each, and cs-a has the first. de,cs: no model lists
+# both, so German's, lacking Czech. it: three models of one size and no
+# rates: the later released, a model with no date before any with one.
+# et: the smaller model withholds it; fi: it does not. ja: the preview and
+# the too-new model are never chosen. uk: no model lists it. Both test
+# suites read this file.
+languages	system	os	qnn	cores	gpu	memory	model	larger_for	lacks
+en	linux	0.0	-	16	-	-	rules-best-same	-	-
+de	linux	0.0	-	16	-	-	rules-best-bigger	de	-
+de	linux	0.0	-	4	-	-	rules-best-same	-	-
+de	linux	0.0	-	4	gpu	-	rules-best-bigger	de	-
+de	linux	0.0	-	-	-	-	rules-best-bigger	de	-
+de	android	36.0	69,79,8,1,0	8	-	-	rules-best-big	de	-
+de	android	36.0	-	8	-	-	rules-best-same	-	-
+de	ios	26.7	-	6	-	7	rules-best-big	de	-
+de	ios	26.7	-	6	-	5	rules-best-same	-	-
+de	ios	26.7	-	6	-	-	rules-best-big	de	-
+de	macos	15.0	-	10	-	16	rules-best-bigger	de	-
+de	macos	15.0	-	4	-	8	rules-best-big	de	-
+de	macos	14.7	-	4	-	8	rules-best-same	-	-
+fr	linux	0.0	-	16	-	-	rules-best-big	fr	-
+fr	linux	0.0	-	4	-	-	rules-best-small	-	-
+en,fr	linux	0.0	-	16	-	-	rules-best-big	fr	-
+en,de	linux	0.0	-	4	-	-	rules-best-same	-	-
+cs	linux	0.0	-	16	-	-	rules-best-cs-b	-	-
+cs,pl	linux	0.0	-	16	-	-	rules-best-cs-a	-	-
+cs,sv	linux	0.0	-	16	-	-	rules-best-cs-b	-	-
+pl,sv	linux	0.0	-	16	-	-	rules-best-cs-a	-	sv
+sv,pl	linux	0.0	-	16	-	-	rules-best-cs-b	-	pl
+pl,sv,cs	linux	0.0	-	16	-	-	rules-best-cs-a	-	sv
+de,cs	linux	0.0	-	16	-	-	rules-best-bigger	de	cs
+it	linux	0.0	-	16	-	-	rules-best-dated	-	-
+et	linux	0.0	-	16	-	-	rules-best-et	-	-
+fi	linux	0.0	-	16	-	-	rules-best-withholds	-	-
+ja	linux	0.0	-	16	-	-	rules-best-ja	-	-
+uk	linux	0.0	-	16	-	-	-	-	-
+en,uk	linux	0.0	-	16	-	-	rules-best-same	-	uk

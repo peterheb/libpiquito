@@ -8,9 +8,10 @@
  * literal cases, which no catalog's entries go stale against. pktito-app's
  * cargo test reads the same files.
  *
- * And ed_best, the transcriber for a language: tests/best.tsv's rows on
- * models.json, tests/best-rules.tsv's on the made-up models, whose rates,
- * sizes and languages hold each clause of the rule.
+ * And ed_best, the transcriber for the languages someone speaks:
+ * tests/best.tsv's rows on models.json, tests/best-rules.tsv's on the
+ * made-up models, whose rates, sizes, languages and editions hold each
+ * clause of the rule.
  *
  *     tests/editioncheck tests/editions.tsv
  *     tests/editioncheck --best tests/best.tsv
@@ -100,9 +101,12 @@ static int fields(char *line, char *f[MAX_COLS]) {
     return n;
 }
 
-/* a table of language, system, os, qnn, cores ("-" not known), gpu ("gpu"
- * or "-") and the model ed_best gives, over catalog's n models: 0, 1
- * having said which rows were wrong, or 2 */
+/* a table of languages (comma-separated, the first the one spoken most),
+ * system, os, qnn, cores ("-" not known), gpu ("gpu" or "-"), memory in
+ * GiB ("-" not known), then what ed_best gives over catalog's n models:
+ * the model, the language that took it to a larger one and the languages
+ * it lacks ("-" for none of each). 0, 1 having said which rows were wrong,
+ * or 2 */
 static int best(const char *path, const ed_model *catalog, int n) {
     FILE *in = fopen(path, "r");
     char line[1024], *f[MAX_COLS];
@@ -110,7 +114,7 @@ static int best(const char *path, const ed_model *catalog, int n) {
     while (in && fgets(line, sizeof line, in)) {
         if (line[0] == '#' || line[0] == '\n')
             continue;
-        if (fields(line, f) != 7) {
+        if (fields(line, f) != 10) {
             fprintf(stderr, "editioncheck: %s: a line of the wrong width: %s\n", path, f[0]);
             return 2;
         }
@@ -126,11 +130,24 @@ static int best(const char *path, const ed_model *catalog, int n) {
         snprintf(d.qnn, sizeof d.qnn, "%s", strcmp(f[3], "-") ? f[3] : "");
         d.cores = strcmp(f[4], "-") ? atoi(f[4]) : 0;
         d.gpu = !strcmp(f[5], "gpu");
-        const ed_model *m = ed_best(catalog, n, f[0], &d, NULL);
-        const char *got = m ? m->name : "-";
+        d.memory = strcmp(f[6], "-") ? atoi(f[6]) : 0;
+        char list[256], *langs[ED_MAX_LANGUAGES];
+        int nl = 0;
+        snprintf(list, sizeof list, "%s", f[0]);
+        for (char *t = strtok(list, ","); t && nl < ED_MAX_LANGUAGES; t = strtok(NULL, ","))
+            langs[nl++] = t;
+        const ed_pick p = ed_best(catalog, n, (const char *const *)langs, nl, &d, NULL);
+        char lacks[256] = "";
+        for (int k = 0; k < nl; k++)
+            if (p.lacks >> k & 1)
+                snprintf(lacks + strlen(lacks), sizeof lacks - strlen(lacks), "%s%s", lacks[0] ? "," : "", langs[k]);
+        const char *got[3] = { p.model ? p.model->name : "-", p.larger_for >= 0 ? langs[p.larger_for] : "-",
+                               lacks[0] ? lacks : "-" };
         rows++;
-        if (strcmp(got, f[6])) {
-            printf("editioncheck: FAIL - %s on %s: %s, not %s\n", f[0], f[1], got, f[6]);
+        if (strcmp(got[0], f[7]) || strcmp(got[1], f[8]) || strcmp(got[2], f[9])) {
+            printf("editioncheck: FAIL - %s on %s %s (qnn %s, cores %s, %s, memory %s): %s for %s lacking %s, not %s "
+                   "for %s lacking %s\n",
+                   f[0], f[1], f[2], f[3], f[4], f[5], f[6], got[0], got[1], got[2], f[7], f[8], f[9]);
             bad++;
         }
     }

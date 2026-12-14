@@ -1,21 +1,8 @@
 {
   "base": "https://example.invalid/",
-  "picks": {
-    "da": {
-      "computer": "rules-pick-measured",
-      "measured": "2026-12-10",
-      "by": "a made-up bench"
-    },
-    "hu": {
-      "phone": "rules-pick-measured",
-      "measured": "2026-12-10",
-      "by": "a made-up bench"
-    },
-    "pl": {
-      "computer": "rules-best-too-new",
-      "measured": "2026-12-10",
-      "by": "a made-up bench"
-    }
+  "everyday": {
+    "by": "a made-up bench",
+    "measured": "2026-12-10"
   },
   "models": [
     {
@@ -206,41 +193,7 @@
       ]
     },
     {
-      "name": "rules-best-en",
-      "task": "transcribe",
-      "status": "stable",
-      "about": "a made-up model for ed_best's rules",
-      "languages": ["en"],
-      "by": "nobody",
-      "license": "MIT",
-      "license_url": "https://example.invalid/license",
-      "source": "https://example.invalid/rules-best-en",
-      "family": "parakeet-tdt",
-      "measured": {
-        "en": {
-          "wer": 0.0192,
-          "set": "a made-up set",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        }
-      },
-      "editions": [
-        {
-          "id": "cpu",
-          "about": "any CPU",
-          "runtime": {
-            "kind": "cpu"
-          },
-          "model": {
-            "file": "rules-best-en.pkf",
-            "bytes": 600,
-            "sha256": "62555147553d48105d787046742233099f3a62c92a0d2c0ada26a1790ee86d19"
-          }
-        }
-      ]
-    },
-    {
-      "name": "rules-best-many",
+      "name": "rules-best-small",
       "task": "transcribe",
       "status": "stable",
       "about": "a made-up model for ed_best's rules",
@@ -248,61 +201,13 @@
       "by": "nobody",
       "license": "MIT",
       "license_url": "https://example.invalid/license",
-      "source": "https://example.invalid/rules-best-many",
-      "family": "parakeet-tdt",
-      "measured": {
-        "en": {
-          "wer": 0.0216,
-          "set": "a made-up set",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "de": {
-          "wer": 0.0574,
-          "set": "a made-up set",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        }
-      },
-      "editions": [
-        {
-          "id": "cpu",
-          "about": "any CPU",
-          "runtime": {
-            "kind": "cpu"
-          },
-          "model": {
-            "file": "rules-best-many.pkf",
-            "bytes": 700,
-            "sha256": "f8f94a32590a00234f3ad1245fff1488b6509990f1cbccdefda0e4dcd1876e3f"
-          }
-        }
-      ]
-    },
-    {
-      "name": "rules-best-small",
-      "task": "transcribe",
-      "status": "stable",
-      "about": "a made-up model for ed_best's rules",
-      "languages": ["en", "de", "cs"],
-      "by": "nobody",
-      "license": "MIT",
-      "license_url": "https://example.invalid/license",
       "source": "https://example.invalid/rules-best-small",
       "family": "parakeet-tdt",
-      "measured": {
-        "en": {
-          "wer": 0.0199,
-          "set": "a made-up set",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "de": {
-          "wer": 0.05,
-          "set": "a made-up set",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        }
+      "released": "2026-02",
+      "everyday": {
+        "de": 0.08,
+        "en": 0.1,
+        "fr": 0.12
       },
       "editions": [
         {
@@ -317,23 +222,23 @@
             "sha256": "21b7f8a8ee64ba7b9b5faec7c8ce381279b3d051dd8b5cbba0f1922c34648f6a"
           }
         }
-      ],
-      "released": "2026-02"
+      ]
     },
     {
-      "name": "rules-best-norows",
+      "name": "rules-best-same",
       "task": "transcribe",
       "status": "stable",
       "about": "a made-up model for ed_best's rules",
-      "languages": ["en", "de", "fr", "it", "et"],
-      "withheld": {
-        "et": "a made-up reason: the rule passes over it"
-      },
+      "languages": ["en", "de"],
       "by": "nobody",
       "license": "MIT",
       "license_url": "https://example.invalid/license",
-      "source": "https://example.invalid/rules-best-norows",
+      "source": "https://example.invalid/rules-best-same",
       "family": "parakeet-tdt",
+      "everyday": {
+        "de": 0.079,
+        "en": 0.098
+      },
       "editions": [
         {
           "id": "cpu",
@@ -342,23 +247,136 @@
             "kind": "cpu"
           },
           "model": {
-            "file": "rules-best-norows.pkf",
-            "bytes": 900,
-            "sha256": "27eb27e369df6ad1b6ee8df4b850210fae0b95502417256f81b5e0207690e322"
+            "file": "rules-best-same.pkf",
+            "bytes": 301,
+            "sha256": "5551fcd52fc0f2bdbcf5fb2de85933ee4c11a658c66dc379aaa9bec24f503134"
           }
         }
       ]
     },
     {
-      "name": "rules-best-norows-small",
+      "name": "rules-best-big",
       "task": "transcribe",
       "status": "stable",
       "about": "a made-up model for ed_best's rules",
-      "languages": ["it", "pl", "cs"],
+      "languages": ["en", "de", "fr"],
       "by": "nobody",
       "license": "MIT",
       "license_url": "https://example.invalid/license",
-      "source": "https://example.invalid/rules-best-norows-small",
+      "source": "https://example.invalid/rules-best-big",
+      "family": "parakeet-tdt",
+      "everyday": {
+        "de": 0.06,
+        "en": 0.09,
+        "fr": 0.105
+      },
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "rules-best-big.pkf",
+            "bytes": 1000,
+            "sha256": "9c7b63e8f3217fb1d0e59cea4ee9c203f9c7127e642339fe2e43fe6fb04cec37"
+          }
+        },
+        {
+          "id": "coreml",
+          "about": "a made-up NPU",
+          "runtime": {
+            "kind": "coreml",
+            "macos": [15, 0],
+            "ios": [18, 0]
+          },
+          "model": {
+            "file": "rules-best-big-slim.pkf",
+            "bytes": 200,
+            "sha256": "d08305fcacbd744a5d63021e541c379cf80b361908cf04a05a4354c8820657d4",
+            "made": {
+              "by": "nothing: a test's"
+            }
+          },
+          "encoder": {
+            "file": "rules-best-big.mlmodelc.aar",
+            "bytes": 900,
+            "sha256": "0bbcee9f8d7f5eec7230fc195fcb116e813269a517c6ded8cde3e2ae41d9557b",
+            "made": {
+              "by": "nothing: a test's"
+            }
+          },
+          "fast_memory": 7
+        },
+        {
+          "id": "qnn-sm8750",
+          "about": "a made-up NPU",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "69,79,8,1,0",
+            "systems": ["android"],
+            "check": "e4bc8b19486c4a0c3e0319866af9ccb23802e8e5e0af35ac84c1a08ab8857699"
+          },
+          "model": {
+            "file": "rules-best-big-slim.pkf",
+            "bytes": 200,
+            "sha256": "d08305fcacbd744a5d63021e541c379cf80b361908cf04a05a4354c8820657d4",
+            "made": {
+              "by": "nothing: a test's"
+            }
+          },
+          "encoder": {
+            "file": "rules-best-big-sm8750.qnn",
+            "bytes": 900,
+            "sha256": "1296c21dea67f68a2493d9dc18f976a1e123f4886fba5bd5f37a180f8425e212",
+            "made": {
+              "by": "nothing: a test's"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "rules-best-bigger",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "a made-up model for ed_best's rules",
+      "languages": ["en", "de"],
+      "by": "nobody",
+      "license": "MIT",
+      "license_url": "https://example.invalid/license",
+      "source": "https://example.invalid/rules-best-bigger",
+      "family": "parakeet-tdt",
+      "everyday": {
+        "de": 0.04,
+        "en": 0.089
+      },
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "rules-best-bigger.pkf",
+            "bytes": 5000,
+            "sha256": "e9c22daec5bdf247587041f0699de06b71e417cd13f8dd97255c220351787ec7"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rules-best-cs-a",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "a made-up model for ed_best's rules",
+      "languages": ["cs", "pl"],
+      "by": "nobody",
+      "license": "MIT",
+      "license_url": "https://example.invalid/license",
+      "source": "https://example.invalid/rules-best-cs-a",
       "family": "parakeet-tdt",
       "editions": [
         {
@@ -368,33 +386,185 @@
             "kind": "cpu"
           },
           "model": {
-            "file": "rules-best-norows-small.pkf",
-            "bytes": 100,
-            "sha256": "5fc5f09785ff1bf85cd537fefecb7d7003371e5b7d6b14a4a3b5932b9fc2c600"
+            "file": "rules-best-cs-a.pkf",
+            "bytes": 200,
+            "sha256": "6616d37a05b6cf6e6e7303b3ade977464c28539bbf1e07fb4e69aaa9aff9bf4a"
           }
         }
-      ],
-      "released": "2025-08-14"
+      ]
+    },
+    {
+      "name": "rules-best-cs-b",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "a made-up model for ed_best's rules",
+      "languages": ["cs", "sv"],
+      "by": "nobody",
+      "license": "MIT",
+      "license_url": "https://example.invalid/license",
+      "source": "https://example.invalid/rules-best-cs-b",
+      "family": "parakeet-tdt",
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "rules-best-cs-b.pkf",
+            "bytes": 100,
+            "sha256": "1bd895827f25cbc2e2e94d152e75c1a0d74ed1503e82a51533386b050bbb7bc3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rules-best-undated",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "a made-up model for ed_best's rules",
+      "languages": ["it"],
+      "by": "nobody",
+      "license": "MIT",
+      "license_url": "https://example.invalid/license",
+      "source": "https://example.invalid/rules-best-undated",
+      "family": "parakeet-tdt",
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "rules-best-undated.pkf",
+            "bytes": 401,
+            "sha256": "a5033d9046ad2d5e46ef6fd84f89a45d325fbb3f90ca0316055248532090f792"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rules-best-older",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "a made-up model for ed_best's rules",
+      "languages": ["it"],
+      "by": "nobody",
+      "license": "MIT",
+      "license_url": "https://example.invalid/license",
+      "source": "https://example.invalid/rules-best-older",
+      "family": "parakeet-tdt",
+      "released": "2025-08-14",
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "rules-best-older.pkf",
+            "bytes": 402,
+            "sha256": "4be01ec52f47b929531d4d1040b7a79d1e7e180f02ef93b3f62f8cbbf236f8ac"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rules-best-dated",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "a made-up model for ed_best's rules",
+      "languages": ["it"],
+      "by": "nobody",
+      "license": "MIT",
+      "license_url": "https://example.invalid/license",
+      "source": "https://example.invalid/rules-best-dated",
+      "family": "parakeet-tdt",
+      "released": "2026-02",
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "rules-best-dated.pkf",
+            "bytes": 400,
+            "sha256": "31774f86d5814c6fc515dfaa0ae82dc9d7a4ba9853c60eb80abd1ee82ff14792"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rules-best-withholds",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "a made-up model for ed_best's rules",
+      "languages": ["et", "fi"],
+      "by": "nobody",
+      "license": "MIT",
+      "license_url": "https://example.invalid/license",
+      "source": "https://example.invalid/rules-best-withholds",
+      "family": "parakeet-tdt",
+      "withheld": {
+        "et": "a made-up reason: the rule passes over it"
+      },
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "rules-best-withholds.pkf",
+            "bytes": 50,
+            "sha256": "104bf57289558b184450b1e0a77f110ac655f98a98f31ce222fb9fee41ad2347"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rules-best-et",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "a made-up model for ed_best's rules",
+      "languages": ["et"],
+      "by": "nobody",
+      "license": "MIT",
+      "license_url": "https://example.invalid/license",
+      "source": "https://example.invalid/rules-best-et",
+      "family": "parakeet-tdt",
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "rules-best-et.pkf",
+            "bytes": 900,
+            "sha256": "77a5cb99a7257f20733d808e139b6d5bf151c615af302eb7043b27bd800d30be"
+          }
+        }
+      ]
     },
     {
       "name": "rules-best-preview",
       "task": "transcribe",
       "status": "preview",
       "about": "a made-up model for ed_best's rules",
-      "languages": ["de", "it", "pl", "sv"],
+      "languages": ["ja"],
       "by": "nobody",
       "license": "MIT",
       "license_url": "https://example.invalid/license",
       "source": "https://example.invalid/rules-best-preview",
       "family": "parakeet-tdt",
-      "measured": {
-        "de": {
-          "wer": 0.01,
-          "set": "a made-up set",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        }
-      },
       "editions": [
         {
           "id": "cpu",
@@ -404,7 +574,7 @@
           },
           "model": {
             "file": "rules-best-preview.pkf",
-            "bytes": 50,
+            "bytes": 10,
             "sha256": "097fafb1386fbe39cd335ae7c410ba8c332e3628b50eae70470fd7e47408a3a0"
           }
         }
@@ -415,21 +585,13 @@
       "task": "transcribe",
       "status": "stable",
       "about": "a made-up model for ed_best's rules",
-      "languages": ["de", "it", "pl", "sv", "fi"],
+      "languages": ["ja"],
       "by": "nobody",
       "license": "MIT",
       "license_url": "https://example.invalid/license",
       "source": "https://example.invalid/rules-best-too-new",
       "family": "parakeet-tdt",
       "needs": "99.0.0",
-      "measured": {
-        "de": {
-          "wer": 0.02,
-          "set": "a made-up set",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        }
-      },
       "editions": [
         {
           "id": "cpu",
@@ -439,100 +601,22 @@
           },
           "model": {
             "file": "rules-best-too-new.pkf",
-            "bytes": 50,
+            "bytes": 10,
             "sha256": "ff94c1ccc5399c77d4d41624731e36385b2c32f66d354e552ac808a2ce1a87bb"
           }
         }
       ]
     },
     {
-      "name": "rules-best-fill",
+      "name": "rules-best-ja",
       "task": "transcribe",
       "status": "stable",
       "about": "a made-up model for ed_best's rules",
-      "languages": ["en", "de", "ja", "ko"],
+      "languages": ["ja"],
       "by": "nobody",
       "license": "MIT",
       "license_url": "https://example.invalid/license",
-      "source": "https://example.invalid/rules-best-fill",
-      "family": "parakeet-tdt",
-      "measured": {
-        "en": {
-          "wer": 0.0199,
-          "set": "a made-up set",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        },
-        "de": {
-          "wer": 0.025,
-          "set": "a made-up set",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        }
-      },
-      "editions": [
-        {
-          "id": "cpu",
-          "about": "any CPU",
-          "runtime": {
-            "kind": "cpu"
-          },
-          "model": {
-            "file": "rules-best-fill.pkf",
-            "bytes": 900,
-            "sha256": "d49b4ebccf0208b397991758001109673e250c69a8bcafdb8047a459ef333a18"
-          }
-        }
-      ],
-      "released": "2026-02",
-      "pick": "fill"
-    },
-    {
-      "name": "rules-best-manual",
-      "task": "transcribe",
-      "status": "stable",
-      "about": "a made-up model for ed_best's rules",
-      "languages": ["ja", "ru"],
-      "by": "nobody",
-      "license": "MIT",
-      "license_url": "https://example.invalid/license",
-      "source": "https://example.invalid/rules-best-manual",
-      "family": "parakeet-tdt",
-      "measured": {
-        "ja": {
-          "wer": 0.001,
-          "set": "a made-up set",
-          "at": "2026-12-08",
-          "edition": "cpu"
-        }
-      },
-      "editions": [
-        {
-          "id": "cpu",
-          "about": "any CPU",
-          "runtime": {
-            "kind": "cpu"
-          },
-          "model": {
-            "file": "rules-best-manual.pkf",
-            "bytes": 100,
-            "sha256": "6c15f560e3e0623bc941055592c6387e79f3c0701d4e485af3a797f82d77d4ac"
-          }
-        }
-      ],
-      "released": "2026-02",
-      "pick": "manual"
-    },
-    {
-      "name": "rules-pick-measured",
-      "task": "transcribe",
-      "status": "stable",
-      "about": "a made-up model for ed_best's picks",
-      "languages": ["da", "hu"],
-      "by": "nobody",
-      "license": "MIT",
-      "license_url": "https://example.invalid/license",
-      "source": "https://example.invalid/rules-pick-measured",
+      "source": "https://example.invalid/rules-best-ja",
       "family": "parakeet-tdt",
       "editions": [
         {
@@ -542,35 +626,9 @@
             "kind": "cpu"
           },
           "model": {
-            "file": "rules-pick-measured.pkf",
-            "bytes": 800,
-            "sha256": "07c50f02acd1005f72cfedc4bd33de5343ddaf172c73102ade741bd90a924da8"
-          }
-        }
-      ]
-    },
-    {
-      "name": "rules-pick-other",
-      "task": "transcribe",
-      "status": "stable",
-      "about": "a made-up model for ed_best's picks",
-      "languages": ["da", "hu", "ro", "et"],
-      "by": "nobody",
-      "license": "MIT",
-      "license_url": "https://example.invalid/license",
-      "source": "https://example.invalid/rules-pick-other",
-      "family": "parakeet-tdt",
-      "editions": [
-        {
-          "id": "cpu",
-          "about": "any CPU",
-          "runtime": {
-            "kind": "cpu"
-          },
-          "model": {
-            "file": "rules-pick-other.pkf",
-            "bytes": 200,
-            "sha256": "6541c5fdba98b9a95fe683e134f1b022d9f79f5c4c53b43d4ada13ab30afc3ba"
+            "file": "rules-best-ja.pkf",
+            "bytes": 500,
+            "sha256": "f8ca919ed25a549a15dd30c1fc028d03f2fd74ca179c8778244ee3e45839f453"
           }
         }
       ]

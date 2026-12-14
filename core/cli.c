@@ -601,9 +601,9 @@ static int named_only(const ed_model *m, char *why, size_t cap) {
  * piquito-c takes unasked in its edition for this machine where that
  * edition is all there (a slim file and its encoder), else its whole .pkf,
  * the CPU's; one model, or -m says which, or --language does: of two or
- * more there, the catalog's best for that language (ed_best: models.json's
- * pick, PickBench's, where that model is there, else the lowest measured
- * error rate, as piquito-c models --all prints them) */
+ * more there, the one ed_best recommends of them for that language (the
+ * smallest, or a larger one for 1.5 fewer errors in 100 on everyday speech
+ * where it runs fast, as piquito-c models --all prints the rates) */
 static int want_dev;    /* the command line's --cpu, --gpu or --npu, for find_model */
 static const char *want_language;   /* its --language, or NULL */
 /* --language chose the model, and the model is not told one (Parakeet
@@ -649,7 +649,7 @@ static const char *find_model(const char *argv0, char *found, size_t cap) {
         }
         int k = 0;
         if (n > 1) {
-            const ed_model *best = want_language ? ed_best(have, n, want_language, device(), can_run) : NULL;
+            const ed_model *best = want_language ? ed_best(have, n, &want_language, 1, device(), can_run).model : NULL;
             if (!best)
                 die("two models, %s and %s: say which with -m%s", at[0], at[1],
                     want_language ? "" : ", or the language spoken with --language");
@@ -2967,12 +2967,18 @@ static int models(const opts *o, const char *argv0) {
             if (m->released)
                 printf(", released %s", m->released);
             printf("\n");
-            /* what it was measured at, a language a line: ed_best's rows */
+            /* what it was measured at, a language a line */
             for (int k = 0; k < m->n_measured; k++) {
                 const ed_measured *r = &m->measured[k];
                 printf("  %s: %.2f%% %s on %s (%s, the %s edition)\n", r->language, 100 * r->rate,
                        r->cer ? "CER" : "WER", r->set, r->at, r->edition);
             }
+            /* and on everyday speech, which ed_best recommends by */
+            for (int k = 0; k < m->n_everyday; k++)
+                printf("%s%s %.2f%s", k ? ", " : "  errors in 100 on everyday speech: ", m->everyday[k].language,
+                       100 * m->everyday[k].rate, k + 1 < m->n_everyday ? "" : "\n");
+            if (m->n_everyday)
+                printf("    (%s, %s; characters for ja, ko and zh)\n", ed_everyday_by, ed_everyday_at);
             for (int k = 0; k < m->n_editions; k++) {
                 const ed_edition *e = &m->editions[k];
                 printf("  %-13s %s: ", e->id, e->about);

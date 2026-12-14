@@ -260,41 +260,48 @@ published models go ("What of it is built" below). The shape:
   and the edition it was measured on. It is written by the tool that
   measures (tests/wercheck.py over tools/corpus.py's sets), never by
   hand, and a language with no row was not measured.
-- The pick is a rule, not a field: of the stable models that list the
-  language, have a row for it and have an edition that fits the device
-  (`ed_choose`), the lowest error rate; within the run-to-run spread of
-  it, the smaller download. No row for the language: the model with the
-  most languages that lists it, then the later released, then the
-  smaller download. core/editions.c holds the rule and
-  tests/editioncheck holds it to a table, as it does `ed_choose`, so
-  piquito-c and the apps pick the same model:
+- `everyday` is a transcriber's error rate in each language on an
+  internal set of everyday recordings, written by `tools/catalog.py
+--everyday` and named by the file's `everyday` block (what measured it,
+  and the day). An NPU edition may carry `fast_memory`, the
+  GiB a device must report for the rule below to count it fast.
+- The recommendation is a rule, not a field, over the languages someone
+  speaks, the first the one they speak most. Of the stable transcribers
+  with an edition that runs here (`ed_choose`), those offered for the
+  most of the languages, the first language breaking a tie; of those,
+  the smallest download (within 1% is one size, and there the fewer
+  everyday errors, then the later released); then a larger one where it
+  makes 1.5 fewer errors in 100 in one of the languages and runs fast
+  here: an NPU edition (with its `fast_memory`), or the CPU's on a
+  computer with 8 cores or more or a GPU, never a phone's CPU. The result
+  names the language that took it to the larger model and the languages
+  it lacks, so an app can say why in a sentence. core/editions.c holds
+  the rule and tests/editioncheck holds it to tables, as it does
+  `ed_choose`, so piquito-c and the apps recommend the same model:
 
 ```c
-const ed_model *ed_best(const char *language, const ed_device *d, int (*can_run)(const ed_edition *));
+ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, int n_languages,
+                const ed_device *d, int (*can_run)(const ed_edition *));
 ```
 
-A hand-written `"best": {"de": ...}` would go stale with the next model
-added; the rows it would be made from do not.
-
-Since 2026-12-10 (Peter) a measured table comes first: models.json's
-`picks` names, for each language PickBench has measured
-(~/pktito-share/pickbench: every kind of recording a language has, a
-much larger model only for 20% fewer errors or clearly fewer bad
-failures),
-the model a computer and a phone start on. It is written by PickBench's
-tools/export_picks.py from its best.proposed.tsv, not by hand, and
-tools/catalog.py checks each named model is a stable transcriber listing
-the language. Phases 1 and 2: on a phone, nano for every language it
-lists; on a computer, the 2B for Greek, Arabic, Polish, Portuguese and
-Chinese and nano for the other nine; Parakeet Ultra everywhere for the
-fifteen European languages only Parakeet lists. `ed_best` takes the pick
-for the device's class (a phone is Android or iOS) where that model can
-run there and, in piquito-c, is in models/; any other language, or a pick
-that cannot run, falls back to the rule above unchanged.
+On models.json that is nano for English, German, Spanish, French,
+Italian, Dutch, Japanese, Korean and Vietnamese; the 2B for Chinese,
+Portuguese, Greek, Polish and Arabic where it runs fast (a Mac, an iPhone
+or iPad of 8 GB, a phone whose QNN runs it, a Snapdragon X, a computer of
+8 cores or a GPU) and nano elsewhere; Parakeet Ultra for the sixteen
+European languages only Parakeet lists, the size of v3 and lower in each.
+The 2B's Core ML edition carries `fast_memory` 7: an 8 GB iPhone or iPad
+reports a little under 8 GiB (the 16e 8,095 MB, the M1 iPad Pro 7,904)
+and a 6 GB one under 6. On the 16e the 2B runs at 74-106x real time and
+peaks at 2,468 MB with 1,173 MB of the app's allowance left; on the M1
+iPad Pro, the oldest 8 GB chip with the A17 Pro, at 22-23x (AliceBench
+chapters 12 and 1, 2026-12-13). The line of 1.5 keeps the five languages
+the earlier measured picks gave a computer the 2B for, and is one sentence
+the site's guide can state with the table beside it.
 
 A model may withhold some of the languages its file lists (models.json's
 `withheld`, each with the measurement that says why): ed_best and the
-app's best_for pass over it for them, Manage models does not list it
+app's mirror of it pass over it for them, Manage models does not list it
 under them, and it still runs on them when named. Since 2026-12-10
 Parakeet v3 and Ultra withhold Greek, where they measure 33.5-36.9% on
 FLEURS against Cohere's 4.9-8.4%.

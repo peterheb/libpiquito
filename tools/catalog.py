@@ -14,6 +14,12 @@ holds choose()'s rules to:
                                        write MODEL's row for LANGUAGE in models.json
                                        (RATE a fraction: 0.0192), then the C; a
                                        measuring tool's to call, with what it measured
+    python3 tools/catalog.py --everyday AGGREGATE BY DATE
+                                       write each transcriber's everyday rates in
+                                       models.json from an aggregate table of an internal
+                                       set's runs (language, model, wer columns; its model
+                                       ids the catalog's, short: cohere-nano),
+                                       with what measured them and the day, then the C
 
 A model has:
 - a name;
@@ -21,10 +27,6 @@ A model has:
   numbers, piquito-c embed);
 - its status: stable, offered by default, or preview, which piquito-c
   models --all lists and piquito-c runs only when it is named;
-- a transcriber's pick, how a first run may choose it for a language
-  picks (below) name no model for (core/editions.h, ed_best): default (absent), fill, where no default model
-  lists the language or the fill measures lower than it, or manual, only when named
-  (Manage models, -m);
 - what it needs: the lowest pktito that loads its files (absent: any);
 - an about line;
 - the languages a transcriber writes (absent: any), as its files list them;
@@ -40,6 +42,10 @@ A model has:
   measured at (wer, or cer over characters; a fraction), the set, the day
   (at) and the edition it was measured on. --measured writes a row; a
   language with none was not measured;
+- everyday, a transcriber's error rate in each language on recordings of
+  everyday speech (a fraction), from the measurement the file's everyday
+  block names: what core/editions.c's ed_best recommends by and its
+  accuracy dots are drawn from;
 - its credit, which the apps' About shows (pktito-app, About, Models): who
   it is by, its licence and the licence's page, its source page, what
   pktito changed of it (absent: nothing; int8: weights rounded to int8),
@@ -48,15 +54,13 @@ A model has:
 - the models its files include, each with a name, a task and a credit: the
   voice detector in a transcriber's .pkf (absent: none);
 - its editions. An edition may carry a status and needs of its own: less
-  stable than its model's, or needing more, never the reverse.
+  stable than its model's, or needing more, never the reverse; and
+  fast_memory, the memory in GiB a device must report for ed_best to count
+  the edition fast (absent: any): it runs below it when asked.
 
-Beside the models, picks: for each language PickBench has measured
-(~/pktito-share/pickbench, phase 1 of 2026-12-10), the transcriber a
-computer and a phone start on, the day it was measured and what measured
-it. PickBench's tools/export_picks.py writes the block from its
-best.proposed.tsv, never a hand. core/editions.c's ed_best takes a
-language's pick for the device's class where that model can run, and its
-rule from the models' rows otherwise.
+Beside the models, everyday: what measured the models' everyday rates and
+the day (an internal set of everyday recordings). --everyday writes
+the rates and the block from the set's aggregate table, never a hand.
 
 The rules:
 - A transcriber has one CPU edition, its whole .pkf named after it. Every
@@ -76,10 +80,10 @@ The rules:
 - A language is one core/ knows: core/langwords.h's, or one
   core/language.c tells by its script.
 - A measured row is of a language the model lists and an edition it has,
-  and every model's row for a language is of the same set, so that
-  core/editions.c's ed_best compares like with like.
-- A pick names, for a computer, a phone or both, a stable transcriber that
-  lists the language, with the day it was measured and what measured it.
+  and every model's row for a language is of the same set, so that two
+  rows compare.
+- An everyday rate is a transcriber's, of a language it lists, and the
+  file's everyday block says what measured it and when.
 - Where models/ holds one of a model's .pkf files, its metadata must agree:
   its licence and card with license and source, its languages with
   languages, and its header's architecture with family.
@@ -108,8 +112,6 @@ SYSTEMS = {"android", "windows", "linux", "macos", "ios"}
 TASKS = ("transcribe", "diarize", "embed")
 VOICES = {"diarize": "a diarizer", "embed": "an embedder"}  # the tasks that hear voices
 STATUSES = ("stable", "preview")
-PICKS = ("default", "fill", "manual")  # core/editions.h's ED_PICK_*
-CLASSES = ("computer", "phone")  # core/editions.h's ED_COMPUTER, ED_PHONE
 CHANGES = ("int8",)
 PKF_MAGIC = b"PKF\x01"
 
@@ -215,10 +217,8 @@ def check(d, src, langs):
         if m.get("status") not in STATUSES:
             fail(f"{name}: status {m.get('status')!r}, not one of {STATUSES}")
         needs(m.get("needs"), name)
-        if m.get("pick", "default") not in PICKS:
-            fail(f"{name}: pick {m.get('pick')!r}, not one of {PICKS}")
-        if "pick" in m and m["task"] != "transcribe":
-            fail(f"{name}: pick is a transcriber's: how ed_best may choose it")
+        if "pick" in m:
+            fail(f"{name}: pick is gone: ed_best recommends by the everyday rates")
         if not m.get("about"):
             fail(f"{name}: no about")
         if "languages" in m and (not m["languages"] or set(m["languages"]) - langs):
@@ -267,6 +267,22 @@ def check(d, src, langs):
                 fail(
                     f"{where}: its set {row['set']!r}, where another model's row is of {sets[lang][0]!r}"
                 )
+        everyday = m.get("everyday", {})
+        if everyday and m["task"] != "transcribe":
+            fail(f"{name}: everyday rates are a transcriber's")
+        if everyday and not d.get("everyday"):
+            fail(
+                f"{name}: everyday rates, and no everyday block saying what measured them"
+            )
+        for lang, rate in everyday.items():
+            if lang not in m.get("languages", []):
+                fail(f"{name}: everyday {lang}: not one of its languages")
+            if (
+                isinstance(rate, bool)
+                or not isinstance(rate, (int, float))
+                or not 0 <= rate <= 10
+            ):
+                fail(f"{name}: everyday {lang}: {rate!r}, a fraction: 0.1071 is 10.71%")
         if not re.fullmatch(r"[A-Za-z0-9.-]+", m.get("license", "")):
             fail(f"{name}: license {m.get('license')!r}, a licence's short name")
         credit(m, name)
@@ -291,6 +307,15 @@ def check(d, src, langs):
             if m["status"] == "preview" and e.get("status") == "stable":
                 fail(f"{where}: an edition stabler than its model")
             needs(e.get("needs"), where)
+            if "fast_memory" in e and not (
+                isinstance(e["fast_memory"], int)
+                and not isinstance(e["fast_memory"], bool)
+                and 1 <= e["fast_memory"] <= 64
+                and rt["kind"] != "cpu"
+            ):
+                fail(
+                    f"{where}: fast_memory {e['fast_memory']!r}, an NPU edition's whole GiB"
+                )
             if (
                 m.get("needs")
                 and e.get("needs")
@@ -324,29 +349,18 @@ def check(d, src, langs):
                 part(e["encoder"], where, ".qnn")
             else:
                 fail(f"{where}: runtime {rt['kind']!r}")
-    by_name = {m["name"]: m for m in d["models"]}
-    for lang, p in d.get("picks", {}).items():
-        where = f"picks {lang}"
-        if lang not in langs:
-            fail(f"{where}: not a language core/langwords.h knows")
-        if set(p) - {*CLASSES, "measured", "by"} or not set(p) & set(CLASSES):
-            fail(f"{where}: a pick is computer, phone or both, measured and by")
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(p.get("measured"))):
-            fail(f"{where}: measured {p.get('measured')!r}, the day it was measured")
-        if not isinstance(p.get("by"), str) or not p["by"]:
-            fail(f"{where}: no by, what measured it")
-        for cls in CLASSES:
-            if cls not in p:
-                continue
-            m = by_name.get(p[cls])
-            if m is None:
-                fail(f"{where}: {cls} {p[cls]!r} isn't a model here")
-            if m["task"] != "transcribe" or m["status"] != "stable":
-                fail(f"{where}: {cls} {m['name']} isn't a stable transcriber")
-            if lang not in m.get("languages", []):
-                fail(f"{where}: {cls} {m['name']} doesn't list {lang}")
-            if lang in m.get("withheld", {}):
-                fail(f"{where}: {cls} {m['name']} withholds {lang}")
+    if "picks" in d:
+        fail("picks is gone: ed_best recommends by the models' everyday rates")
+    ev = d.get("everyday")
+    if ev is not None:
+        if (
+            set(ev) != {"by", "measured"}
+            or not isinstance(ev["by"], str)
+            or not ev["by"]
+        ):
+            fail("everyday: by, what measured the rates, and measured, the day")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(ev["measured"])):
+            fail(f"everyday: measured {ev['measured']!r}, the day it was measured")
 
 
 def check_files(d, src):
@@ -392,13 +406,6 @@ def c_part(p):
     return f"{{ {c_str(p['file'])}, {p['bytes']}u, {c_str(p['sha256'])} }}"
 
 
-def picked(d, m, cls):
-    """the languages picks gives m for a device class, in order"""
-    return sorted(
-        lang for lang, p in d.get("picks", {}).items() if p.get(cls) == m["name"]
-    )
-
-
 def write(d, src, prefix):
     out = [
         f"/* {src} as C, for piquito-c (core/editions.h): written by",
@@ -409,6 +416,8 @@ def write(d, src, prefix):
         "#include <stddef.h>",
         "",
         f"const char {prefix}base[] = {c_str(d['base'])};",
+        f"const char {prefix}everyday_by[] = {c_str(d.get('everyday', {}).get('by', ''))};",
+        f"const char {prefix}everyday_at[] = {c_str(d.get('everyday', {}).get('measured', ''))};",
         "",
     ]
     systems = sorted(
@@ -440,6 +449,8 @@ def write(d, src, prefix):
             ]
             if needs:
                 fields.append(f".needs = {c_str(needs)}")
+            if "fast_memory" in e:
+                fields.append(f".fast_memory = {e['fast_memory']}")
             if rt["kind"] == "coreml":
                 fields += [
                     f".macos = {{ {rt['macos'][0]}, {rt['macos'][1]} }}",
@@ -470,12 +481,11 @@ def write(d, src, prefix):
             out.append(
                 f"static const char *const withheld{i}[] = {{ {', '.join(c_str(x) for x in sorted(m['withheld']))}, NULL }};"
             )
-        for cls in CLASSES:
-            mine = picked(d, m, cls)
-            if mine:
-                out.append(
-                    f"static const char *const {cls}{i}[] = {{ {', '.join(c_str(x) for x in mine)}, NULL }};"
-                )
+        if m.get("everyday"):
+            out.append(f"static const ed_rate everyday{i}[] = {{")
+            for lang, rate in sorted(m["everyday"].items()):
+                out.append(f"    {{ {c_str(lang)}, {float(rate)!r} }},")
+            out.append("};")
         if m.get("measured"):
             out.append(f"static const ed_measured measured{i}[] = {{")
             for lang, row in sorted(m["measured"].items()):
@@ -494,7 +504,6 @@ def write(d, src, prefix):
             f"        .about = {c_str(m['about'])},",
             f"        .task = ED_{m['task'].upper()},",
             f"        .status = ED_{m['status'].upper()},",
-            f"        .pick = ED_PICK_{m.get('pick', 'default').upper()},",
             f"        .needs = {c_str(m.get('needs'))},",
             f"        .editions = model{i},",
             f"        .n_editions = {len(m['editions'])},",
@@ -506,9 +515,11 @@ def write(d, src, prefix):
             out.append(f"        .languages = languages{i},")
         if m.get("withheld"):
             out.append(f"        .withheld = withheld{i},")
-        mine = [f"{cls}{i}" if picked(d, m, cls) else "NULL" for cls in CLASSES]
-        if mine != ["NULL", "NULL"]:
-            out.append(f"        .picked = {{ {', '.join(mine)} }},")
+        if m.get("everyday"):
+            out += [
+                f"        .everyday = everyday{i},",
+                f"        .n_everyday = {len(m['everyday'])},",
+            ]
         if m.get("measured"):
             out += [
                 f"        .measured = measured{i},",
@@ -544,9 +555,52 @@ def measured(args):
     )
 
 
+# the internal set's short names for the catalog's transcribers
+EVERYDAY_IDS = {
+    "cohere-nano": "cohere-transcribe-2.0-nano",
+    "cohere-2b": "cohere-transcribe-2.0",
+    "parakeet-ultra": "parakeet-ultra",
+    "parakeet-v2": "parakeet-tdt-0.6b-v2",
+    "parakeet-v3": "parakeet-tdt-0.6b-v3",
+}
+
+
+def everyday(args):
+    """--everyday: every transcriber's everyday rates in models.json, the
+    languages it lists of the aggregate table (a model the set ran that
+    the catalog has not, and a language it does not list, are left out), and the block naming what measured them"""
+    if len(args) != 3:
+        sys.exit(__doc__)
+    path, by, at = args
+    source = CATALOGS[0][0]
+    d = json.loads(source.read_text(encoding="utf-8"))
+    names = {m["name"]: m for m in d["models"]}
+    rates = {}
+    with open(path, encoding="utf-8") as f:
+        head = f.readline().rstrip("\n").split("\t")
+        for line in f:
+            row = dict(zip(head, line.rstrip("\n").split("\t")))
+            name = EVERYDAY_IDS.get(row["model"])
+            if name in names and row["language"] in names[name].get("languages", []):
+                rates.setdefault(name, {})[row["language"]] = round(
+                    float(row["wer"]), 4
+                )
+    for m in d["models"]:
+        if m["task"] == "transcribe":
+            m["everyday"] = dict(sorted(rates.get(m["name"], {}).items()))
+    d["everyday"] = {"by": by, "measured": at}
+    check(d, "models.json", languages_core())
+    source.write_text(
+        json.dumps(d, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+
+
 def main():
     if sys.argv[1:2] == ["--measured"]:
         measured(sys.argv[2:])
+        del sys.argv[1:]
+    if sys.argv[1:2] == ["--everyday"]:
+        everyday(sys.argv[2:])
         del sys.argv[1:]
     if sys.argv[1:] not in ([], ["--check"]):
         sys.exit(__doc__)

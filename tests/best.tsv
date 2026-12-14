@@ -1,81 +1,150 @@
-# ed_best on models.json: the transcriber for a language, "-" for none.
-# Every language below but Ukrainian and Hindi is one of models.json's
-# picks, which PickBench measured (phases 1 and 2, 2026-12-10;
-# core/editions.h, ed_best). The rule: mean errors over a language's
-# kinds of recording, each counting equally; the smallest download first,
-# and a model 1.5x larger or more only with 20% fewer errors or clearly
-# fewer bad failures (95% ranges apart). English: nano everywhere, the
-# 2B's 8% fewer under the bar. Greek: the 2B on a computer, 23% fewer
-# (6.98% against 9.12%). Arabic and Portuguese: the 2B on a computer by
-# bad failures (Arabic 12.76% of recordings against nano's 16.04%,
-# Portuguese 11.77% against 17.83%). Polish: the 2B, 28% fewer (4.58%
-# against 6.38%); Chinese: the 2B, 42% fewer CER (8.46% against 14.52%).
-# German, Spanish, French, Italian, Dutch, Japanese, Korean and
-# Vietnamese: nano, the 2B's 4-15% fewer under the bar. On a phone the 2B
-# runs under 20x real time, so nano for all of them. Bulgarian, Russian
-# and the other European languages neither Cohere lists: Parakeet Ultra,
-# 0.8-5.5 points under v3 on FLEURS in each. Ukrainian has no pick: Ultra
-# and v3 list 25 languages each, and Ultra is the later released.
-# A computer with fewer than ED_SMALL_CORES CPUs, no GPU a transcriber
-# runs on and only the CPU edition of the 2B takes the phone's pick: a
-# four-CPU Linux box gets nano for Greek, the same box with a GPU the 2B;
-# a Snapdragon X Elite or X2 Elite runs the 2B on QNN and a Mac on Core
-# ML, so four CPUs change nothing there, but a Mac on macOS 14 has only the
-# CPU's. Cores
-# "-" is a device that did not say, which keeps the computer's pick. A row
-# here goes stale when a model is added, measured again or picked again,
-# and is then written again from what ed_best says and why. Both test
-# suites read this file.
-language	system	os	qnn	cores	gpu	model
-en	linux	0.0	-	-	-	cohere-transcribe-2.0-nano
-en	macos	15.0	-	-	-	cohere-transcribe-2.0-nano
-en	windows	0.0	-	-	-	cohere-transcribe-2.0-nano
-en	android	36.0	69,79,8,1,0	-	-	cohere-transcribe-2.0-nano
-en	ios	18.0	-	-	-	cohere-transcribe-2.0-nano
-el	linux	0.0	-	-	-	cohere-transcribe-2.0
-el	macos	15.0	-	-	-	cohere-transcribe-2.0
-el	windows	0.0	-	-	-	cohere-transcribe-2.0
-el	android	36.0	69,79,8,1,0	-	-	cohere-transcribe-2.0-nano
-el	ios	18.0	-	-	-	cohere-transcribe-2.0-nano
-ar	linux	0.0	-	-	-	cohere-transcribe-2.0
-ar	macos	15.0	-	-	-	cohere-transcribe-2.0
-ar	windows	0.0	-	-	-	cohere-transcribe-2.0
-ar	android	36.0	69,79,8,1,0	-	-	cohere-transcribe-2.0-nano
-ar	ios	18.0	-	-	-	cohere-transcribe-2.0-nano
-vi	linux	0.0	-	-	-	cohere-transcribe-2.0-nano
-vi	macos	15.0	-	-	-	cohere-transcribe-2.0-nano
-vi	android	36.0	69,79,8,1,0	-	-	cohere-transcribe-2.0-nano
-vi	ios	18.0	-	-	-	cohere-transcribe-2.0-nano
-de	linux	0.0	-	-	-	cohere-transcribe-2.0-nano
-de	macos	15.0	-	-	-	cohere-transcribe-2.0-nano
-de	android	36.0	69,79,8,1,0	-	-	cohere-transcribe-2.0-nano
-de	ios	18.0	-	-	-	cohere-transcribe-2.0-nano
-es	macos	15.0	-	-	-	cohere-transcribe-2.0-nano
-fr	linux	0.0	-	-	-	cohere-transcribe-2.0-nano
-it	windows	0.0	-	-	-	cohere-transcribe-2.0-nano
-nl	linux	0.0	-	-	-	cohere-transcribe-2.0-nano
-pl	linux	0.0	-	-	-	cohere-transcribe-2.0
-pl	android	36.0	69,79,8,1,0	-	-	cohere-transcribe-2.0-nano
-pt	macos	15.0	-	-	-	cohere-transcribe-2.0
-pt	ios	18.0	-	-	-	cohere-transcribe-2.0-nano
-uk	linux	0.0	-	-	-	parakeet-ultra
-ja	linux	0.0	-	-	-	cohere-transcribe-2.0-nano
-zh	macos	15.0	-	-	-	cohere-transcribe-2.0
-zh	windows	0.0	-	-	-	cohere-transcribe-2.0
-zh	android	36.0	69,79,8,1,0	-	-	cohere-transcribe-2.0-nano
-ko	android	36.0	69,79,8,1,0	-	-	cohere-transcribe-2.0-nano
-ko	linux	0.0	-	-	-	cohere-transcribe-2.0-nano
-ru	linux	0.0	-	-	-	parakeet-ultra
-bg	android	36.0	69,79,8,1,0	-	-	parakeet-ultra
-sv	macos	15.0	-	-	-	parakeet-ultra
-hi	linux	0.0	-	-	-	-
-el	linux	0.0	-	4	-	cohere-transcribe-2.0-nano
-el	linux	0.0	-	4	gpu	cohere-transcribe-2.0
-el	linux	0.0	-	16	-	cohere-transcribe-2.0
-zh	windows	0.0	2147483647,73,8,1,1	4	-	cohere-transcribe-2.0
-zh	windows	0.0	2147483647,73,8,1,1	12	-	cohere-transcribe-2.0
-zh	windows	0.0	2147483647,81,8,1,1	4	-	cohere-transcribe-2.0
-pl	macos	15.0	-	4	-	cohere-transcribe-2.0
-pl	macos	14.7	-	4	-	cohere-transcribe-2.0-nano
-en	linux	0.0	-	4	-	cohere-transcribe-2.0-nano
-bg	linux	0.0	-	4	-	parakeet-ultra
+# ed_best on models.json: languages (the first the one spoken most), the
+# device (cores and memory in GiB, "-" not known), then the model, the
+# language that took it to a larger one, and those it lacks ("-" for none).
+# The rule is core/editions.h's: the smallest download offered for the
+# most of the languages, and a larger one only for 1.5 fewer errors in 100
+# in one of them, where it runs fast. On models.json's everyday rates
+# (2026-12-10), nano for English, German, Spanish, French,
+# Italian, Dutch, Japanese, Korean and Vietnamese, where the 2B makes 0.4
+# to 1.3 fewer errors in 100; the 2B for Chinese (6.06 fewer), Portuguese
+# (3.58), Greek (2.14), Polish (1.80) and Arabic (1.58), where it runs
+# fast: a Mac (Core ML), an iPhone or iPad reporting 7 GiB or more (the
+# 16e and the M1 iPad; a 6 GB iPhone reports 5), a phone whose QNN runs it
+# (the S24, S25, S26), a Snapdragon X, a computer with 8 cores or more or
+# a GPU; nano on a Pi, a four-core laptop, a phone without the 2B's NPU
+# edition. Parakeet Ultra, the size of v3 and lower in each language both
+# have a rate for, for the languages only Parakeet lists, and for English
+# with one of them. Hindi: no model lists it. Both test suites read this
+# file.
+languages	system	os	qnn	cores	gpu	memory	model	larger_for	lacks
+en	macos	15.0	-	-	-	16	cohere-transcribe-2.0-nano	-	-
+en	ios	26.7	-	6	-	7	cohere-transcribe-2.0-nano	-	-
+en	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0-nano	-	-
+en	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+de	macos	15.0	-	-	-	16	cohere-transcribe-2.0-nano	-	-
+de	ios	26.7	-	6	-	7	cohere-transcribe-2.0-nano	-	-
+de	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0-nano	-	-
+de	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+es	macos	15.0	-	-	-	16	cohere-transcribe-2.0-nano	-	-
+es	ios	26.7	-	6	-	7	cohere-transcribe-2.0-nano	-	-
+es	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0-nano	-	-
+es	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+fr	macos	15.0	-	-	-	16	cohere-transcribe-2.0-nano	-	-
+fr	ios	26.7	-	6	-	7	cohere-transcribe-2.0-nano	-	-
+fr	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0-nano	-	-
+fr	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+it	macos	15.0	-	-	-	16	cohere-transcribe-2.0-nano	-	-
+it	ios	26.7	-	6	-	7	cohere-transcribe-2.0-nano	-	-
+it	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0-nano	-	-
+it	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+nl	macos	15.0	-	-	-	16	cohere-transcribe-2.0-nano	-	-
+nl	ios	26.7	-	6	-	7	cohere-transcribe-2.0-nano	-	-
+nl	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0-nano	-	-
+nl	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+ja	macos	15.0	-	-	-	16	cohere-transcribe-2.0-nano	-	-
+ja	ios	26.7	-	6	-	7	cohere-transcribe-2.0-nano	-	-
+ja	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0-nano	-	-
+ja	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+ko	macos	15.0	-	-	-	16	cohere-transcribe-2.0-nano	-	-
+ko	ios	26.7	-	6	-	7	cohere-transcribe-2.0-nano	-	-
+ko	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0-nano	-	-
+ko	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+vi	macos	15.0	-	-	-	16	cohere-transcribe-2.0-nano	-	-
+vi	ios	26.7	-	6	-	7	cohere-transcribe-2.0-nano	-	-
+vi	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0-nano	-	-
+vi	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+zh	macos	15.0	-	-	-	16	cohere-transcribe-2.0	zh	-
+zh	macos	14.7	-	10	-	16	cohere-transcribe-2.0	zh	-
+zh	ios	26.7	-	6	-	7	cohere-transcribe-2.0	zh	-
+zh	ios	26.4	-	6	-	5	cohere-transcribe-2.0-nano	-	-
+zh	android	36.0	57,75,8,1,0	8	-	-	cohere-transcribe-2.0	zh	-
+zh	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0	zh	-
+zh	android	36.0	87,81,8,1,0	8	-	-	cohere-transcribe-2.0	zh	-
+zh	android	37.0	60,73,8,1,1	12	-	-	cohere-transcribe-2.0-nano	-	-
+zh	android	34.0	-	8	-	-	cohere-transcribe-2.0-nano	-	-
+zh	windows	0.0	2147483647,73,8,1,1	12	-	-	cohere-transcribe-2.0	zh	-
+zh	windows	0.0	2147483647,81,8,1,1	12	-	-	cohere-transcribe-2.0	zh	-
+zh	windows	0.0	-	32	-	-	cohere-transcribe-2.0	zh	-
+zh	windows	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+zh	windows	0.0	-	4	gpu	-	cohere-transcribe-2.0	zh	-
+zh	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+pt	macos	15.0	-	-	-	16	cohere-transcribe-2.0	pt	-
+pt	ios	26.7	-	6	-	7	cohere-transcribe-2.0	pt	-
+pt	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0	pt	-
+pt	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+el	macos	15.0	-	-	-	16	cohere-transcribe-2.0	el	-
+el	ios	26.7	-	6	-	7	cohere-transcribe-2.0	el	-
+el	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0	el	-
+el	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+pl	macos	15.0	-	-	-	16	cohere-transcribe-2.0	pl	-
+pl	ios	26.7	-	6	-	7	cohere-transcribe-2.0	pl	-
+pl	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0	pl	-
+pl	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+ar	macos	15.0	-	-	-	16	cohere-transcribe-2.0	ar	-
+ar	ios	26.7	-	6	-	7	cohere-transcribe-2.0	ar	-
+ar	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0	ar	-
+ar	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+cs	macos	15.0	-	-	-	16	parakeet-ultra	-	-
+cs	ios	26.7	-	6	-	7	parakeet-ultra	-	-
+cs	android	36.0	69,79,8,1,0	8	-	-	parakeet-ultra	-	-
+cs	linux	0.0	-	4	-	-	parakeet-ultra	-	-
+bg	macos	15.0	-	-	-	16	parakeet-ultra	-	-
+bg	ios	26.7	-	6	-	7	parakeet-ultra	-	-
+bg	android	36.0	69,79,8,1,0	8	-	-	parakeet-ultra	-	-
+bg	linux	0.0	-	4	-	-	parakeet-ultra	-	-
+ru	macos	15.0	-	-	-	16	parakeet-ultra	-	-
+ru	ios	26.7	-	6	-	7	parakeet-ultra	-	-
+ru	android	36.0	69,79,8,1,0	8	-	-	parakeet-ultra	-	-
+ru	linux	0.0	-	4	-	-	parakeet-ultra	-	-
+sv	macos	15.0	-	-	-	16	parakeet-ultra	-	-
+sv	ios	26.7	-	6	-	7	parakeet-ultra	-	-
+sv	android	36.0	69,79,8,1,0	8	-	-	parakeet-ultra	-	-
+sv	linux	0.0	-	4	-	-	parakeet-ultra	-	-
+uk	macos	15.0	-	-	-	16	parakeet-ultra	-	-
+uk	ios	26.7	-	6	-	7	parakeet-ultra	-	-
+uk	android	36.0	69,79,8,1,0	8	-	-	parakeet-ultra	-	-
+uk	linux	0.0	-	4	-	-	parakeet-ultra	-	-
+hi	macos	15.0	-	-	-	16	-	-	-
+hi	ios	26.7	-	6	-	7	-	-	-
+hi	android	36.0	69,79,8,1,0	8	-	-	-	-	-
+hi	linux	0.0	-	4	-	-	-	-	-
+en,zh	macos	15.0	-	-	-	16	cohere-transcribe-2.0	zh	-
+en,zh	ios	26.4	-	6	-	5	cohere-transcribe-2.0-nano	-	-
+en,zh	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0	zh	-
+en,zh	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+zh,en	macos	15.0	-	-	-	16	cohere-transcribe-2.0	zh	-
+zh,en	ios	26.4	-	6	-	5	cohere-transcribe-2.0-nano	-	-
+zh,en	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0	zh	-
+zh,en	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+en,cs	macos	15.0	-	-	-	16	parakeet-ultra	-	-
+en,cs	ios	26.4	-	6	-	5	parakeet-ultra	-	-
+en,cs	android	36.0	69,79,8,1,0	8	-	-	parakeet-ultra	-	-
+en,cs	linux	0.0	-	4	-	-	parakeet-ultra	-	-
+cs,en	macos	15.0	-	-	-	16	parakeet-ultra	-	-
+cs,en	ios	26.4	-	6	-	5	parakeet-ultra	-	-
+cs,en	android	36.0	69,79,8,1,0	8	-	-	parakeet-ultra	-	-
+cs,en	linux	0.0	-	4	-	-	parakeet-ultra	-	-
+zh,cs	macos	15.0	-	-	-	16	cohere-transcribe-2.0	zh	cs
+zh,cs	ios	26.4	-	6	-	5	cohere-transcribe-2.0-nano	-	cs
+zh,cs	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0	zh	cs
+zh,cs	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	cs
+en,de,fr	macos	15.0	-	-	-	16	cohere-transcribe-2.0-nano	-	-
+en,de,fr	ios	26.4	-	6	-	5	cohere-transcribe-2.0-nano	-	-
+en,de,fr	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0-nano	-	-
+en,de,fr	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+pt,es	macos	15.0	-	-	-	16	cohere-transcribe-2.0	pt	-
+pt,es	ios	26.4	-	6	-	5	cohere-transcribe-2.0-nano	-	-
+pt,es	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0	pt	-
+pt,es	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+en,el	macos	15.0	-	-	-	16	cohere-transcribe-2.0	el	-
+en,el	ios	26.4	-	6	-	5	cohere-transcribe-2.0-nano	-	-
+en,el	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0	el	-
+en,el	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	-	-
+fr,ru	macos	15.0	-	-	-	16	parakeet-ultra	-	-
+fr,ru	ios	26.4	-	6	-	5	parakeet-ultra	-	-
+fr,ru	android	36.0	69,79,8,1,0	8	-	-	parakeet-ultra	-	-
+fr,ru	linux	0.0	-	4	-	-	parakeet-ultra	-	-
+xx	macos	15.0	-	-	-	16	-	-	-
+xx	ios	26.4	-	6	-	5	-	-	-
+xx	android	36.0	69,79,8,1,0	8	-	-	-	-	-
+xx	linux	0.0	-	4	-	-	-	-	-

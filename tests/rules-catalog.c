@@ -6,6 +6,8 @@
 #include <stddef.h>
 
 const char ed_rules_base[] = "https://example.invalid/";
+const char ed_rules_everyday_by[] = "a made-up bench";
+const char ed_rules_everyday_at[] = "2026-12-10";
 
 static const char *const on_android[] = { "android", NULL };
 
@@ -86,7 +88,7 @@ static const ed_edition model3[] = {
         .about = "any CPU",
         .kind = ED_CPU,
         .status = ED_STABLE,
-        .model = { "rules-best-en.pkf", 600u, "62555147553d48105d787046742233099f3a62c92a0d2c0ada26a1790ee86d19" },
+        .model = { "rules-best-small.pkf", 300u, "21b7f8a8ee64ba7b9b5faec7c8ce381279b3d051dd8b5cbba0f1922c34648f6a" },
     },
 };
 
@@ -96,7 +98,7 @@ static const ed_edition model4[] = {
         .about = "any CPU",
         .kind = ED_CPU,
         .status = ED_STABLE,
-        .model = { "rules-best-many.pkf", 700u, "f8f94a32590a00234f3ad1245fff1488b6509990f1cbccdefda0e4dcd1876e3f" },
+        .model = { "rules-best-same.pkf", 301u, "5551fcd52fc0f2bdbcf5fb2de85933ee4c11a658c66dc379aaa9bec24f503134" },
     },
 };
 
@@ -106,7 +108,28 @@ static const ed_edition model5[] = {
         .about = "any CPU",
         .kind = ED_CPU,
         .status = ED_STABLE,
-        .model = { "rules-best-small.pkf", 300u, "21b7f8a8ee64ba7b9b5faec7c8ce381279b3d051dd8b5cbba0f1922c34648f6a" },
+        .model = { "rules-best-big.pkf", 1000u, "9c7b63e8f3217fb1d0e59cea4ee9c203f9c7127e642339fe2e43fe6fb04cec37" },
+    },
+    {
+        .id = "coreml",
+        .about = "a made-up NPU",
+        .kind = ED_COREML,
+        .status = ED_STABLE,
+        .fast_memory = 7,
+        .macos = { 15, 0 },
+        .ios = { 18, 0 },
+        .model = { "rules-best-big-slim.pkf", 200u, "d08305fcacbd744a5d63021e541c379cf80b361908cf04a05a4354c8820657d4" },
+        .encoder = { "rules-best-big.mlmodelc.aar", 900u, "0bbcee9f8d7f5eec7230fc195fcb116e813269a517c6ded8cde3e2ae41d9557b" },
+    },
+    {
+        .id = "qnn-sm8750",
+        .about = "a made-up NPU",
+        .kind = ED_QNN,
+        .status = ED_STABLE,
+        .chip = "69,79,8,1,0",
+        .systems = on_android,
+        .model = { "rules-best-big-slim.pkf", 200u, "d08305fcacbd744a5d63021e541c379cf80b361908cf04a05a4354c8820657d4" },
+        .encoder = { "rules-best-big-sm8750.qnn", 900u, "1296c21dea67f68a2493d9dc18f976a1e123f4886fba5bd5f37a180f8425e212" },
     },
 };
 
@@ -116,7 +139,7 @@ static const ed_edition model6[] = {
         .about = "any CPU",
         .kind = ED_CPU,
         .status = ED_STABLE,
-        .model = { "rules-best-norows.pkf", 900u, "27eb27e369df6ad1b6ee8df4b850210fae0b95502417256f81b5e0207690e322" },
+        .model = { "rules-best-bigger.pkf", 5000u, "e9c22daec5bdf247587041f0699de06b71e417cd13f8dd97255c220351787ec7" },
     },
 };
 
@@ -126,7 +149,7 @@ static const ed_edition model7[] = {
         .about = "any CPU",
         .kind = ED_CPU,
         .status = ED_STABLE,
-        .model = { "rules-best-norows-small.pkf", 100u, "5fc5f09785ff1bf85cd537fefecb7d7003371e5b7d6b14a4a3b5932b9fc2c600" },
+        .model = { "rules-best-cs-a.pkf", 200u, "6616d37a05b6cf6e6e7303b3ade977464c28539bbf1e07fb4e69aaa9aff9bf4a" },
     },
 };
 
@@ -136,7 +159,7 @@ static const ed_edition model8[] = {
         .about = "any CPU",
         .kind = ED_CPU,
         .status = ED_STABLE,
-        .model = { "rules-best-preview.pkf", 50u, "097fafb1386fbe39cd335ae7c410ba8c332e3628b50eae70470fd7e47408a3a0" },
+        .model = { "rules-best-cs-b.pkf", 100u, "1bd895827f25cbc2e2e94d152e75c1a0d74ed1503e82a51533386b050bbb7bc3" },
     },
 };
 
@@ -146,8 +169,7 @@ static const ed_edition model9[] = {
         .about = "any CPU",
         .kind = ED_CPU,
         .status = ED_STABLE,
-        .needs = "99.0.0",
-        .model = { "rules-best-too-new.pkf", 50u, "ff94c1ccc5399c77d4d41624731e36385b2c32f66d354e552ac808a2ce1a87bb" },
+        .model = { "rules-best-undated.pkf", 401u, "a5033d9046ad2d5e46ef6fd84f89a45d325fbb3f90ca0316055248532090f792" },
     },
 };
 
@@ -157,7 +179,7 @@ static const ed_edition model10[] = {
         .about = "any CPU",
         .kind = ED_CPU,
         .status = ED_STABLE,
-        .model = { "rules-best-fill.pkf", 900u, "d49b4ebccf0208b397991758001109673e250c69a8bcafdb8047a459ef333a18" },
+        .model = { "rules-best-older.pkf", 402u, "4be01ec52f47b929531d4d1040b7a79d1e7e180f02ef93b3f62f8cbbf236f8ac" },
     },
 };
 
@@ -167,7 +189,7 @@ static const ed_edition model11[] = {
         .about = "any CPU",
         .kind = ED_CPU,
         .status = ED_STABLE,
-        .model = { "rules-best-manual.pkf", 100u, "6c15f560e3e0623bc941055592c6387e79f3c0701d4e485af3a797f82d77d4ac" },
+        .model = { "rules-best-dated.pkf", 400u, "31774f86d5814c6fc515dfaa0ae82dc9d7a4ba9853c60eb80abd1ee82ff14792" },
     },
 };
 
@@ -177,7 +199,7 @@ static const ed_edition model12[] = {
         .about = "any CPU",
         .kind = ED_CPU,
         .status = ED_STABLE,
-        .model = { "rules-pick-measured.pkf", 800u, "07c50f02acd1005f72cfedc4bd33de5343ddaf172c73102ade741bd90a924da8" },
+        .model = { "rules-best-withholds.pkf", 50u, "104bf57289558b184450b1e0a77f110ac655f98a98f31ce222fb9fee41ad2347" },
     },
 };
 
@@ -187,49 +209,74 @@ static const ed_edition model13[] = {
         .about = "any CPU",
         .kind = ED_CPU,
         .status = ED_STABLE,
-        .model = { "rules-pick-other.pkf", 200u, "6541c5fdba98b9a95fe683e134f1b022d9f79f5c4c53b43d4ada13ab30afc3ba" },
+        .model = { "rules-best-et.pkf", 900u, "77a5cb99a7257f20733d808e139b6d5bf151c615af302eb7043b27bd800d30be" },
     },
 };
 
-static const char *const languages3[] = { "en", NULL };
-static const ed_measured measured3[] = {
-    { "en", 0.0192, 0, "a made-up set", "2026-12-08", "cpu" },
+static const ed_edition model14[] = {
+    {
+        .id = "cpu",
+        .about = "any CPU",
+        .kind = ED_CPU,
+        .status = ED_STABLE,
+        .model = { "rules-best-preview.pkf", 10u, "097fafb1386fbe39cd335ae7c410ba8c332e3628b50eae70470fd7e47408a3a0" },
+    },
 };
-static const char *const languages4[] = { "en", "de", "fr", NULL };
-static const ed_measured measured4[] = {
-    { "de", 0.0574, 0, "a made-up set", "2026-12-08", "cpu" },
-    { "en", 0.0216, 0, "a made-up set", "2026-12-08", "cpu" },
+
+static const ed_edition model15[] = {
+    {
+        .id = "cpu",
+        .about = "any CPU",
+        .kind = ED_CPU,
+        .status = ED_STABLE,
+        .needs = "99.0.0",
+        .model = { "rules-best-too-new.pkf", 10u, "ff94c1ccc5399c77d4d41624731e36385b2c32f66d354e552ac808a2ce1a87bb" },
+    },
 };
-static const char *const languages5[] = { "en", "de", "cs", NULL };
-static const ed_measured measured5[] = {
-    { "de", 0.05, 0, "a made-up set", "2026-12-08", "cpu" },
-    { "en", 0.0199, 0, "a made-up set", "2026-12-08", "cpu" },
+
+static const ed_edition model16[] = {
+    {
+        .id = "cpu",
+        .about = "any CPU",
+        .kind = ED_CPU,
+        .status = ED_STABLE,
+        .model = { "rules-best-ja.pkf", 500u, "f8ca919ed25a549a15dd30c1fc028d03f2fd74ca179c8778244ee3e45839f453" },
+    },
 };
-static const char *const languages6[] = { "en", "de", "fr", "it", "et", NULL };
-static const char *const withheld6[] = { "et", NULL };
-static const char *const languages7[] = { "it", "pl", "cs", NULL };
-static const char *const languages8[] = { "de", "it", "pl", "sv", NULL };
-static const ed_measured measured8[] = {
-    { "de", 0.01, 0, "a made-up set", "2026-12-08", "cpu" },
+
+static const char *const languages3[] = { "en", "de", "fr", NULL };
+static const ed_rate everyday3[] = {
+    { "de", 0.08 },
+    { "en", 0.1 },
+    { "fr", 0.12 },
 };
-static const char *const languages9[] = { "de", "it", "pl", "sv", "fi", NULL };
-static const char *const computer9[] = { "pl", NULL };
-static const ed_measured measured9[] = {
-    { "de", 0.02, 0, "a made-up set", "2026-12-08", "cpu" },
+static const char *const languages4[] = { "en", "de", NULL };
+static const ed_rate everyday4[] = {
+    { "de", 0.079 },
+    { "en", 0.098 },
 };
-static const char *const languages10[] = { "en", "de", "ja", "ko", NULL };
-static const ed_measured measured10[] = {
-    { "de", 0.025, 0, "a made-up set", "2026-12-08", "cpu" },
-    { "en", 0.0199, 0, "a made-up set", "2026-12-08", "cpu" },
+static const char *const languages5[] = { "en", "de", "fr", NULL };
+static const ed_rate everyday5[] = {
+    { "de", 0.06 },
+    { "en", 0.09 },
+    { "fr", 0.105 },
 };
-static const char *const languages11[] = { "ja", "ru", NULL };
-static const ed_measured measured11[] = {
-    { "ja", 0.001, 0, "a made-up set", "2026-12-08", "cpu" },
+static const char *const languages6[] = { "en", "de", NULL };
+static const ed_rate everyday6[] = {
+    { "de", 0.04 },
+    { "en", 0.089 },
 };
-static const char *const languages12[] = { "da", "hu", NULL };
-static const char *const computer12[] = { "da", NULL };
-static const char *const phone12[] = { "hu", NULL };
-static const char *const languages13[] = { "da", "hu", "ro", "et", NULL };
+static const char *const languages7[] = { "cs", "pl", NULL };
+static const char *const languages8[] = { "cs", "sv", NULL };
+static const char *const languages9[] = { "it", NULL };
+static const char *const languages10[] = { "it", NULL };
+static const char *const languages11[] = { "it", NULL };
+static const char *const languages12[] = { "et", "fi", NULL };
+static const char *const withheld12[] = { "et", NULL };
+static const char *const languages13[] = { "et", NULL };
+static const char *const languages14[] = { "ja", NULL };
+static const char *const languages15[] = { "ja", NULL };
+static const char *const languages16[] = { "ja", NULL };
 
 const ed_model ed_rules_catalog[] = {
     {
@@ -237,7 +284,6 @@ const ed_model ed_rules_catalog[] = {
         .about = "a stable model whose S24 edition is preview, not yet run there",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_DEFAULT,
         .needs = NULL,
         .editions = model0,
         .n_editions = 3,
@@ -250,7 +296,6 @@ const ed_model ed_rules_catalog[] = {
         .about = "a stable model whose S24 edition needs a pktito no one has",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_DEFAULT,
         .needs = NULL,
         .editions = model1,
         .n_editions = 3,
@@ -263,7 +308,6 @@ const ed_model ed_rules_catalog[] = {
         .about = "a preview model: its CPU edition is never chosen",
         .task = ED_TRANSCRIBE,
         .status = ED_PREVIEW,
-        .pick = ED_PICK_DEFAULT,
         .needs = NULL,
         .editions = model2,
         .n_editions = 1,
@@ -272,27 +316,25 @@ const ed_model ed_rules_catalog[] = {
         .family = NULL,
     },
     {
-        .name = "rules-best-en",
+        .name = "rules-best-small",
         .about = "a made-up model for ed_best's rules",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_DEFAULT,
         .needs = NULL,
         .editions = model3,
         .n_editions = 1,
         .by = "nobody",
-        .released = NULL,
+        .released = "2026-02",
         .family = "parakeet-tdt",
         .languages = languages3,
-        .measured = measured3,
-        .n_measured = 1,
+        .everyday = everyday3,
+        .n_everyday = 3,
     },
     {
-        .name = "rules-best-many",
+        .name = "rules-best-same",
         .about = "a made-up model for ed_best's rules",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_DEFAULT,
         .needs = NULL,
         .editions = model4,
         .n_editions = 1,
@@ -300,31 +342,29 @@ const ed_model ed_rules_catalog[] = {
         .released = NULL,
         .family = "parakeet-tdt",
         .languages = languages4,
-        .measured = measured4,
-        .n_measured = 2,
+        .everyday = everyday4,
+        .n_everyday = 2,
     },
     {
-        .name = "rules-best-small",
+        .name = "rules-best-big",
         .about = "a made-up model for ed_best's rules",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_DEFAULT,
         .needs = NULL,
         .editions = model5,
-        .n_editions = 1,
+        .n_editions = 3,
         .by = "nobody",
-        .released = "2026-02",
+        .released = NULL,
         .family = "parakeet-tdt",
         .languages = languages5,
-        .measured = measured5,
-        .n_measured = 2,
+        .everyday = everyday5,
+        .n_everyday = 3,
     },
     {
-        .name = "rules-best-norows",
+        .name = "rules-best-bigger",
         .about = "a made-up model for ed_best's rules",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_DEFAULT,
         .needs = NULL,
         .editions = model6,
         .n_editions = 1,
@@ -332,28 +372,27 @@ const ed_model ed_rules_catalog[] = {
         .released = NULL,
         .family = "parakeet-tdt",
         .languages = languages6,
-        .withheld = withheld6,
+        .everyday = everyday6,
+        .n_everyday = 2,
     },
     {
-        .name = "rules-best-norows-small",
+        .name = "rules-best-cs-a",
         .about = "a made-up model for ed_best's rules",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_DEFAULT,
         .needs = NULL,
         .editions = model7,
         .n_editions = 1,
         .by = "nobody",
-        .released = "2025-08-14",
+        .released = NULL,
         .family = "parakeet-tdt",
         .languages = languages7,
     },
     {
-        .name = "rules-best-preview",
+        .name = "rules-best-cs-b",
         .about = "a made-up model for ed_best's rules",
         .task = ED_TRANSCRIBE,
-        .status = ED_PREVIEW,
-        .pick = ED_PICK_DEFAULT,
+        .status = ED_STABLE,
         .needs = NULL,
         .editions = model8,
         .n_editions = 1,
@@ -361,48 +400,38 @@ const ed_model ed_rules_catalog[] = {
         .released = NULL,
         .family = "parakeet-tdt",
         .languages = languages8,
-        .measured = measured8,
-        .n_measured = 1,
     },
     {
-        .name = "rules-best-too-new",
+        .name = "rules-best-undated",
         .about = "a made-up model for ed_best's rules",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_DEFAULT,
-        .needs = "99.0.0",
+        .needs = NULL,
         .editions = model9,
         .n_editions = 1,
         .by = "nobody",
         .released = NULL,
         .family = "parakeet-tdt",
         .languages = languages9,
-        .picked = { computer9, NULL },
-        .measured = measured9,
-        .n_measured = 1,
     },
     {
-        .name = "rules-best-fill",
+        .name = "rules-best-older",
         .about = "a made-up model for ed_best's rules",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_FILL,
         .needs = NULL,
         .editions = model10,
         .n_editions = 1,
         .by = "nobody",
-        .released = "2026-02",
+        .released = "2025-08-14",
         .family = "parakeet-tdt",
         .languages = languages10,
-        .measured = measured10,
-        .n_measured = 2,
     },
     {
-        .name = "rules-best-manual",
+        .name = "rules-best-dated",
         .about = "a made-up model for ed_best's rules",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_MANUAL,
         .needs = NULL,
         .editions = model11,
         .n_editions = 1,
@@ -410,15 +439,12 @@ const ed_model ed_rules_catalog[] = {
         .released = "2026-02",
         .family = "parakeet-tdt",
         .languages = languages11,
-        .measured = measured11,
-        .n_measured = 1,
     },
     {
-        .name = "rules-pick-measured",
-        .about = "a made-up model for ed_best's picks",
+        .name = "rules-best-withholds",
+        .about = "a made-up model for ed_best's rules",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_DEFAULT,
         .needs = NULL,
         .editions = model12,
         .n_editions = 1,
@@ -426,14 +452,13 @@ const ed_model ed_rules_catalog[] = {
         .released = NULL,
         .family = "parakeet-tdt",
         .languages = languages12,
-        .picked = { computer12, phone12 },
+        .withheld = withheld12,
     },
     {
-        .name = "rules-pick-other",
-        .about = "a made-up model for ed_best's picks",
+        .name = "rules-best-et",
+        .about = "a made-up model for ed_best's rules",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
-        .pick = ED_PICK_DEFAULT,
         .needs = NULL,
         .editions = model13,
         .n_editions = 1,
@@ -442,5 +467,44 @@ const ed_model ed_rules_catalog[] = {
         .family = "parakeet-tdt",
         .languages = languages13,
     },
+    {
+        .name = "rules-best-preview",
+        .about = "a made-up model for ed_best's rules",
+        .task = ED_TRANSCRIBE,
+        .status = ED_PREVIEW,
+        .needs = NULL,
+        .editions = model14,
+        .n_editions = 1,
+        .by = "nobody",
+        .released = NULL,
+        .family = "parakeet-tdt",
+        .languages = languages14,
+    },
+    {
+        .name = "rules-best-too-new",
+        .about = "a made-up model for ed_best's rules",
+        .task = ED_TRANSCRIBE,
+        .status = ED_STABLE,
+        .needs = "99.0.0",
+        .editions = model15,
+        .n_editions = 1,
+        .by = "nobody",
+        .released = NULL,
+        .family = "parakeet-tdt",
+        .languages = languages15,
+    },
+    {
+        .name = "rules-best-ja",
+        .about = "a made-up model for ed_best's rules",
+        .task = ED_TRANSCRIBE,
+        .status = ED_STABLE,
+        .needs = NULL,
+        .editions = model16,
+        .n_editions = 1,
+        .by = "nobody",
+        .released = NULL,
+        .family = "parakeet-tdt",
+        .languages = languages16,
+    },
 };
-const int ed_rules_n_models = 14;
+const int ed_rules_n_models = 17;
