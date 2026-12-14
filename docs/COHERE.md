@@ -353,10 +353,10 @@ seconds here. English is not in the table
 (the corpus here has no FLEURS English set), nor is the 2B model.
 
 Told the wrong language, neither model translates: it writes the
-language spoken. PickBench's read cells (LibriSpeech for English, FLEURS
+language spoken. The read recordings of an internal set (LibriSpeech for English, FLEURS
 for Spanish and Chinese), the first 30 recordings of each, the int8
 files, piquito-c on the M4 Pro, 2026-12-10; WER, CER for Chinese, through
-PickBench's normalizer:
+the set's normalizer:
 
 | spoken | told | nano  | 2B    |
 | ------ | ---- | ----- | ----- |
@@ -383,9 +383,9 @@ accuracy, not a translation.
 
 The model writes a chunk in one language. Where a recording changes
 language inside a chunk, it writes the language most of the chunk is in
-and drops the rest. PickBench's splices (a minute of FLEURS Arabic,
-Greek or Chinese put in the middle of an English recording, ~/pktito-share
-/pickbench/markers, 2026-12-10) lost 4.3 to 11.4 s of English beside the
+and drops the rest. Spliced recordings (a minute of FLEURS Arabic,
+Greek or Chinese put in the middle of an English recording, 2026-12-10)
+lost 4.3 to 11.4 s of English beside the
 inserted minute, with both models, and the minute itself was written in
 its own language: on splice-en-long-0000-ar nano's last English word
 before the Arabic ends at 634.9 s and the Arabic starts at 647.4 s, with
@@ -407,7 +407,7 @@ long40 under 5 dB of three-speaker babble 5.59% to 6.90%). Nano and the
   the retry on and off the transcripts differ only by the words put back
   (splice-en-long-0000-ar: 74 words for nano and 76 for the 2B, the
   speaker's own repetitions in them; splice-en-podcasts-0000-zh nano 20).
-- PickBench's English en-long, en-meetings, en-podcasts and en-songs, and
+- An internal set's long English recordings, meetings, podcasts and songs, and
   AliceBench's 12 chapters, 5.5 hours: nano heard nothing again and every
   WER is as without it (en-long 12.40%, en-meetings 17.77%, AliceBench
   1.24%), nor did it on long40, long300 and long40 under 10 and 5 dB of

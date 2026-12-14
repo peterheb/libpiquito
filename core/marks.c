@@ -2,13 +2,13 @@
  * without a reference, so that an app can say "No words for 1:12 of speech"
  * and offer another model there.
  *
- * Three signs, each measured on PickBench's recordings (~/pktito-share/
- * pickbench; the long set and its splices in markers/, 2026-12-10):
+ * Three signs, each measured on an internal set of everyday recordings
+ * (its long recordings and spliced minutes, 2026-12-10):
  *
  * - a gap: GAP_MS or more of what Silero heard as speech between one word
  *   and the next. On 3.16 hours of long recordings (earnings calls,
  *   meetings, talks, songs, four Alice chapters) no model's transcript had
- *   one - nano, the 2B, Parakeet v2 and v3 - and over PickBench's 52,847
+ *   one - nano, the 2B, Parakeet v2 and v3 - and over the set's 52,847
  *   clips one fired on 0.04% of the transcripts more than 70% right. Where
  *   a minute of speech the model cannot write was spliced into English
  *   (Chinese, Arabic, Greek), Parakeet left gaps around it in 12 of 14
@@ -17,7 +17,7 @@
  *
  * - sparse: a window of WINDOW_MS with at least half of it speech, whose
  *   words come at under SPARSE of the language's rate (RATE, the units a
- *   second of speech of PickBench's references). None on the long
+ *   second of speech of the set's references). None on the long
  *   recordings; Parakeet's few words for a spliced minute of Chinese are
  *   the case.
  *
@@ -25,10 +25,10 @@
  *   LOOP_UNITS words or more in all. The longest such run in the long
  *   recordings' good transcripts was 12 words (a song's "for the first time"
  *   three times); the 2B wrote "yeah" 160 times over a minute of meeting
- *   (AMI, PickBench's en-meetings) where the others wrote the sentences,
+ *   (AMI) where the others wrote the sentences,
  *   and v3 "a little bit of" five times for a minute of Chinese.
  *
- * A word's units are those PickBench counts: a Chinese character, a kana
+ * A word's units are those the set counts: a Chinese character, a kana
  * or a Hangul syllable each, else a run of other letters and digits. */
 #include "pktito.h"
 
@@ -42,7 +42,7 @@
 #define LOOP_UNITS  16
 #define LOOP_MAX_N  6
 
-/* Units a second of speech in each language, the median over PickBench's
+/* Units a second of speech in each language, the median over the set's
  * references of clips of 3 s of speech or more (tools/score.py's units);
  * a language not here takes the lowest, Estonian's, so that sparse fires
  * only where it would in any of them. */

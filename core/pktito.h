@@ -781,7 +781,7 @@ typedef struct {
  * recording's speech, ns of Silero's segments in samples at rate
  * (pk_chunk_out's speech, or pk_asr_speech's), and the words' language
  * (pk_language_guess's, or NULL: the rate of the language that speaks
- * fewest units a second). Over PickBench's long recordings no mark fell
+ * fewest units a second). Over an internal set's long recordings no mark fell
  * on a good transcript of nano, the 2B, Parakeet v2 or v3 in 3.16 hours,
  * and over its 52,847 clips one fell on 0.04% of those more than 70% right
  * (core/marks.c has the measurements). Returns how many there are, which
