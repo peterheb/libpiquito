@@ -129,6 +129,10 @@ typedef struct {
     uint32_t *prompt;
     size_t prompt_cap;
     size_t P;
+    /* stashed aligner audio for overlapped CPU aligner encode + GPU ASR decode */
+    float *al_audio;
+    size_t al_audio_cap;
+    uint32_t al_A;
 } qw_slot;
 
 typedef struct {
@@ -144,6 +148,7 @@ struct pk_qwen {
     int fast_nth;              /* non-slowest cores (single-chunk and batched decode) */
     int pinned;                /* 1 when caller pinned threads > 0 */
     pk_pool *lane_drive;       /* driver pool for multi-lane encode/prefill and align */
+    pk_pool *pipe_pool;        /* 2-thread pool for overlapping CPU encode with GPU decode */
     struct pk_qwen *lanes[QW_LANES_MAX]; /* lanes[1..L-1] helper engines */
     qw_thread *tws;
     qw_times times;

@@ -90,6 +90,8 @@ pk_qwen *pk_qwen_new(const pk_model *m, int threads) {
 void pk_qwen_free(pk_qwen *q) {
     if (!q)
         return;
+    if (q->pipe_pool)
+        pk_pool_free(q->pipe_pool);
     if (q->lane_drive)
         pk_pool_free(q->lane_drive);
     for (int j = 1; j < QW_LANES_MAX; j++)
@@ -1019,13 +1021,80 @@ static void qw_enc_lane_item(void *arg, int it, int th) {
     }
 }
 
-/* Aligner CPU-only front-end for one slot (used when the aligner's 28-layer
- * decoder pass runs on CUDA on the calling thread): reads PCM, runs mel +
- * audio encoder, splits words, builds the aligner prompt, and stashes audio,
- * prompt, and word spans in s. */
-static int qw_align_encode_slot(pk_qwen *aln, const pk_audio *x, pk_lock *io_lock,
-                                qw_slot *s, float *pcm, double *t_mel, double *t_enc) {
-    const pk_qwenw *w = aln->w;
+/* Run Phase 1 (Silero VAD + mel + audio encoder + prompt, plus CPU prefill
+ * when !encode_only) for one wave of nb chunks into slots[0..nb-1]. */
+static int qw_encode_wave(pk_qwen *q, const pk_audio *x, const pk_seg *segs,
+                          size_t base, size_t nb, qw_slot *slots, const pk_qwen_opts *o,
+                          float **pcm_all, size_t *pcm_lanes, size_t longest, int encode_only) {
+    int L = nb >= 2 ? qw_lanes_pick(q, nb, 0) : 1;
+    if (L > 1)
+        L = qw_lanes_ready(q, L);
+    if (*pcm_lanes < (size_t)L) {
+        float *np = malloc((size_t)L * longest * sizeof *np);
+        if (!np) {
+            if (*pcm_lanes >= 1)
+                L = 1;
+            else
+                return -1;
+        } else {
+            free(*pcm_all);
+            *pcm_all = np;
+            *pcm_lanes = (size_t)L;
+        }
+    }
+    if (L > 1) {
+        pk_lock *io_lock = pk_lock_new();
+        if (!io_lock) {
+            L = 1;
+        } else {
+            const double m0 = q->times.mel, e0 = q->times.encoder, p0 = q->times.prefill;
+            int share[QW_LANES_MAX];
+            qw_lane_shares(share, q->nth, L, segs + base, nb);
+            for (int j = 0; j < L; j++) {
+                pk_qwen *ln = j == 0 ? q : q->lanes[j];
+                pk_pool_set_active(ln->pool, share[j]);
+            }
+            qw_lane_enc_job ej = {
+                .q = q, .x = x, .segs = segs, .slots = slots, .o = o,
+                .pcm_all = *pcm_all, .longest = longest, .base = base, .nb = nb,
+                .encode_only = encode_only, .io_lock = io_lock,
+            };
+            atomic_init(&ej.next, (size_t)L);
+            atomic_init(&ej.failed, 0);
+            const double wt0 = pk_os_now();
+            pk_pool_set_active(q->lane_drive, L);
+            pk_pool_run(q->lane_drive, qw_enc_lane_item, &ej, L);
+            const double wall = pk_os_now() - wt0;
+            pk_pool_set_active(q->pool, q->fast_nth);
+            pk_lock_free(io_lock);
+            if (atomic_load(&ej.failed))
+                return -1;
+            double sm = 0, se = 0, sp = 0;
+            for (int j = 0; j < L; j++) {
+                sm += ej.mel_t[j];
+                se += ej.enc_t[j];
+                sp += ej.pre_t[j];
+            }
+            const double tot = sm + se + sp;
+            const double scale = tot > 0.0 ? wall / tot : 0.0;
+            q->times.mel = m0 + sm * scale;
+            q->times.encoder = e0 + se * scale;
+            if (!encode_only)
+                q->times.prefill = p0 + sp * scale;
+            return 0;
+        }
+    }
+    for (size_t k = 0; k < nb; k++)
+        if (qw_encode_one_slot(q, x, NULL, segs[base + k], base + k, &slots[k], o,
+                               *pcm_all, longest, encode_only, NULL, NULL, NULL))
+            return -1;
+    return 0;
+}
+
+/* Aligner audio-only encoder for one slot (independent of decoded transcript
+ * text, so it can overlap with GPU ASR decoding on the calling thread). */
+static int qw_align_audio_slot(pk_qwen *aln, const pk_audio *x, pk_lock *io_lock,
+                               qw_slot *s, float *pcm, double *t_mel, double *t_enc) {
     if (io_lock)
         pk_lock_take(io_lock);
     const int rrc = pk_audio_read(x, s->seg.start, pcm, s->n_samples);
@@ -1033,13 +1102,6 @@ static int qw_align_encode_slot(pk_qwen *aln, const pk_audio *x, pk_lock *io_loc
         pk_lock_give(io_lock);
     if (rrc)
         return -1;
-    size_t bytes = 0;
-    const size_t nw = qw_split_words(s->text, NULL, 0, &bytes, NULL);
-    if (qw_grow((void **)&aln->wordtext, &aln->wordtext_cap, bytes + 1)
-        || qw_grow((void **)&aln->span, &aln->span_cap, (2 * nw + 2) * sizeof *aln->span)
-        || qw_grow((void **)&s->words, &s->words_cap, (nw + 1) * sizeof *s->words))
-        return -1;
-    qw_split_words(s->text, aln->wordtext, bytes + 1, &bytes, aln->span);
     const double m0 = aln->times.mel, e0 = aln->times.encoder;
     if (listen(aln, pcm, s->n_samples))
         return -1;
@@ -1047,11 +1109,30 @@ static int qw_align_encode_slot(pk_qwen *aln, const pk_audio *x, pk_lock *io_loc
         *t_mel += aln->times.mel - m0;
     if (t_enc)
         *t_enc += aln->times.encoder - e0;
-
-    size_t P = 0;
-    if (add_tok(aln, &P, w->audio_start) || prompt_room(aln, P, aln->A))
+    const size_t ab = (size_t)aln->A * aln->w->enc_out * sizeof(float);
+    if (qw_grow((void **)&s->al_audio, &s->al_audio_cap, ab ? ab : sizeof(float)))
         return -1;
-    for (uint32_t i = 0; i < aln->A; i++)
+    if (ab)
+        memcpy(s->al_audio, aln->audio, ab);
+    s->al_A = aln->A;
+    return 0;
+}
+
+/* Build the aligner prompt into aligner->prompt and word spans into s->words
+ * on the calling thread once s->text and s->al_A are ready. */
+static int qw_align_build_prompt(pk_qwen *aln, qw_slot *s, size_t *P_out) {
+    const pk_qwenw *w = aln->w;
+    size_t bytes = 0;
+    const size_t nw = qw_split_words(s->text, NULL, 0, &bytes, NULL);
+    if (qw_grow((void **)&aln->wordtext, &aln->wordtext_cap, bytes + 1)
+        || qw_grow((void **)&aln->span, &aln->span_cap, (2 * nw + 2) * sizeof *aln->span)
+        || qw_grow((void **)&s->words, &s->words_cap, (nw + 1) * sizeof *s->words))
+        return -1;
+    qw_split_words(s->text, aln->wordtext, bytes + 1, &bytes, aln->span);
+    size_t P = 0;
+    if (add_tok(aln, &P, w->audio_start) || prompt_room(aln, P, s->al_A))
+        return -1;
+    for (uint32_t i = 0; i < s->al_A; i++)
         aln->prompt[P++] = w->audio_pad;
     if (add_tok(aln, &P, w->audio_end))
         return -1;
@@ -1077,18 +1158,8 @@ static int qw_align_encode_slot(pk_qwen *aln, const pk_audio *x, pk_lock *io_loc
     free(to);
     if (bad)
         return -1;
-    const size_t ab = (size_t)aln->A * w->enc_out * sizeof(float);
-    const size_t pb = P * sizeof(uint32_t);
-    if (qw_grow((void **)&s->audio, &s->audio_cap, ab ? ab : sizeof(float))
-        || qw_grow((void **)&s->prompt, &s->prompt_cap, pb ? pb : sizeof(uint32_t)))
-        return -1;
-    if (ab)
-        memcpy(s->audio, aln->audio, ab);
-    if (pb)
-        memcpy(s->prompt, aln->prompt, pb);
-    s->A = aln->A;
-    s->P = P;
     s->nw = (long)nw;
+    *P_out = P;
     return 0;
 }
 
@@ -1099,7 +1170,7 @@ typedef struct {
     const size_t *al_idx;
     size_t n_al, longest;
     int rate;
-    int encode_only;
+    int audio_only;
     float *pcm_all;
     pk_lock *io_lock;
     _Atomic size_t next;
@@ -1117,8 +1188,8 @@ static void qw_align_lane_item(void *arg, int it, int th) {
         if (atomic_load_explicit(&j->failed, memory_order_relaxed))
             break;
         qw_slot *s = &j->slots[j->al_idx[a]];
-        if (j->encode_only) {
-            if (qw_align_encode_slot(aln, j->x, j->io_lock, s, pcm, &j->mel_t[it], &j->enc_t[it])) {
+        if (j->audio_only) {
+            if (qw_align_audio_slot(aln, j->x, j->io_lock, s, pcm, &j->mel_t[it], &j->enc_t[it])) {
                 atomic_store_explicit(&j->failed, 1, memory_order_relaxed);
                 break;
             }
@@ -1154,6 +1225,107 @@ static void qw_align_lane_item(void *arg, int it, int th) {
         }
         s->nw = nw;
     }
+}
+
+/* Encode aligner audio (mel + audio encoder) for every speech slot in a wave
+ * into s->al_audio / s->al_A using multi-lane CPU parallelism. */
+static int qw_align_audio_wave(pk_qwen *aligner, const pk_audio *x, qw_slot *slots, size_t nb,
+                               float **pcm_all, size_t *pcm_lanes, size_t longest) {
+    size_t al_idx[QW_BATCH_MAX], n_al = 0;
+    pk_seg al_segs[QW_BATCH_MAX];
+    for (size_t k = 0; k < nb; k++) {
+        if (slots[k].has_speech) {
+            al_segs[n_al] = slots[k].seg;
+            al_idx[n_al++] = k;
+        }
+    }
+    if (!n_al)
+        return 0;
+    int L_al = n_al >= 2 ? qw_lanes_pick(aligner, n_al, 1) : 1;
+    if (L_al > 1)
+        L_al = qw_lanes_ready(aligner, L_al);
+    if (*pcm_lanes < (size_t)L_al) {
+        float *np = malloc((size_t)L_al * longest * sizeof *np);
+        if (!np) {
+            if (*pcm_lanes >= 1)
+                L_al = 1;
+            else
+                return -1;
+        } else {
+            free(*pcm_all);
+            *pcm_all = np;
+            *pcm_lanes = (size_t)L_al;
+        }
+    }
+    if (L_al > 1) {
+        pk_lock *io_lock = pk_lock_new();
+        if (!io_lock) {
+            L_al = 1;
+        } else {
+            const double am0 = aligner->times.mel, ae0 = aligner->times.encoder;
+            int share[QW_LANES_MAX];
+            qw_lane_shares(share, aligner->nth, L_al, al_segs, n_al);
+            for (int j = 0; j < L_al; j++) {
+                pk_qwen *aln = j == 0 ? aligner : aligner->lanes[j];
+                pk_pool_set_active(aln->pool, share[j]);
+            }
+            qw_lane_al_job aj = {
+                .aligner = aligner, .x = x, .slots = slots, .al_idx = al_idx,
+                .n_al = n_al, .longest = longest, .rate = 0,
+                .audio_only = 1, .pcm_all = *pcm_all, .io_lock = io_lock,
+            };
+            atomic_init(&aj.next, (size_t)L_al);
+            atomic_init(&aj.failed, 0);
+            const double wt0 = pk_os_now();
+            pk_pool_set_active(aligner->lane_drive, L_al);
+            pk_pool_run(aligner->lane_drive, qw_align_lane_item, &aj, L_al);
+            const double wall = pk_os_now() - wt0;
+            pk_pool_set_active(aligner->pool, aligner->fast_nth);
+            pk_lock_free(io_lock);
+            if (atomic_load(&aj.failed))
+                return -1;
+            double sm = 0, se = 0;
+            for (int j = 0; j < L_al; j++) {
+                sm += aj.mel_t[j];
+                se += aj.enc_t[j];
+            }
+            const double tot = sm + se;
+            const double scale = tot > 0.0 ? wall / tot : 0.0;
+            aligner->times.mel = am0 + sm * scale;
+            aligner->times.encoder = ae0 + se * scale;
+            return 0;
+        }
+    }
+    for (size_t a = 0; a < n_al; a++)
+        if (qw_align_audio_slot(aligner, x, NULL, &slots[al_idx[a]], *pcm_all, NULL, NULL))
+            return -1;
+    return 0;
+}
+
+typedef struct {
+    int kind; /* 1 = aligner audio encode for cur wave, 2 = ASR encode for next wave */
+    pk_qwen *q;
+    pk_qwen *aligner;
+    const pk_audio *x;
+    const pk_seg *segs;
+    size_t base, nb, longest;
+    qw_slot *slots;
+    const pk_qwen_opts *o;
+    float **pcm_bg;
+    size_t *pcm_bg_lanes;
+    int rc;
+} qw_pipe_bg_job;
+
+static void qw_pipe_bg_fn(void *arg) {
+    qw_pipe_bg_job *j = arg;
+    if (j->kind == 1)
+        j->rc = qw_align_audio_wave(j->aligner, j->x, j->slots, j->nb,
+                                    j->pcm_bg, j->pcm_bg_lanes, j->longest);
+    else if (j->kind == 2)
+        j->rc = qw_encode_wave(j->q, j->x, j->segs, j->base, j->nb, j->slots, j->o,
+                               j->pcm_bg, j->pcm_bg_lanes, j->longest, 1);
+    else
+        j->rc = 0;
 }
 
 int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg *segs, size_t n,
@@ -1217,99 +1389,107 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
      * 9+8 instead of 16+1 and allocates at most the largest wave's slots. */
     const size_t waves_all = (n + (size_t)B - 1) / (size_t)B;
     const int max_wave = (int)((n + waves_all - 1) / waves_all);
-    qw_slot *slots = qw_ensure_slots(q, max_wave);
+    const int al_gpu = (aligner && use_gpu) ? pk_qwen_ensure_gpu(aligner) : 0;
+    int do_pipe = use_gpu && q->nth >= 2 && (al_gpu || waves_all > 1);
+    if (do_pipe && !q->pipe_pool)
+        q->pipe_pool = pk_pool_new(2);
+    if (!q->pipe_pool)
+        do_pipe = 0;
+
+    const int n_banks = (do_pipe && waves_all > 1) ? 2 : 1;
+    qw_slot *slots = qw_ensure_slots(q, n_banks * max_wave);
     if (!slots)
         return -1;
     const int rate = (int)q->m->sample_rate;
     pk_os_throttle was = pk_os_unthrottle();
-    float *pcm_all = NULL;
-    size_t pcm_lanes = 0;
+    float *pcm_all = NULL, *pcm_bg = NULL;
+    size_t pcm_lanes = 0, pcm_bg_lanes = 0;
     int rc = 0;
-    for (size_t base = 0; base < n && !rc;) {
+    int preencoded = 0;
+
+    size_t base = 0;
+    for (size_t w_idx = 0; base < n && !rc; w_idx++) {
         const size_t rem = n - base;
         const size_t waves_left = (rem + (size_t)B - 1) / (size_t)B;
         const size_t nb = (rem + waves_left - 1) / waves_left;
+        const size_t next_base = base + nb;
+        size_t next_nb = 0;
+        if (next_base < n) {
+            const size_t nrem = n - next_base;
+            const size_t nwl = (nrem + (size_t)B - 1) / (size_t)B;
+            next_nb = (nrem + nwl - 1) / nwl;
+        }
+        qw_slot *cur = &slots[(n_banks == 2 && (w_idx & 1)) ? max_wave : 0];
+        qw_slot *nxt = &slots[(n_banks == 2 && !(w_idx & 1)) ? max_wave : 0];
         const int gpu_wave = use_gpu;
-        /* 1. Per-chunk Silero VAD, mel, encoder (and CPU decoder prefill when !gpu_wave). */
-        int L = nb >= 2 ? qw_lanes_pick(q, nb, 0) : 1;
-        if (L > 1)
-            L = qw_lanes_ready(q, L);
-        if (pcm_lanes < (size_t)L) {
-            float *np = malloc((size_t)L * longest * sizeof *np);
-            if (!np) {
-                if (pcm_lanes >= 1) {
-                    L = 1;
-                } else {
+
+        /* 1. Per-chunk Silero VAD, mel, encoder (unless already overlapped in
+         * the prior wave's background CPU job). */
+        if (!preencoded) {
+            if (qw_encode_wave(q, x, segs, base, nb, cur, &o, &pcm_all, &pcm_lanes, longest, gpu_wave)) {
+                rc = -1;
+                break;
+            }
+        } else if (!gpu_wave) {
+            /* Next wave was pre-encoded for GPU before GPU dropped: run CPU
+             * prefill from the stashed s->audio and s->prompt. */
+            for (size_t k = 0; k < nb && !rc; k++) {
+                qw_slot *s = &cur[k];
+                if (!s->has_speech)
+                    continue;
+                float *save_audio = q->audio;
+                const uint32_t save_A = q->A;
+                q->audio = s->audio;
+                q->A = s->A;
+                const int prc = qw_slot_prefill(q, s, s->prompt, s->P, s->max_new);
+                q->audio = save_audio;
+                q->A = save_A;
+                if (prc)
                     rc = -1;
-                    break;
-                }
-            } else {
-                free(pcm_all);
-                pcm_all = np;
-                pcm_lanes = (size_t)L;
             }
         }
-        if (L > 1) {
-            pk_lock *io_lock = pk_lock_new();
-            if (!io_lock) {
-                L = 1;
-            } else {
-                const double m0 = q->times.mel, e0 = q->times.encoder, p0 = q->times.prefill;
-                int share[QW_LANES_MAX];
-                qw_lane_shares(share, q->nth, L, segs + base, nb);
-                for (int j = 0; j < L; j++) {
-                    pk_qwen *ln = j == 0 ? q : q->lanes[j];
-                    pk_pool_set_active(ln->pool, share[j]);
-                }
-                qw_lane_enc_job ej = {
-                    .q = q, .x = x, .segs = segs, .slots = slots, .o = &o,
-                    .pcm_all = pcm_all, .longest = longest, .base = base, .nb = nb,
-                    .encode_only = gpu_wave, .io_lock = io_lock,
-                };
-                atomic_init(&ej.next, (size_t)L);
-                atomic_init(&ej.failed, 0);
-                const double wt0 = pk_os_now();
-                pk_pool_set_active(q->lane_drive, L);
-                pk_pool_run(q->lane_drive, qw_enc_lane_item, &ej, L);
-                const double wall = pk_os_now() - wt0;
-                pk_pool_set_active(q->pool, q->fast_nth);
-                pk_lock_free(io_lock);
-                if (atomic_load(&ej.failed)) {
-                    rc = -1;
-                    break;
-                }
-                double sm = 0, se = 0, sp = 0;
-                for (int j = 0; j < L; j++) {
-                    sm += ej.mel_t[j];
-                    se += ej.enc_t[j];
-                    sp += ej.pre_t[j];
-                }
-                const double tot = sm + se + sp;
-                const double scale = tot > 0.0 ? wall / tot : 0.0;
-                q->times.mel = m0 + sm * scale;
-                q->times.encoder = e0 + se * scale;
-                q->times.prefill = p0 + sp * scale;
-            }
-        }
-        if (L == 1 && !rc) {
-            for (size_t k = 0; k < nb && !rc; k++)
-                if (qw_encode_one_slot(q, x, NULL, segs[base + k], base + k, &slots[k], &o,
-                                       pcm_all, longest, gpu_wave, NULL, NULL, NULL))
-                    rc = -1;
-        }
-        /* 2. Decode the wave's active chunks together (GPU CUDA Graph or CPU lockstep). */
+        preencoded = 0;
+
+        /* 2. Decode the wave's active chunks together (GPU CUDA Graph or CPU lockstep).
+         * While the GPU decodes this wave on the calling thread, overlap either
+         * this wave's aligner audio encoder (when al_gpu) or the next wave's
+         * ASR audio encoder (when !al_gpu && next_nb > 0) on the CPU cores. */
+        int al_preencoded = 0;
         if (gpu_wave && !rc) {
+            qw_pipe_bg_job bg = { 0 };
+            int bg_running = 0;
+            if (do_pipe) {
+                if (al_gpu) {
+                    bg = (qw_pipe_bg_job){
+                        .kind = 1, .aligner = aligner, .x = x, .nb = nb,
+                        .longest = longest, .slots = cur,
+                        .pcm_bg = &pcm_bg, .pcm_bg_lanes = &pcm_bg_lanes,
+                    };
+                    pk_pool_aside(q->pipe_pool, qw_pipe_bg_fn, &bg);
+                    bg_running = 1;
+                } else if (next_nb > 0) {
+                    bg = (qw_pipe_bg_job){
+                        .kind = 2, .q = q, .x = x, .segs = segs,
+                        .base = next_base, .nb = next_nb, .longest = longest,
+                        .slots = nxt, .o = &o,
+                        .pcm_bg = &pcm_bg, .pcm_bg_lanes = &pcm_bg_lanes,
+                    };
+                    pk_pool_aside(q->pipe_pool, qw_pipe_bg_fn, &bg);
+                    bg_running = 1;
+                }
+            }
+
             size_t wave_cap = 1;
             for (size_t k = 0; k < nb; k++) {
-                if (slots[k].has_speech && slots[k].P + slots[k].max_new > wave_cap)
-                    wave_cap = slots[k].P + slots[k].max_new;
+                if (cur[k].has_speech && cur[k].P + cur[k].max_new > wave_cap)
+                    wave_cap = cur[k].P + cur[k].max_new;
             }
             if (pk_gpu_qwen_decode_setup(q->gpu, (uint32_t)nb, (uint32_t)wave_cap) != 0) {
                 pk_qwen_drop_gpu(q, "CUDA Qwen KV cache setup failed");
                 use_gpu = 0;
             }
             for (size_t k = 0; k < nb && use_gpu && !rc; k++) {
-                qw_slot *s = &slots[k];
+                qw_slot *s = &cur[k];
                 if (!s->has_speech)
                     continue;
                 if (qw_grow((void **)&s->ids, &s->ids_cap, (s->max_new + 1) * sizeof *s->ids)) {
@@ -1336,10 +1516,10 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
                 uint32_t sl_idx[QW_BATCH_MAX], in_toks[QW_BATCH_MAX], pos_arr[QW_BATCH_MAX], out_toks[QW_BATCH_MAX];
                 uint32_t nact = 0;
                 for (size_t k = 0; k < nb; k++) {
-                    if (slots[k].active) {
+                    if (cur[k].active) {
                         sl_idx[nact]  = (uint32_t)k;
-                        in_toks[nact] = slots[k].next_tok;
-                        pos_arr[nact] = (uint32_t)slots[k].pos;
+                        in_toks[nact] = cur[k].next_tok;
+                        pos_arr[nact] = (uint32_t)cur[k].pos;
                         nact++;
                     }
                 }
@@ -1354,7 +1534,7 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
                 q->times.generate += pk_os_now() - gt0;
                 q->times.tokens += nact;
                 for (uint32_t i = 0; i < nact; i++) {
-                    qw_slot *s = &slots[sl_idx[i]];
+                    qw_slot *s = &cur[sl_idx[i]];
                     const uint32_t id = out_toks[i];
                     s->pos++;
                     s->ids[s->n_ids++] = id;
@@ -1363,11 +1543,21 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
                         s->active = 0;
                 }
             }
+            if (bg_running) {
+                pk_pool_join(q->pipe_pool);
+                if (bg.rc) {
+                    rc = -1;
+                } else if (bg.kind == 1) {
+                    al_preencoded = 1;
+                } else if (bg.kind == 2) {
+                    preencoded = 1;
+                }
+            }
             /* If the GPU failed mid-wave, recover the whole wave on CPU using the
              * already-encoded s->audio and s->prompt stashed in each slot. */
             if (!rc && !use_gpu) {
                 for (size_t k = 0; k < nb && !rc; k++) {
-                    qw_slot *s = &slots[k];
+                    qw_slot *s = &cur[k];
                     if (!s->has_speech)
                         continue;
                     float *save_audio = q->audio;
@@ -1387,20 +1577,20 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
                 qw_slot *act[QW_BATCH_MAX];
                 uint32_t nact = 0;
                 for (size_t k = 0; k < nb; k++)
-                    if (slots[k].active)
-                        act[nact++] = &slots[k];
+                    if (cur[k].active)
+                        act[nact++] = &cur[k];
                 if (!nact)
                     break;
                 if (qw_slots_step(q, act, nact))
                     rc = -1;
             }
         }
-        /* 3. Clean text, optionally align (multi-lane encode + GPU or CPU pass),
-         * and emit in chunk order so pk_heard_language sees each chunk's q->lang. */
+        /* 3. Clean text, optionally align, and emit in chunk order so
+         * pk_heard_language sees each chunk's q->lang. */
         size_t al_idx[QW_BATCH_MAX], n_al = 0;
         pk_seg al_segs[QW_BATCH_MAX];
         for (size_t k = 0; k < nb && !rc; k++) {
-            qw_slot *s = &slots[k];
+            qw_slot *s = &cur[k];
             if (!s->has_speech)
                 continue;
             if (chunk_text(q, s->ids, s->n_ids, o.language != NULL)) {
@@ -1421,166 +1611,225 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
                 al_idx[n_al++] = k;
             }
         }
-        const int al_gpu = (aligner && n_al > 0 && !rc) ? pk_qwen_ensure_gpu(aligner) : 0;
-        int L_al = (aligner && n_al >= 2 && !rc) ? qw_lanes_pick(aligner, n_al, 1) : 1;
-        if (L_al > 1)
-            L_al = qw_lanes_ready(aligner, L_al);
-        if (L_al > 1 && pcm_lanes < (size_t)L_al) {
-            float *np = malloc((size_t)L_al * longest * sizeof *np);
-            if (!np) {
-                L_al = 1;
-            } else {
-                free(pcm_all);
-                pcm_all = np;
-                pcm_lanes = (size_t)L_al;
+
+        if (al_gpu && !rc) {
+            if (n_al > 0 && !al_preencoded) {
+                if (qw_align_audio_wave(aligner, x, cur, nb, &pcm_all, &pcm_lanes, longest))
+                    rc = -1;
             }
-        }
-        if (L_al > 1 && !rc) {
-            pk_lock *io_lock = pk_lock_new();
-            if (!io_lock) {
-                L_al = 1;
-            } else {
-                const double am0 = aligner->times.mel, ae0 = aligner->times.encoder;
-                const double ap0 = aligner->times.prefill;
-                int share[QW_LANES_MAX];
-                qw_lane_shares(share, aligner->nth, L_al, al_segs, n_al);
-                for (int j = 0; j < L_al; j++) {
-                    pk_qwen *aln = j == 0 ? aligner : aligner->lanes[j];
-                    pk_pool_set_active(aln->pool, share[j]);
-                }
-                qw_lane_al_job aj = {
-                    .aligner = aligner, .x = x, .slots = slots, .al_idx = al_idx,
-                    .n_al = n_al, .longest = longest, .rate = rate,
-                    .encode_only = al_gpu, .pcm_all = pcm_all, .io_lock = io_lock,
+            /* Overlap next wave's ASR CPU encoding with this wave's GPU aligner
+             * passes and chunk emission! */
+            qw_pipe_bg_job bg2 = { 0 };
+            int bg2_running = 0;
+            if (!rc && do_pipe && use_gpu && next_nb > 0 && !preencoded) {
+                bg2 = (qw_pipe_bg_job){
+                    .kind = 2, .q = q, .x = x, .segs = segs,
+                    .base = next_base, .nb = next_nb, .longest = longest,
+                    .slots = nxt, .o = &o,
+                    .pcm_bg = &pcm_bg, .pcm_bg_lanes = &pcm_bg_lanes,
                 };
-                atomic_init(&aj.next, (size_t)L_al);
-                atomic_init(&aj.failed, 0);
-                const double wt0 = pk_os_now();
-                pk_pool_set_active(aligner->lane_drive, L_al);
-                pk_pool_run(aligner->lane_drive, qw_align_lane_item, &aj, L_al);
-                const double wall = pk_os_now() - wt0;
-                pk_pool_set_active(aligner->pool, aligner->fast_nth);
-                pk_lock_free(io_lock);
-                if (atomic_load(&aj.failed)) {
+                pk_pool_aside(q->pipe_pool, qw_pipe_bg_fn, &bg2);
+                bg2_running = 1;
+            }
+            for (size_t a = 0; a < n_al && !rc; a++) {
+                qw_slot *s = &cur[al_idx[a]];
+                size_t P = 0;
+                if (qw_align_build_prompt(aligner, s, &P)) {
                     rc = -1;
                     break;
                 }
-                double sm = 0, se = 0, sp = 0;
-                for (int j = 0; j < L_al; j++) {
-                    sm += aj.mel_t[j];
-                    se += aj.enc_t[j];
-                    sp += aj.pre_t[j];
+                if (s->nw <= 0)
+                    continue;
+                const size_t nw = (size_t)s->nw;
+                uint32_t *pred = NULL;
+                long got = qw_gpu_align_pass(aligner, aligner->prompt, P, s->al_audio, s->al_A, &pred);
+                if (got == -2) {
+                    float *save_audio = aligner->audio;
+                    const uint32_t save_A = aligner->A;
+                    aligner->audio = s->al_audio;
+                    aligner->A = s->al_A;
+                    got = qw_align_pass(aligner, aligner->prompt, P, &pred);
+                    aligner->audio = save_audio;
+                    aligner->A = save_A;
                 }
-                const double tot = sm + se + sp;
-                const double scale = tot > 0.0 ? wall / tot : 0.0;
-                aligner->times.mel = am0 + sm * scale;
-                aligner->times.encoder = ae0 + se * scale;
-                aligner->times.prefill = ap0 + sp * scale;
-
-                /* When the aligner's 28-layer pass runs on CUDA, run it on the
-                 * calling thread over each slot's stashed audio & prompt. */
-                if (al_gpu) {
-                    for (size_t a = 0; a < n_al && !rc; a++) {
-                        qw_slot *s = &slots[al_idx[a]];
-                        if (s->nw <= 0)
-                            continue;
-                        const size_t nw = (size_t)s->nw;
-                        uint32_t *pred = NULL;
-                        long got = qw_gpu_align_pass(aligner, s->prompt, s->P, s->audio, s->A, &pred);
-                        if (got == -2) {
-                            float *save_audio = aligner->audio;
-                            const uint32_t save_A = aligner->A;
-                            aligner->audio = s->audio;
-                            aligner->A = s->A;
-                            got = qw_align_pass(aligner, s->prompt, s->P, &pred);
-                            aligner->audio = save_audio;
-                            aligner->A = save_A;
-                        }
-                        if (got < 0 || (size_t)got != 2 * nw) {
-                            rc = -1;
-                            break;
-                        }
-                        double *t = malloc((2 * nw + 1) * sizeof *t);
-                        if (!t) {
-                            rc = -1;
-                            break;
-                        }
-                        for (size_t i = 0; i < 2 * nw; i++)
-                            t[i] = (double)pred[i] * aligner->w->timestamp_ms;
-                        if (qw_fix_times(t, 2 * nw)) {
-                            free(t);
-                            rc = -1;
-                            break;
-                        }
-                        for (size_t i = 0; i < nw; i++) {
-                            s->words[i].start = t[2 * i] / 1000.0;
-                            s->words[i].end = t[2 * i + 1] / 1000.0;
-                        }
-                        free(t);
-                        if (s->ns) {
-                            if (qw_grow((void **)&aligner->said, &aligner->said_cap, s->text_len + nw + 1)) {
-                                rc = -1;
-                                break;
-                            }
-                            char *said = aligner->said;
-                            for (size_t i = 0; i < nw; i++) {
-                                const size_t wlen = s->words[i].to - s->words[i].from;
-                                s->words[i].text = said;
-                                memcpy(said, s->text + s->words[i].from, wlen);
-                                said += wlen;
-                                *said++ = 0;
-                            }
-                            qw_fit_words(s->words, nw, s->fit, s->ns, (double)s->n_samples / rate);
-                            for (size_t i = 0; i < nw; i++)
-                                s->words[i].text = NULL;
-                        }
-                    }
+                if (got < 0 || (size_t)got != 2 * nw) {
+                    rc = -1;
+                    break;
                 }
-            }
-        }
-        for (size_t k = 0; k < nb && !rc; k++) {
-            const qw_slot *s = &slots[k];
-            if (!s->has_speech || !s->text_len) {
-                rc = fn(arg, base + k, q->ft, 0, NULL);
-                continue;
-            }
-            const size_t llen = strlen(s->lang);
-            if (qw_grow((void **)&q->text, &q->text_cap, s->text_len + 1)
-                || qw_grow((void **)&q->lang, &q->lang_cap, llen + 1)) {
-                rc = -1;
-                break;
-            }
-            memcpy(q->text, s->text, s->text_len + 1);
-            memcpy(q->lang, s->lang, llen + 1);
-            const pk_qwen_word *w = NULL;
-            long nw = 0;
-            if (aligner) {
-                if (L_al > 1) {
-                    w = s->words;
-                    nw = s->nw;
-                } else {
-                    if (pk_audio_read(x, s->seg.start, pcm_all, s->n_samples)
-                        || (nw = pk_qwen_align(aligner, pcm_all, s->n_samples, q->text, &w)) < 0) {
+                double *t = malloc((2 * nw + 1) * sizeof *t);
+                if (!t) {
+                    rc = -1;
+                    break;
+                }
+                for (size_t i = 0; i < 2 * nw; i++)
+                    t[i] = (double)pred[i] * aligner->w->timestamp_ms;
+                if (qw_fix_times(t, 2 * nw)) {
+                    free(t);
+                    rc = -1;
+                    break;
+                }
+                for (size_t i = 0; i < nw; i++) {
+                    s->words[i].start = t[2 * i] / 1000.0;
+                    s->words[i].end = t[2 * i + 1] / 1000.0;
+                }
+                free(t);
+                if (s->ns) {
+                    if (qw_grow((void **)&aligner->said, &aligner->said_cap, s->text_len + nw + 1)) {
                         rc = -1;
                         break;
                     }
-                    if (s->ns)
-                        qw_fit_words(aligner->words, (size_t)nw, s->fit, s->ns,
-                                     (double)s->n_samples / rate);
+                    char *said = aligner->said;
+                    for (size_t i = 0; i < nw; i++) {
+                        const size_t wlen = s->words[i].to - s->words[i].from;
+                        s->words[i].text = said;
+                        memcpy(said, s->text + s->words[i].from, wlen);
+                        said += wlen;
+                        *said++ = 0;
+                    }
+                    qw_fit_words(s->words, nw, s->fit, s->ns, (double)s->n_samples / rate);
+                    for (size_t i = 0; i < nw; i++)
+                        s->words[i].text = NULL;
                 }
             }
-            const pk_ftok *toks;
-            const long nt = qw_chunk_tokens(q, s->n_samples, s->text_len, w, nw, &toks);
-            if (nt < 0) {
-                rc = -1;
-                break;
+            for (size_t k = 0; k < nb && !rc; k++) {
+                const qw_slot *s = &cur[k];
+                if (!s->has_speech || !s->text_len) {
+                    rc = fn(arg, base + k, q->ft, 0, NULL);
+                    continue;
+                }
+                const size_t llen = strlen(s->lang);
+                if (qw_grow((void **)&q->text, &q->text_cap, s->text_len + 1)
+                    || qw_grow((void **)&q->lang, &q->lang_cap, llen + 1)) {
+                    rc = -1;
+                    break;
+                }
+                memcpy(q->text, s->text, s->text_len + 1);
+                memcpy(q->lang, s->lang, llen + 1);
+                const pk_ftok *toks;
+                const long nt = qw_chunk_tokens(q, s->n_samples, s->text_len, s->words, s->nw, &toks);
+                if (nt < 0) {
+                    rc = -1;
+                    break;
+                }
+                rc = fn(arg, base + k, toks, nt, NULL);
             }
-            rc = fn(arg, base + k, toks, nt, NULL);
+            if (bg2_running) {
+                pk_pool_join(q->pipe_pool);
+                if (bg2.rc)
+                    rc = -1;
+                else
+                    preencoded = 1;
+            }
+        } else {
+            int L_al = (aligner && n_al >= 2 && !rc) ? qw_lanes_pick(aligner, n_al, 1) : 1;
+            if (L_al > 1)
+                L_al = qw_lanes_ready(aligner, L_al);
+            if (L_al > 1 && pcm_lanes < (size_t)L_al) {
+                float *np = malloc((size_t)L_al * longest * sizeof *np);
+                if (!np) {
+                    L_al = 1;
+                } else {
+                    free(pcm_all);
+                    pcm_all = np;
+                    pcm_lanes = (size_t)L_al;
+                }
+            }
+            if (L_al > 1 && !rc) {
+                pk_lock *io_lock = pk_lock_new();
+                if (!io_lock) {
+                    L_al = 1;
+                } else {
+                    const double am0 = aligner->times.mel, ae0 = aligner->times.encoder;
+                    const double ap0 = aligner->times.prefill;
+                    int share[QW_LANES_MAX];
+                    qw_lane_shares(share, aligner->nth, L_al, al_segs, n_al);
+                    for (int j = 0; j < L_al; j++) {
+                        pk_qwen *aln = j == 0 ? aligner : aligner->lanes[j];
+                        pk_pool_set_active(aln->pool, share[j]);
+                    }
+                    qw_lane_al_job aj = {
+                        .aligner = aligner, .x = x, .slots = cur, .al_idx = al_idx,
+                        .n_al = n_al, .longest = longest, .rate = rate,
+                        .audio_only = 0, .pcm_all = pcm_all, .io_lock = io_lock,
+                    };
+                    atomic_init(&aj.next, (size_t)L_al);
+                    atomic_init(&aj.failed, 0);
+                    const double wt0 = pk_os_now();
+                    pk_pool_set_active(aligner->lane_drive, L_al);
+                    pk_pool_run(aligner->lane_drive, qw_align_lane_item, &aj, L_al);
+                    const double wall = pk_os_now() - wt0;
+                    pk_pool_set_active(aligner->pool, aligner->fast_nth);
+                    pk_lock_free(io_lock);
+                    if (atomic_load(&aj.failed)) {
+                        rc = -1;
+                        break;
+                    }
+                    double sm = 0, se = 0, sp = 0;
+                    for (int j = 0; j < L_al; j++) {
+                        sm += aj.mel_t[j];
+                        se += aj.enc_t[j];
+                        sp += aj.pre_t[j];
+                    }
+                    const double tot = sm + se + sp;
+                    const double scale = tot > 0.0 ? wall / tot : 0.0;
+                    aligner->times.mel = am0 + sm * scale;
+                    aligner->times.encoder = ae0 + se * scale;
+                    aligner->times.prefill = ap0 + sp * scale;
+                }
+            }
+            for (size_t k = 0; k < nb && !rc; k++) {
+                const qw_slot *s = &cur[k];
+                if (!s->has_speech || !s->text_len) {
+                    rc = fn(arg, base + k, q->ft, 0, NULL);
+                    continue;
+                }
+                const size_t llen = strlen(s->lang);
+                if (qw_grow((void **)&q->text, &q->text_cap, s->text_len + 1)
+                    || qw_grow((void **)&q->lang, &q->lang_cap, llen + 1)) {
+                    rc = -1;
+                    break;
+                }
+                memcpy(q->text, s->text, s->text_len + 1);
+                memcpy(q->lang, s->lang, llen + 1);
+                const pk_qwen_word *w = NULL;
+                long nw = 0;
+                if (aligner) {
+                    if (L_al > 1) {
+                        w = s->words;
+                        nw = s->nw;
+                    } else {
+                        if (pcm_lanes < 1) {
+                            pcm_all = malloc(longest * sizeof *pcm_all);
+                            if (!pcm_all) {
+                                rc = -1;
+                                break;
+                            }
+                            pcm_lanes = 1;
+                        }
+                        if (pk_audio_read(x, s->seg.start, pcm_all, s->n_samples)
+                            || (nw = pk_qwen_align(aligner, pcm_all, s->n_samples, q->text, &w)) < 0) {
+                            rc = -1;
+                            break;
+                        }
+                        if (s->ns)
+                            qw_fit_words(aligner->words, (size_t)nw, s->fit, s->ns,
+                                         (double)s->n_samples / rate);
+                    }
+                }
+                const pk_ftok *toks;
+                const long nt = qw_chunk_tokens(q, s->n_samples, s->text_len, w, nw, &toks);
+                if (nt < 0) {
+                    rc = -1;
+                    break;
+                }
+                rc = fn(arg, base + k, toks, nt, NULL);
+            }
         }
-        base += nb;
+        base = next_base;
     }
     pk_os_rethrottle(was);
     free(pcm_all);
+    free(pcm_bg);
     return rc;
 }
 
