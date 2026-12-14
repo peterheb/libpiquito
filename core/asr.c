@@ -570,12 +570,6 @@ static long co_run(pk_asr *a, const float *x, size_t n, const pk_ftok **toks) {
     return nt;
 }
 
-/* Qwen's decoder sized once for the longest chunk to come: grown chunk by
- * chunk, what it grew out of stays in the peak (core/qwen.h, qw_room) */
-static int own_reserve(pk_asr *a, size_t longest) {
-    return a->qw ? qw_reserve(a->qw, longest, a->ask.language, a->ask.context) : 0;
-}
-
 int pk_asr_use_aligner(pk_asr *a, const pk_model *aligner, char *err, size_t errlen) {
     pk_qwen *al = NULL;
     if (aligner) {
@@ -1267,21 +1261,8 @@ int pk_run_chunks_with(pk_asr *a, const pk_audio *x, const pk_seg *c, size_t n,
         co_each_ctx ctx = { each, arg };
         return co_run_chunks(a->co, x, c, n, &o, co_each_cb, &ctx);
     }
-    if (a->qw) {                            /* a chunk after another, each on every thread */
-        if (reserve_pcm(a, longest) || own_reserve(a, longest))
-            return -1;
-        for (size_t i = 0; i < n; i++) {
-            const pk_ftok *t;
-            const size_t len = (size_t)(c[i].end - c[i].start);
-            const long nt = pk_audio_read(x, c[i].start, a->pcm, len) ? -1 : co_run(a, a->pcm, len, &t);
-            if (nt < 0)
-                return -1;
-            const int rc = each(arg, i, t, nt, NULL);
-            if (rc)
-                return rc;
-        }
-        return 0;
-    }
+    if (a->qw)
+        return qw_run_chunks(a->qw, a->aligner, x, c, n, a->ask.language, a->ask.context, each, arg);
     if (most > UINT32_MAX / 4 || reserve(a, most) || reserve_pcm(a, longest))
         return -1;
     if (n == 0)
@@ -1321,22 +1302,9 @@ int pk_run_source_with(pk_asr *a, const pk_audio *x, const pk_chunk_src *src, si
         return co_run_source(a->co, x, &csrc, a->pool, longest, &o, co_each_cb, &ctx);
     }
     if (a->qw) {
-        if (reserve_pcm(a, longest) || own_reserve(a, longest))
-            return -1;
-        for (size_t i = 0;; i++) {
-            pk_seg c;
-            const int got = src->get(src->arg, i, a->pool, &c);
-            if (got <= 0)
-                return got;
-            const pk_ftok *t;
-            const size_t len = (size_t)(c.end - c.start);
-            const long nt = len > a->pcm_cap || pk_audio_read(x, c.start, a->pcm, len) ? -1 : co_run(a, a->pcm, len, &t);
-            if (nt < 0)
-                return -1;
-            const int rc = each(arg, i, t, nt, NULL);
-            if (rc)
-                return rc;
-        }
+        const qw_seg_src qsrc = { src->get, src->arg };
+        return qw_run_source(a->qw, a->aligner, x, &qsrc, a->pool, longest, a->ask.language,
+                             a->ask.context, each, arg);
     }
     if (most > UINT32_MAX / 4 || reserve(a, most) || reserve_pcm(a, longest))
         return -1;

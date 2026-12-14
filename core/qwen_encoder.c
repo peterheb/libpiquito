@@ -144,13 +144,25 @@ void qw_quantize_rows(const pk_act *act, const float *x, size_t xs, uint32_t t0,
     pk_k_quantize(&sub, x + (size_t)t0 * xs, xs);
 }
 
+typedef struct { const pk_act *act; const float *x; size_t xs; uint32_t T; } qrow_job;
+
+static void qrow_item(void *arg, int i, int th) {
+    (void)th;
+    qrow_job *j = arg;
+    qw_quantize_rows(j->act, j->x, j->xs, (uint32_t)i, 1);
+}
+
 int qw_quantize(pk_qwen *q, pk_act *act, const float *x, size_t xs, uint32_t T, uint32_t n) {
     if (qw_act(q, act, T, n))
         return -1;
-    if (T <= 16)
+    if (T < 4) {
         pk_k_quantize(act, x, xs);
-    else
+    } else if (T <= 16) {
+        qrow_job j = { act, x, xs, T };
+        pk_pool_run(q->pool, qrow_item, &j, (int)T);
+    } else {
         pk_quantize_on(q->pool, act, x, xs, T, n, QW_QB);
+    }
     return 0;
 }
 

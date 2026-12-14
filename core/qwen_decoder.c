@@ -49,7 +49,7 @@ static void rms_norm(float *out, const float *x, uint32_t n, const float *w, flo
 typedef struct {
     const float *x;
     float *out;
-    uint32_t T, n;
+    uint32_t T, n, step;
     const float *w;
     float eps;
     const pk_act *act;
@@ -58,7 +58,7 @@ typedef struct {
 static void rmsq_item(void *arg, int i, int th) {
     (void)th;
     rmsq_job *j = arg;
-    const uint32_t t0 = (uint32_t)i * 16, nt = min32(16, j->T - t0);
+    const uint32_t t0 = (uint32_t)i * j->step, nt = min32(j->step, j->T - t0);
     pk_k_rmsnorm(j->out + (size_t)t0 * j->n, j->n, j->x + (size_t)t0 * j->n, j->n,
                  nt, j->n, j->w, j->eps);
     if (j->act)
@@ -69,11 +69,12 @@ static int rms_quant(pk_qwen *q, pk_act *act, float *out, const float *x, uint32
                      const float *w, int need_q) {
     if (need_q && qw_act(q, act, T, n))
         return -1;
-    rmsq_job j = { x, out, T, n, w, q->w->rms_eps, need_q ? act : NULL };
-    if (T <= 16)
+    const uint32_t step = T > 16 ? 16 : (T >= 4 ? 1 : T);
+    rmsq_job j = { x, out, T, n, step, w, q->w->rms_eps, need_q ? act : NULL };
+    if (T < 4)
         rmsq_item(&j, 0, 0);
     else
-        pk_pool_run(q->pool, rmsq_item, &j, (int)((T + 15) / 16));
+        pk_pool_run(q->pool, rmsq_item, &j, (int)((T + step - 1) / step));
     return 0;
 }
 
@@ -141,9 +142,18 @@ static void kv_item(void *arg, int it, int th) {
         float *kc = q->kc + ((size_t)j->l * KH + h) * up16z(cap) * HD;
         float *vc = q->vc + ((size_t)j->l * KH + h) * cap * HD;
         const float *v = vt + h * HD;
+        const size_t pbase = (pos / 16) * HD * 16, lane = pos % 16;
         for (uint32_t d = 0; d < HD; d++) {
-            kc[((pos / 16) * HD + d) * 16 + pos % 16] = x[d];
+            kc[pbase + (size_t)d * 16 + lane] = x[d];
             vc[((size_t)(d / 16) * cap + pos) * 16 + d % 16] = v[d];
+        }
+        /* Zero the trailing unused lanes of the last 16-token panel so
+         * pk_k_gemm_f32 never reads uninitialized padding without zeroing the
+         * entire KV cache up front. */
+        if (t + 1 == j->T && (j->T > 1 || lane == 0) && lane < 15) {
+            for (uint32_t d = 0; d < HD; d++)
+                for (size_t z = lane + 1; z < 16; z++)
+                    kc[pbase + (size_t)d * 16 + z] = 0.0f;
         }
     }
 }
@@ -268,7 +278,7 @@ static int layer(pk_qwen *q, uint32_t l, uint32_t T, size_t pos) {
 
 /* ----------------------------------------------------------- generation --- */
 
-int qw_room(pk_qwen *q, uint32_t T, size_t cap) {
+static int room_work(pk_qwen *q, uint32_t T, size_t max_sc) {
     const pk_qwenw *w = q->w;
     const uint32_t H = w->H, P = w->P, HD = w->HD, Q = w->QH * HD, K = w->KH * HD;
     const size_t unit = (size_t)H * 2 + Q * 2 + K * 2 + P * 2 + HD;
@@ -284,24 +294,34 @@ int qw_room(pk_qwen *q, uint32_t T, size_t cap) {
     q->du = p += (size_t)T * P;
     q->rc = p += (size_t)T * P;
     q->rs = p + (size_t)T * (HD / 2);
-    if (cap > q->cache_cap || !q->kc) {
-        const size_t per = (size_t)w->dec_layers * w->KH * HD;
-        qw_free(q->kc);
-        qw_free(q->vc);
-        q->kc = qw_alloc(per * up16z(cap) * sizeof(float));
-        q->vc = qw_alloc(per * cap * sizeof(float));
-        if (!q->kc || !q->vc) {
-            q->cache_cap = 0;
-            return -1;
-        }
-        memset(q->kc, 0, per * up16z(cap) * sizeof(float));
-        q->cache_cap = cap;
-    }
-    const size_t scb = (size_t)QW_ATT_BLOCK * up16z(q->cache_cap) * sizeof(float);
+    const size_t g = w->QH / w->KH;
+    const size_t block = g > QW_ATT_BLOCK ? g : QW_ATT_BLOCK;
+    const size_t scb = block * up16z(max_sc) * sizeof(float);
     for (int i = 0; i < q->nth; i++)
         if (qw_grow((void **)&q->tws[i].dsc, &q->tws[i].dsc_cap, scb))
             return -1;
     return 0;
+}
+
+int qw_room(pk_qwen *q, uint32_t T, size_t cap) {
+    const pk_qwenw *w = q->w;
+    const size_t cap16 = up16z(cap ? cap : 1);
+    if (cap16 > q->cache_cap || !q->kc) {
+        const size_t per = (size_t)w->dec_layers * w->KH * w->HD;
+        qw_free(q->kc);
+        qw_free(q->vc);
+        q->kc = qw_alloc(per * cap16 * sizeof(float));
+        q->vc = qw_alloc(per * cap16 * sizeof(float));
+        if (!q->kc || !q->vc) {
+            qw_free(q->kc);
+            qw_free(q->vc);
+            q->kc = q->vc = NULL;
+            q->cache_cap = 0;
+            return -1;
+        }
+        q->cache_cap = cap16;
+    }
+    return room_work(q, T, q->cache_cap);
 }
 
 static void embed_row(float *out, const pk_qwenw *w, uint32_t r) {
@@ -504,4 +524,266 @@ long qw_score_pass(pk_qwen *q, const uint32_t *prompt, size_t P, const uint32_t 
         *flips += best != ids[t];
     }
     return (long)n;
+}
+
+/* ----------------------------------------------------- batched decoding --- */
+
+/* Initial KV-cache headroom beyond the prompt per slot. Typical 30 s chunks
+ * generate 70-130 tokens; a slot that exceeds this grows cleanly in place. */
+#define QW_SLOT_HEADROOM 192
+
+void qw_slot_free(qw_slot *s) {
+    if (!s)
+        return;
+    qw_free(s->fit);
+    qw_free(s->kc);
+    qw_free(s->vc);
+    qw_free(s->ids);
+    memset(s, 0, sizeof *s);
+}
+
+static int qw_slot_grow_kv(const pk_qwen *q, qw_slot *s) {
+    const pk_qwenw *w = q->w;
+    const uint32_t HD = w->HD, KH = w->KH;
+    const size_t heads = (size_t)w->dec_layers * KH;
+    const size_t old_cap = s->cache_cap;
+    size_t want = old_cap + 256;
+    if (want > s->max_cap)
+        want = s->max_cap;
+    if (want <= s->pos)
+        want = s->pos + 1;
+    const size_t new_cap = up16z(want);
+    const size_t per = heads * HD;
+    float *nkc = qw_alloc(per * new_cap * sizeof(float));
+    float *nvc = qw_alloc(per * new_cap * sizeof(float));
+    if (!nkc || !nvc) {
+        qw_free(nkc);
+        qw_free(nvc);
+        return -1;
+    }
+    const size_t kcopy = up16z(s->pos) * HD;
+    const uint32_t dblocks = HD / 16;
+    for (size_t i = 0; i < heads; i++) {
+        memcpy(nkc + i * new_cap * HD, s->kc + i * old_cap * HD, kcopy * sizeof(float));
+        const float *ov = s->vc + i * old_cap * HD;
+        float *nv = nvc + i * new_cap * HD;
+        for (uint32_t db = 0; db < dblocks; db++)
+            memcpy(nv + (size_t)db * new_cap * 16, ov + (size_t)db * old_cap * 16,
+                   s->pos * 16 * sizeof(float));
+    }
+    qw_free(s->kc);
+    qw_free(s->vc);
+    s->kc = nkc;
+    s->vc = nvc;
+    s->cache_cap = new_cap;
+    return 0;
+}
+
+int qw_slot_prefill(pk_qwen *q, qw_slot *s, const uint32_t *prompt, size_t P, size_t max_new) {
+    const pk_qwenw *w = q->w;
+    if (!P)
+        return -1;
+    s->max_new = max_new;
+    s->max_cap = P + max_new;
+    const size_t head_cap = P + (max_new < QW_SLOT_HEADROOM ? max_new : QW_SLOT_HEADROOM);
+    const size_t init_cap = up16z(head_cap ? head_cap : 1);
+    if (init_cap > s->cache_cap || !s->kc) {
+        const size_t per = (size_t)w->dec_layers * w->KH * w->HD;
+        float *nkc = qw_alloc(per * init_cap * sizeof(float));
+        float *nvc = qw_alloc(per * init_cap * sizeof(float));
+        if (!nkc || !nvc) {
+            qw_free(nkc);
+            qw_free(nvc);
+            return -1;
+        }
+        qw_free(s->kc);
+        qw_free(s->vc);
+        s->kc = nkc;
+        s->vc = nvc;
+        s->cache_cap = init_cap;
+    }
+    if (qw_grow((void **)&s->ids, &s->ids_cap, (max_new + 1) * sizeof *s->ids))
+        return -1;
+    /* Temporarily point q's single-chunk caches at s so pass() and head() run
+     * unchanged on the P prompt tokens. */
+    float *save_kc = q->kc, *save_vc = q->vc;
+    const size_t save_cc = q->cache_cap;
+    q->kc = s->kc;
+    q->vc = s->vc;
+    q->cache_cap = s->cache_cap;
+    const double t0 = pk_os_now();
+    int rc = room_work(q, (uint32_t)P, s->cache_cap);
+    if (!rc) {
+        embed_prompt(q, prompt, P);
+        rc = pass(q, (uint32_t)P, 0) || head(q, q->h + (P - 1) * w->H, 1);
+    }
+    q->times.prefill += pk_os_now() - t0;
+    q->kc = save_kc;
+    q->vc = save_vc;
+    q->cache_cap = save_cc;
+    if (rc)
+        return -1;
+    s->next_tok = argmax_on(q, q->logits, w->n_classes);
+    s->pos = P;
+    s->n_ids = 0;
+    s->active = max_new > 0;
+    return 0;
+}
+
+typedef struct { pk_qwen *q; const pk_qw_dec *L; qw_slot **slots; uint32_t l, nb; } batch_att_job;
+
+/* Fused Q/K norm + RoPE + KV cache append + grouped-query self-attention for
+ * one (slot t, KV head kh): eliminates the pool barrier between KV update and
+ * attention, keeps the new key/value hot in L1, and computes all G = QH / KH
+ * query heads sharing one KV head in a single nq = G GEMM. Bit-exact to T=1. */
+static void batch_kv_att_item(void *arg, int it, int th) {
+    batch_att_job *j = arg;
+    pk_qwen *q = j->q;
+    const pk_qwenw *w = q->w;
+    const uint32_t HD = w->HD, QH = w->QH, KH = w->KH, G = QH / KH, Q = QH * HD, K = KH * HD;
+    const uint32_t half = HD / 2, t = (uint32_t)it / KH, kh = (uint32_t)it % KH;
+    qw_slot *s = j->slots[t];
+    const size_t cap = s->cache_cap, pos = s->pos, n1 = pos + 1, rows = up16z(n1);
+    const float *c = q->rc + (size_t)t * half, *sn = q->rs + (size_t)t * half;
+    float *qh = q->dq + (size_t)t * Q + (size_t)(kh * G) * HD;
+    for (uint32_t g = 0; g < G; g++) {
+        float *x = qh + (size_t)g * HD;
+        rms_norm(x, x, HD, j->L->qn, w->rms_eps);
+        rotate(x, c, sn, HD);
+    }
+    float *xk = q->dk + (size_t)t * K + (size_t)kh * HD;
+    const float *v = q->dv + (size_t)t * K + (size_t)kh * HD;
+    rms_norm(xk, xk, HD, j->L->kn, w->rms_eps);
+    rotate(xk, c, sn, HD);
+    float *kc = s->kc + ((size_t)j->l * KH + kh) * cap * HD;
+    float *vc = s->vc + ((size_t)j->l * KH + kh) * cap * HD;
+    const size_t pbase = (pos / 16) * HD * 16, lane = pos % 16;
+    for (uint32_t d = 0; d < HD; d++) {
+        kc[pbase + (size_t)d * 16 + lane] = xk[d];
+        vc[((size_t)(d / 16) * cap + pos) * 16 + d % 16] = v[d];
+    }
+    if (lane == 0) {
+        for (uint32_t d = 0; d < HD; d++)
+            for (size_t z = 1; z < 16; z++)
+                kc[pbase + (size_t)d * 16 + z] = 0.0f;
+    }
+    const float scale = 1.0f / sqrtf((float)HD);
+    float *out = q->da + (size_t)t * Q + (size_t)(kh * G) * HD;
+    float *sc = q->tws[th].dsc;
+    pk_k_gemm_f32(sc, rows, kc, HD, (uint32_t)rows, HD, qh, HD, G, NULL, 0, 0);
+    for (uint32_t g = 0; g < G; g++)
+        pk_k_softmax(sc + (size_t)g * rows, (uint32_t)n1, scale);
+    pk_k_gemm_f32(out, HD, vc, (uint32_t)cap, HD, (uint32_t)n1, sc, rows, G, NULL, 0, 0);
+}
+
+static int layer_batch(pk_qwen *q, uint32_t l, qw_slot **slots, uint32_t T) {
+    const pk_qwenw *w = q->w;
+    const pk_qw_dec *L = &w->dl[l];
+    const uint32_t H = w->H, P = w->P, HD = w->HD, Q = w->QH * HD, K = w->KH * HD;
+    pk_act a;
+    if (rms_quant(q, &a, q->dn, q->h, T, H, L->in, !L->q.f || !L->k.f || !L->v.f))
+        return -1;
+    if (!L->q.f && !L->q.lo.q && !L->k.f && !L->k.lo.q && !L->v.f && !L->v.lo.q) {
+        pk_gemm_job j[3];
+        const pk_part p[3] = {
+            pk_gemm_part(&j[0], q->pool, &q->packed, q->dq, Q, &L->q.q, NULL, &a, 0, 0, 0, NULL, NULL),
+            pk_gemm_part(&j[1], q->pool, &q->packed, q->dk, K, &L->k.q, NULL, &a, 0, 0, 0, NULL, NULL),
+            pk_gemm_part(&j[2], q->pool, &q->packed, q->dv, K, &L->v.q, NULL, &a, 0, 0, 0, NULL, NULL),
+        };
+        pk_parts_on(q->pool, p, 3);
+    } else {
+        qw_product(q, q->dq, Q, &L->q, NULL, &a, q->dn, H, T);
+        qw_product(q, q->dk, K, &L->k, NULL, &a, q->dn, H, T);
+        qw_product(q, q->dv, K, &L->v, NULL, &a, q->dn, H, T);
+    }
+    batch_att_job aj = { q, L, slots, l, T };
+    pk_pool_run(q->pool, batch_kv_att_item, &aj, (int)(T * w->KH));
+    if (!L->o.f && qw_quantize(q, &a, q->da, Q, T, Q))
+        return -1;
+    qw_product_add(q, q->h, q->dn, H, &L->o, NULL, &a, q->da, Q, T);
+
+    if (rms_quant(q, &a, q->dn, q->h, T, H, L->post, !L->gate.f || !L->up.f))
+        return -1;
+    if (!L->gate.f && !L->gate.lo.q && !L->up.f && !L->up.lo.q) {
+        pk_gemm_job j[2];
+        const pk_part p[2] = {
+            pk_gemm_part(&j[0], q->pool, &q->packed, q->dg, P, &L->gate.q, NULL, &a, 0, 0, 0, NULL, NULL),
+            pk_gemm_part(&j[1], q->pool, &q->packed, q->du, P, &L->up.q, NULL, &a, 0, 0, 0, NULL, NULL),
+        };
+        pk_parts_on(q->pool, p, 2);
+    } else {
+        qw_product(q, q->dg, P, &L->gate, NULL, &a, q->dn, H, T);
+        qw_product(q, q->du, P, &L->up, NULL, &a, q->dn, H, T);
+    }
+    if (swiglu_quant(q, &a, T, P, !L->down.f))
+        return -1;
+    qw_product_add(q, q->h, q->dn, H, &L->down, NULL, &a, q->dg, P, T);
+    return 0;
+}
+
+typedef struct { qw_slot **slots; const float *logits; size_t lstride; uint32_t n_classes; } batch_argmax_job;
+
+static void batch_argmax_item(void *arg, int it, int th) {
+    (void)th;
+    batch_argmax_job *j = arg;
+    qw_slot *s = j->slots[it];
+    s->pos++;
+    s->next_tok = argmax(j->logits + (size_t)it * j->lstride, j->n_classes);
+}
+
+int qw_slots_step(pk_qwen *q, qw_slot **slots, uint32_t nb) {
+    const pk_qwenw *w = q->w;
+    qw_slot *active[QW_BATCH_MAX];
+    uint32_t nrun = 0;
+    size_t max_sc = 16, emitted = 0;
+    for (uint32_t i = 0; i < nb; i++) {
+        qw_slot *s = slots[i];
+        if (!s->active)
+            continue;
+        const uint32_t id = s->next_tok;
+        s->ids[s->n_ids++] = id;
+        emitted++;
+        if (id == w->eos0 || id == w->eos1 || s->n_ids == s->max_new) {
+            s->active = 0;
+            continue;
+        }
+        if (s->pos >= s->cache_cap && qw_slot_grow_kv(q, s))
+            return -1;
+        active[nrun++] = s;
+        if (s->pos + 1 > max_sc)
+            max_sc = s->pos + 1;
+    }
+    q->times.tokens += emitted;
+    if (!nrun)
+        return 0;
+    if (room_work(q, nrun, max_sc))
+        return -1;
+    const double t0 = pk_os_now();
+    const uint32_t half = w->HD / 2;
+    for (uint32_t t = 0; t < nrun; t++) {
+        const qw_slot *s = active[t];
+        embed_row(q->h + (size_t)t * w->H, w, s->ids[s->n_ids - 1]);
+        const float at = (float)s->pos;
+        float *c = q->rc + (size_t)t * half, *sn = q->rs + (size_t)t * half;
+        for (uint32_t i = 0; i < half; i++)
+            pk_sincosf(w->rope[i] * at, &sn[i], &c[i]);
+    }
+    int rc = 0;
+    for (uint32_t l = 0; l < w->dec_layers && !rc; l++)
+        rc = layer_batch(q, l, active, nrun);
+    if (!rc)
+        rc = head(q, q->h, nrun);
+    if (!rc) {
+        if (nrun == 1) {
+            active[0]->pos++;
+            active[0]->next_tok = argmax_on(q, q->logits, w->n_classes);
+        } else {
+            batch_argmax_job amj = { active, q->logits, w->lm.rows, w->n_classes };
+            pk_pool_run(q->pool, batch_argmax_item, &amj, (int)nrun);
+        }
+    }
+    if (rc)
+        return -1;
+    q->times.generate += pk_os_now() - t0;
+    return 0;
 }

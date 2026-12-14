@@ -2392,6 +2392,11 @@ static int transcribe(const opts *o, pk_model *m, const pk_model *dm) {
         fprintf(stderr, "piquito-c: %.1f s of audio: transcribed in %.2f s with its VAD (%.1fx "
                 "real time)%s, %s, %d threads%s%s\n", audio_s, asr_s, asr_s > 0 ? audio_s / asr_s : 0.0, who,
                 pk_backend(), pk_asr_threads(a), (o->fast && !on_gpu && !npu_name) ? ", fast mode" : "", on);
+        double qm, qe, qp, qg, qa;
+        size_t qt;
+        if (pk_asr_qwen_times(a, &qm, &qe, &qp, &qg, &qt, &qa))
+            fprintf(stderr, "piquito-c: stages: mel %.3f, encoder %.3f, prefill %.3f, tokens %.3f s (%zu, %.2f ms a token), align %.3f\n",
+                    qm, qe, qp, qg, qt, qt ? 1e3 * qg / (double)qt : 0.0, qa);
     }
     pk_gpu_info agi;
     gpu_held(o, pk_asr_gpu(a, &agi), &agi);

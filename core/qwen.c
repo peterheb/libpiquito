@@ -10,6 +10,7 @@
  */
 #include "qwen.h"
 #include "asr.h"
+#include "env.h"
 #include "pkf.h"
 #include "os.h"
 
@@ -128,6 +129,11 @@ void pk_qwen_free(pk_qwen *q) {
     qw_free(q->fit);
     qw_free(q->tid);
     qw_free(q->ft);
+    if (q->slots) {
+        for (int i = 0; i < q->n_slots; i++)
+            qw_slot_free(&q->slots[i]);
+        free(q->slots);
+    }
     free(q);
 }
 
@@ -530,56 +536,36 @@ static size_t word_at(const size_t *from, size_t nw, size_t stride, size_t at, s
     return k;
 }
 
-long qw_chunk(pk_qwen *q, pk_qwen *aligner, const float *x, size_t n, const char *language,
-              const char *context, const pk_ftok **toks) {
+/* Run Silero VAD on one chunk x[0..n), storing its speech stretches in seconds
+ * into *fit / *fit_cap. Returns stretch count (>= 0), or -1 out of memory. */
+static long qw_chunk_vad(pk_qwen *q, const float *x, size_t n, qw_span **fit, size_t *fit_cap) {
     const pk_model *m = q->m;
     const int rate = (int)m->sample_rate;
-    pk_qwen_opts o;
-    host_opts(&o, language, context);
-    *toks = q->ft;
-    /* The chunk's speech, by the file's Silero from silence: the stretches
-     * the words are fitted to, and none is nothing said. A transducer
-     * writes nothing into a silence; this decoder writes "嗯。": 3 of 13
-     * chunks of a 301 s Mandarin recording, CER 10.89% with them and 10.55%
-     * without; none of 120 FLEURS clips' transcripts changes (the chunks
-     * Silero's over the whole recording then, docs/QWEN.md). */
-    size_t ns = 0;
-    if (q->w->has_vad) {
-        const size_t frames = (n + PK_VAD_SAMPLES - 1) / PK_VAD_SAMPLES;
-        const pk_audio a = pk_audio_floats(x, n);
-        if (!q->vad && !(q->vad = pk_vad_new(m)))
-            return -1;
-        if (qw_grow((void **)&q->probs, &q->probs_cap, (frames + 1) * sizeof *q->probs)
-            || qw_grow((void **)&q->sp, &q->sp_cap, (2 * frames + 1) * sizeof *q->sp)
-            || qw_grow((void **)&q->fit, &q->fit_cap, (2 * frames + 1) * sizeof *q->fit))
-            return -1;
-        pk_vad_reset(q->vad);
-        if (pk_vad_audio(q->vad, q->pool, &a, q->probs) < 0)
-            return -1;
-        pk_seg_params p;
-        pk_seg_defaults(&p);
-        ns = pk_segments(q->probs, frames, rate, (int64_t)n, &p, q->sp, 2 * frames + 1);
-        if (!ns)
-            return 0;
-        for (size_t j = 0; j < ns; j++)
-            q->fit[j] = (qw_span){ (double)q->sp[j].start / rate, (double)q->sp[j].end / rate };
-    }
-    const uint32_t *ids;
-    const long got = pk_qwen_run(q, x, n, &o, &ids);
-    if (got < 0 || chunk_text(q, ids, (size_t)got, o.language != NULL))
+    const size_t frames = (n + PK_VAD_SAMPLES - 1) / PK_VAD_SAMPLES;
+    const pk_audio a = pk_audio_floats(x, n);
+    if (!q->vad && !(q->vad = pk_vad_new(m)))
         return -1;
-    const size_t len = strlen(q->text);
-    if (!len)
-        return 0;
-    const pk_qwen_word *w = NULL;
-    long nw = 0;
-    if (aligner) {
-        if ((nw = pk_qwen_align(aligner, x, n, q->text, &w)) < 0)
-            return -1;
-        if (ns)
-            qw_fit_words(aligner->words, (size_t)nw, q->fit, ns, (double)n / rate);
-    }
-    /* the text's own tokens, whose pieces end to end are its bytes */
+    if (qw_grow((void **)&q->probs, &q->probs_cap, (frames + 1) * sizeof *q->probs)
+        || qw_grow((void **)&q->sp, &q->sp_cap, (2 * frames + 1) * sizeof *q->sp)
+        || qw_grow((void **)fit, fit_cap, (2 * frames + 1) * sizeof **fit))
+        return -1;
+    pk_vad_reset(q->vad);
+    if (pk_vad_audio(q->vad, q->pool, &a, q->probs) < 0)
+        return -1;
+    pk_seg_params p;
+    pk_seg_defaults(&p);
+    const size_t ns = pk_segments(q->probs, frames, rate, (int64_t)n, &p, q->sp, 2 * frames + 1);
+    for (size_t j = 0; j < ns; j++)
+        (*fit)[j] = (qw_span){ (double)q->sp[j].start / rate, (double)q->sp[j].end / rate };
+    return (long)ns;
+}
+
+/* Encode q->text[0..len) into q->ft[0..nt) with 10 ms times from aligned words
+ * w[0..nw) (or the whole chunk when nw == 0). */
+static long qw_chunk_tokens(pk_qwen *q, size_t n_samples, size_t len, const pk_qwen_word *w, long nw,
+                            const pk_ftok **toks) {
+    const pk_model *m = q->m;
+    const int rate = (int)m->sample_rate;
     const size_t nt = qw_encode_text(q, q->text, len, NULL, 0);
     if (qw_grow((void **)&q->tid, &q->tid_cap, (nt + 1) * sizeof *q->tid)
         || qw_grow((void **)&q->ft, &q->ft_cap, (nt + 1) * sizeof *q->ft))
@@ -587,7 +573,7 @@ long qw_chunk(pk_qwen *q, pk_qwen *aligner, const float *x, size_t n, const char
     *toks = q->ft;
     qw_encode_text(q, q->text, len, q->tid, nt);
     size_t at = 0, k = 0;
-    const int32_t whole = steps_of((double)n / rate);
+    const int32_t whole = steps_of((double)n_samples / rate);
     for (size_t i = 0; i < nt; i++) {
         const uint32_t id = q->tid[i];
         const size_t pn = id < m->n_pieces && m->piece_type[id] != PK_PIECE_CONTROL
@@ -610,6 +596,266 @@ long qw_chunk(pk_qwen *q, pk_qwen *aligner, const float *x, size_t n, const char
         for (size_t i = 0; i < nt; i++)
             q->ft[i].frame = 0, q->ft[i].dur = whole;
     return (long)nt;
+}
+
+long qw_chunk(pk_qwen *q, pk_qwen *aligner, const float *x, size_t n, const char *language,
+              const char *context, const pk_ftok **toks) {
+    const int rate = (int)q->m->sample_rate;
+    pk_qwen_opts o;
+    host_opts(&o, language, context);
+    *toks = q->ft;
+    /* The chunk's speech, by the file's Silero from silence: the stretches
+     * the words are fitted to, and none is nothing said. A transducer
+     * writes nothing into a silence; this decoder writes "嗯。": 3 of 13
+     * chunks of a 301 s Mandarin recording, CER 10.89% with them and 10.55%
+     * without; none of 120 FLEURS clips' transcripts changes (the chunks
+     * Silero's over the whole recording then, docs/QWEN.md). */
+    size_t ns = 0;
+    if (q->w->has_vad) {
+        const long got_ns = qw_chunk_vad(q, x, n, &q->fit, &q->fit_cap);
+        if (got_ns <= 0)
+            return got_ns;
+        ns = (size_t)got_ns;
+    }
+    const uint32_t *ids;
+    const long got = pk_qwen_run(q, x, n, &o, &ids);
+    if (got < 0 || chunk_text(q, ids, (size_t)got, o.language != NULL))
+        return -1;
+    const size_t len = strlen(q->text);
+    if (!len)
+        return 0;
+    const pk_qwen_word *w = NULL;
+    long nw = 0;
+    if (aligner) {
+        if ((nw = pk_qwen_align(aligner, x, n, q->text, &w)) < 0)
+            return -1;
+        if (ns)
+            qw_fit_words(aligner->words, (size_t)nw, q->fit, ns, (double)n / rate);
+    }
+    return qw_chunk_tokens(q, n, len, w, nw, toks);
+}
+
+static qw_slot *qw_ensure_slots(pk_qwen *q, int B) {
+    if (B > q->n_slots) {
+        qw_slot *s = realloc(q->slots, (size_t)B * sizeof *s);
+        if (!s)
+            return NULL;
+        memset(s + q->n_slots, 0, (size_t)(B - q->n_slots) * sizeof *s);
+        q->slots = s;
+        q->n_slots = B;
+    }
+    for (int k = 0; k < B; k++) {
+        q->slots[k].active = 0;
+        q->slots[k].has_speech = 0;
+        q->slots[k].ns = 0;
+        q->slots[k].n_ids = 0;
+    }
+    return q->slots;
+}
+
+/* Chunks decoded together in a wave: PIQUITO_QWEN_BATCH if set, else capped
+ * cleanly by physical RAM so low-memory boards (4 GB Pi 5, 1 GB Pi 3B+) do
+ * not page or OOM on the 229 KB/token KV caches. */
+static int qw_batch_size(const pk_qwen *q, const pk_qwen *aligner, size_t n) {
+    const int env = pk_env_int("PIQUITO_QWEN_BATCH", 0);
+    const int def = q->w->H <= 1024 ? 12 : 16;
+    int b = env > 0 ? env : def;
+    if (!env) {
+        const uint64_t ram = pk_os_memory();
+        if (ram > 0) {
+            const pk_qwenw *w = q->w;
+            const uint64_t per_tok = (uint64_t)w->dec_layers * w->KH * w->HD * 2 * sizeof(float);
+            const uint64_t slot_b = per_tok * 650;
+            const uint64_t base = (uint64_t)q->m->size
+                                + (aligner ? (uint64_t)aligner->m->size : 0)
+                                + (512ull << 20);
+            const uint64_t avail = ram * 3 / 4 > base ? ram * 3 / 4 - base : 0;
+            if (slot_b > 0) {
+                const uint64_t fit = avail / slot_b;
+                if (fit < (uint64_t)b)
+                    b = fit > 1 ? (int)fit : 1;
+            }
+        }
+    }
+    if (b < 1)
+        b = 1;
+    if (b > QW_BATCH_MAX)
+        b = QW_BATCH_MAX;
+    if ((size_t)b > n)
+        b = (int)n;
+    return b;
+}
+
+int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg *segs, size_t n,
+                  const char *language, const char *context, qw_each_fn fn, void *arg) {
+    if (n == 0)
+        return 0;
+    size_t longest = 1;
+    for (size_t i = 0; i < n; i++) {
+        const size_t cn = (size_t)(segs[i].end - segs[i].start);
+        if (cn > longest)
+            longest = cn;
+    }
+    float *pcm = malloc(longest * sizeof *pcm);
+    if (!pcm)
+        return -1;
+    const int B = qw_batch_size(q, aligner, n);
+    if (n == 1 || B <= 1) {
+        int rc = qw_reserve(q, longest, language, context) ? -1 : 0;
+        for (size_t i = 0; i < n && !rc; i++) {
+            const pk_ftok *t;
+            const size_t cn = (size_t)(segs[i].end - segs[i].start);
+            const long nt = pk_audio_read(x, segs[i].start, pcm, cn)
+                          ? -1 : qw_chunk(q, aligner, pcm, cn, language, context, &t);
+            rc = nt < 0 ? -1 : fn(arg, i, t, nt, NULL);
+        }
+        free(pcm);
+        return rc;
+    }
+    /* Split into balanced waves of at most B chunks so a 17-chunk file runs
+     * 9+8 instead of 16+1 and allocates at most the largest wave's slots. */
+    const size_t waves_all = (n + (size_t)B - 1) / (size_t)B;
+    const int max_wave = (int)((n + waves_all - 1) / waves_all);
+    qw_slot *slots = qw_ensure_slots(q, max_wave);
+    if (!slots) {
+        free(pcm);
+        return -1;
+    }
+    const int rate = (int)q->m->sample_rate;
+    pk_qwen_opts o;
+    host_opts(&o, language, context);
+    pk_os_throttle was = pk_os_unthrottle();
+    int rc = 0;
+    for (size_t base = 0; base < n && !rc;) {
+        const size_t rem = n - base;
+        const size_t waves_left = (rem + (size_t)B - 1) / (size_t)B;
+        const size_t nb = (rem + waves_left - 1) / waves_left;
+        /* 1. Per-chunk Silero VAD, mel, encoder, and decoder prefill. */
+        for (size_t k = 0; k < nb && !rc; k++) {
+            qw_slot *s = &slots[k];
+            const pk_seg seg = segs[base + k];
+            const size_t cn = (size_t)(seg.end - seg.start);
+            s->seg = seg;
+            s->chunk_idx = base + k;
+            s->n_samples = cn;
+            s->has_speech = 1;
+            s->ns = 0;
+            s->active = 0;
+            s->n_ids = 0;
+            if (cn > longest || pk_audio_read(x, seg.start, pcm, cn)) {
+                rc = -1;
+                break;
+            }
+            if (q->w->has_vad) {
+                const long ns = qw_chunk_vad(q, pcm, cn, &s->fit, &s->fit_cap);
+                if (ns < 0) {
+                    rc = -1;
+                    break;
+                }
+                s->ns = (size_t)ns;
+                if (!ns) {
+                    s->has_speech = 0;
+                    continue;
+                }
+            }
+            long P;
+            if (listen(q, pcm, cn) || (P = asr_prompt(q, &o)) < 0
+                || qw_slot_prefill(q, s, q->prompt, (size_t)P, max_tokens(q, cn, &o))) {
+                rc = -1;
+                break;
+            }
+        }
+        /* 2. Decode the wave's active chunks together in lockstep. */
+        while (!rc) {
+            qw_slot *act[QW_BATCH_MAX];
+            uint32_t nact = 0;
+            for (size_t k = 0; k < nb; k++)
+                if (slots[k].active)
+                    act[nact++] = &slots[k];
+            if (!nact)
+                break;
+            if (qw_slots_step(q, act, nact))
+                rc = -1;
+        }
+        /* 3. Clean text, optionally align, and emit in chunk order so
+         * pk_heard_language sees each chunk's detected q->lang. */
+        for (size_t k = 0; k < nb && !rc; k++) {
+            const qw_slot *s = &slots[k];
+            if (!s->has_speech) {
+                rc = fn(arg, base + k, q->ft, 0, NULL);
+                continue;
+            }
+            if (chunk_text(q, s->ids, s->n_ids, o.language != NULL)) {
+                rc = -1;
+                break;
+            }
+            const size_t len = strlen(q->text);
+            if (!len) {
+                rc = fn(arg, base + k, q->ft, 0, NULL);
+                continue;
+            }
+            const pk_qwen_word *w = NULL;
+            long nw = 0;
+            if (aligner) {
+                if (pk_audio_read(x, s->seg.start, pcm, s->n_samples)
+                    || (nw = pk_qwen_align(aligner, pcm, s->n_samples, q->text, &w)) < 0) {
+                    rc = -1;
+                    break;
+                }
+                if (s->ns)
+                    qw_fit_words(aligner->words, (size_t)nw, s->fit, s->ns, (double)s->n_samples / rate);
+            }
+            const pk_ftok *toks;
+            const long nt = qw_chunk_tokens(q, s->n_samples, len, w, nw, &toks);
+            if (nt < 0) {
+                rc = -1;
+                break;
+            }
+            rc = fn(arg, base + k, toks, nt, NULL);
+        }
+        base += nb;
+    }
+    pk_os_rethrottle(was);
+    free(pcm);
+    return rc;
+}
+
+typedef struct {
+    qw_each_fn fn;
+    void *arg;
+    size_t base;
+} qw_src_cb_ctx;
+
+static int qw_src_cb(void *arg, size_t i, const pk_ftok *t, long n, float *spare) {
+    qw_src_cb_ctx *ctx = arg;
+    return ctx->fn(ctx->arg, ctx->base + i, t, n, spare);
+}
+
+int qw_run_source(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const qw_seg_src *src,
+                  pk_pool *vad_pool, size_t longest, const char *language, const char *context,
+                  qw_each_fn fn, void *arg) {
+    (void)longest;
+    const int B = qw_batch_size(q, aligner, QW_BATCH_MAX);
+    pk_seg group[QW_BATCH_MAX];
+    qw_src_cb_ctx ctx = { fn, arg, 0 };
+    for (size_t want = 1;; want = want < (size_t)B ? 2 * want : (size_t)B) {
+        if (want > (size_t)B)
+            want = (size_t)B;
+        size_t k = 0;
+        int got = 1;
+        while (k < want && (got = src->get(src->arg, ctx.base + k, vad_pool, &group[k])) > 0)
+            k++;
+        if (got < 0)
+            return got;
+        if (k) {
+            const int rc = qw_run_chunks(q, aligner, x, group, k, language, context, qw_src_cb, &ctx);
+            if (rc)
+                return rc;
+            ctx.base += k;
+        }
+        if (got == 0)
+            return 0;
+    }
 }
 
 size_t qw_tok_text(const pk_model *m, const pk_ftok *t, size_t n, char *out, size_t cap) {

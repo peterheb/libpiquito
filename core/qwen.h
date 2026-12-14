@@ -90,6 +90,28 @@ typedef struct {
 
 typedef struct { double start, end; } qw_span;    /* a stretch of a chunk, in seconds from its start */
 
+#define QW_BATCH_MAX 16
+
+/* Multi-chunk batched decoding slot (core/qwen_decoder.c, core/qwen.c):
+ * holds one chunk's Silero speech spans, self-attention KV cache panels, and
+ * generated token state so up to QW_BATCH_MAX chunks share every decoder and
+ * lm_head weight read in lockstep (bit-exact to T=1). */
+typedef struct {
+    pk_seg seg;
+    size_t chunk_idx;
+    size_t n_samples;
+    int has_speech;
+    qw_span *fit;
+    size_t ns, fit_cap;
+    float *kc, *vc;
+    size_t cache_cap, max_cap;
+    size_t pos, max_new;
+    uint32_t *ids;
+    size_t n_ids, ids_cap;
+    uint32_t next_tok;
+    int active;
+} qw_slot;
+
 typedef struct {
     double mel, encoder, prefill, generate;    /* wall seconds, in total */
     size_t tokens;                             /* generated */
@@ -158,6 +180,10 @@ struct pk_qwen {
     uint32_t *tid;
     pk_ftok *ft;
     size_t probs_cap, sp_cap, fit_cap, tid_cap, ft_cap;
+
+    /* persistent batched-decoding slot pool */
+    qw_slot *slots;
+    int n_slots;
 };
 
 /* 64-byte aligned allocation: posix_memalign / _aligned_malloc */
@@ -205,6 +231,9 @@ int qw_room(pk_qwen *q, uint32_t T, size_t cap);
  * max_new tokens and returns how many. */
 long qw_generate(pk_qwen *q, const uint32_t *prompt, size_t P, size_t max_new);
 long qw_align_pass(pk_qwen *q, const uint32_t *prompt, size_t P, uint32_t **pred);
+void qw_slot_free(qw_slot *s);
+int  qw_slot_prefill(pk_qwen *q, qw_slot *s, const uint32_t *prompt, size_t P, size_t max_new);
+int  qw_slots_step(pk_qwen *q, qw_slot **slots, uint32_t nb);
 
 /* How well the model, over prompt with ids[0, n - 1) after it, gives ids, each token heard after those before
  * it, whatever this model would itself have said: *sum the log probabilities, *flips
@@ -266,6 +295,16 @@ int  qw_fix_times(double *t, size_t n);
 long qw_chunk(pk_qwen *q, pk_qwen *aligner, const float *x, size_t n, const char *language,
               const char *context, const pk_ftok **toks);
 int  qw_reserve(pk_qwen *q, size_t longest, const char *language, const char *context);
+typedef int (*qw_each_fn)(void *arg, size_t i, const pk_ftok *t, long n, float *spare);
+typedef struct {
+    int (*get)(void *arg, size_t i, pk_pool *pool, pk_seg *c);
+    void *arg;
+} qw_seg_src;
+int  qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg *segs, size_t n,
+                   const char *language, const char *context, qw_each_fn fn, void *arg);
+int  qw_run_source(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const qw_seg_src *src,
+                   pk_pool *vad_pool, size_t longest, const char *language, const char *context,
+                   qw_each_fn fn, void *arg);
 const char *qw_language(const char *code);
 const char *qw_language_code(const char *name);
 size_t qw_tok_text(const pk_model *m, const pk_ftok *t, size_t n, char *out, size_t cap);
