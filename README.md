@@ -66,8 +66,8 @@ piquito-c.exe then runs from cmd or PowerShell. Neither shell expands
 | --------------------------- | ------------------------------------------------------------ | -------------- |
 | Cohere Transcribe 2 nano    | 14, Chinese, Japanese, Korean and Arabic among them          | 502 MB         |
 | Cohere Transcribe 2 (2B)    | the same 14, larger and more accurate than nano              | 2,225 MB       |
-| Parakeet Ultra              | 25 European languages                                        | 648 MB         |
-| Parakeet TDT 0.6B v2 and v3 | English (v2), or 25 European languages (v3); still supported | 624 and 648 MB |
+| Parakeet Ultra              | 24 European languages                                        | 648 MB         |
+| Parakeet TDT 0.6B v2 and v3 | English (v2), or 24 European languages (v3); still supported | 624 and 648 MB |
 | Nemotron 3 Diarization      | who speaks when, up to 8 speakers                            | 100 MB         |
 
 Start with nano, or with Parakeet Ultra for a European language nano does

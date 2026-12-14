@@ -608,7 +608,7 @@ const ed_model ed_catalog[] = {
     },
     {
         .name = "parakeet-ultra",
-        .about = "25 European languages",
+        .about = "24 European languages",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
         .needs = NULL,
@@ -643,7 +643,7 @@ const ed_model ed_catalog[] = {
     },
     {
         .name = "parakeet-tdt-0.6b-v3",
-        .about = "25 European languages",
+        .about = "24 European languages",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
         .needs = NULL,

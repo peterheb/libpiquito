@@ -676,7 +676,7 @@
       "name": "parakeet-ultra",
       "task": "transcribe",
       "status": "stable",
-      "about": "25 European languages",
+      "about": "24 European languages",
       "languages": [
         "en",
         "es",
@@ -1223,7 +1223,7 @@
       "name": "parakeet-tdt-0.6b-v3",
       "task": "transcribe",
       "status": "stable",
-      "about": "25 European languages",
+      "about": "24 European languages",
       "languages": [
         "en",
         "es",
