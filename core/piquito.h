@@ -126,8 +126,10 @@ typedef enum { PK_STYLE_DEFAULT = 0, PK_STYLE_VERBATIM, PK_STYLE_CLEAN } pk_styl
 typedef struct {
     pk_task     task;
     const char *family;         /* "parakeet-tdt", "cohere-asr", ...: the file's architecture */
-    const char *id;             /* the file's digest, 64 hex digits: what a stored result
-                                   names its model by, beside pk_model_name */
+    const char *id;             /* the SHA-256 of the file's data (its weights, from
+                                   data_off on) its header records, 64 hex digits, not
+                                   the whole file's: what a stored result names its
+                                   model by, beside pk_model_name */
     const char *languages;      /* a recognizer's, as its file lists them; NULL: not said */
     int    takes_language;      /* a caller may tell it the language spoken */
     int    tells_language;      /* it says a chunk's language itself */

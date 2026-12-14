@@ -54,7 +54,7 @@ typedef enum { PK_TASK_ASR = 1, PK_TASK_DIAR, PK_TASK_EMBED, PK_TASK_ALIGN } pk_
 typedef struct {
     pk_task     task;
     const char *family;         /* "parakeet-tdt", "cohere-asr", "qwen3-asr" */
-    const char *id;             /* the file's SHA-256, 64 hex digits: what a stored result names */
+    const char *id;             /* SHA-256 of the file's data (its weights, from data_off on), as its header records it, 64 hex digits: what a stored result names */
     const char *languages;      /* "en de fr ...", codes; NULL for a task with none */
     int    takes_language;      /* 0 no; 1 may be told; 2 must be told */
     int    tells_language;      /* the model says a chunk's language itself */
