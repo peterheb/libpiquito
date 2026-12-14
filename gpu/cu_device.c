@@ -225,7 +225,9 @@ static int load_modules(pk_cu_ctx *c) {
         K(dec_argmax),
         K(qw_embed_prompt), K(qw_prefill_kv_store), K(qw_dec_self_kv_store),
         K(qw_prefill_attn_tf32_dk128),
-        K(qw_dec_self_attn_g2), K(qw_gather_rows), K(qw_argmax_strided),
+        K(qw_dec_self_attn_g2), K(qw_dec_self_attn_reduce), K(qw_gather_rows), K(qw_argmax_strided),
+        K(qw_conv0_gelu_q8), K(qw_im2col_copy_q8), K(qw_im2col_q8), K(qw_enc_add_pos),
+        K(qw_enc_attn_tf32_dk64),
 #undef K
     };
     for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {

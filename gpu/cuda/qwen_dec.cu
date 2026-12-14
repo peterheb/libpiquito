@@ -106,14 +106,47 @@ extern "C" __global__ void qw_embed_prompt(
     }
 }
 
+/* 1-warp (zero smem, zero bar.sync) per-block qb=32 INT8 quantization of
+ * 64 contiguous head elements held as 2 floats/lane (lanes 0..15 = blk 0,
+ * lanes 16..31 = blk 1). Writes 16 u32s (64 int8) to dst_q16 and 1 u32
+ * (2x f16 scales) to dst_s1. */
+static __device__ inline void qw_quant_half64(
+    float v0, float v1, u32 lane, u32 *dst_q16, u32 *dst_s1)
+{
+    u32 bad = (is_nonfinite(v0) || is_nonfinite(v1)) ? 1u : 0u;
+    float m = bad ? 0.0f : fmaxf_cu(fabsf_cu(v0), fabsf_cu(v1));
+    m = fmaxf_cu(m, shfl_bfly_f32(m, 8u)); bad |= shfl_bfly_u32(bad, 8u);
+    m = fmaxf_cu(m, shfl_bfly_f32(m, 4u)); bad |= shfl_bfly_u32(bad, 4u);
+    m = fmaxf_cu(m, shfl_bfly_f32(m, 2u)); bad |= shfl_bfly_u32(bad, 2u);
+    m = fmaxf_cu(m, shfl_bfly_f32(m, 1u)); bad |= shfl_bfly_u32(bad, 1u);
+
+    float min_amax = bits_to_f32(0x03000000u);
+    u32 p2 = 0u;
+    float d = 0.0f;
+    if (!bad && m >= min_amax) {
+        d = div_rn(m, 127.0f);
+        float id = div_rn(127.0f, m);
+        i32 q0 = clamp_i32(rni_s32(mul_rn(v0, id)), -127, 127);
+        i32 q1 = clamp_i32(rni_s32(mul_rn(v1, id)), -127, 127);
+        p2 = ((u32)q0 & 0xFFu) | (((u32)q1 & 0xFFu) << 8u);
+    }
+    u32 p4 = p2 | (shfl_bfly_u32(p2, 1u) << 16u);
+    if ((lane & 1u) == 0u)
+        dst_q16[lane >> 1u] = p4;
+    float d_hi = shfl_bfly_f32(d, 16u);
+    if (lane == 0u)
+        *dst_s1 = pack_f16x2(d, d_hi);
+}
+
 /* ------------------------------------------------- qw_prefill_kv_store --- */
 /* 1-warp (zero smem, zero bar.sync) per-head QK-RMSNorm + RoPE in-place on
  * Q[P][QH*128] and K[P][KH*128]; when SK != NULL, also append rotated K and
- * raw V as FP16 (packed 2x f16 per u32) into SK/SV at (slot, layer, kh, pos0+t).
+ * raw V as per-block (qb=32) INT8 (32 u32s = 128 B + 2 u32s = 4x f16 scales)
+ * into (SK, SKs) / (SV, SVs) at (slot, layer, kh, pos0+t).
  * Grid: (QH + KH, P, 1), Block: (32, 1, 1). */
 extern "C" __global__ void qw_prefill_kv_store(
     float *Q, float *K, const float *V,
-    u32 *SK, u32 *SV, const float *Params,
+    u32 *SK, u32 *SKs, u32 *SV, u32 *SVs, const float *Params,
     const float *CosR, const float *SinR,
     u32 P, u32 slot, u32 layer, u32 dec_layers,
     u32 QH, u32 KH, u32 HD, u32 max_tokens, u32 pos0,
@@ -164,24 +197,25 @@ extern "C" __global__ void qw_prefill_kv_store(
         K[base + i0] = ra0; K[base + i1] = ra1;
         K[base + j0] = rb0; K[base + j1] = rb1;
         if (SK) {
-            u64 cbase = (((u64)slot * dec_layers + layer) * KH + h) * max_tokens * 64ull
-                      + (u64)(pos0 + t) * 64ull;
-            SK[cbase + lane]        = pack_f16x2(ra0, ra1);
-            SK[cbase + 32u + lane]  = pack_f16x2(rb0, rb1);
-            SV[cbase + lane]        = pack_f16x2(V[base + i0], V[base + i1]);
-            SV[cbase + 32u + lane]  = pack_f16x2(V[base + j0], V[base + j1]);
+            u64 tok_idx = (((u64)slot * dec_layers + layer) * KH + h) * max_tokens + (u64)(pos0 + t);
+            u64 cbase = tok_idx * 32ull;
+            u64 sbase = tok_idx * 2ull;
+            qw_quant_half64(ra0, ra1, lane, SK + cbase,       SKs + sbase);
+            qw_quant_half64(rb0, rb1, lane, SK + cbase + 16u, SKs + sbase + 1u);
+            qw_quant_half64(V[base + i0], V[base + i1], lane, SV + cbase,       SVs + sbase);
+            qw_quant_half64(V[base + j0], V[base + j1], lane, SV + cbase + 16u, SVs + sbase + 1u);
         }
     }
 }
 
 /* ----------------------------------------------- qw_dec_self_kv_store --- */
 /* 1-warp (zero smem, zero bar.sync) per-head QK-RMSNorm + RoPE on Q[n_run][QH*128]
- * and K[n_run][KH*128], writing rotated K and raw V as FP16 (packed 2x f16/u32)
- * into SK/SV at (Slots[t], layer, kh, Pos[t]).
+ * and K[n_run][KH*128], writing rotated K and raw V as per-block (qb=32) INT8
+ * into (SK, SKs) / (SV, SVs) at (Slots[t], layer, kh, Pos[t]).
  * Grid: (QH + KH, n_run, 1), Block: (32, 1, 1). */
 extern "C" __global__ void qw_dec_self_kv_store(
     float *Q, const float *K, const float *V,
-    u32 *SK, u32 *SV, const float *Params,
+    u32 *SK, u32 *SKs, u32 *SV, u32 *SVs, const float *Params,
     const float *CosR, const float *SinR,
     const u32 *Slots, const u32 *Pos,
     u32 layer, u32 dec_layers, u32 QH, u32 KH, u32 max_tokens,
@@ -228,12 +262,13 @@ extern "C" __global__ void qw_dec_self_kv_store(
     } else {
         u32 slot = Slots[t];
         u32 pos  = Pos[t];
-        u64 cbase = (((u64)slot * dec_layers + layer) * KH + h) * max_tokens * 64ull
-                  + (u64)pos * 64ull;
-        SK[cbase + lane]       = pack_f16x2(ra0, ra1);
-        SK[cbase + 32u + lane] = pack_f16x2(rb0, rb1);
-        SV[cbase + lane]       = pack_f16x2(V[base + i0], V[base + i1]);
-        SV[cbase + 32u + lane] = pack_f16x2(V[base + j0], V[base + j1]);
+        u64 tok_idx = (((u64)slot * dec_layers + layer) * KH + h) * max_tokens + (u64)pos;
+        u64 cbase = tok_idx * 32ull;
+        u64 sbase = tok_idx * 2ull;
+        qw_quant_half64(ra0, ra1, lane, SK + cbase,       SKs + sbase);
+        qw_quant_half64(rb0, rb1, lane, SK + cbase + 16u, SKs + sbase + 1u);
+        qw_quant_half64(V[base + i0], V[base + i1], lane, SV + cbase,       SVs + sbase);
+        qw_quant_half64(V[base + j0], V[base + j1], lane, SV + cbase + 16u, SVs + sbase + 1u);
     }
 }
 
@@ -457,20 +492,22 @@ extern "C" __global__ void qw_prefill_attn_tf32_dk128(
 }
 
 /* ------------------------------------------------- qw_dec_self_attn_g2 --- */
-/* GQA-grouped (QH == 2 * KH, HD == 128) batched FlashDecoding over FP16
- * self-KV cache (packed 2x f16 per u32): issues coalesced 64-bit K and V
- * loads simultaneously (2x less KV bandwidth & VRAM than FP32) and reads each
- * K/V vector ONCE for both query heads sharing kh, with 8 warps across n_kv
- * and parallel 2-warp fused PK_Q8 qb=32 output quantization.
- * Grid: (KH, n_run, 1), Block: (256, 1, 1). */
+/* GQA-grouped (QH == 2 * KH, HD == 128) batched FlashDecoding over per-block
+ * (qb=32) INT8 self-KV cache (128 B cache-line coalesced K/V + 8 B 4x f16
+ * scales = 1.88x less KV bandwidth & VRAM than FP16). Supports dynamic
+ * Split-K across grid.z = n_splits (1..8):
+ *   n_splits == 1: single-kernel fused PK_Q8 output directly into (OutU, OutD)
+ *   n_splits >  1: writes partial (o[128], m, l) into Part for qw_dec_self_attn_reduce
+ * Grid: (KH, n_run, n_splits), Block: (256, 1, 1). */
 extern "C" __global__ void qw_dec_self_attn_g2(
-    const float *Q, const u32 *SK, const u32 *SV,
-    u32 *OutU, float *OutD,
+    const float *Q,
+    const u32 *SK, const u32 *SKs, const u32 *SV, const u32 *SVs,
+    u32 *OutU, float *OutD, float *Part,
     const u32 *Slots, const u32 *Pos,
-    u32 layer, u32 dec_layers, u32 QH, u32 KH, u32 max_tokens, float scale)
+    u32 layer, u32 dec_layers, u32 QH, u32 KH, u32 max_tokens,
+    u32 n_splits, float scale)
 {
     typedef struct __attribute__((aligned(16))) { float x, y, z, w; } f4_t;
-    typedef struct __attribute__((aligned(8)))  { u32 x, y; } u2_t;
 
     __shared__ float s_m[2][8];
     __shared__ float s_l[2][8];
@@ -478,21 +515,52 @@ extern "C" __global__ void qw_dec_self_attn_g2(
 
     u32 kh   = cta_x();
     u32 t    = cta_y();
+    u32 sp   = cta_z();
     u32 tid  = tid_x();
     u32 warp = tid >> 5u; /* 0..7 */
     u32 lane = tid & 31u; /* 0..31 -> 4 dims/lane */
+    u32 blk  = lane >> 3u; /* 0..3 -> qb=32 block index */
 
     u32 slot = Slots[t];
     u32 n_kv = Pos[t] + 1u;
     u32 qh0  = kh * 2u;
     u32 qh1  = qh0 + 1u;
+
+    u32 j_beg = 0u, j_end = n_kv;
+    if (n_splits > 1u) {
+        u32 chunk = (n_kv + n_splits - 1u) / n_splits;
+        chunk = (chunk + 15u) & ~15u;
+        j_beg = sp * chunk;
+        j_end = j_beg + chunk;
+        if (j_end > n_kv) j_end = n_kv;
+        if (j_beg >= j_end) {
+            if (warp < 2u) {
+                u32 qh = qh0 + warp;
+                u64 pbase = ((u64)(t * QH + qh) * n_splits + sp) * 130ull;
+                Part[pbase + lane * 4u + 0u] = 0.0f;
+                Part[pbase + lane * 4u + 1u] = 0.0f;
+                Part[pbase + lane * 4u + 2u] = 0.0f;
+                Part[pbase + lane * 4u + 3u] = 0.0f;
+                if (lane == 0u) {
+                    Part[pbase + 128u] = -3.402823466e38f;
+                    Part[pbase + 129u] = 0.0f;
+                }
+            }
+            return;
+        }
+    }
+
     u32 Qdim = QH * 128u;
     u64 qb0  = (u64)t * Qdim + (u64)qh0 * 128u + lane * 4u;
     u64 qb1  = (u64)t * Qdim + (u64)qh1 * 128u + lane * 4u;
 
     f4_t qa = *(const f4_t *)(Q + qb0);
     f4_t qb = *(const f4_t *)(Q + qb1);
-    u64 cbase = (((u64)slot * dec_layers + layer) * KH + kh) * max_tokens * 64ull;
+    u64 hbase = (((u64)slot * dec_layers + layer) * KH + kh) * max_tokens;
+    u64 cbase = hbase * 32ull;
+    u64 sbase = hbase * 4ull;
+    const u16 *SKs16 = (const u16 *)SKs;
+    const u16 *SVs16 = (const u16 *)SVs;
     float scale_l2e = mul_rn(scale, 1.4426950408889634f);
 
     float ma = -3.402823466e38f, la = 0.0f;
@@ -500,52 +568,64 @@ extern "C" __global__ void qw_dec_self_attn_g2(
     float oa0 = 0.0f, oa1 = 0.0f, oa2 = 0.0f, oa3 = 0.0f;
     float ob0 = 0.0f, ob1 = 0.0f, ob2 = 0.0f, ob3 = 0.0f;
 
-    /* 2-step software-pipelined FP16 K/V fetch + hardware ex2.approx.ftz.f32 */
-    u2_t kp = { 0u, 0u }, vp = { 0u, 0u };
-    if (warp < n_kv) {
-        u64 kb0 = cbase + (u64)warp * 64ull + lane * 2u;
-        kp = *(const u2_t *)(SK + kb0);
-        vp = *(const u2_t *)(SV + kb0);
+    /* 2-step software-pipelined INT8 K/V + f16 scale fetch + ex2.approx */
+    u32 kq = 0u, vq = 0u;
+    u16 ks = 0u, vs = 0u;
+    u32 j0 = j_beg + warp;
+    if (j0 < j_end) {
+        kq = SK[cbase + (u64)j0 * 32ull + lane];
+        vq = SV[cbase + (u64)j0 * 32ull + lane];
+        ks = SKs16[sbase + (u64)j0 * 4ull + blk];
+        vs = SVs16[sbase + (u64)j0 * 4ull + blk];
     }
-    for (u32 j = warp; j < n_kv; j += 8u) {
-        u2_t kp_cur = kp, vp_cur = vp;
-        if (j + 8u < n_kv) {
-            u64 kbn = cbase + (u64)(j + 8u) * 64ull + lane * 2u;
-            kp = *(const u2_t *)(SK + kbn);
-            vp = *(const u2_t *)(SV + kbn);
+    for (u32 j = j0; j < j_end; j += 8u) {
+        u32 kq_cur = kq, vq_cur = vq;
+        u16 ks_cur = ks, vs_cur = vs;
+        if (j + 8u < j_end) {
+            u64 jn = (u64)(j + 8u);
+            kq = SK[cbase + jn * 32ull + lane];
+            vq = SV[cbase + jn * 32ull + lane];
+            ks = SKs16[sbase + jn * 4ull + blk];
+            vs = SVs16[sbase + jn * 4ull + blk];
         }
 
-        float k0, k1, k2, k3;
-        f16x2_to_f32x2(kp_cur.x, &k0, &k1);
-        f16x2_to_f32x2(kp_cur.y, &k2, &k3);
+        float k0 = (float)(i8)(kq_cur & 0xFFu);
+        float k1 = (float)(i8)((kq_cur >> 8u) & 0xFFu);
+        float k2 = (float)(i8)((kq_cur >> 16u) & 0xFFu);
+        float k3 = (float)(i8)(kq_cur >> 24u);
+        float ksc = f16_to_f32(ks_cur);
 
-        float da = fma_rn(qa.w, k3, fma_rn(qa.z, k2, fma_rn(qa.y, k1, mul_rn(qa.x, k0))));
-        float db = fma_rn(qb.w, k3, fma_rn(qb.z, k2, fma_rn(qb.y, k1, mul_rn(qb.x, k0))));
+        float da = mul_rn(fma_rn(qa.w, k3, fma_rn(qa.z, k2, fma_rn(qa.y, k1, mul_rn(qa.x, k0)))), ksc);
+        float db = mul_rn(fma_rn(qb.w, k3, fma_rn(qb.z, k2, fma_rn(qb.y, k1, mul_rn(qb.x, k0)))), ksc);
         float sa = mul_rn(qw_warp_sum_f32(da), scale_l2e);
         float sb = mul_rn(qw_warp_sum_f32(db), scale_l2e);
 
         float mna = fmaxf_cu(ma, sa);
         float mnb = fmaxf_cu(mb, sb);
-        float aa  = (j >= 8u) ? ex2_approx(sub_rn(ma, mna)) : 0.0f;
-        float ab  = (j >= 8u) ? ex2_approx(sub_rn(mb, mnb)) : 0.0f;
+        float aa  = (j >= j_beg + 8u) ? ex2_approx(sub_rn(ma, mna)) : 0.0f;
+        float ab  = (j >= j_beg + 8u) ? ex2_approx(sub_rn(mb, mnb)) : 0.0f;
         float wa  = ex2_approx(sub_rn(sa, mna));
         float wb  = ex2_approx(sub_rn(sb, mnb));
 
-        float v0, v1, v2, v3;
-        f16x2_to_f32x2(vp_cur.x, &v0, &v1);
-        f16x2_to_f32x2(vp_cur.y, &v2, &v3);
+        float vsc = f16_to_f32(vs_cur);
+        float wav = mul_rn(wa, vsc);
+        float wbv = mul_rn(wb, vsc);
+        float v0  = (float)(i8)(vq_cur & 0xFFu);
+        float v1  = (float)(i8)((vq_cur >> 8u) & 0xFFu);
+        float v2  = (float)(i8)((vq_cur >> 16u) & 0xFFu);
+        float v3  = (float)(i8)(vq_cur >> 24u);
 
-        oa0 = fma_rn(wa, v0, mul_rn(oa0, aa));
-        oa1 = fma_rn(wa, v1, mul_rn(oa1, aa));
-        oa2 = fma_rn(wa, v2, mul_rn(oa2, aa));
-        oa3 = fma_rn(wa, v3, mul_rn(oa3, aa));
+        oa0 = fma_rn(wav, v0, mul_rn(oa0, aa));
+        oa1 = fma_rn(wav, v1, mul_rn(oa1, aa));
+        oa2 = fma_rn(wav, v2, mul_rn(oa2, aa));
+        oa3 = fma_rn(wav, v3, mul_rn(oa3, aa));
         la  = fma_rn(la, aa, wa);
         ma  = mna;
 
-        ob0 = fma_rn(wb, v0, mul_rn(ob0, ab));
-        ob1 = fma_rn(wb, v1, mul_rn(ob1, ab));
-        ob2 = fma_rn(wb, v2, mul_rn(ob2, ab));
-        ob3 = fma_rn(wb, v3, mul_rn(ob3, ab));
+        ob0 = fma_rn(wbv, v0, mul_rn(ob0, ab));
+        ob1 = fma_rn(wbv, v1, mul_rn(ob1, ab));
+        ob2 = fma_rn(wbv, v2, mul_rn(ob2, ab));
+        ob3 = fma_rn(wbv, v3, mul_rn(ob3, ab));
         lb  = fma_rn(lb, ab, wb);
         mb  = mnb;
     }
@@ -584,16 +664,70 @@ extern "C" __global__ void qw_dec_self_attn_g2(
                 r3 = fma_rn(sc, s_o[g][w][lane * 4u + 3u], r3);
             }
         }
-        float inv = div_rn(1.0f, l_all);
-        float y0 = mul_rn(r0, inv), y1 = mul_rn(r1, inv);
-        float y2 = mul_rn(r2, inv), y3 = mul_rn(r3, inv);
-        u32 Q4 = QH * 32u, nb = QH * 4u;
-        u32 blk   = qh * 4u + (lane >> 3u);
-        u32 lane8 = lane & 7u;
-        cu_quant8_group(y0, y1, y2, y3, lane8,
-                        &OutU[(u64)t * Q4 + qh * 32u + lane],
-                        &OutD[(u64)t * nb + blk], true);
+        if (n_splits == 1u) {
+            float inv = div_rn(1.0f, l_all);
+            float y0 = mul_rn(r0, inv), y1 = mul_rn(r1, inv);
+            float y2 = mul_rn(r2, inv), y3 = mul_rn(r3, inv);
+            u32 Q4 = QH * 32u, nb = QH * 4u;
+            u32 qblk  = qh * 4u + blk;
+            u32 lane8 = lane & 7u;
+            cu_quant8_group(y0, y1, y2, y3, lane8,
+                            &OutU[(u64)t * Q4 + qh * 32u + lane],
+                            &OutD[(u64)t * nb + qblk], true);
+        } else {
+            u64 pbase = ((u64)(t * QH + qh) * n_splits + sp) * 130ull;
+            Part[pbase + lane * 4u + 0u] = r0;
+            Part[pbase + lane * 4u + 1u] = r1;
+            Part[pbase + lane * 4u + 2u] = r2;
+            Part[pbase + lane * 4u + 3u] = r3;
+            if (lane == 0u) {
+                Part[pbase + 128u] = m_all;
+                Part[pbase + 129u] = l_all;
+            }
+        }
     }
+}
+
+/* --------------------------------------------- qw_dec_self_attn_reduce --- */
+/* 1-warp-per-head Split-K reduction + fused PK_Q8 qb=32 output quantization.
+ * Grid: (QH, n_run, 1), Block: (32, 1, 1). */
+extern "C" __global__ void qw_dec_self_attn_reduce(
+    const float *Part, u32 *OutU, float *OutD,
+    u32 QH, u32 n_splits)
+{
+    u32 qh   = cta_x();
+    u32 t    = cta_y();
+    u32 lane = tid_x();
+    u64 base = (u64)(t * QH + qh) * n_splits * 130ull;
+
+    float m_all = -3.402823466e38f;
+    for (u32 sp = 0u; sp < n_splits; sp++) {
+        float mp = Part[base + (u64)sp * 130ull + 128u];
+        m_all = fmaxf_cu(m_all, mp);
+    }
+    float l_all = 0.0f;
+    float r0 = 0.0f, r1 = 0.0f, r2 = 0.0f, r3 = 0.0f;
+    for (u32 sp = 0u; sp < n_splits; sp++) {
+        u64 p = base + (u64)sp * 130ull;
+        float lp = Part[p + 129u];
+        if (lp > 0.0f) {
+            float sc = ex2_approx(sub_rn(Part[p + 128u], m_all));
+            l_all = fma_rn(lp, sc, l_all);
+            r0 = fma_rn(sc, Part[p + lane * 4u + 0u], r0);
+            r1 = fma_rn(sc, Part[p + lane * 4u + 1u], r1);
+            r2 = fma_rn(sc, Part[p + lane * 4u + 2u], r2);
+            r3 = fma_rn(sc, Part[p + lane * 4u + 3u], r3);
+        }
+    }
+    float inv = div_rn(1.0f, l_all);
+    float y0 = mul_rn(r0, inv), y1 = mul_rn(r1, inv);
+    float y2 = mul_rn(r2, inv), y3 = mul_rn(r3, inv);
+    u32 Q4 = QH * 32u, nb = QH * 4u;
+    u32 qblk  = qh * 4u + (lane >> 3u);
+    u32 lane8 = lane & 7u;
+    cu_quant8_group(y0, y1, y2, y3, lane8,
+                    &OutU[(u64)t * Q4 + qh * 32u + lane],
+                    &OutD[(u64)t * nb + qblk], true);
 }
 
 /* ------------------------------------------------------ qw_gather_rows --- */

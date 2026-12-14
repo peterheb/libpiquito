@@ -334,10 +334,10 @@ long qw_score(pk_qwen *q, const float *x, size_t n, const uint32_t *ids, size_t 
     return qw_score_pass(q, q->prompt, (size_t)P, ids, nids, sum, flips);
 }
 
-/* Single-chunk GPU prefill + autoregressive decode. Returns token count in
- * q->ids, -1 on OOM, or -2 when GPU is unavailable or lost (caller falls back
- * to CPU qw_generate). */
-static long qw_gpu_generate(pk_qwen *q, const uint32_t *prompt, size_t P, size_t max_new) {
+/* Single-chunk GPU prefill + autoregressive decode (optionally encoding
+ * q->mel on GPU zero-copy when from_mel != 0). Returns token count in q->ids,
+ * -1 on OOM, or -2 when GPU is unavailable or lost (caller falls back to CPU). */
+static long qw_gpu_generate(pk_qwen *q, const uint32_t *prompt, size_t P, size_t max_new, int from_mel) {
     const pk_qwenw *w = q->w;
     if (!P || P + max_new > UINT32_MAX || !pk_qwen_ensure_gpu(q))
         return -2;
@@ -349,11 +349,22 @@ static long qw_gpu_generate(pk_qwen *q, const uint32_t *prompt, size_t P, size_t
         return -1;
     double t0 = pk_os_now();
     uint32_t id = 0;
-    if (pk_gpu_qwen_prefill(q->gpu, 0u, prompt, (uint32_t)P, q->audio, q->A, &id) != 0) {
-        pk_qwen_drop_gpu(q, "CUDA Qwen prefill failed");
-        return -2;
+    if (from_mel) {
+        double enc_dt = 0.0;
+        if (pk_gpu_qwen_encode_prefill(q->gpu, 0u, q->mel, q->T, q->C, prompt, (uint32_t)P, &id, &enc_dt) != 0) {
+            pk_qwen_drop_gpu(q, "CUDA Qwen encode/prefill failed");
+            return -2;
+        }
+        const double tot = pk_os_now() - t0;
+        q->times.encoder += enc_dt;
+        q->times.prefill += tot > enc_dt ? tot - enc_dt : 0.0;
+    } else {
+        if (pk_gpu_qwen_prefill(q->gpu, 0u, prompt, (uint32_t)P, q->audio, q->A, &id) != 0) {
+            pk_qwen_drop_gpu(q, "CUDA Qwen prefill failed");
+            return -2;
+        }
+        q->times.prefill += pk_os_now() - t0;
     }
-    q->times.prefill += pk_os_now() - t0;
     t0 = pk_os_now();
     size_t n = 0;
     uint32_t slot = 0u, pos = (uint32_t)P;
@@ -374,8 +385,9 @@ static long qw_gpu_generate(pk_qwen *q, const uint32_t *prompt, size_t P, size_t
     return (long)n;
 }
 
-/* Single-chunk GPU ForcedAligner pass. Returns timestamp count in *pred
- * (= q->ids), -1 on OOM, or -2 to fall back to CPU qw_align_pass. */
+/* Single-chunk GPU ForcedAligner pass from pre-encoded audio or zero-copy from
+ * mel. Returns timestamp count in *pred (= q->ids), -1 on OOM, or -2 to fall
+ * back to CPU. */
 static long qw_gpu_align_pass(pk_qwen *q, const uint32_t *prompt, size_t P,
                               const float *audio, uint32_t A, uint32_t **pred) {
     const pk_qwenw *w = q->w;
@@ -408,14 +420,102 @@ static long qw_gpu_align_pass(pk_qwen *q, const uint32_t *prompt, size_t P,
     return (long)n;
 }
 
+static long qw_gpu_align_mel(pk_qwen *q, const uint32_t *prompt, size_t P,
+                             const float *mel, uint32_t T, uint32_t C, uint32_t **pred) {
+    const pk_qwenw *w = q->w;
+    if (!P || P > UINT32_MAX || !pk_qwen_ensure_gpu(q) || !pk_gpu_qwen_has_encoder(q->gpu))
+        return -2;
+    uint32_t n = 0;
+    for (size_t i = 0; i < P; i++)
+        if (prompt[i] == w->timestamp)
+            n++;
+    if (qw_grow((void **)&q->ids, &q->ids_cap, ((size_t)n + 1) * sizeof *q->ids))
+        return -1;
+    if (n > 0) {
+        uint32_t *ts_pos = malloc((size_t)n * sizeof *ts_pos);
+        if (!ts_pos)
+            return -1;
+        uint32_t k = 0;
+        for (size_t i = 0; i < P; i++)
+            if (prompt[i] == w->timestamp)
+                ts_pos[k++] = (uint32_t)i;
+        const double t0 = pk_os_now();
+        double enc_dt = 0.0;
+        const int rc = pk_gpu_qwen_encode_align(q->gpu, mel, T, C, prompt, (uint32_t)P,
+                                                ts_pos, n, q->ids, &enc_dt);
+        free(ts_pos);
+        if (rc != 0) {
+            pk_qwen_drop_gpu(q, "CUDA Qwen encode/align failed");
+            return -2;
+        }
+        const double tot = pk_os_now() - t0;
+        q->times.encoder += enc_dt;
+        q->times.prefill += tot > enc_dt ? tot - enc_dt : 0.0;
+    }
+    *pred = q->ids;
+    return (long)n;
+}
+
+static int qw_cpu_encode_from_mel(pk_qwen *q, float *mel, uint32_t T, uint32_t C) {
+    float *save_mel = q->mel;
+    const uint32_t save_T = q->T, save_C = q->C;
+    q->mel = mel;
+    q->T = T;
+    q->C = C;
+    const double t0 = pk_os_now();
+    const int rc = qw_encode(q);
+    q->times.encoder += pk_os_now() - t0;
+    q->mel = save_mel;
+    q->T = save_T;
+    q->C = save_C;
+    return rc;
+}
+
+static int qw_same_mel(const pk_model *a, const pk_model *b) {
+    if (!a || !b || !a->qwen || !b->qwen)
+        return 0;
+    if (a->sample_rate != b->sample_rate || a->n_fft != b->n_fft
+        || a->hop != b->hop || a->n_mels != b->n_mels)
+        return 0;
+    const pk_qwenw *wa = a->qwen, *wb = b->qwen;
+    if (wa->n_samples_min != wb->n_samples_min || wa->chunk_mels != wb->chunk_mels
+        || wa->bins != wb->bins || wa->dft_rows != wb->dft_rows)
+        return 0;
+    if (memcmp(a->mel_fb, b->mel_fb, (size_t)a->n_mels * wa->bins * sizeof(float)) != 0)
+        return 0;
+    if (memcmp(wa->dft, wb->dft, (size_t)wa->dft_rows * a->n_fft * sizeof(float)) != 0)
+        return 0;
+    return 1;
+}
+
 long pk_qwen_run(pk_qwen *q, const float *x, size_t n, const pk_qwen_opts *o, const uint32_t **ids) {
     if (q->w->aligner)
         return -1;
     pk_os_throttle was = pk_os_unthrottle();
     long r = -1, P;
-    if (!listen(q, x, n) && (P = asr_prompt(q, o)) >= 0) {
+    const int gpu_enc = pk_qwen_ensure_gpu(q) && pk_gpu_qwen_has_encoder(q->gpu);
+    if (gpu_enc) {
+        const double mt0 = pk_os_now();
+        if (!qw_mel(q, x, n)) {
+            q->times.mel += pk_os_now() - mt0;
+            q->A = qw_audio_tokens(q->T);
+            if ((P = asr_prompt(q, o)) >= 0) {
+                const size_t mn = max_tokens(q, n, o);
+                r = qw_gpu_generate(q, q->prompt, (size_t)P, mn, 1);
+                if (r == -2) {
+                    const double et0 = pk_os_now();
+                    if (!qw_encode(q)) {
+                        q->times.encoder += pk_os_now() - et0;
+                        r = qw_generate(q, q->prompt, (size_t)P, mn);
+                    }
+                }
+                if (r >= 0 && ids)
+                    *ids = q->ids;
+            }
+        }
+    } else if (!listen(q, x, n) && (P = asr_prompt(q, o)) >= 0) {
         const size_t mn = max_tokens(q, n, o);
-        r = qw_gpu_generate(q, q->prompt, (size_t)P, mn);
+        r = qw_gpu_generate(q, q->prompt, (size_t)P, mn, 0);
         if (r == -2)
             r = qw_generate(q, q->prompt, (size_t)P, mn);
         if (r >= 0 && ids)
@@ -453,8 +553,16 @@ long pk_qwen_align(pk_qwen *q, const float *x, size_t n, const char *text, const
         || qw_grow((void **)&q->words, &q->words_cap, (nw + 1) * sizeof *q->words))
         goto done;
     qw_split_words(text, q->wordtext, bytes + 1, &bytes, q->span);
-    if (listen(q, x, n))
+    const int gpu_enc = pk_qwen_ensure_gpu(q) && pk_gpu_qwen_has_encoder(q->gpu);
+    if (gpu_enc) {
+        const double mt0 = pk_os_now();
+        if (qw_mel(q, x, n))
+            goto done;
+        q->times.mel += pk_os_now() - mt0;
+        q->A = qw_audio_tokens(q->T);
+    } else if (listen(q, x, n)) {
         goto done;
+    }
     /* <|audio_start|><|audio_pad|>*A<|audio_end|> then each word and two <timestamp>s */
     size_t P = 0;
     if (add_tok(q, &P, w->audio_start) || prompt_room(q, P, q->A))
@@ -489,9 +597,21 @@ long pk_qwen_align(pk_qwen *q, const float *x, size_t n, const char *text, const
     if (bad)
         goto done;
     uint32_t *pred;
-    long got = qw_gpu_align_pass(q, q->prompt, P, q->audio, q->A, &pred);
-    if (got == -2)
-        got = qw_align_pass(q, q->prompt, P, &pred);
+    long got;
+    if (gpu_enc) {
+        got = qw_gpu_align_mel(q, q->prompt, P, q->mel, q->T, q->C, &pred);
+        if (got == -2) {
+            const double et0 = pk_os_now();
+            if (qw_encode(q))
+                goto done;
+            q->times.encoder += pk_os_now() - et0;
+            got = qw_align_pass(q, q->prompt, P, &pred);
+        }
+    } else {
+        got = qw_gpu_align_pass(q, q->prompt, P, q->audio, q->A, &pred);
+        if (got == -2)
+            got = qw_align_pass(q, q->prompt, P, &pred);
+    }
     if (got < 0 || (size_t)got != 2 * nw)
         goto done;
     double *t = malloc((2 * nw + 1) * sizeof *t);
@@ -931,7 +1051,7 @@ typedef struct {
     const pk_qwen_opts *o;
     float *pcm_all;
     size_t longest, base, nb;
-    int encode_only;
+    int enc_mode; /* 0 = CPU encode+prefill, 1 = CPU encode only, 2 = mel only (GPU encoder) */
     pk_lock *io_lock;
     _Atomic size_t next;
     _Atomic int failed;
@@ -940,7 +1060,7 @@ typedef struct {
 
 static int qw_encode_one_slot(pk_qwen *ln, const pk_audio *x, pk_lock *io_lock, pk_seg seg,
                               size_t chunk_idx, qw_slot *s, const pk_qwen_opts *o, float *pcm,
-                              size_t longest, int encode_only,
+                              size_t longest, int enc_mode,
                               double *t_mel, double *t_enc, double *t_pre) {
     const size_t cn = (size_t)(seg.end - seg.start);
     s->seg = seg;
@@ -954,6 +1074,8 @@ static int qw_encode_one_slot(pk_qwen *ln, const pk_audio *x, pk_lock *io_lock, 
     s->nw = 0;
     s->A = 0;
     s->P = 0;
+    s->mel_T = 0;
+    s->mel_C = 0;
     if (cn > longest)
         return -1;
     if (io_lock)
@@ -973,12 +1095,42 @@ static int qw_encode_one_slot(pk_qwen *ln, const pk_audio *x, pk_lock *io_lock, 
             return 0;
         }
     }
+    if (enc_mode == 2) {
+        const double mt0 = pk_os_now();
+        if (qw_mel(ln, pcm, cn))
+            return -1;
+        const double mdt = pk_os_now() - mt0;
+        ln->A = qw_audio_tokens(ln->T);
+        const long P = asr_prompt(ln, o);
+        if (P < 0)
+            return -1;
+        const size_t mn = max_tokens(ln, cn, o);
+        const size_t mb = (size_t)ln->C * ln->w->chunk_mels * ln->m->n_mels * sizeof(float);
+        const size_t pb = (size_t)P * sizeof(uint32_t);
+        if (qw_grow((void **)&s->mel, &s->mel_cap, mb ? mb : sizeof(float))
+            || qw_grow((void **)&s->prompt, &s->prompt_cap, pb ? pb : sizeof(uint32_t)))
+            return -1;
+        if (mb)
+            memcpy(s->mel, ln->mel, mb);
+        if (pb)
+            memcpy(s->prompt, ln->prompt, pb);
+        s->mel_T = ln->T;
+        s->mel_C = ln->C;
+        s->A = ln->A;
+        s->P = (size_t)P;
+        s->max_new = mn;
+        if (t_mel)
+            *t_mel += mdt;
+        else
+            ln->times.mel += mdt;
+        return 0;
+    }
     const double m0 = ln->times.mel, e0 = ln->times.encoder, p0 = ln->times.prefill;
     long P;
     if (listen(ln, pcm, cn) || (P = asr_prompt(ln, o)) < 0)
         return -1;
     const size_t mn = max_tokens(ln, cn, o);
-    if (encode_only) {
+    if (enc_mode == 1) {
         const size_t ab = (size_t)ln->A * ln->w->enc_out * sizeof(float);
         const size_t pb = (size_t)P * sizeof(uint32_t);
         if (qw_grow((void **)&s->audio, &s->audio_cap, ab ? ab : sizeof(float))
@@ -1013,7 +1165,7 @@ static void qw_enc_lane_item(void *arg, int it, int th) {
         if (atomic_load_explicit(&j->failed, memory_order_relaxed))
             break;
         if (qw_encode_one_slot(ln, j->x, j->io_lock, j->segs[j->base + k], j->base + k,
-                               &j->slots[k], j->o, pcm, j->longest, j->encode_only,
+                               &j->slots[k], j->o, pcm, j->longest, j->enc_mode,
                                &j->mel_t[it], &j->enc_t[it], &j->pre_t[it])) {
             atomic_store_explicit(&j->failed, 1, memory_order_relaxed);
             break;
@@ -1021,11 +1173,11 @@ static void qw_enc_lane_item(void *arg, int it, int th) {
     }
 }
 
-/* Run Phase 1 (Silero VAD + mel + audio encoder + prompt, plus CPU prefill
- * when !encode_only) for one wave of nb chunks into slots[0..nb-1]. */
+/* Run Phase 1 (Silero VAD + mel + optional audio encoder + prompt, plus CPU
+ * prefill when enc_mode == 0) for one wave of nb chunks into slots[0..nb-1]. */
 static int qw_encode_wave(pk_qwen *q, const pk_audio *x, const pk_seg *segs,
                           size_t base, size_t nb, qw_slot *slots, const pk_qwen_opts *o,
-                          float **pcm_all, size_t *pcm_lanes, size_t longest, int encode_only) {
+                          float **pcm_all, size_t *pcm_lanes, size_t longest, int enc_mode) {
     int L = nb >= 2 ? qw_lanes_pick(q, nb, 0) : 1;
     if (L > 1)
         L = qw_lanes_ready(q, L);
@@ -1057,7 +1209,7 @@ static int qw_encode_wave(pk_qwen *q, const pk_audio *x, const pk_seg *segs,
             qw_lane_enc_job ej = {
                 .q = q, .x = x, .segs = segs, .slots = slots, .o = o,
                 .pcm_all = *pcm_all, .longest = longest, .base = base, .nb = nb,
-                .encode_only = encode_only, .io_lock = io_lock,
+                .enc_mode = enc_mode, .io_lock = io_lock,
             };
             atomic_init(&ej.next, (size_t)L);
             atomic_init(&ej.failed, 0);
@@ -1075,18 +1227,22 @@ static int qw_encode_wave(pk_qwen *q, const pk_audio *x, const pk_seg *segs,
                 se += ej.enc_t[j];
                 sp += ej.pre_t[j];
             }
-            const double tot = sm + se + sp;
-            const double scale = tot > 0.0 ? wall / tot : 0.0;
-            q->times.mel = m0 + sm * scale;
-            q->times.encoder = e0 + se * scale;
-            if (!encode_only)
-                q->times.prefill = p0 + sp * scale;
+            if (enc_mode == 2) {
+                q->times.mel = m0 + sm / (double)L;
+            } else {
+                const double tot = sm + se + sp;
+                const double scale = tot > 0.0 ? wall / tot : 0.0;
+                q->times.mel = m0 + sm * scale;
+                q->times.encoder = e0 + se * scale;
+                if (enc_mode == 0)
+                    q->times.prefill = p0 + sp * scale;
+            }
             return 0;
         }
     }
     for (size_t k = 0; k < nb; k++)
         if (qw_encode_one_slot(q, x, NULL, segs[base + k], base + k, &slots[k], o,
-                               *pcm_all, longest, encode_only, NULL, NULL, NULL))
+                               *pcm_all, longest, enc_mode, NULL, NULL, NULL))
             return -1;
     return 0;
 }
@@ -1303,7 +1459,8 @@ static int qw_align_audio_wave(pk_qwen *aligner, const pk_audio *x, qw_slot *slo
 }
 
 typedef struct {
-    int kind; /* 1 = aligner audio encode for cur wave, 2 = ASR encode for next wave */
+    int kind;     /* 1 = aligner audio encode for cur wave, 2 = ASR prep for next wave */
+    int enc_mode; /* for kind == 2: 1 = CPU encode only, 2 = mel only (GPU encoder) */
     pk_qwen *q;
     pk_qwen *aligner;
     const pk_audio *x;
@@ -1323,7 +1480,7 @@ static void qw_pipe_bg_fn(void *arg) {
                                     j->pcm_bg, j->pcm_bg_lanes, j->longest);
     else if (j->kind == 2)
         j->rc = qw_encode_wave(j->q, j->x, j->segs, j->base, j->nb, j->slots, j->o,
-                               j->pcm_bg, j->pcm_bg_lanes, j->longest, 1);
+                               j->pcm_bg, j->pcm_bg_lanes, j->longest, j->enc_mode);
     else
         j->rc = 0;
 }
@@ -1390,7 +1547,9 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
     const size_t waves_all = (n + (size_t)B - 1) / (size_t)B;
     const int max_wave = (int)((n + waves_all - 1) / waves_all);
     const int al_gpu = (aligner && use_gpu) ? pk_qwen_ensure_gpu(aligner) : 0;
-    int do_pipe = use_gpu && q->nth >= 2 && (al_gpu || waves_all > 1);
+    const int al_gpu_enc_init = al_gpu && pk_gpu_qwen_has_encoder(aligner->gpu);
+    const int same_mel = aligner ? qw_same_mel(q->m, aligner->m) : 0;
+    int do_pipe = use_gpu && q->nth >= 2 && ((al_gpu && !al_gpu_enc_init) || waves_all > 1);
     if (do_pipe && !q->pipe_pool)
         q->pipe_pool = pk_pool_new(2);
     if (!q->pipe_pool)
@@ -1406,6 +1565,7 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
     size_t pcm_lanes = 0, pcm_bg_lanes = 0;
     int rc = 0;
     int preencoded = 0;
+    int preencoded_mode = 0;
 
     size_t base = 0;
     for (size_t w_idx = 0; base < n && !rc; w_idx++) {
@@ -1422,44 +1582,59 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
         qw_slot *cur = &slots[(n_banks == 2 && (w_idx & 1)) ? max_wave : 0];
         qw_slot *nxt = &slots[(n_banks == 2 && !(w_idx & 1)) ? max_wave : 0];
         const int gpu_wave = use_gpu;
+        const int wave_gpu_enc = gpu_wave && pk_gpu_qwen_has_encoder(q->gpu);
+        int wave_has_mel = 0;
 
-        /* 1. Per-chunk Silero VAD, mel, encoder (unless already overlapped in
-         * the prior wave's background CPU job). */
+        /* 1. Per-chunk Silero VAD, mel, and (unless GPU encodes) CPU audio
+         * encoder (unless already overlapped in the prior wave's bg job). */
         if (!preencoded) {
-            if (qw_encode_wave(q, x, segs, base, nb, cur, &o, &pcm_all, &pcm_lanes, longest, gpu_wave)) {
+            const int em = gpu_wave ? (wave_gpu_enc ? 2 : 1) : 0;
+            if (qw_encode_wave(q, x, segs, base, nb, cur, &o, &pcm_all, &pcm_lanes, longest, em)) {
                 rc = -1;
                 break;
             }
-        } else if (!gpu_wave) {
-            /* Next wave was pre-encoded for GPU before GPU dropped: run CPU
-             * prefill from the stashed s->audio and s->prompt. */
-            for (size_t k = 0; k < nb && !rc; k++) {
-                qw_slot *s = &cur[k];
-                if (!s->has_speech)
-                    continue;
-                float *save_audio = q->audio;
-                const uint32_t save_A = q->A;
-                q->audio = s->audio;
-                q->A = s->A;
-                const int prc = qw_slot_prefill(q, s, s->prompt, s->P, s->max_new);
-                q->audio = save_audio;
-                q->A = save_A;
-                if (prc)
-                    rc = -1;
+            wave_has_mel = (em == 2);
+        } else {
+            wave_has_mel = (preencoded_mode == 2);
+            if (!gpu_wave) {
+                /* Next wave was prepared for GPU before GPU dropped: run CPU
+                 * encode (if mel-only) and CPU prefill from stashed slot data. */
+                for (size_t k = 0; k < nb && !rc; k++) {
+                    qw_slot *s = &cur[k];
+                    if (!s->has_speech)
+                        continue;
+                    if (wave_has_mel) {
+                        if (qw_cpu_encode_from_mel(q, s->mel, s->mel_T, s->mel_C)
+                            || qw_slot_prefill(q, s, s->prompt, s->P, s->max_new))
+                            rc = -1;
+                    } else {
+                        float *save_audio = q->audio;
+                        const uint32_t save_A = q->A;
+                        q->audio = s->audio;
+                        q->A = s->A;
+                        const int prc = qw_slot_prefill(q, s, s->prompt, s->P, s->max_new);
+                        q->audio = save_audio;
+                        q->A = save_A;
+                        if (prc)
+                            rc = -1;
+                    }
+                }
             }
         }
         preencoded = 0;
+        preencoded_mode = 0;
 
         /* 2. Decode the wave's active chunks together (GPU CUDA Graph or CPU lockstep).
          * While the GPU decodes this wave on the calling thread, overlap either
-         * this wave's aligner audio encoder (when al_gpu) or the next wave's
-         * ASR audio encoder (when !al_gpu && next_nb > 0) on the CPU cores. */
+         * this wave's CPU aligner audio encoder (when al_gpu && !al_gpu_enc) or
+         * the next wave's ASR prep (VAD + mel, or CPU encode) on CPU cores. */
         int al_preencoded = 0;
+        const int al_gpu_enc = al_gpu && pk_gpu_qwen_has_encoder(aligner->gpu);
         if (gpu_wave && !rc) {
             qw_pipe_bg_job bg = { 0 };
             int bg_running = 0;
             if (do_pipe) {
-                if (al_gpu) {
+                if (al_gpu && !al_gpu_enc) {
                     bg = (qw_pipe_bg_job){
                         .kind = 1, .aligner = aligner, .x = x, .nb = nb,
                         .longest = longest, .slots = cur,
@@ -1469,7 +1644,8 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
                     bg_running = 1;
                 } else if (next_nb > 0) {
                     bg = (qw_pipe_bg_job){
-                        .kind = 2, .q = q, .x = x, .segs = segs,
+                        .kind = 2, .enc_mode = wave_gpu_enc ? 2 : 1,
+                        .q = q, .x = x, .segs = segs,
                         .base = next_base, .nb = next_nb, .longest = longest,
                         .slots = nxt, .o = &o,
                         .pcm_bg = &pcm_bg, .pcm_bg_lanes = &pcm_bg_lanes,
@@ -1479,6 +1655,7 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
                 }
             }
 
+            double wave_enc_dt = 0.0, wave_pre_dt = 0.0;
             size_t wave_cap = 1;
             for (size_t k = 0; k < nb; k++) {
                 if (cur[k].has_speech && cur[k].P + cur[k].max_new > wave_cap)
@@ -1498,13 +1675,26 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
                 }
                 const double pt0 = pk_os_now();
                 uint32_t tok = 0;
-                if (pk_gpu_qwen_prefill(q->gpu, (uint32_t)k, s->prompt, (uint32_t)s->P,
-                                        s->audio, s->A, &tok) != 0) {
-                    pk_qwen_drop_gpu(q, "CUDA Qwen prefill failed");
-                    use_gpu = 0;
-                    break;
+                if (wave_has_mel) {
+                    double enc_dt = 0.0;
+                    if (pk_gpu_qwen_encode_prefill(q->gpu, (uint32_t)k, s->mel, s->mel_T, s->mel_C,
+                                                   s->prompt, (uint32_t)s->P, &tok, &enc_dt) != 0) {
+                        pk_qwen_drop_gpu(q, "CUDA Qwen encode/prefill failed");
+                        use_gpu = 0;
+                        break;
+                    }
+                    const double tot = pk_os_now() - pt0;
+                    wave_enc_dt += enc_dt;
+                    wave_pre_dt += tot > enc_dt ? tot - enc_dt : 0.0;
+                } else {
+                    if (pk_gpu_qwen_prefill(q->gpu, (uint32_t)k, s->prompt, (uint32_t)s->P,
+                                            s->audio, s->A, &tok) != 0) {
+                        pk_qwen_drop_gpu(q, "CUDA Qwen prefill failed");
+                        use_gpu = 0;
+                        break;
+                    }
+                    wave_pre_dt += pk_os_now() - pt0;
                 }
-                q->times.prefill += pk_os_now() - pt0;
                 s->ids[0] = tok;
                 s->n_ids = 1;
                 s->pos = s->P;
@@ -1551,24 +1741,33 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
                     al_preencoded = 1;
                 } else if (bg.kind == 2) {
                     preencoded = 1;
+                    preencoded_mode = bg.enc_mode;
                 }
             }
+            q->times.encoder += wave_enc_dt;
+            q->times.prefill += wave_pre_dt;
             /* If the GPU failed mid-wave, recover the whole wave on CPU using the
-             * already-encoded s->audio and s->prompt stashed in each slot. */
+             * stashed s->mel (or s->audio) and s->prompt in each slot. */
             if (!rc && !use_gpu) {
                 for (size_t k = 0; k < nb && !rc; k++) {
                     qw_slot *s = &cur[k];
                     if (!s->has_speech)
                         continue;
-                    float *save_audio = q->audio;
-                    const uint32_t save_A = q->A;
-                    q->audio = s->audio;
-                    q->A = s->A;
-                    const int prc = qw_slot_prefill(q, s, s->prompt, s->P, s->max_new);
-                    q->audio = save_audio;
-                    q->A = save_A;
-                    if (prc)
-                        rc = -1;
+                    if (wave_has_mel) {
+                        if (qw_cpu_encode_from_mel(q, s->mel, s->mel_T, s->mel_C)
+                            || qw_slot_prefill(q, s, s->prompt, s->P, s->max_new))
+                            rc = -1;
+                    } else {
+                        float *save_audio = q->audio;
+                        const uint32_t save_A = q->A;
+                        q->audio = s->audio;
+                        q->A = s->A;
+                        const int prc = qw_slot_prefill(q, s, s->prompt, s->P, s->max_new);
+                        q->audio = save_audio;
+                        q->A = save_A;
+                        if (prc)
+                            rc = -1;
+                    }
                 }
             }
         }
@@ -1613,17 +1812,19 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
         }
 
         if (al_gpu && !rc) {
-            if (n_al > 0 && !al_preencoded) {
+            const int al_use_gpu_enc = al_gpu_enc;
+            if (!al_use_gpu_enc && n_al > 0 && !al_preencoded) {
                 if (qw_align_audio_wave(aligner, x, cur, nb, &pcm_all, &pcm_lanes, longest))
                     rc = -1;
             }
-            /* Overlap next wave's ASR CPU encoding with this wave's GPU aligner
-             * passes and chunk emission! */
+            /* Overlap next wave's ASR prep with this wave's GPU aligner passes
+             * and chunk emission when not already started in Phase 2. */
             qw_pipe_bg_job bg2 = { 0 };
             int bg2_running = 0;
             if (!rc && do_pipe && use_gpu && next_nb > 0 && !preencoded) {
                 bg2 = (qw_pipe_bg_job){
-                    .kind = 2, .q = q, .x = x, .segs = segs,
+                    .kind = 2, .enc_mode = pk_gpu_qwen_has_encoder(q->gpu) ? 2 : 1,
+                    .q = q, .x = x, .segs = segs,
                     .base = next_base, .nb = next_nb, .longest = longest,
                     .slots = nxt, .o = &o,
                     .pcm_bg = &pcm_bg, .pcm_bg_lanes = &pcm_bg_lanes,
@@ -1633,6 +1834,39 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
             }
             for (size_t a = 0; a < n_al && !rc; a++) {
                 qw_slot *s = &cur[al_idx[a]];
+                float *al_mel = NULL;
+                uint32_t al_T = 0, al_C = 0;
+                if (al_use_gpu_enc) {
+                    if (same_mel && wave_has_mel) {
+                        al_mel = s->mel;
+                        al_T = s->mel_T;
+                        al_C = s->mel_C;
+                        s->al_A = s->A;
+                    } else {
+                        if (pcm_lanes < 1) {
+                            pcm_all = malloc(longest * sizeof *pcm_all);
+                            if (!pcm_all) {
+                                rc = -1;
+                                break;
+                            }
+                            pcm_lanes = 1;
+                        }
+                        if (pk_audio_read(x, s->seg.start, pcm_all, s->n_samples)) {
+                            rc = -1;
+                            break;
+                        }
+                        const double mt0 = pk_os_now();
+                        if (qw_mel(aligner, pcm_all, s->n_samples)) {
+                            rc = -1;
+                            break;
+                        }
+                        aligner->times.mel += pk_os_now() - mt0;
+                        al_mel = aligner->mel;
+                        al_T = aligner->T;
+                        al_C = aligner->C;
+                        s->al_A = qw_audio_tokens(al_T);
+                    }
+                }
                 size_t P = 0;
                 if (qw_align_build_prompt(aligner, s, &P)) {
                     rc = -1;
@@ -1642,15 +1876,27 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
                     continue;
                 const size_t nw = (size_t)s->nw;
                 uint32_t *pred = NULL;
-                long got = qw_gpu_align_pass(aligner, aligner->prompt, P, s->al_audio, s->al_A, &pred);
-                if (got == -2) {
-                    float *save_audio = aligner->audio;
-                    const uint32_t save_A = aligner->A;
-                    aligner->audio = s->al_audio;
-                    aligner->A = s->al_A;
-                    got = qw_align_pass(aligner, aligner->prompt, P, &pred);
-                    aligner->audio = save_audio;
-                    aligner->A = save_A;
+                long got;
+                if (al_use_gpu_enc) {
+                    got = qw_gpu_align_mel(aligner, aligner->prompt, P, al_mel, al_T, al_C, &pred);
+                    if (got == -2) {
+                        if (qw_cpu_encode_from_mel(aligner, al_mel, al_T, al_C)) {
+                            rc = -1;
+                            break;
+                        }
+                        got = qw_align_pass(aligner, aligner->prompt, P, &pred);
+                    }
+                } else {
+                    got = qw_gpu_align_pass(aligner, aligner->prompt, P, s->al_audio, s->al_A, &pred);
+                    if (got == -2) {
+                        float *save_audio = aligner->audio;
+                        const uint32_t save_A = aligner->A;
+                        aligner->audio = s->al_audio;
+                        aligner->A = s->al_A;
+                        got = qw_align_pass(aligner, aligner->prompt, P, &pred);
+                        aligner->audio = save_audio;
+                        aligner->A = save_A;
+                    }
                 }
                 if (got < 0 || (size_t)got != 2 * nw) {
                     rc = -1;
@@ -1717,8 +1963,10 @@ int qw_run_chunks(pk_qwen *q, pk_qwen *aligner, const pk_audio *x, const pk_seg 
                 pk_pool_join(q->pipe_pool);
                 if (bg2.rc)
                     rc = -1;
-                else
+                else {
                     preencoded = 1;
+                    preencoded_mode = bg2.enc_mode;
+                }
             }
         } else {
             int L_al = (aligner && n_al >= 2 && !rc) ? qw_lanes_pick(aligner, n_al, 1) : 1;

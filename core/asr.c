@@ -197,8 +197,12 @@ int pk_asr_ensure_gpu(pk_asr *a) {
         return 0;
     if (a->co)
         return pk_cohere_ensure_gpu(a->co);
-    if (a->qw)
-        return pk_qwen_ensure_gpu(a->qw);
+    if (a->qw) {
+        const int on = pk_qwen_ensure_gpu(a->qw);
+        if (on && a->aligner)
+            pk_qwen_ensure_gpu(a->aligner);
+        return on;
+    }
     if (!a->gpu_tried) {
         a->gpu_tried = 1;
         a->gpu = pk_gpu_asr_open(a->m, a->gpu_mode, &a->gpu_info);

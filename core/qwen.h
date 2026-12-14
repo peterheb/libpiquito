@@ -122,7 +122,10 @@ typedef struct {
     pk_qwen_word *words;
     size_t words_cap;
     long nw;
-    /* stashed encoded audio & prompt for main-thread GPU prefill / align */
+    /* stashed mel or encoded audio & prompt for main-thread GPU encode/prefill/align */
+    float *mel;
+    size_t mel_cap;
+    uint32_t mel_T, mel_C;
     float *audio;
     size_t audio_cap;
     uint32_t A;

@@ -38,13 +38,21 @@ static void cache_lock(void)   { pthread_mutex_lock(&g_cu_qw_mu); }
 static void cache_unlock(void) { pthread_mutex_unlock(&g_cu_qw_mu); }
 #endif
 
-#define QW_DEC_MAX_BATCH 16u
+#define QW_DEC_MAX_BATCH  16u
+#define QW_DEC_MAX_SPLITS  8u
+#define QW_ENC_CG          8u
 
 typedef struct {
     uint32_t w_off;
     uint32_t ws_off;
     uint32_t R, K;
 } cu_mat;
+
+typedef struct {
+    uint32_t n1w, n1b, n2w, n2b;
+    uint32_t qkv_b, ob, fc1b, fc2b;
+    cu_mat   qkv, o, fc1, fc2;
+} cu_qw_enc_layer;
 
 typedef struct {
     uint32_t in_n, post_n, qn, kn;
@@ -56,6 +64,7 @@ typedef struct cu_qw_model {
     const pk_model     *m;
     pk_cu_ctx          *c;
     int                 tier;
+    int                 has_enc;
     int                 refs;
     int                 released;
     struct cu_qw_model *next;
@@ -71,6 +80,13 @@ typedef struct cu_qw_model {
     cu_mat           lm;
     cu_qw_dec_layer *layers;
     uint32_t         n_layers;
+
+    /* Audio encoder weights (present when has_enc != 0) */
+    uint32_t         enc_conv0_w, enc_conv0_b, enc_conv1_b, enc_conv2_b, enc_pos;
+    uint32_t         enc_post_w, enc_post_b, enc_proj1_b, enc_proj2_b;
+    cu_mat           enc_conv1, enc_conv2, enc_out, enc_proj1, enc_proj2;
+    cu_qw_enc_layer *enc_layers;
+    uint32_t         enc_n_layers;
 } cu_qw_model;
 
 typedef struct { float *data; uint32_t len, cap; } fvec;
@@ -120,6 +136,58 @@ static int qwen_dec_supported(const pk_model *m) {
     return 1;
 }
 
+static int qwen_enc_supported(const pk_model *m) {
+    if (!m || !m->qwen) return 0;
+    const pk_qwenw *w = m->qwen;
+    if (w->enc_layers == 0 || !w->el || w->chunk_mels != 100u || m->n_mels == 0) return 0;
+    const uint32_t C = w->sub_channels, D = w->enc_d, F = w->enc_ff;
+    const uint32_t F1 = (m->n_mels + 1u) / 2u, F2 = (F1 + 1u) / 2u, F3 = (F2 + 1u) / 2u;
+    if (C < 32u || (C & 31u) != 0 || ((F3 * C) & 31u) != 0) return 0;
+    if (D < 64u || D > 2048u || (D & 31u) != 0) return 0;
+    if (w->enc_heads == 0 || D != w->enc_heads * 64u) return 0;
+    if (F < 32u || (F & 31u) != 0 || w->window < 13u) return 0;
+    if (!w->conv0_w || !w->conv0_b || !w->conv1_b || !w->conv2_b || !w->pos
+        || !w->post_w || !w->post_b || !w->proj1_b || !w->proj2_b)
+        return 0;
+    if (!mat_q8_ok(&w->conv1) || w->conv1.q.rows != C || w->conv1.q.cols != 9u * C) return 0;
+    if (!mat_q8_ok(&w->conv2) || w->conv2.q.rows != C || w->conv2.q.cols != 9u * C) return 0;
+    if (!mat_q8_ok(&w->out)   || w->out.q.rows   != D || w->out.q.cols   != F3 * C) return 0;
+    if (!mat_q8_ok(&w->proj1) || w->proj1.q.rows != D || w->proj1.q.cols != D) return 0;
+    if (!mat_q8_ok(&w->proj2) || w->proj2.q.rows != w->enc_out || w->proj2.q.cols != D) return 0;
+    for (uint32_t l = 0; l < w->enc_layers; l++) {
+        const pk_qw_enc *L = &w->el[l];
+        if (!L->n1w || !L->n1b || !L->n2w || !L->n2b
+            || !L->qb || !L->kb || !L->vb || !L->ob || !L->fc1b || !L->fc2b)
+            return 0;
+        if (!mat_q8_ok(&L->q)   || L->q.q.rows   != D || L->q.q.cols   != D) return 0;
+        if (!mat_q8_ok(&L->k)   || L->k.q.rows   != D || L->k.q.cols   != D) return 0;
+        if (!mat_q8_ok(&L->v)   || L->v.q.rows   != D || L->v.q.cols   != D) return 0;
+        if (!mat_q8_ok(&L->o)   || L->o.q.rows   != D || L->o.q.cols   != D) return 0;
+        if (!mat_q8_ok(&L->fc1) || L->fc1.q.rows != F || L->fc1.q.cols != D) return 0;
+        if (!mat_q8_ok(&L->fc2) || L->fc2.q.rows != D || L->fc2.q.cols != F) return 0;
+    }
+    return 1;
+}
+
+static uint64_t estimate_enc_weight_bytes(const pk_model *m) {
+    const pk_qwenw *w = m->qwen;
+    uint64_t n = (uint64_t)w->conv1.q.rows * w->conv1.q.cols
+               + (uint64_t)w->conv2.q.rows * w->conv2.q.cols
+               + (uint64_t)w->out.q.rows   * w->out.q.cols
+               + (uint64_t)w->proj1.q.rows * w->proj1.q.cols
+               + (uint64_t)w->proj2.q.rows * w->proj2.q.cols;
+    for (uint32_t l = 0; l < w->enc_layers; l++) {
+        const pk_qw_enc *L = &w->el[l];
+        n += (uint64_t)L->q.q.rows   * L->q.q.cols
+           + (uint64_t)L->k.q.rows   * L->k.q.cols
+           + (uint64_t)L->v.q.rows   * L->v.q.cols
+           + (uint64_t)L->o.q.rows   * L->o.q.cols
+           + (uint64_t)L->fc1.q.rows * L->fc1.q.cols
+           + (uint64_t)L->fc2.q.rows * L->fc2.q.cols;
+    }
+    return n;
+}
+
 static uint64_t estimate_weight_bytes(const pk_model *m) {
     const pk_qwenw *w = m->qwen;
     const int tied = !w->embedf && w->embed.q == w->lm.q.q && w->embed.s == w->lm.q.s;
@@ -146,14 +214,17 @@ static void free_qw_model(cu_qw_model *qm) {
     pk_cu_buf_free(qm->c, &qm->w_buf);
     pk_cu_buf_free(qm->c, &qm->f_buf);
     free(qm->layers);
+    free(qm->enc_layers);
     free(qm);
 }
 
-static cu_qw_model *upload_qw_model(pk_cu_ctx *c, const pk_model *m, int tier) {
+static cu_qw_model *upload_qw_model(pk_cu_ctx *c, const pk_model *m, int tier, int want_enc) {
     const pk_qwenw *w = m->qwen;
     const uint32_t DL = w->dec_layers, H = w->H, HD = w->HD;
+    const uint32_t EL = want_enc ? w->enc_layers : 0u;
     const int tied_embed = !w->embedf && w->embed.q == w->lm.q.q && w->embed.s == w->lm.q.s;
-    const uint32_t n_mats = 1u + DL * 7u + (!w->embedf && !tied_embed ? 1u : 0u);
+    const uint32_t n_mats = 1u + DL * 7u + (!w->embedf && !tied_embed ? 1u : 0u)
+                          + (want_enc ? (5u + EL * 6u) : 0u);
 
     cu_qw_model *qm   = calloc(1, sizeof *qm);
     mat_plan    *plan = calloc(n_mats, sizeof *plan);
@@ -162,9 +233,14 @@ static cu_qw_model *upload_qw_model(pk_cu_ctx *c, const pk_model *m, int tier) {
     qm->m = m;
     qm->c = c;
     qm->tier = tier;
+    qm->has_enc = want_enc;
     qm->n_layers = DL;
     qm->layers = calloc(DL, sizeof *qm->layers);
-    if (!qm->layers) { free(qm); free(plan); return NULL; }
+    if (want_enc) {
+        qm->enc_n_layers = EL;
+        qm->enc_layers = calloc(EL, sizeof *qm->enc_layers);
+    }
+    if (!qm->layers || (want_enc && !qm->enc_layers)) { free_qw_model(qm); free(plan); return NULL; }
 
     fvec fv = {0};
     int ok = 1;
@@ -219,6 +295,60 @@ static cu_qw_model *upload_qw_model(pk_cu_ctx *c, const pk_model *m, int tier) {
         ADD_MAT(sl->up,   dl->up);
         ADD_MAT(sl->down, dl->down);
     }
+
+    if (want_enc && ok) {
+        const uint32_t Csub = w->sub_channels, D = w->enc_d, FF = w->enc_ff;
+        ok &= fvec_push(&fv, w->conv0_w, Csub * 9u, &qm->enc_conv0_w) == 0;
+        ok &= fvec_push(&fv, w->conv0_b, Csub,      &qm->enc_conv0_b) == 0;
+        ok &= fvec_push(&fv, w->conv1_b, Csub,      &qm->enc_conv1_b) == 0;
+        ok &= fvec_push(&fv, w->conv2_b, Csub,      &qm->enc_conv2_b) == 0;
+        ok &= fvec_push(&fv, w->pos,     13u * D,   &qm->enc_pos)     == 0;
+        ok &= fvec_push(&fv, w->post_w,  D,         &qm->enc_post_w)  == 0;
+        ok &= fvec_push(&fv, w->post_b,  D,         &qm->enc_post_b)  == 0;
+        ok &= fvec_push(&fv, w->proj1_b, D,         &qm->enc_proj1_b) == 0;
+        ok &= fvec_push(&fv, w->proj2_b, w->enc_out,&qm->enc_proj2_b) == 0;
+
+        ADD_MAT(w->conv1, qm->enc_conv1);
+        ADD_MAT(w->conv2, qm->enc_conv2);
+        ADD_MAT(w->out,   qm->enc_out);
+        ADD_MAT(w->proj1, qm->enc_proj1);
+        ADD_MAT(w->proj2, qm->enc_proj2);
+
+        for (uint32_t l = 0; l < EL && ok; l++) {
+            const pk_qw_enc *sl = &w->el[l];
+            cu_qw_enc_layer *el = &qm->enc_layers[l];
+            uint32_t dummy = 0u;
+            ok &= fvec_push(&fv, sl->n1w,  D,  &el->n1w)  == 0;
+            ok &= fvec_push(&fv, sl->n1b,  D,  &el->n1b)  == 0;
+            ok &= fvec_push(&fv, sl->n2w,  D,  &el->n2w)  == 0;
+            ok &= fvec_push(&fv, sl->n2b,  D,  &el->n2b)  == 0;
+            ok &= fvec_push(&fv, sl->qb,   D,  &el->qkv_b)== 0;
+            ok &= fvec_push(&fv, sl->kb,   D,  &dummy)    == 0;
+            ok &= fvec_push(&fv, sl->vb,   D,  &dummy)    == 0;
+            ok &= fvec_push(&fv, sl->ob,   D,  &el->ob)   == 0;
+            ok &= fvec_push(&fv, sl->fc1b, FF, &el->fc1b) == 0;
+            ok &= fvec_push(&fv, sl->fc2b, D,  &el->fc2b) == 0;
+
+            /* Pack Q, K, V back-to-back into one fused 3*D x D PK_Q8 matrix. */
+            const uint64_t qkv_off = w_total;
+            uint32_t qkv_ws = 0u;
+            ok &= fvec_push(&fv, sl->q.q.s, D, &qkv_ws) == 0;
+            ok &= fvec_push(&fv, sl->k.q.s, D, &dummy)  == 0;
+            ok &= fvec_push(&fv, sl->v.q.s, D, &dummy)  == 0;
+            plan[mi++] = (mat_plan){ &sl->q.q, NULL, w_total };
+            w_total += (uint64_t)sl->q.q.rows * sl->q.q.cols;
+            plan[mi++] = (mat_plan){ &sl->k.q, NULL, w_total };
+            w_total += (uint64_t)sl->k.q.rows * sl->k.q.cols;
+            plan[mi++] = (mat_plan){ &sl->v.q, NULL, w_total };
+            w_total += (uint64_t)sl->v.q.rows * sl->v.q.cols;
+            w_total = (w_total + 255ull) & ~255ull;
+            el->qkv = (cu_mat){ (uint32_t)(qkv_off >> 2u), qkv_ws, 3u * D, D };
+
+            ADD_MAT(sl->o,   el->o);
+            ADD_MAT(sl->fc1, el->fc1);
+            ADD_MAT(sl->fc2, el->fc2);
+        }
+    }
 #undef ADD_MAT
 #undef ADD_Q8
 
@@ -253,10 +383,10 @@ static cu_qw_model *upload_qw_model(pk_cu_ctx *c, const pk_model *m, int tier) {
 
 static cu_qw_model *g_qw_cache = NULL;
 
-static cu_qw_model *get_qw_model(pk_cu_ctx *c, const pk_model *m, int tier) {
+static cu_qw_model *get_qw_model(pk_cu_ctx *c, const pk_model *m, int tier, int want_enc) {
     cache_lock();
     for (cu_qw_model *p = g_qw_cache; p; p = p->next) {
-        if (p->m == m && p->c == c && p->tier == tier && !p->released) {
+        if (p->m == m && p->c == c && p->tier == tier && p->has_enc >= want_enc && !p->released) {
             p->refs++;
             cache_unlock();
             return p;
@@ -264,12 +394,12 @@ static cu_qw_model *get_qw_model(pk_cu_ctx *c, const pk_model *m, int tier) {
     }
     cache_unlock();
 
-    cu_qw_model *qm = upload_qw_model(c, m, tier);
+    cu_qw_model *qm = upload_qw_model(c, m, tier, want_enc);
     if (!qm) return NULL;
 
     cache_lock();
     for (cu_qw_model *p = g_qw_cache; p; p = p->next) {
-        if (p->m == m && p->c == c && p->tier == tier && !p->released) {
+        if (p->m == m && p->c == c && p->tier == tier && p->has_enc >= want_enc && !p->released) {
             p->refs++;
             cache_unlock();
             free_qw_model(qm);
@@ -345,6 +475,13 @@ struct pk_cu_qwen {
     uint32_t    *h_meta;
     int          h_pinned;
 
+    /* Audio encoder transient workspace */
+    uint32_t     enc_max_C;
+    uint32_t     enc_max_A;
+    pk_cu_buf    b_enc_mel, b_enc_s1u, b_enc_s1d, b_enc_s2, b_enc_s3;
+    pk_cu_buf    b_enc_s3u, b_enc_s3d, b_enc_au, b_enc_ad;
+    pk_cu_buf    b_enc_ex, b_enc_qkv;
+
     /* Prefill / ForcedAligner transient workspace */
     uint32_t     pf_max_P;
     uint32_t     pf_max_A;
@@ -363,7 +500,7 @@ struct pk_cu_qwen {
     pk_cu_buf    b_dec_meta;
     pk_cu_buf    b_dec_h, b_dec_q, b_dec_k, b_dec_v, b_dec_o, b_dec_g, b_dec_u;
     pk_cu_buf    b_dec_cos, b_dec_sin, b_dec_au, b_dec_ad, b_dec_logits;
-    pk_cu_buf    b_dec_sk, b_dec_sv;
+    pk_cu_buf    b_dec_sk, b_dec_sks, b_dec_sv, b_dec_svs, b_dec_part;
     CUgraphExec  dec_graphs[QW_DEC_MAX_BATCH + 1u];
 };
 
@@ -395,9 +532,74 @@ static void free_dec_ws(pk_cu_qwen *g) {
     pk_cu_buf_free(c, &g->b_dec_ad);
     pk_cu_buf_free(c, &g->b_dec_logits);
     pk_cu_buf_free(c, &g->b_dec_sk);
+    pk_cu_buf_free(c, &g->b_dec_sks);
     pk_cu_buf_free(c, &g->b_dec_sv);
+    pk_cu_buf_free(c, &g->b_dec_svs);
+    pk_cu_buf_free(c, &g->b_dec_part);
     g->dec_slots = 0;
     g->dec_max_tokens = 0;
+}
+
+static void free_enc_ws(pk_cu_qwen *g) {
+    pk_cu_ctx *c = g->c;
+    pk_cu_buf_free(c, &g->b_enc_mel);
+    pk_cu_buf_free(c, &g->b_enc_s1u);
+    pk_cu_buf_free(c, &g->b_enc_s1d);
+    pk_cu_buf_free(c, &g->b_enc_s2);
+    pk_cu_buf_free(c, &g->b_enc_s3);
+    pk_cu_buf_free(c, &g->b_enc_s3u);
+    pk_cu_buf_free(c, &g->b_enc_s3d);
+    pk_cu_buf_free(c, &g->b_enc_au);
+    pk_cu_buf_free(c, &g->b_enc_ad);
+    pk_cu_buf_free(c, &g->b_enc_ex);
+    pk_cu_buf_free(c, &g->b_enc_qkv);
+    g->enc_max_C = 0;
+    g->enc_max_A = 0;
+}
+
+static int ensure_enc_ws(pk_cu_qwen *g, uint32_t C, uint32_t A) {
+    uint32_t Cc = C < 8u ? 8u : ((C + 7u) & ~7u);
+    uint32_t Ac = A < 32u ? 32u : ((A + 31u) & ~31u);
+    if (Cc <= g->enc_max_C && Ac <= g->enc_max_A)
+        return 0;
+
+    if (Cc < g->enc_max_C) Cc = g->enc_max_C;
+    if (Ac < g->enc_max_A) Ac = g->enc_max_A;
+    free_enc_ws(g);
+
+    pk_cu_ctx      *c = g->c;
+    const pk_model *m = g->qm->m;
+    const pk_qwenw *w = m->qwen;
+    const uint32_t Csub = w->sub_channels, M = m->n_mels, P = w->chunk_mels;
+    const uint32_t D = w->enc_d, FF = w->enc_ff;
+    const uint32_t F1 = (M + 1u) / 2u, F2 = (F1 + 1u) / 2u, F3 = (F2 + 1u) / 2u;
+    const uint32_t T1 = (P + 1u) / 2u, T2 = (T1 + 1u) / 2u, T3 = (T2 + 1u) / 2u;
+    const uint32_t out_n = F3 * Csub;
+    const uint32_t cg = QW_ENC_CG;
+    const size_t qkv_w = 3u * D > FF ? 3u * D : FF;
+    const size_t vit_w = D > FF ? D : FF;
+    size_t au_el = (size_t)cg * T2 * F2 * 9u * Csub;
+    if ((size_t)Ac * vit_w > au_el)
+        au_el = (size_t)Ac * vit_w;
+
+    int ok = pk_cu_buf_alloc(c, &g->b_enc_mel, (size_t)Cc * P * M * sizeof(float)) == 0
+          && pk_cu_buf_alloc(c, &g->b_enc_s1u, (size_t)cg * T1 * F1 * Csub) == 0
+          && pk_cu_buf_alloc(c, &g->b_enc_s1d, (size_t)cg * T1 * F1 * (Csub / 32u) * sizeof(float)) == 0
+          && pk_cu_buf_alloc(c, &g->b_enc_s2,  (size_t)cg * T2 * F2 * Csub * sizeof(float)) == 0
+          && pk_cu_buf_alloc(c, &g->b_enc_s3,  (size_t)cg * T3 * F3 * Csub * sizeof(float)) == 0
+          && pk_cu_buf_alloc(c, &g->b_enc_s3u, (size_t)Ac * out_n) == 0
+          && pk_cu_buf_alloc(c, &g->b_enc_s3d, (size_t)Ac * (out_n / 32u) * sizeof(float)) == 0
+          && pk_cu_buf_alloc(c, &g->b_enc_au,  au_el) == 0
+          && pk_cu_buf_alloc(c, &g->b_enc_ad,  (au_el / 32u) * sizeof(float)) == 0
+          && pk_cu_buf_alloc(c, &g->b_enc_ex,  (size_t)Ac * D * sizeof(float)) == 0
+          && pk_cu_buf_alloc(c, &g->b_enc_qkv, (size_t)Ac * qkv_w * sizeof(float)) == 0;
+    if (!ok) {
+        free_enc_ws(g);
+        return -1;
+    }
+    g->enc_max_C = Cc;
+    g->enc_max_A = Ac;
+    return 0;
 }
 
 static void free_pf_ws(pk_cu_qwen *g) {
@@ -510,7 +712,7 @@ pk_cu_qwen *pk_cu_qwen_open(const pk_model *m, int mode, pk_gpu_info *info_out) 
     }
     if (!c->fn.qw_embed_prompt || !c->fn.qw_prefill_kv_store || !c->fn.qw_dec_self_kv_store
         || !c->fn.qw_prefill_attn_tf32_dk128 || !c->fn.qw_dec_self_attn_g2
-        || !c->fn.qw_gather_rows || !c->fn.qw_argmax_strided) {
+        || !c->fn.qw_dec_self_attn_reduce || !c->fn.qw_gather_rows || !c->fn.qw_argmax_strided) {
         if (info_out) {
             *info_out = gi;
             info_out->status = PK_GPU_REJECTED;
@@ -519,8 +721,17 @@ pk_cu_qwen *pk_cu_qwen_open(const pk_model *m, int mode, pk_gpu_info *info_out) 
         return NULL;
     }
 
-    uint64_t need = estimate_weight_bytes(m) + 256ull * 1024ull * 1024ull;
+    int want_enc = qwen_enc_supported(m)
+                && c->fn.qw_conv0_gelu_q8 && c->fn.qw_im2col_copy_q8 && c->fn.qw_im2col_q8
+                && c->fn.qw_enc_add_pos && c->fn.qw_enc_attn_tf32_dk64;
+    uint64_t dec_bytes = estimate_weight_bytes(m);
+    uint64_t enc_bytes = want_enc ? (estimate_enc_weight_bytes(m) + 128ull * 1024ull * 1024ull) : 0ull;
+    uint64_t need = dec_bytes + enc_bytes + 256ull * 1024ull * 1024ull;
     uint64_t cap  = (pk_cu_avail_bytes(c) / 100ull) * 85ull;
+    if (want_enc && need > cap) {
+        want_enc = 0;
+        need = dec_bytes + 256ull * 1024ull * 1024ull;
+    }
     if (need > cap) {
         if (info_out) {
             *info_out = gi;
@@ -530,7 +741,7 @@ pk_cu_qwen *pk_cu_qwen_open(const pk_model *m, int mode, pk_gpu_info *info_out) 
         return NULL;
     }
 
-    cu_qw_model *qm = get_qw_model(c, m, c->tier);
+    cu_qw_model *qm = get_qw_model(c, m, c->tier, want_enc);
     if (!qm) {
         if (info_out) {
             *info_out = gi;
@@ -567,6 +778,7 @@ pk_cu_qwen *pk_cu_qwen_open(const pk_model *m, int mode, pk_gpu_info *info_out) 
 void pk_cu_qwen_free(pk_cu_qwen *g) {
     if (!g) return;
     free_dec_ws(g);
+    free_enc_ws(g);
     free_pf_ws(g);
     free(g->h_aidx);
     if (g->h_meta) {
@@ -587,6 +799,10 @@ void pk_cu_qwen_free(pk_cu_qwen *g) {
 
 int pk_cu_qwen_info(const pk_cu_qwen *g, pk_gpu_info *out) {
     return g && pk_cu_context_info(g->c, &g->info, out);
+}
+
+int pk_cu_qwen_has_encoder(const pk_cu_qwen *g) {
+    return g && g->qm && g->qm->has_enc && !atomic_load(&g->c->lost);
 }
 
 /* ------------------------------------------- kernel launch helpers --- */
@@ -671,13 +887,15 @@ int pk_cu_qwen_decode_setup(pk_cu_qwen *g, uint32_t n_slots, uint32_t max_tokens
     const uint32_t H = w->H, Pff = w->P, QH = w->QH, KH = w->KH, HD = w->HD;
     const uint32_t Q = QH * HD, KV = KH * HD, DL = w->dec_layers, lmR = g->qm->lm.R;
 
-    size_t sk_bytes = (size_t)sc * DL * KH * mt * HD * sizeof(uint16_t);
+    size_t sk_q_bytes = (size_t)sc * DL * KH * mt * HD;
+    size_t sk_s_bytes = (size_t)sc * DL * KH * mt * 4u * sizeof(uint16_t);
+    size_t part_bytes = (size_t)QW_DEC_MAX_BATCH * QH * QW_DEC_MAX_SPLITS * 130u * sizeof(float);
     size_t max_w = H;
     if (Q > max_w)   max_w = Q;
     if (Pff > max_w) max_w = Pff;
     size_t au_el = (size_t)QW_DEC_MAX_BATCH * max_w;
 
-    uint64_t need = 2ull * sk_bytes
+    uint64_t need = 2ull * (sk_q_bytes + sk_s_bytes) + part_bytes
                   + (size_t)QW_DEC_MAX_BATCH * (H + 2u * Q + 2u * KV + 2u * Pff + lmR + HD) * sizeof(float)
                   + au_el + (au_el / 32u) * sizeof(float) + 64ull * 1024ull * 1024ull;
     uint64_t cap  = (pk_cu_avail_bytes(c) / 100ull) * 85ull;
@@ -697,8 +915,11 @@ int pk_cu_qwen_decode_setup(pk_cu_qwen *g, uint32_t n_slots, uint32_t max_tokens
           && pk_cu_buf_alloc(c, &g->b_dec_au,     au_el) == 0
           && pk_cu_buf_alloc(c, &g->b_dec_ad,     (au_el / 32u) * sizeof(float)) == 0
           && pk_cu_buf_alloc(c, &g->b_dec_logits, (size_t)QW_DEC_MAX_BATCH * lmR * sizeof(float)) == 0
-          && pk_cu_buf_alloc(c, &g->b_dec_sk,     sk_bytes) == 0
-          && pk_cu_buf_alloc(c, &g->b_dec_sv,     sk_bytes) == 0;
+          && pk_cu_buf_alloc(c, &g->b_dec_sk,     sk_q_bytes) == 0
+          && pk_cu_buf_alloc(c, &g->b_dec_sks,    sk_s_bytes) == 0
+          && pk_cu_buf_alloc(c, &g->b_dec_sv,     sk_q_bytes) == 0
+          && pk_cu_buf_alloc(c, &g->b_dec_svs,    sk_s_bytes) == 0
+          && pk_cu_buf_alloc(c, &g->b_dec_part,   part_bytes) == 0;
     if (!ok) {
         free_dec_ws(g);
         return -1;
@@ -750,8 +971,10 @@ static CUresult run_prefill_layers(pk_cu_qwen *g, uint32_t slot,
         cr = c->cuLaunchKernel(c->fn.qw_embed_prompt, P, 1, 1, 256, 1, 1, 0, g->stream, p, NULL);
     }
 
-    CUdeviceptr sk = store_kv ? g->b_dec_sk.ptr : 0;
-    CUdeviceptr sv = store_kv ? g->b_dec_sv.ptr : 0;
+    CUdeviceptr sk  = store_kv ? g->b_dec_sk.ptr  : 0;
+    CUdeviceptr sks = store_kv ? g->b_dec_sks.ptr : 0;
+    CUdeviceptr sv  = store_kv ? g->b_dec_sv.ptr  : 0;
+    CUdeviceptr svs = store_kv ? g->b_dec_svs.ptr : 0;
     CUdeviceptr fp = qm->f_buf.ptr;
 
     for (uint32_t l = 0; l < DL && cr == CUDA_SUCCESS; l++) {
@@ -765,8 +988,8 @@ static CUresult run_prefill_layers(pk_cu_qwen *g, uint32_t slot,
             uint32_t p_ = P, sl_ = slot, l_ = l, dl_ = DL, qh_ = QH, kh_ = KH, hd_ = HD;
             uint32_t mt_ = MT, pos0 = 0u, qno = L->qn, kno = L->kn;
             float e_ = eps;
-            void *p[20] = { &g->b_pf_q.ptr, &g->b_pf_k.ptr, &g->b_pf_v.ptr,
-                            &sk, &sv, &fp, &g->b_pf_cos.ptr, &g->b_pf_sin.ptr,
+            void *p[22] = { &g->b_pf_q.ptr, &g->b_pf_k.ptr, &g->b_pf_v.ptr,
+                            &sk, &sks, &sv, &svs, &fp, &g->b_pf_cos.ptr, &g->b_pf_sin.ptr,
                             &p_, &sl_, &l_, &dl_, &qh_, &kh_, &hd_, &mt_,
                             &pos0, &qno, &kno, &e_ };
             cr = c->cuLaunchKernel(c->fn.qw_prefill_kv_store, QH + KH, P, 1,
@@ -800,17 +1023,165 @@ static CUresult run_prefill_layers(pk_cu_qwen *g, uint32_t slot,
     return cr;
 }
 
-int pk_cu_qwen_prefill(pk_cu_qwen *g, uint32_t slot,
-                       const uint32_t *prompt, uint32_t P,
-                       const float *audio, uint32_t A,
-                       uint32_t *first_tok_out) {
-    if (!g || atomic_load(&g->c->lost) || !prompt || !first_tok_out || P == 0)
-        return -1;
-    if (slot >= g->dec_slots || P > g->dec_max_tokens)
-        return -1;
-    if (pk_cu_bind(g->c) != 0 || ensure_pf_ws(g, P, A, 1u) != 0)
-        return -1;
+static inline uint32_t enc_audio_tokens(uint32_t T) {
+    uint32_t r = (T % 100u + 1u) / 2u;
+    r = (r + 1u) / 2u;
+    r = (r + 1u) / 2u;
+    return r + (T / 100u) * 13u;
+}
 
+static inline CUresult launch_enc_ln(pk_cu_qwen *g, CUdeviceptr x, CUdeviceptr au, CUdeviceptr ad,
+                                     uint32_t T, uint32_t D, uint32_t w_off, uint32_t b_off, float eps) {
+    CUdeviceptr par = g->qm->f_buf.ptr, outf = x;
+    uint32_t mode = 1u; /* LayerNorm + PK_Q8 */
+    void *p[11] = { &x, &par, &outf, &au, &ad, &T, &D, &w_off, &b_off, &mode, &eps };
+    return g->c->cuLaunchKernel(g->c->fn.layernorm, T, 1, 1, 256, 1, 1, 0, g->stream, p, NULL);
+}
+
+static inline CUresult launch_enc_gemm(pk_cu_qwen *g, const cu_mat *mat,
+                                       CUdeviceptr au, CUdeviceptr ad, CUdeviceptr out,
+                                       uint32_t T, uint32_t bias_off, uint32_t flags) {
+    return pk_cu_launch_gemm(g->c, g->stream, g->qm->tier,
+                             g->qm->w_buf.ptr, g->qm->f_buf.ptr, au, ad,
+                             out, mat->R, mat->K, T, mat->R, mat->w_off, mat->ws_off, bias_off, flags);
+}
+
+static inline CUresult launch_quant_q8(pk_cu_qwen *g, CUdeviceptr x, CUdeviceptr au, CUdeviceptr ad,
+                                       uint32_t T, uint32_t N, uint32_t act) {
+    uint32_t grid = (T * (N / 32u) + 31u) / 32u;
+    void *p[6] = { &x, &au, &ad, &T, &N, &act };
+    return g->c->cuLaunchKernel(g->c->fn.quant_q8, grid, 1, 1, 256, 1, 1, 0, g->stream, p, NULL);
+}
+
+static CUresult run_encode_on_stream(pk_cu_qwen *g, const float *mel, uint32_t T, uint32_t C,
+                                     CUdeviceptr dst_audio) {
+    pk_cu_ctx         *c  = g->c;
+    const cu_qw_model *qm = g->qm;
+    const pk_model    *m  = qm->m;
+    const pk_qwenw    *w  = m->qwen;
+    const uint32_t Csub = w->sub_channels, M = m->n_mels, P = w->chunk_mels;
+    const uint32_t D = w->enc_d, FF = w->enc_ff, H = w->enc_heads, W = w->window;
+    const uint32_t F1 = (M + 1u) / 2u, F2 = (F1 + 1u) / 2u, F3 = (F2 + 1u) / 2u;
+    const uint32_t T1 = (P + 1u) / 2u, T2 = (T1 + 1u) / 2u, T3 = (T2 + 1u) / 2u;
+    const uint32_t out_n = F3 * Csub, nb_c = Csub / 32u;
+    const uint32_t A = enc_audio_tokens(T);
+    const float eps = w->ln_eps, scale = 1.0f / sqrtf(64.0f);
+
+    CUresult cr = c->cuMemcpyHtoDAsync(g->b_enc_mel.ptr, mel,
+                                       (size_t)C * P * M * sizeof(float), g->stream);
+    if (A == 0 || cr != CUDA_SUCCESS)
+        return cr;
+
+    CUdeviceptr fp = qm->f_buf.ptr;
+    uint32_t at = 0u;
+    for (uint32_t c0 = 0u; c0 < C && cr == CUDA_SUCCESS; c0 += QW_ENC_CG) {
+        uint32_t cg = (C - c0 < QW_ENC_CG) ? (C - c0) : QW_ENC_CG;
+        uint32_t n_frames = (c0 + cg < C) ? (cg * T3) : (A - at);
+
+        /* conv0 + bias + GELU + fused PK_Q8: [cg][P][M] -> s1u/s1d (3.55x smaller, fits L2!) */
+        {
+            CUdeviceptr in_p = g->b_enc_mel.ptr + (size_t)c0 * P * M * sizeof(float);
+            uint32_t b_ = cg, ti = P, fi = M, ch = Csub;
+            uint32_t wo = qm->enc_conv0_w, bo = qm->enc_conv0_b;
+            void *p[10] = { &in_p, &fp, &g->b_enc_s1u.ptr, &g->b_enc_s1d.ptr,
+                            &b_, &ti, &fi, &ch, &wo, &bo };
+            cr = c->cuLaunchKernel(c->fn.qw_conv0_gelu_q8, (Csub + 63u) / 64u, F1, cg * ((T1 + 3u) / 4u),
+                                   64, 1, 1, 0, g->stream, p, NULL);
+        }
+        /* im2col copy over pre-quantized s1u/s1d -> conv1 GEMM (bias + GELU) -> s2 */
+        if (cr == CUDA_SUCCESS) {
+            uint32_t b_ = cg, ti = T1, fi = F1, ch = Csub;
+            void *p[8] = { &g->b_enc_s1u.ptr, &g->b_enc_s1d.ptr,
+                           &g->b_enc_au.ptr, &g->b_enc_ad.ptr, &b_, &ti, &fi, &ch };
+            cr = c->cuLaunchKernel(c->fn.qw_im2col_copy_q8, 9u * ((nb_c + 15u) / 16u), F2, cg * T2,
+                                   128, 1, 1, 0, g->stream, p, NULL);
+        }
+        if (cr == CUDA_SUCCESS)
+            cr = launch_enc_gemm(g, &qm->enc_conv1, g->b_enc_au.ptr, g->b_enc_ad.ptr,
+                                 g->b_enc_s2.ptr, cg * T2 * F2, qm->enc_conv1_b, 1u | 16u);
+
+        /* im2col + Q8 on s2 -> conv2 GEMM (bias) -> s3 -> valid frames GELU+Q8 -> s3u/s3d */
+        if (cr == CUDA_SUCCESS) {
+            uint32_t b_ = cg, ti = T2, fi = F2, ch = Csub;
+            void *p[7] = { &g->b_enc_s2.ptr, &g->b_enc_au.ptr, &g->b_enc_ad.ptr, &b_, &ti, &fi, &ch };
+            cr = c->cuLaunchKernel(c->fn.qw_im2col_q8, 9u * ((nb_c + 15u) / 16u), F3, cg * T3,
+                                   128, 1, 1, 0, g->stream, p, NULL);
+        }
+        if (cr == CUDA_SUCCESS)
+            cr = launch_enc_gemm(g, &qm->enc_conv2, g->b_enc_au.ptr, g->b_enc_ad.ptr,
+                                 g->b_enc_s3.ptr, cg * T3 * F3, qm->enc_conv2_b, 1u);
+        if (cr == CUDA_SUCCESS && n_frames > 0u) {
+            CUdeviceptr dst_u = g->b_enc_s3u.ptr + (size_t)at * out_n;
+            CUdeviceptr dst_d = g->b_enc_s3d.ptr + (size_t)at * (out_n / 32u) * sizeof(float);
+            cr = launch_quant_q8(g, g->b_enc_s3.ptr, dst_u, dst_d, n_frames, out_n, 3u);
+        }
+        at += n_frames;
+    }
+
+    /* out linear projection (no bias) + chunk-periodic sinusoidal pos add */
+    if (cr == CUDA_SUCCESS)
+        cr = launch_enc_gemm(g, &qm->enc_out, g->b_enc_s3u.ptr, g->b_enc_s3d.ptr,
+                             g->b_enc_ex.ptr, A, 0u, 0u);
+    if (cr == CUDA_SUCCESS) {
+        uint32_t a_ = A, d_ = D, t3_ = T3, po = qm->enc_pos;
+        void *p[6] = { &g->b_enc_ex.ptr, &fp, &a_, &d_, &t3_, &po };
+        cr = c->cuLaunchKernel(c->fn.qw_enc_add_pos, A, 1, 1, 256, 1, 1, 0, g->stream, p, NULL);
+    }
+
+    /* ViT encoder stack */
+    for (uint32_t l = 0u; l < qm->enc_n_layers && cr == CUDA_SUCCESS; l++) {
+        const cu_qw_enc_layer *L = &qm->enc_layers[l];
+        cr = launch_enc_ln(g, g->b_enc_ex.ptr, g->b_enc_au.ptr, g->b_enc_ad.ptr, A, D, L->n1w, L->n1b, eps);
+        if (cr == CUDA_SUCCESS)
+            cr = launch_enc_gemm(g, &L->qkv, g->b_enc_au.ptr, g->b_enc_ad.ptr,
+                                 g->b_enc_qkv.ptr, A, L->qkv_b, 1u);
+        if (cr == CUDA_SUCCESS) {
+            CUdeviceptr pq = g->b_enc_qkv.ptr;
+            CUdeviceptr pk = pq + (size_t)D * sizeof(float);
+            CUdeviceptr pv = pq + (size_t)(2u * D) * sizeof(float);
+            CUdeviceptr out_unused = 0;
+            uint32_t a_ = A, d_ = D, sin_ = 3u * D, w_ = W;
+            float sc = scale;
+            void *p[11] = { &pq, &pk, &pv, &out_unused, &g->b_enc_au.ptr, &g->b_enc_ad.ptr,
+                            &a_, &d_, &sin_, &w_, &sc };
+            cr = c->cuLaunchKernel(c->fn.qw_enc_attn_tf32_dk64, H, (W + 15u) / 16u, (A + W - 1u) / W,
+                                   32, 1, 1, 0, g->stream, p, NULL);
+        }
+        if (cr == CUDA_SUCCESS)
+            cr = launch_enc_gemm(g, &L->o, g->b_enc_au.ptr, g->b_enc_ad.ptr,
+                                 g->b_enc_ex.ptr, A, L->ob, 1u | 2u);
+
+        if (cr == CUDA_SUCCESS)
+            cr = launch_enc_ln(g, g->b_enc_ex.ptr, g->b_enc_au.ptr, g->b_enc_ad.ptr, A, D, L->n2w, L->n2b, eps);
+        if (cr == CUDA_SUCCESS)
+            cr = launch_enc_gemm(g, &L->fc1, g->b_enc_au.ptr, g->b_enc_ad.ptr,
+                                 g->b_enc_qkv.ptr, A, L->fc1b, 1u);
+        if (cr == CUDA_SUCCESS)
+            cr = launch_quant_q8(g, g->b_enc_qkv.ptr, g->b_enc_au.ptr, g->b_enc_ad.ptr, A, FF, 3u);
+        if (cr == CUDA_SUCCESS)
+            cr = launch_enc_gemm(g, &L->fc2, g->b_enc_au.ptr, g->b_enc_ad.ptr,
+                                 g->b_enc_ex.ptr, A, L->fc2b, 1u | 2u);
+    }
+
+    /* Post-LayerNorm + 2-layer GELU projector -> directly into dst_audio (zero-copy!) */
+    if (cr == CUDA_SUCCESS)
+        cr = launch_enc_ln(g, g->b_enc_ex.ptr, g->b_enc_au.ptr, g->b_enc_ad.ptr, A, D,
+                           qm->enc_post_w, qm->enc_post_b, eps);
+    if (cr == CUDA_SUCCESS)
+        cr = launch_enc_gemm(g, &qm->enc_proj1, g->b_enc_au.ptr, g->b_enc_ad.ptr,
+                             g->b_enc_ex.ptr, A, qm->enc_proj1_b, 1u);
+    if (cr == CUDA_SUCCESS)
+        cr = launch_quant_q8(g, g->b_enc_ex.ptr, g->b_enc_au.ptr, g->b_enc_ad.ptr, A, D, 3u);
+    if (cr == CUDA_SUCCESS)
+        cr = launch_enc_gemm(g, &qm->enc_proj2, g->b_enc_au.ptr, g->b_enc_ad.ptr,
+                             dst_audio, A, qm->enc_proj2_b, 1u);
+    return cr;
+}
+
+static int finish_prefill(pk_cu_qwen *g, uint32_t slot,
+                          const uint32_t *prompt, uint32_t P,
+                          const float *audio, uint32_t A,
+                          uint32_t *first_tok_out) {
     pk_cu_ctx         *c  = g->c;
     const cu_qw_model *qm = g->qm;
     const pk_qwenw    *w  = qm->m->qwen;
@@ -840,20 +1211,51 @@ int pk_cu_qwen_prefill(pk_cu_qwen *g, uint32_t slot,
     return 0;
 }
 
-int pk_cu_qwen_align_pass(pk_cu_qwen *g,
-                          const uint32_t *prompt, uint32_t P,
-                          const float *audio, uint32_t A,
-                          const uint32_t *ts_pos, uint32_t n_ts,
-                          uint32_t *pred_out) {
-    if (!g || atomic_load(&g->c->lost) || !prompt || P == 0)
+int pk_cu_qwen_prefill(pk_cu_qwen *g, uint32_t slot,
+                       const uint32_t *prompt, uint32_t P,
+                       const float *audio, uint32_t A,
+                       uint32_t *first_tok_out) {
+    if (!g || atomic_load(&g->c->lost) || !prompt || !first_tok_out || P == 0)
         return -1;
-    if (n_ts == 0)
-        return 0;
-    if (!ts_pos || !pred_out)
+    if (slot >= g->dec_slots || P > g->dec_max_tokens)
         return -1;
-    if (pk_cu_bind(g->c) != 0 || ensure_pf_ws(g, P, A, n_ts) != 0)
+    if (pk_cu_bind(g->c) != 0 || ensure_pf_ws(g, P, A, 1u) != 0)
+        return -1;
+    return finish_prefill(g, slot, prompt, P, audio, A, first_tok_out);
+}
+
+int pk_cu_qwen_encode_prefill(pk_cu_qwen *g, uint32_t slot,
+                              const float *mel, uint32_t T, uint32_t C,
+                              const uint32_t *prompt, uint32_t P,
+                              uint32_t *first_tok_out, double *enc_sec_out) {
+    if (!g || atomic_load(&g->c->lost) || !g->qm->has_enc
+        || !mel || T == 0 || C == 0 || !prompt || !first_tok_out || P == 0)
+        return -1;
+    if (T > C * g->qm->m->qwen->chunk_mels || slot >= g->dec_slots || P > g->dec_max_tokens)
+        return -1;
+    const uint32_t A = enc_audio_tokens(T);
+    if (pk_cu_bind(g->c) != 0 || ensure_pf_ws(g, P, A, 1u) != 0 || ensure_enc_ws(g, C, A) != 0)
         return -1;
 
+    const double t0 = enc_sec_out ? pk_os_now() : 0.0;
+    CUresult cr = run_encode_on_stream(g, mel, T, C, g->b_pf_audio.ptr);
+    if (cr != CUDA_SUCCESS) {
+        pk_cu_mark_lost(g->c, "CUDA Qwen audio encoder failed");
+        return -1;
+    }
+    if (enc_sec_out) {
+        if (pk_cu_stream_sync(g->c, g->stream) != 0)
+            return -1;
+        *enc_sec_out = pk_os_now() - t0;
+    }
+    return finish_prefill(g, slot, prompt, P, NULL, A, first_tok_out);
+}
+
+static int finish_align(pk_cu_qwen *g,
+                        const uint32_t *prompt, uint32_t P,
+                        const float *audio, uint32_t A,
+                        const uint32_t *ts_pos, uint32_t n_ts,
+                        uint32_t *pred_out) {
     pk_cu_ctx         *c  = g->c;
     const cu_qw_model *qm = g->qm;
     const pk_qwenw    *w  = qm->m->qwen;
@@ -887,6 +1289,53 @@ int pk_cu_qwen_align_pass(pk_cu_qwen *g,
     return 0;
 }
 
+int pk_cu_qwen_align_pass(pk_cu_qwen *g,
+                          const uint32_t *prompt, uint32_t P,
+                          const float *audio, uint32_t A,
+                          const uint32_t *ts_pos, uint32_t n_ts,
+                          uint32_t *pred_out) {
+    if (!g || atomic_load(&g->c->lost) || !prompt || P == 0)
+        return -1;
+    if (n_ts == 0)
+        return 0;
+    if (!ts_pos || !pred_out)
+        return -1;
+    if (pk_cu_bind(g->c) != 0 || ensure_pf_ws(g, P, A, n_ts) != 0)
+        return -1;
+    return finish_align(g, prompt, P, audio, A, ts_pos, n_ts, pred_out);
+}
+
+int pk_cu_qwen_encode_align(pk_cu_qwen *g,
+                            const float *mel, uint32_t T, uint32_t C,
+                            const uint32_t *prompt, uint32_t P,
+                            const uint32_t *ts_pos, uint32_t n_ts,
+                            uint32_t *pred_out, double *enc_sec_out) {
+    if (enc_sec_out) *enc_sec_out = 0.0;
+    if (!g || atomic_load(&g->c->lost) || !g->qm->has_enc
+        || !mel || T == 0 || C == 0 || !prompt || P == 0)
+        return -1;
+    if (n_ts == 0)
+        return 0;
+    if (!ts_pos || !pred_out || T > C * g->qm->m->qwen->chunk_mels)
+        return -1;
+    const uint32_t A = enc_audio_tokens(T);
+    if (pk_cu_bind(g->c) != 0 || ensure_pf_ws(g, P, A, n_ts) != 0 || ensure_enc_ws(g, C, A) != 0)
+        return -1;
+
+    const double t0 = enc_sec_out ? pk_os_now() : 0.0;
+    CUresult cr = run_encode_on_stream(g, mel, T, C, g->b_pf_audio.ptr);
+    if (cr != CUDA_SUCCESS) {
+        pk_cu_mark_lost(g->c, "CUDA Qwen aligner audio encoder failed");
+        return -1;
+    }
+    if (enc_sec_out) {
+        if (pk_cu_stream_sync(g->c, g->stream) != 0)
+            return -1;
+        *enc_sec_out = pk_os_now() - t0;
+    }
+    return finish_align(g, prompt, P, NULL, A, ts_pos, n_ts, pred_out);
+}
+
 static CUresult record_dec_step(pk_cu_qwen *g, uint32_t n_run) {
     pk_cu_ctx         *c  = g->c;
     const cu_qw_model *qm = g->qm;
@@ -913,6 +1362,11 @@ static CUresult record_dec_step(pk_cu_qwen *g, uint32_t n_run) {
         cr = c->cuLaunchKernel(c->fn.dec_embed_step, n_run, 1, 1, 256, 1, 1, 0, g->stream, p, NULL);
     }
 
+    const uint32_t sm = (uint32_t)(c->sm_count > 0 ? c->sm_count : 48);
+    const uint32_t base_ctas = KH * n_run;
+    uint32_t n_splits = (base_ctas < sm) ? ((sm + base_ctas - 1u) / base_ctas) : 1u;
+    if (n_splits > QW_DEC_MAX_SPLITS) n_splits = QW_DEC_MAX_SPLITS;
+
     for (uint32_t l = 0; l < DL && cr == CUDA_SUCCESS; l++) {
         const cu_qw_dec_layer *L = &qm->layers[l];
 
@@ -922,21 +1376,30 @@ static CUresult record_dec_step(pk_cu_qwen *g, uint32_t n_run) {
             uint32_t l_ = l, dl_ = DL, qh_ = QH, kh_ = KH, mt_ = MT;
             uint32_t qno = L->qn, kno = L->kn;
             float e_ = eps;
-            void *p[18] = { &g->b_dec_q.ptr, &g->b_dec_k.ptr, &g->b_dec_v.ptr,
-                            &g->b_dec_sk.ptr, &g->b_dec_sv.ptr, &fp,
+            void *p[20] = { &g->b_dec_q.ptr, &g->b_dec_k.ptr, &g->b_dec_v.ptr,
+                            &g->b_dec_sk.ptr, &g->b_dec_sks.ptr,
+                            &g->b_dec_sv.ptr, &g->b_dec_svs.ptr, &fp,
                             &g->b_dec_cos.ptr, &g->b_dec_sin.ptr, &d_slots, &d_pos,
                             &l_, &dl_, &qh_, &kh_, &mt_, &qno, &kno, &e_ };
             cr = c->cuLaunchKernel(c->fn.qw_dec_self_kv_store, QH + KH, n_run, 1,
                                    32, 1, 1, 0, g->stream, p, NULL);
         }
         if (cr == CUDA_SUCCESS) {
-            uint32_t l_ = l, dl_ = DL, qh_ = QH, kh_ = KH, mt_ = MT;
+            uint32_t l_ = l, dl_ = DL, qh_ = QH, kh_ = KH, mt_ = MT, ns_ = n_splits;
             float sc = scale;
-            void *p[13] = { &g->b_dec_q.ptr, &g->b_dec_sk.ptr, &g->b_dec_sv.ptr,
-                            &g->b_dec_au.ptr, &g->b_dec_ad.ptr,
-                            &d_slots, &d_pos, &l_, &dl_, &qh_, &kh_, &mt_, &sc };
-            cr = c->cuLaunchKernel(c->fn.qw_dec_self_attn_g2, KH, n_run, 1,
+            void *p[17] = { &g->b_dec_q.ptr,
+                            &g->b_dec_sk.ptr, &g->b_dec_sks.ptr,
+                            &g->b_dec_sv.ptr, &g->b_dec_svs.ptr,
+                            &g->b_dec_au.ptr, &g->b_dec_ad.ptr, &g->b_dec_part.ptr,
+                            &d_slots, &d_pos, &l_, &dl_, &qh_, &kh_, &mt_, &ns_, &sc };
+            cr = c->cuLaunchKernel(c->fn.qw_dec_self_attn_g2, KH, n_run, n_splits,
                                    256, 1, 1, 0, g->stream, p, NULL);
+        }
+        if (cr == CUDA_SUCCESS && n_splits > 1u) {
+            uint32_t qh_ = QH, ns_ = n_splits;
+            void *p[5] = { &g->b_dec_part.ptr, &g->b_dec_au.ptr, &g->b_dec_ad.ptr, &qh_, &ns_ };
+            cr = c->cuLaunchKernel(c->fn.qw_dec_self_attn_reduce, QH, n_run, 1,
+                                   32, 1, 1, 0, g->stream, p, NULL);
         }
         if (cr == CUDA_SUCCESS)
             cr = dec_launch_gemm(g, &L->o, g->b_dec_au.ptr, g->b_dec_ad.ptr, g->b_dec_h.ptr, n_run, 2u);

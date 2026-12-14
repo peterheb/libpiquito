@@ -25,7 +25,14 @@ BUNDLES = [
     (
         "sm80",
         "sm_80",
-        ["enc_ops.cu", "enc_attn.cu", "cohere_dec.cu", "gemm_q8_mma.cu", "qwen_dec.cu"],
+        [
+            "enc_ops.cu",
+            "enc_attn.cu",
+            "cohere_dec.cu",
+            "gemm_q8_mma.cu",
+            "qwen_dec.cu",
+            "qwen_enc.cu",
+        ],
     ),
 ]
 

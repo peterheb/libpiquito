@@ -734,6 +734,14 @@ int pk_gpu_qwen_info(const pk_gpu_qwen *g, pk_gpu_info *out) {
     return 0;
 }
 
+int pk_gpu_qwen_has_encoder(const pk_gpu_qwen *g) {
+    if (!g) return 0;
+#ifdef PK_CUDA
+    if (g->be == PK_GPU_BE_CUDA) return pk_cu_qwen_has_encoder((const pk_cu_qwen *)g->impl);
+#endif
+    return 0;
+}
+
 int pk_gpu_qwen_decode_setup(pk_gpu_qwen *g, uint32_t n_slots, uint32_t max_tokens) {
     if (!g) return -1;
 #ifdef PK_CUDA
@@ -762,6 +770,25 @@ int pk_gpu_qwen_prefill(pk_gpu_qwen *g, uint32_t slot,
     }
 #endif
     (void)slot; (void)prompt; (void)P; (void)audio; (void)A; (void)first_tok_out;
+    return -1;
+}
+
+int pk_gpu_qwen_encode_prefill(pk_gpu_qwen *g, uint32_t slot,
+                               const float *mel, uint32_t T, uint32_t C,
+                               const uint32_t *prompt, uint32_t P,
+                               uint32_t *first_tok_out, double *enc_sec_out) {
+    if (!g) return -1;
+#ifdef PK_CUDA
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const int r = pk_cu_qwen_encode_prefill((pk_cu_qwen *)g->impl, slot, mel, T, C,
+                                                prompt, P, first_tok_out, enc_sec_out);
+        pk_cu_leave();
+        return r;
+    }
+#endif
+    (void)slot; (void)mel; (void)T; (void)C; (void)prompt; (void)P;
+    (void)first_tok_out; (void)enc_sec_out;
     return -1;
 }
 
@@ -796,5 +823,25 @@ int pk_gpu_qwen_align_pass(pk_gpu_qwen *g,
     }
 #endif
     (void)prompt; (void)P; (void)audio; (void)A; (void)ts_pos; (void)n_ts; (void)pred_out;
+    return -1;
+}
+
+int pk_gpu_qwen_encode_align(pk_gpu_qwen *g,
+                             const float *mel, uint32_t T, uint32_t C,
+                             const uint32_t *prompt, uint32_t P,
+                             const uint32_t *ts_pos, uint32_t n_ts,
+                             uint32_t *pred_out, double *enc_sec_out) {
+    if (!g) return -1;
+#ifdef PK_CUDA
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const int r = pk_cu_qwen_encode_align((pk_cu_qwen *)g->impl, mel, T, C,
+                                              prompt, P, ts_pos, n_ts, pred_out, enc_sec_out);
+        pk_cu_leave();
+        return r;
+    }
+#endif
+    (void)mel; (void)T; (void)C; (void)prompt; (void)P;
+    (void)ts_pos; (void)n_ts; (void)pred_out; (void)enc_sec_out;
     return -1;
 }
