@@ -7,12 +7,12 @@ and the feed-forwards' 0.5 already folded in, in float64), written as a
 Core ML program with the Neural Engine's layout: activations [1][C][1][T],
 channels then time, so that every matrix is a 1x1 convolution and each
 normalization is over axis 1. The weights are rounded float64 to fp16, and
-the matrices then to int8, a scale an output channel, as pktito's files
+the matrices then to int8, a scale an output channel, as libpiquito's files
 have them (--fp16 keeps them fp16; --f32 keeps every weight float32, for
 checking the program itself on the CPU).
 
 The Neural Engine runs fixed shapes. The program takes one length by
-default, "f3072": 3072 feature frames (30.72 s), the length pktito's 30 s
+default, "f3072": 3072 feature frames (30.72 s), the length libpiquito's 30 s
 chunks fit, a multiple of 512 so that the encoder's frames are of 64 (on
 the M4 Pro 384 encoder frames take 71.1 ms where 375 take 75.4). --frames
 can give it several, as Core ML's enumerated shapes: the one function then
@@ -95,8 +95,8 @@ from coremltools.converters.mil import Builder as mb
 from coremltools.converters.mil.mil import get_new_symbol, types
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pktito_tools import canon, hf  # noqa: E402
-from pktito_tools.convert import sha256_file  # noqa: E402
+from piquito_tools import canon, hf  # noqa: E402
+from piquito_tools.convert import sha256_file  # noqa: E402
 
 
 def sub_lengths(T):
@@ -438,7 +438,7 @@ def main():
     )
     ap.add_argument(
         "--nemo-base",
-        help="a transformers checkpoint's base .nemo, as pktito-tools convert takes it",
+        help="a transformers checkpoint's base .nemo, as piquito-tools convert takes it",
     )
     ap.add_argument("out")
     ap.add_argument(
@@ -468,7 +468,7 @@ def main():
     )
     # int8 matrices by default: half the size (610 MB to 1.2 GB), faster (M1
     # iPad 253x to 232x, M4 Pro 335x to 302x), and within 2 errors of
-    # pktito's own engine on each set they were compared over, 3 of fp16's,
+    # libpiquito's own engine on each set they were compared over, 3 of fp16's,
     # though fp16 is ten times nearer float32 (dlogp -0.0024 to -0.024 on
     # LibriSpeech's 200; CLIMB.md, 2026-10-31)
     ap.add_argument(
@@ -496,7 +496,7 @@ def main():
     lengths = sorted(int(x) for x in args.frames.split(","))
     T, F, D = lengths[-1], a["n_mels"], a["d_model"]
     # the checkpoint, named as the converter names it in the .pkf's metadata:
-    # pktito takes this encoder only for a model file made from the same one
+    # libpiquito takes this encoder only for a model file made from the same one
     source = {
         "source_sha256": sha256_file(args.nemo),
         "source_file": os.path.basename(args.nemo),
@@ -551,10 +551,10 @@ def main():
                 inputs=inputs,
             )
             if not (args.fp16 or args.f32):
-                # the matrices, as pktito's files have them: the 1x1
+                # the matrices, as libpiquito's files have them: the 1x1
                 # convolutions, of 65536 weights and more; the subsampling's
                 # 3x3 taps and the depthwise convolutions' (9216, BatchNorm
-                # folded in) stay fp16, as pktito keeps them float. The
+                # folded in) stay fp16, as libpiquito keeps them float. The
                 # position and turn tables, multiplied in, are not weights.
                 # (A scale a block of 32 inputs is nearer fp16, dlogp -0.019,
                 # but half the speed on the Neural Engine: CLIMB.md.)

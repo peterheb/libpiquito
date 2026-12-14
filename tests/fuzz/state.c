@@ -1,7 +1,7 @@
 /* Fast structured fuzzing for the public state machines that sit around the
  * neural network.  Inputs are arbitrary, but generated segments and buffer
- * capacities obey the contracts in pktito.h. */
-#include "pktito.h"
+ * capacities obey the contracts in piquito.h. */
+#include "piquito.h"
 #include "segment.h"
 
 #include "fuzz.h"

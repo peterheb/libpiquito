@@ -1,7 +1,6 @@
 *.o
 *.d
 /build.opts
-/pktito
 /piquito-c
 /build/
 /models/
@@ -47,8 +46,8 @@ __pycache__/
 /tests/example.out
 /tests/segcheck
 /tests/rscheck
-/libpktito.a
-/tests/pktito-tsan
+/libpiquito.a
+/tests/piquito-c-tsan
 /tests/q8bench
 /tests/gemmbench
 /tests/spinbench
@@ -57,9 +56,9 @@ CLAUDE.local.md
 /tests/pathcheck-*/
 /tests/streamcheck
 /tests/streamcheck-*
-/libpktito.so
-/libpktito.dylib
-/libpktito.dll
+/libpiquito.so
+/libpiquito.dylib
+/libpiquito.dll
 /examples/go/transcribe
 /examples/go/transcribe.exe
 /examples/rust/target/

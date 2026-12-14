@@ -78,7 +78,7 @@ const pk_kernels *const pk_kernels_built[] = {
  * once a process, where a piquito-c run on the M4 mini had run neon-i8mm's
  * eleven times, ten at once on its first job's threads
  * (backend/neon-dp/CLIMB.md, 2026-11-07); a thread that asks while another
- * makes it waits for that one's. A PKTITO_KERNELS that cannot be had is
+ * makes it waits for that one's. A PIQUITO_KERNELS that cannot be had is
  * reported by pk_model_load; a kernel called without a model loaded first
  * takes the CPU's choice instead. */
 static _Atomic(const pk_kernels *) g_in_use;
@@ -230,7 +230,7 @@ static int probe_core(void *arg, int i, int n) {
  * (CLIMB.md, 2026-11-08). */
 #define PK_PROBE_FASTER 0.97
 
-/* The pick without PKTITO_KERNELS: the first backend whose needs the CPU
+/* The pick without PIQUITO_KERNELS: the first backend whose needs the CPU
  * meets, and where that one competes, the fastest of it and the
  * competitors after it, by the median of the threads' ratios, where it is
  * 3% the faster than the first that does not; that one otherwise. */
@@ -285,7 +285,7 @@ static const pk_kernels *choose(void) {
 }
 
 const pk_kernels *pk_kernels_pick(char *why, size_t whylen) {
-    const char *want = getenv("PKTITO_KERNELS");
+    const char *want = getenv("PIQUITO_KERNELS");
     const pk_kernels *kept = atomic_load_explicit(&g_in_use, memory_order_acquire);
     if (kept && !(want && *want))
         return kept;
@@ -305,12 +305,12 @@ const pk_kernels *pk_kernels_pick(char *why, size_t whylen) {
         if (!lack)
             return keep(*k);
         if (why && whylen)
-            snprintf(why, whylen, "PKTITO_KERNELS=%s uses %s, which this CPU does not have",
+            snprintf(why, whylen, "PIQUITO_KERNELS=%s uses %s, which this CPU does not have",
                      want, lack);
         return NULL;
     }
     if (why && whylen)
-        snprintf(why, whylen, "PKTITO_KERNELS=%s is not among this build's backends", want);
+        snprintf(why, whylen, "PIQUITO_KERNELS=%s is not among this build's backends", want);
     return NULL;
 }
 
@@ -319,7 +319,7 @@ static const pk_kernels *k(void) {
     if (t)
         return t;
     t = pk_kernels_pick(NULL, 0);
-    /* a PKTITO_KERNELS that cannot be had: the CPU's choice; ref, last,
+    /* a PIQUITO_KERNELS that cannot be had: the CPU's choice; ref, last,
      * needs nothing, so the loop ends */
     for (const pk_kernels *const *b = pk_kernels_built; !t; b++)
         if (!pk_os_cpu_lacks((*b)->needs))

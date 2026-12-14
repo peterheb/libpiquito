@@ -2,14 +2,14 @@
 //! line for line, a WAV or AIFF file to its transcript, cut at its silences
 //! when it is long.
 //!
-//!     make libpktito.a
+//!     make libpiquito.a
 //!     cd examples/rust && cargo run --release -- ../../models/parakeet-tdt-0.6b-v2.pkf talk.wav
 //!
 //! prints each chunk as "start end text", the times in seconds. A 16 kHz file
 //! only, as there; a third argument is an NPU's encoder, as there. build.rs
-//! links libpktito.a, the archive at the top of the tree (or the one in
-//! PKTITO_LIB_DIR), so the program is one binary that needs nothing beside it
-//! but the model. No crate: the declarations below are core/pktito.h's and
+//! links libpiquito.a, the archive at the top of the tree (or the one in
+//! PIQUITO_LIB_DIR), so the program is one binary that needs nothing beside it
+//! but the model. No crate: the declarations below are core/piquito.h's and
 //! core/wav.h's, written out by hand, and nothing checks them against the
 //! headers - a type written wrong here is undefined behaviour there. A
 //! binding to keep would have bindgen write them.
@@ -36,7 +36,7 @@ struct PkVad([u8; 0]);
 #[repr(C)]
 struct PkWav([u8; 0]);
 
-// GPU acceleration status & introspection (core/pktito.h: pk_gpu_info).
+// GPU acceleration status & introspection (core/piquito.h: pk_gpu_info).
 // Exposed here for callers (CLI, server, GUI About dialog) querying whether
 // opportunistic Vulkan GPU acceleration was adopted or declined.
 #[repr(C)]

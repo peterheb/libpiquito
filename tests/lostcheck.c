@@ -12,11 +12,11 @@
  *   - or, in a build with CUDA and Vulkan, on Vulkan: past CUDA's last
  *     reopening the GPU is Vulkan's (gpu/gpu.c), and the check ends there,
  *     the next transcriber a whole transcript from Vulkan.
- * The loss is PKTITO_GPU_STALL's: set to n it gives up on the nth wait the
+ * The loss is PIQUITO_GPU_STALL's: set to n it gives up on the nth wait the
  * process has made with it set, so set for one run at a time, the nth
  * loss is asked for with n. A build or a machine without a GPU path, and a
  * model its GPU has no room for, are a line and a pass. */
-#include "pktito.h"
+#include "piquito.h"
 #include "wav.h"
 
 #include <stdio.h>
@@ -30,12 +30,12 @@ static void stall(int n) {
     char v[16];
     snprintf(v, sizeof v, "%d", n);
 #ifdef _WIN32
-    _putenv_s("PKTITO_GPU_STALL", n ? v : "");
+    _putenv_s("PIQUITO_GPU_STALL", n ? v : "");
 #else
     if (n)
-        setenv("PKTITO_GPU_STALL", v, 1);
+        setenv("PIQUITO_GPU_STALL", v, 1);
     else
-        unsetenv("PKTITO_GPU_STALL");
+        unsetenv("PIQUITO_GPU_STALL");
 #endif
 }
 

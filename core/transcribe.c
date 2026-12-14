@@ -1,5 +1,5 @@
 /* pk_asr_transcribe: a recording of any length to its transcript, with the
- * whole of the processing pktito does for one - the high-level path, beside
+ * whole of the processing libpiquito does for one - the high-level path, beside
  * pk_asr_run's transcript = f(x). In order:
  *
  *   1. Silero's VAD over the recording (pk_vad_probs_on, its encoder over
@@ -48,14 +48,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The retry, from pktito-app's transcribe.rs, where it was measured
+/* The retry, from the Piquito app's transcribe.rs, where it was measured
  * (2026-10-26). The model now and then writes nothing for speech it plainly
  * hears: v2 gave nothing for the first chunk of AliceBench's chapters 8
  * and 10 (0.897-28.112 s, 0.929-28.32 s), and kept only "This is a
  * LibriVox recording" of the first chunk of chapters 2, 7, 9 and 12. At
  * every frame its search visited, blank beat the next word (by 0.02 logits
  * at the closest), and NeMo 3.0's own float32 transcription of chapter 8's
- * chunk is empty too: the model's failure, not pktito's. v3 dropped chapter
+ * chunk is empty too: the model's failure, not libpiquito's. v3 dropped chapter
  * 5's closing chunk, chapter 1's closing credits, a title in chapter 5 and
  * a line of chapter 10. Each stretch, heard again on its own, gives its
  * words; LibriSpeech's long40 and long300 had no such stretch with either

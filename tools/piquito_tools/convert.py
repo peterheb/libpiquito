@@ -1,8 +1,8 @@
 """A Parakeet TDT .nemo and Silero's silero_vad.onnx to one .pkf.
 
-    pktito-tools convert parakeet-tdt-0.6b-v2.nemo silero_vad.onnx out.pkf
+    piquito-tools convert parakeet-tdt-0.6b-v2.nemo silero_vad.onnx out.pkf
 
-The numbers come from canon.py (the checkpoint's tensors under pktito's
+The numbers come from canon.py (the checkpoint's tensors under libpiquito's
 names, with its exact folds) and silero.py (the VAD's, in vadito's
 layout); this lays them out as core/pkf.h says and rounds the matrices:
 
@@ -16,7 +16,7 @@ layout); this lays them out as core/pkf.h says and rounds the matrices:
     (vadito's README, "Why fp32").
 
 Two layouts differ from NeMo's for the engine's sake, both permutations:
-sub.out's inputs are frequency-major (pktito keeps the subsampling's
+sub.out's inputs are frequency-major (libpiquito keeps the subsampling's
 activations channel-last), and joint.out has zero rows to a multiple of 16.
 
 The metadata says what the file was made from and what may be done with
@@ -191,7 +191,9 @@ def convert(src, vad_src, dst, log=print, base=None, repo=None):
             % (len(sp.pieces), a["vocab"])
         )
     if 6 in sp.types:
-        raise ValueError("the tokenizer has byte pieces, which pktito does not decode")
+        raise ValueError(
+            "the tokenizer has byte pieces, which libpiquito does not decode"
+        )
     if isinstance(nm, hf.HF):
         nm.check_tokenizer(sp.pieces)
     log("  read %s: %d tensors" % (os.path.basename(src), len(nm.state)))
@@ -246,7 +248,7 @@ def convert(src, vad_src, dst, log=print, base=None, repo=None):
             "%s by %s, https://huggingface.co/%s, post-trained from %s by NVIDIA, "
             "https://huggingface.co/nvidia/%s, both licensed CC-BY-4.0 "
             "(creativecommons.org/licenses/by/4.0). This file holds its weights "
-            "rounded to int8 and rearranged by pktito-tools, its mel filterbank "
+            "rounded to int8 and rearranged by piquito-tools, its mel filterbank "
             "and tokenizer the base's." % (name, owner, repo, bname, bname)
         )
     else:
@@ -254,7 +256,7 @@ def convert(src, vad_src, dst, log=print, base=None, repo=None):
         meta["notice"] = (
             "%s by NVIDIA, https://huggingface.co/nvidia/%s, licensed CC-BY-4.0 "
             "(creativecommons.org/licenses/by/4.0). This file holds its weights "
-            "rounded to int8 and rearranged by pktito-tools." % (name, name)
+            "rounded to int8 and rearranged by piquito-tools." % (name, name)
         )
     langs = card_languages(card)
     if langs:
@@ -271,7 +273,7 @@ def convert(src, vad_src, dst, log=print, base=None, repo=None):
         "blocks of 32 (encoder) or a row (decoder, joint)"
     )
     sha = git_sha()
-    meta["converter"] = "pktito-tools %s%s" % (__version__, " " + sha if sha else "")
+    meta["converter"] = "piquito-tools %s%s" % (__version__, " " + sha if sha else "")
     meta["converted"] = datetime.date.today().isoformat()
     meta["pktito_min"] = "0.1.0"
 

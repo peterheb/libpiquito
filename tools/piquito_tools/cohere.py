@@ -1,6 +1,6 @@
 """Cohere Transcribe 2's checkpoint and Silero's silero_vad.onnx to one .pkf.
 
-    pktito-tools cohere cohere-transcribe-2.0-nano/ silero_vad.onnx out.pkf
+    piquito-tools cohere cohere-transcribe-2.0-nano/ silero_vad.onnx out.pkf
 
 The directory is the HuggingFace repository's: model.safetensors (bfloat16,
 under the names of Cohere's own training code, which transformers' loader
@@ -334,7 +334,7 @@ def pack(ck, cfg, fe, tok, gen, pc, atok, f32=()):
     """A checkpoint's tensors (ck: names(), get(name), shape(name)) and its
     configuration, the JSON files' contents, as the file's: the Layout with
     its tensors, the params, the pieces and their types, and the names of
-    the checkpoint's tensors that were read. tools/pktito_tools/tiny.py
+    the checkpoint's tensors that were read. tools/piquito_tools/tiny.py
     calls this with a checkpoint of its own making."""
     ec, dc = cfg["encoder_config"], cfg["decoder_config"]
     used = set()
@@ -389,7 +389,7 @@ def pack(ck, cfg, fe, tok, gen, pc, atok, f32=()):
         L.mat("sub.pw%d.w" % i, g(pre + "conv.%d.weight" % pw).reshape(C, C), "sub")
         L.f32("sub.pw%d.b" % i, g(pre + "conv.%d.bias" % pw))
     # the checkpoint's column c*Fq + f, Fq = M/8 frequencies, becomes f*C + c:
-    # pktito keeps the subsampling's activations channel-last
+    # libpiquito keeps the subsampling's activations channel-last
     Fq = M // 8
     w = g(pre + "out.weight").reshape(D, C, Fq).transpose(0, 2, 1).reshape(D, Fq * C)
     L.mat("sub.out.w", w, "sub")
@@ -592,7 +592,7 @@ def convert(src, vad_src, dst, f32=(), log=print):
     meta["notice"] = (
         "%s by Cohere and Cohere Labs, https://huggingface.co/%s, licensed "
         "Apache-2.0 (www.apache.org/licenses/LICENSE-2.0). This file holds its "
-        "weights rounded to int8 and rearranged by pktito-tools, a change to "
+        "weights rounded to int8 and rearranged by piquito-tools, a change to "
         "the original under section 4(b) of that licence." % (name, repo)
     )
     meta["languages"] = ",".join(pc["prompt_slots"]["language"]["values"])
@@ -610,10 +610,10 @@ def convert(src, vad_src, dst, f32=(), log=print):
         % ("; " + kept if kept else "")
     )
     sha = git_sha()
-    meta["converter"] = "pktito-tools %s%s" % (__version__, " " + sha if sha else "")
+    meta["converter"] = "piquito-tools %s%s" % (__version__, " " + sha if sha else "")
     meta["converted"] = datetime.date.today().isoformat()
     # the first release that reads the file as it is written here: this
-    # one, a pre-release as its release (core/pktito.h, PKTITO_VERSION)
+    # one, a pre-release as its release (core/piquito.h, PIQUITO_VERSION)
     meta["pktito_min"] = __version__.split("-")[0]
 
     vocab = pkf.vocab_blob(file_pieces(pcs, types), types, "")

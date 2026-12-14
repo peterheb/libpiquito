@@ -4,29 +4,29 @@ The library from the outside. transcribe.c is a whole program against it in
 a page: a WAV or AIFF file to its transcript, cut at its silences. The others
 are the same program in another language, and print what it prints:
 
-|        |                      | through      | links        | needs                            |
-| ------ | -------------------- | ------------ | ------------ | -------------------------------- |
-| C      | transcribe.c         |              | libpktito.a  | `make examples/transcribe`       |
-| Python | python/transcribe.py | ctypes       | libpktito.so | Python 3.8, its standard library |
-| Go     | go/main.go           | cgo          | libpktito.a  | Go 1.21 and a C compiler         |
-| Rust   | rust/src/main.rs     | `extern "C"` | libpktito.a  | Rust 1.73, no crates             |
-| Node   | node/transcribe.mjs  | koffi 3      | libpktito.so | Node, and `npm install` there    |
+|        |                      | through      | links         | needs                            |
+| ------ | -------------------- | ------------ | ------------- | -------------------------------- |
+| C      | transcribe.c         |              | libpiquito.a  | `make examples/transcribe`       |
+| Python | python/transcribe.py | ctypes       | libpiquito.so | Python 3.8, its standard library |
+| Go     | go/main.go           | cgo          | libpiquito.a  | Go 1.21 and a C compiler         |
+| Rust   | rust/src/main.rs     | `extern "C"` | libpiquito.a  | Rust 1.73, no crates             |
+| Node   | node/transcribe.mjs  | koffi 3      | libpiquito.so | Node, and `npm install` there    |
 
-Go and Rust link the archive, `make libpktito.a`, into one binary that needs
+Go and Rust link the archive, `make libpiquito.a`, into one binary that needs
 nothing beside it but the model, as ./piquito-c does. cargo relinks for a
 new archive (rust/build.rs says it's an input); `go build` relinks for
-Go's own files alone, so after a new libpktito.a its binary is deleted
+Go's own files alone, so after a new libpiquito.a its binary is deleted
 first (go/transcribe, transcribe.exe on Windows), as check.sh does. Python and Node can
 only load a shared library: `make shared` builds it,
-libpktito.so, libpktito.dylib on macOS, libpktito.dll on Windows (MSYS2, as
+libpiquito.so, libpiquito.dylib on macOS, libpiquito.dll on Windows (MSYS2, as
 for the CLI, with winpthreads in it, so it needs nothing beside it), and an
-example finds it at the top of the tree, or where PKTITO_LIB says. npm 11
+example finds it at the top of the tree, or where PIQUITO_LIB says. npm 11
 holds koffi's install script for approval; it only builds koffi from
 source where no prebuilt package (`@koromix/koffi-<system>`) fits, and the
 example runs without it.
 
 These are examples of the wiring, not packages: nothing here is published
-or versioned, and none is a binding kept to core/pktito.h. Each declares the
+or versioned, and none is a binding kept to core/piquito.h. Each declares the
 functions it calls; a program of yours declares the ones it calls the same
 way. What every one has to get right:
 
@@ -39,7 +39,7 @@ way. What every one has to get right:
   `pk_wav *` are held and handed back, never looked into, and freed with
   their own `pk_*_free`, or `pk_wav_close`.
 - **Memory is the caller's.** The library fills the arrays it is given,
-  at the sizes pktito.h states: samples, probabilities, segments, chunks,
+  at the sizes piquito.h states: samples, probabilities, segments, chunks,
   text. What `pk_asr_run` heard (its text, words and tokens) is the
   transcriber's, and lasts until its next call. `pk_asr_run_chunks`, which takes a recording's
   chunks at once and runs each one's decoder beside the next one's
@@ -83,7 +83,7 @@ and prints the commands that fetch them. On a Mac, with Apple's Command
 Line Tools and nothing else:
 
 ```sh
-make ANE=1 piquito-c libpktito.a shared examples/transcribe
+make ANE=1 piquito-c libpiquito.a shared examples/transcribe
 ./piquito-c models          # then the lines it prints, in models/
 ./examples/transcribe models/parakeet-tdt-0.6b-v2-slim.pkf talk.wav models/parakeet-tdt-0.6b-v2-encoder.mlmodelc
 python3 examples/python/transcribe.py models/parakeet-tdt-0.6b-v2-slim.pkf talk.wav models/parakeet-tdt-0.6b-v2-encoder.mlmodelc
@@ -92,7 +92,7 @@ python3 examples/python/transcribe.py models/parakeet-tdt-0.6b-v2-slim.pkf talk.
 and the same three arguments for the others. What differs from the CPU's:
 
 - **Linking.** On Linux, the default Vulkan build (`VULKAN=1`) loads
-  `libvulkan.so.1` through `dlopen`, so static links of `libpktito.a` link
+  `libvulkan.so.1` through `dlopen`, so static links of `libpiquito.a` link
   `-ldl` (`go/main.go` includes `#cgo linux LDFLAGS: -ldl`, and
   `rust/build.rs` reads `VULKAN=1` from `build.opts`). Windows loads
   System32's `vulkan-1.dll` with `LoadLibraryExW` from `kernel32` and needs
@@ -113,8 +113,8 @@ and the same three arguments for the others. What differs from the CPU's:
   minute takes 0.3 s.
 - **A slim model without its encoder** runs nothing: `pk_asr_run`
   returns -1, and each example says so.
-- **A build without ANE=1** refuses the encoder ("this pktito was built
-  without ANE=1") and the slim file ("a slim model file, whose encoder is
+- **A build without ANE=1** refuses the encoder ("this libpiquito was
+  built without ANE=1") and the slim file ("a slim model file, whose encoder is
   an NPU's").
 
 `make check-ffi ANE=1 MODEL=models/parakeet-tdt-0.6b-v2-slim.pkf
@@ -129,7 +129,7 @@ headers in ~/qairt and QNN's four files at the top of the tree, as the
 AGENT_NOTES.md's lines put them ("The Neural Engine and NPUs"):
 
 ```sh
-make QNN=1 QNN_SDK=~/qairt/2.51.0.260929 piquito-c libpktito.a shared examples/transcribe
+make QNN=1 QNN_SDK=~/qairt/2.51.0.260929 piquito-c libpiquito.a shared examples/transcribe
 ./piquito-c models          # then the lines it prints, in models/
 python examples/python/transcribe.py models/parakeet-tdt-0.6b-v2-slim.pkf talk.wav models/parakeet-tdt-0.6b-v2-x1e80100.qnn
 PATH=$PWD:$PATH ./examples/transcribe models/parakeet-tdt-0.6b-v2-slim.pkf talk.wav models/parakeet-tdt-0.6b-v2-x1e80100.qnn
@@ -139,8 +139,8 @@ What differs from the Mac's:
 
 - **QNN's files.** The library loads QnnHtp.dll from beside the file its
   code is in, and QnnHtp.dll the stub, skel and .cat from beside itself.
-  For Python and Node that file is libpktito.dll, at the top of the tree
-  with QNN's four. C, Go and Rust link libpktito.a into a program of
+  For Python and Node that file is libpiquito.dll, at the top of the tree
+  with QNN's four. C, Go and Rust link libpiquito.a into a program of
   their own, in examples/, examples/go and examples/rust/target/release,
   which finds them on PATH: the top of the tree on it, as above, or a
   folder that holds the four. So does what `go run` and `cargo run` build

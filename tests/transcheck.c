@@ -8,7 +8,7 @@
  * pk_asr_transcribe's chunks, and a chunk put back empty its retries one at
  * a time; the VAD over a pool gives one thread's probabilities, and
  * pk_asr_vad and pk_asr_speech pk_vad_probs' and pk_segments'; the retry's
- * own parts as pktito-app's transcribe.rs tested them, where they came
+ * own parts as the Piquito app's transcribe.rs tested them, where they came
  * from; and the seam's and the retry level's, on tokens and samples built
  * for them. Includes core/transcribe.c, for its static parts. */
 #include "../core/transcribe.c"

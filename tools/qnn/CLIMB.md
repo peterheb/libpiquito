@@ -1940,3 +1940,13 @@ console after its link dropped the scripted ones: exit 0 and the value
 both times, read off the console, the transcript not pulled from the
 phone. The X2 Elite's five were run again with their outputs kept, two
 runs each, after the first runs there were not recorded.
+
+## 2026-12-14 — pktito is now Piquito (a note)
+
+The project is Piquito from 1.0, and the library libpiquito: its header is
+core/piquito.h, its archive libpiquito.a, its converter
+tools/piquito-tools, and every environment variable's prefix `PIQUITO_`
+(PKTITO_QNN_CACHE is PIQUITO_QNN_CACHE, and the other QNN variables
+likewise). The records above keep the names they were written under. A
+graph file keeps its magic, "pktito-qnn-graph 2" or "pktito-qnn-cohere 1",
+which the graphs the app downloads carry.

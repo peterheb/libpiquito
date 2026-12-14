@@ -1101,7 +1101,7 @@ int pk_vk_asr_encode_batch(pk_vk_asr *g, uint32_t B, const float *const *feats,
     }
     if (run_part(g, cmd, am->n_layers - part_first, Ttot, &spent, &longest) != 0)
         return -1;
-    if (pk_env_on("PKTITO_GPU_PROFILE")) {
+    if (pk_env_on("PIQUITO_GPU_PROFILE")) {
         fprintf(stderr, "vk batch B=%u T3_max=%u (tier %d): %.2f ms (%.2f ms/chunk) in %u submission%s, the longest %.2f ms\n",
                 B, T3_max, tier, spent * 1000.0, spent * 1000.0 / (double)B, parts, parts == 1u ? "" : "s",
                 longest * 1000.0);

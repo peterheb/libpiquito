@@ -30,7 +30,7 @@
  *
  * A word's units are those the set counts: a Chinese character, a kana
  * or a Hangul syllable each, else a run of other letters and digits. */
-#include "pktito.h"
+#include "piquito.h"
 
 #include <stdint.h>
 #include <stdlib.h>

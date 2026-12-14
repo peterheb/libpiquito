@@ -1,6 +1,6 @@
 # Every device we know of, as its platform describes it, and the edition of
 # each model in models.json that it runs: models.json's fit and choose, as
-# core/editions.c and pktito-app's editions.rs compute them, and both test
+# core/editions.c and the Piquito app's editions.rs compute them, and both test
 # suites read this file (tests/editioncheck here). A line is a description,
 # the system (Rust's std::env::consts::OS), its version as major.minor
 # (Android's SDK level, 0), QNN's name for its NPU (- for none), then an

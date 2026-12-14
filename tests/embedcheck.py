@@ -6,7 +6,7 @@
 UPSTREAM is a checkout of github.com/PalabraAI/redimnet2 at v1.0.0 (its
 redimnet2/ package is imported from there), and the Python has torch. The
 reference is ReDimNet2Wrap built from the .pkf's own model_config and
-weights (tools/pktito_tools/redimnet2.py, read_state: a q8 kernel expanded
+weights (tools/piquito_tools/redimnet2.py, read_state: a q8 kernel expanded
 to float32 as the engine expands it), so the two run the same numbers and
 differ only in arithmetic: float32 both, in different orders, with
 different exp, log and tanh. Each clip is a 16 kHz mono WAV, embedded by
@@ -30,7 +30,7 @@ import numpy as np
 sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools")
 )
-from pktito_tools import redimnet2  # noqa: E402
+from piquito_tools import redimnet2  # noqa: E402
 
 
 def read_wav(path):

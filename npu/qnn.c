@@ -84,8 +84,8 @@ struct pk_qnn {
     uint32_t layers;             /* the encoder's layers it runs: all, but for checking */
     uint32_t n_out;              /* 1 (Parakeet / no align) or 3 (Cohere with align taps) */
     int is_cohere;               /* 1 for Cohere Transcribe 2, 0 for Parakeet */
-    int other;                   /* compiled for another chip (PKTITO_QNN_TARGET): kept, not run */
-    char chip[32];               /* the NPU its graph is for, in PKTITO_QNN_TARGET's words; "" where QNN names none */
+    int other;                   /* compiled for another chip (PIQUITO_QNN_TARGET): kept, not run */
+    char chip[32];               /* the NPU its graph is for, in PIQUITO_QNN_TARGET's words; "" where QNN names none */
     Qnn_Tensor_t in[5], out[PK_QNN_MAX_OUT]; /* mel, masks, keys' bias; x[, hc, hb] */
     float *buf[5], *x[PK_QNN_MAX_OUT];       /* their data */
     QnnHtpDevice_PerfInfrastructure_t *perf; /* the HTP's clocks, voted for (vote) */
@@ -146,7 +146,7 @@ static void own_io(pk_qnn *e) {
  * for err - the first is often the cause and the last QNN's summary
  * ("Request feature arch with value 79 unsupported", then "Failed to
  * create context from binary", for a V79's graph on a V73) - and every
- * message at PKTITO_QNN_LOG's level or below on stderr (1 errors, 2
+ * message at PIQUITO_QNN_LOG's level or below on stderr (1 errors, 2
  * warnings, 3 info, 4 verbose, 5 debug). A thread's own: two
  * transcribers' QNN calls, or the chip asked beside a transcription, each
  * keep theirs */
@@ -167,7 +167,7 @@ static void log_cb(const char *fmt, QnnLog_Level_t level, uint64_t ts, va_list a
         memcpy(last_error + n, line, k);
         last_error[n + k] = 0;
     }
-    if ((int)level <= pk_env_int("PKTITO_QNN_LOG", 0))
+    if ((int)level <= pk_env_int("PIQUITO_QNN_LOG", 0))
         fprintf(stderr, "qnn: %s%s", line, line[0] && line[strlen(line) - 1] == '\n' ? "" : "\n");
 }
 
@@ -180,17 +180,17 @@ static int fail(char *err, size_t errlen, const char *what, Qnn_ErrorHandle_t e)
 
 /* ---------------------------------------------------------- profiling --- */
 
-/* PKTITO_QNN_PROFILE=1: QNN's detailed profile of compiling the graph and
+/* PIQUITO_QNN_PROFILE=1: QNN's detailed profile of compiling the graph and
  * of each run, an event a line on stderr - "qnn-prof", its depth among the
  * events, its type, unit (1 us, 3 cycles), value and name - the ops named
  * for their block and type (op_name). (The HTP's own linting level crashed
  * the NPU's process on this graph: tools/qnn/CLIMB.md, 2026-11-02.)
- * PKTITO_QNN_PROFILE=optrace: the same, and the compile writes the graph's
+ * PIQUITO_QNN_PROFILE=optrace: the same, and the compile writes the graph's
  * schematic, encoder_schematic.bin in the working directory, from which
  * Qualcomm's qnn-profile-viewer lays out a chunk's ops in time, the chunk
  * run with qnn-net-run's optrace (tools/qnn/CLIMB.md, 2026-11-03) */
 static Qnn_ProfileHandle_t profile(const pk_qnn *e, int compile) {
-    const int v = pk_env_int("PKTITO_QNN_PROFILE", 0);       /* 1, or 2 for optrace (core/env.c) */
+    const int v = pk_env_int("PIQUITO_QNN_PROFILE", 0);       /* 1, or 2 for optrace (core/env.c) */
     Qnn_ProfileHandle_t p = NULL;
     if (v && e->q.profileCreate(e->backend, QNN_PROFILE_LEVEL_DETAILED, &p))
         p = NULL;
@@ -283,7 +283,7 @@ static char *name(build *b) {
 }
 
 /* an op's name: its block, its type and a number, which QNN's profile
- * reports it by (PKTITO_QNN_PROFILE) */
+ * reports it by (PIQUITO_QNN_PROFILE) */
 static char *op_name(build *b, const char *type) {
     char *s = keep(b, 48);
     if (s)
@@ -806,7 +806,7 @@ static int make_graph(pk_qnn *e, const pk_model *m, char *err, size_t errlen) {
     for (uint32_t i = 0; i < e->layers && !b.status; i++)
         x = layer(&b, m, &c, &m->layers[i], x, i + 1 == m->n_layers);
     if (e->layers < m->n_layers) {
-        /* the stream after fewer layers, for checking (PKTITO_QNN_LAYERS),
+        /* the stream after fewer layers, for checking (PIQUITO_QNN_LAYERS),
          * unscaled into the output */
         float *k = keep(&b, sizeof *k);
         if (k)
@@ -1089,13 +1089,13 @@ static int make_cohere_graph(pk_qnn *e, const pk_model *m, char *err, size_t err
  * for its phone's NPU: this header, then QNN's binary of the context. The
  * key is what the binary was made of: the model's checkpoint and
  * conversion as its metadata names them (source_sha256, converter), which
- * a slim file (pktito-tools slim) has byte for byte as the full file whose
+ * a slim file (piquito-tools slim) has byte for byte as the full file whose
  * encoder the graph holds - or, in a file without them, its own data's
  * SHA-256, the .pkf header's - and the length and layers built. The NPU
- * it was compiled for is kept too, as PKTITO_QNN_TARGET names it, so that
+ * it was compiled for is kept too, as PIQUITO_QNN_TARGET names it, so that
  * a file of another Hexagon's is refused saying both, before QNN, whose
  * refusal names neither ("Request feature arch with value 79
- * unsupported"); and the pktito and the QNN that made it. The QNN is kept
+ * unsupported"); and the libpiquito and the QNN that made it. The QNN is kept
  * beside the key, not in it: QNN reads an older QNN's graph and not a
  * newer one's (QAIRT 2.51's HTP backend guide, its table of SDK 2.42's
  * and 2.43's), and contextCreateFromBinary says which. PK_QNN_GRAPH's
@@ -1103,8 +1103,9 @@ static int make_cohere_graph(pk_qnn *e, const pk_model *m, char *err, size_t err
  * compile() make, so that an older one's file is made or downloaded
  * again, not run: 2 has the depthwise along the width and P point 13
  * (tools/qnn/CLIMB.md, 2026-11-03), 1 was the first the app downloaded,
- * the development's having been "pktito-qnn 1" to "pktito-qnn 6".
- * Little-endian, 616 bytes, as tools read it. */
+ * the development's having been "pktito-qnn 1" to "pktito-qnn 6". The
+ * magic keeps the project's name before Piquito, which the graphs the
+ * app downloads carry. Little-endian, 616 bytes, as tools read it. */
 #define PK_QNN_GRAPH        "pktito-qnn-graph 2"
 #define PK_QNN_COHERE_GRAPH "pktito-qnn-cohere 1"
 
@@ -1117,7 +1118,7 @@ typedef struct {
     char magic[32];              /* PK_QNN_GRAPH */
     char key[176];               /* cache_key's */
     char chip[32];               /* the NPU it was compiled for: soc,arch,vtcm,dlbc,signed */
-    char made[64];               /* the pktito that made it: "pktito 0.1.0 e9603fd" */
+    char made[64];               /* the libpiquito that made it: "piquito 1.0.0 e9603fd" */
     char built[64];              /* the QNN that compiled it: "v2.51.0.260929181845" */
     char names[6][16];           /* the inputs' and output's, and their ids and shapes */
     uint32_t id[6], rank[6], dims[6][4];
@@ -1203,7 +1204,7 @@ static int parse_head(const pk_qnn *e, const void *raw, size_t n, parsed_head *p
                       const char *path, char *err, size_t errlen) {
     const size_t need = head_size(e);
     if (n < need) {
-        snprintf(err, errlen, "%s is not a graph this pktito reads (%s)", path, graph_magic(e));
+        snprintf(err, errlen, "%s is not a graph this libpiquito reads (%s)", path, graph_magic(e));
         return -1;
     }
     memset(p, 0, sizeof *p);
@@ -1256,7 +1257,7 @@ static int check_head(const pk_qnn *e, const pk_model *m, const void *head, size
     snprintf(want_magic, sizeof want_magic, "%s", graph_magic(e));
     cache_key(e, m, want_key, sizeof want_key);
     if (memcmp(h.magic, want_magic, sizeof h.magic)) {
-        snprintf(err, errlen, "%s is not a graph this pktito reads (%s)", path, graph_magic(e));
+        snprintf(err, errlen, "%s is not a graph this libpiquito reads (%s)", path, graph_magic(e));
         return -1;
     }
     if (memcmp(h.key, want_key, sizeof h.key)) {
@@ -1282,7 +1283,7 @@ static int check_head(const pk_qnn *e, const pk_model *m, const void *head, size
             return -1;
         }
         if (h.rank[k] != r || memcmp(h.dims[k], d, sizeof d)) {
-            snprintf(err, errlen, "%s: its input or output %d is not the shape of pktito's buffer for it", path, k);
+            snprintf(err, errlen, "%s: its input or output %d is not the shape of libpiquito's buffer for it", path, k);
             return -1;
         }
     }
@@ -1358,7 +1359,7 @@ static int read_cache(pk_qnn *e, const pk_model *m, const char *path, char *err,
     } else if ((s = e->q.graphRetrieve(e->context, "encoder", &e->graph)))
         fail(err, errlen, "graphRetrieve", s);
     else {
-        /* the header's names and ids, checked; the shapes pktito's own,
+        /* the header's names and ids, checked; the shapes libpiquito's own,
          * which the header's are */
         for (int k = 0; k < (int)h.n_io; k++) {
             Qnn_Tensor_t *t = io(e, k);
@@ -1384,10 +1385,10 @@ static int read_cache(pk_qnn *e, const pk_model *m, const char *path, char *err,
 }
 
 /* 1 if a graph may be written over what is at path: nothing, or a graph
- * file of pktito's that read_cache had no use for - one of another of its
+ * file of libpiquito's that read_cache had no use for - one of another of its
  * formats, or of this one for this model, length, layers and chip - and
  * never another file, such as a model's, nor another model's or chip's
- * graph, which another run may want (a second PKTITO_QNN_TARGET's) */
+ * graph, which another run may want (a second PIQUITO_QNN_TARGET's) */
 static int replaceable(const pk_qnn *e, const pk_model *m, const char *path) {
     FILE *f = pk_os_fopen(path, "rb");
     if (!f)
@@ -1413,7 +1414,7 @@ static int replaceable(const pk_qnn *e, const pk_model *m, const char *path) {
 static void write_cache(pk_qnn *e, const pk_model *m, const char *path) {
     Qnn_ContextBinarySize_t n = 0, got = 0;
     if (!replaceable(e, m, path)) {
-        if (pk_env_int("PKTITO_QNN_LOG", 0))
+        if (pk_env_int("PIQUITO_QNN_LOG", 0))
             fprintf(stderr, "qnn: %s kept: not a graph of this model and chip to write over\n", path);
         return;
     }
@@ -1437,7 +1438,7 @@ static void write_cache(pk_qnn *e, const pk_model *m, const char *path) {
                 snprintf(h.magic, sizeof h.magic, "%s", PK_QNN_COHERE_GRAPH);
                 cache_key(e, m, h.key, sizeof h.key);
                 snprintf(h.chip, sizeof h.chip, "%s", e->chip);
-                snprintf(h.made, sizeof h.made, "pktito %s%s%s", PKTITO_VERSION, *PK_COMMIT ? " " : "", PK_COMMIT);
+                snprintf(h.made, sizeof h.made, "piquito %s%s%s", PIQUITO_VERSION, *PK_COMMIT ? " " : "", PK_COMMIT);
                 snprintf(h.built, sizeof h.built, "%s", build_id(e));
                 h.n_out = e->n_out;
                 const int nio = (int)io_count(e);
@@ -1456,7 +1457,7 @@ static void write_cache(pk_qnn *e, const pk_model *m, const char *path) {
                 snprintf(h.magic, sizeof h.magic, "%s", PK_QNN_GRAPH);
                 cache_key(e, m, h.key, sizeof h.key);
                 snprintf(h.chip, sizeof h.chip, "%s", e->chip);
-                snprintf(h.made, sizeof h.made, "pktito %s%s%s", PKTITO_VERSION, *PK_COMMIT ? " " : "", PK_COMMIT);
+                snprintf(h.made, sizeof h.made, "piquito %s%s%s", PIQUITO_VERSION, *PK_COMMIT ? " " : "", PK_COMMIT);
                 snprintf(h.built, sizeof h.built, "%s", build_id(e));
                 for (int k = 0; k < 6; k++) {
                     const Qnn_Tensor_t *t = io(e, k);
@@ -1564,13 +1565,13 @@ typedef struct {
     const QnnDevice_Config_t *list[4];
 } target;
 
-/* PKTITO_QNN_TARGET=soc,arch,vtcm,dlbc,signed - QnnTypes.h's
+/* PIQUITO_QNN_TARGET=soc,arch,vtcm,dlbc,signed - QnnTypes.h's
  * QNN_SOC_MODEL_ number, the Hexagon version, its VTCM in MB, and whether
  * it has DLBC and a signed PD, as the phone's QNN gives them
  * (platform_log): 1 with t made from it, 0 without one, -1 for one that
  * doesn't parse */
 static int target_from_env(target *t) {
-    const char *v = getenv("PKTITO_QNN_TARGET");
+    const char *v = getenv("PIQUITO_QNN_TARGET");
     unsigned soc, arch, vtcm, dlbc, sig;
     if (!v)
         return 0;
@@ -1615,17 +1616,17 @@ static int target_from_env(target *t) {
     return 1;
 }
 
-/* An HTP on the chip in PKTITO_QNN_TARGET's words: soc,arch,vtcm,dlbc,signed */
+/* An HTP on the chip in PIQUITO_QNN_TARGET's words: soc,arch,vtcm,dlbc,signed */
 static void target_words(const QnnHtpDevice_DeviceInfoExtension_t *x, char *out, size_t n) {
     snprintf(out, n, "%u,%u,%zu,%d,%d", x->onChipDevice.socModel, (unsigned)x->onChipDevice.arch,
              x->onChipDevice.vtcmSize, x->onChipDevice.dlbcSupport, x->onChipDevice.signedPdSupport);
 }
 
-/* PKTITO_QNN_LOG: the chip as its QNN says, a device a line on stderr,
- * with the PKTITO_QNN_TARGET that names it to a PC */
+/* PIQUITO_QNN_LOG: the chip as its QNN says, a device a line on stderr,
+ * with the PIQUITO_QNN_TARGET that names it to a PC */
 static void platform_log(const pk_qnn *e) {
     const QnnDevice_PlatformInfo_t *p = NULL;
-    if (!pk_env_int("PKTITO_QNN_LOG", 0) || !e->q.deviceGetPlatformInfo || e->q.deviceGetPlatformInfo(e->log, &p) || !p)
+    if (!pk_env_int("PIQUITO_QNN_LOG", 0) || !e->q.deviceGetPlatformInfo || e->q.deviceGetPlatformInfo(e->log, &p) || !p)
         return;
     for (uint32_t i = 0; i < p->v1.numHwDevices; i++) {
         const QnnDevice_HardwareDeviceInfoV1_t *h = &p->v1.hwDevices[i].v1;
@@ -1636,7 +1637,7 @@ static void platform_log(const pk_qnn *e) {
         if (x && x->devType == QNN_HTP_DEVICE_TYPE_ON_CHIP) {
             char w[64];
             target_words(x, w, sizeof w);
-            fprintf(stderr, "; PKTITO_QNN_TARGET=%s", w);
+            fprintf(stderr, "; PIQUITO_QNN_TARGET=%s", w);
         }
         fputc('\n', stderr);
     }
@@ -1685,8 +1686,8 @@ static HMODULE htp_in(wchar_t *dir, size_t n) {
 }
 
 /* QnnHtp.dll where Windows finds a program's own DLLs, but not in the
- * current folder: beside the module this code is in (libpktito.dll, for
- * Python's ctypes or Node's koffi, or the program that links libpktito.a);
+ * current folder: beside the module this code is in (libpiquito.dll, for
+ * Python's ctypes or Node's koffi, or the program that links libpiquito.a);
  * the program's folder, System32 or one the program added; PATH's folders
  * named in full, as for a program go run or cargo run builds elsewhere
  * (examples/README.md). Its stub, skel and .cat go beside it */
@@ -1763,15 +1764,15 @@ static int open_device(pk_qnn *e, target *t, char *err, size_t errlen) {
     e->q = prov[0]->QNN_INTERFACE_VER_NAME;
     Qnn_ErrorHandle_t s;
     /* QNN makes no message past the level it is given: its warnings, or
-     * as far as PKTITO_QNN_LOG asks, up to its debug messages */
-    int level = pk_env_int("PKTITO_QNN_LOG", 0);
+     * as far as PIQUITO_QNN_LOG asks, up to its debug messages */
+    int level = pk_env_int("PIQUITO_QNN_LOG", 0);
     level = level < QNN_LOG_LEVEL_WARN ? QNN_LOG_LEVEL_WARN : level > QNN_LOG_LEVEL_DEBUG ? QNN_LOG_LEVEL_DEBUG : level;
     if (e->q.logCreate(log_cb, (QnnLog_Level_t)level, &e->log))
         e->log = NULL;
     if ((s = e->q.backendCreate(e->log, NULL, &e->backend)))
         return fail(err, errlen, "backendCreate", s);
     /* a chip named to compile for is a PC's to be told, which has no NPU
-     * of its own to ask (PKTITO_QNN_TARGET): a phone runs its own. An x86
+     * of its own to ask (PIQUITO_QNN_TARGET): a phone runs its own. An x86
      * build is a PC's, though its QNN describes a chip: the one it emulates
      * (30,68,4,0,0 in QNN 2.51), which no graph is compiled for */
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
@@ -1781,7 +1782,7 @@ static int open_device(pk_qnn *e, target *t, char *err, size_t errlen) {
 #endif
     char own[32];
     if (t && !pc && own_chip(e, own, sizeof own) == 0) {
-        snprintf(err, errlen, "PKTITO_QNN_TARGET names a chip for a PC to compile for, and this one has an NPU, %s", own);
+        snprintf(err, errlen, "PIQUITO_QNN_TARGET names a chip for a PC to compile for, and this one has an NPU, %s", own);
         return -1;
     }
     if ((s = e->q.deviceCreate(e->log, t ? t->list : NULL, &e->device)))
@@ -1858,17 +1859,17 @@ pk_qnn *pk_qnn_open(const pk_model *m, uint32_t frames, const char *cache, char 
         return NULL;
     }
     lengths(e, m, frames);
-    /* PKTITO_QNN_LAYERS=k: the graph through layer k only (0, the
+    /* PIQUITO_QNN_LAYERS=k: the graph through layer k only (0, the
      * subsampling), its stream the output, to find where the NPU's
-     * numbers part from the CPU's (encoder.c's PKTITO_QNN_CHECK) */
-    const char *nl = getenv("PKTITO_QNN_LAYERS");
+     * numbers part from the CPU's (encoder.c's PIQUITO_QNN_CHECK) */
+    const char *nl = getenv("PIQUITO_QNN_LAYERS");
     if (nl) {
         char *end = (char *)nl;
         unsigned long k = 0;
         if (nl[0] >= '0' && nl[0] <= '9')
             k = strtoul(nl, &end, 10);
         if (end == nl || *end || k > m->n_layers) {
-            snprintf(err, errlen, "PKTITO_QNN_LAYERS is a number of the encoder's layers, 0 to its %u", m->n_layers);
+            snprintf(err, errlen, "PIQUITO_QNN_LAYERS is a number of the encoder's layers, 0 to its %u", m->n_layers);
             pk_qnn_free(e);
             return NULL;
         }
@@ -1877,14 +1878,14 @@ pk_qnn *pk_qnn_open(const pk_model *m, uint32_t frames, const char *cache, char 
             e->n_out = 1u;
     }
     if (m->encoder_coreml && e->layers < m->n_layers) {
-        snprintf(err, errlen, "PKTITO_QNN_LAYERS is checked against the CPU's encoder, which the model leaves out");
+        snprintf(err, errlen, "PIQUITO_QNN_LAYERS is checked against the CPU's encoder, which the model leaves out");
         pk_qnn_free(e);
         return NULL;
     }
     target t;
     const int other = target_from_env(&t);
     if (other < 0) {
-        snprintf(err, errlen, "PKTITO_QNN_TARGET is soc,arch,vtcm,dlbc,signed, as a phone's PKTITO_QNN_LOG gives it");
+        snprintf(err, errlen, "PIQUITO_QNN_TARGET is soc,arch,vtcm,dlbc,signed, as a phone's PIQUITO_QNN_LOG gives it");
         pk_qnn_free(e);
         return NULL;
     }

@@ -1,4 +1,4 @@
-/* Cohere Transcribe 2 on pktito's engine: a chunk of audio to its tokens,
+/* Cohere Transcribe 2 on libpiquito's engine: a chunk of audio to its tokens,
  * the tokens to text, and a recording as Silero's chunks. The encoder is
  * core/cohere_encoder.c, the decoder core/cohere_decoder.c; docs/COHERE.md
  * says what was measured against transformers' run of the checkpoint.
@@ -565,7 +565,7 @@ long pk_cohere_run(pk_cohere *c, const float *x, size_t n, const pk_cohere_opts 
     if (!A)
         return 0;
     const size_t max_new = c->w->max_tokens - CO_PROMPT;
-    if (c->gpu && pk_gpu_cohere_has_decoder(c->gpu) && !pk_env_on("PKTITO_GPU_CHECK")) {
+    if (c->gpu && pk_gpu_cohere_has_decoder(c->gpu) && !pk_env_on("PIQUITO_GPU_CHECK")) {
         if (co_grow((void **)&c->ids, &c->ids_cap, (max_new + 1) * sizeof *c->ids))
             return -1;
         if (pk_gpu_cohere_decode_setup(c->gpu, 1u, (uint32_t)A) == 0) {
@@ -836,7 +836,7 @@ static co_slot *co_ensure_slots(pk_cohere *c, int B) {
 
 static int co_batch_size(const pk_cohere *c, size_t n) {
     const int def = c->w->dec_layers <= 4 ? 16 : 8;
-    int b = pk_env_int("PKTITO_COHERE_BATCH", def);
+    int b = pk_env_int("PIQUITO_COHERE_BATCH", def);
     if (b < 1)
         b = 1;
     if (b > CO_BATCH_MAX)
@@ -1227,7 +1227,7 @@ static void co_gpu_batch_run(void *arg) {
 }
 
 static int co_gpu_batch_max(const pk_cohere *c, int B) {
-    int gb = pk_env_int("PKTITO_GPU_BATCH", 0);
+    int gb = pk_env_int("PIQUITO_GPU_BATCH", 0);
     if (!gb) {
         pk_gpu_info gi;
         pk_cohere_gpu(c, &gi);
@@ -1458,7 +1458,7 @@ static int co_run_chunks_gpu(pk_cohere *c, const pk_audio *x, const pk_seg *segs
      * so incoming GPU batches don't wait for older slots to retire. With a GPU
      * decoder, up to 16 slots fit easily in VRAM and amortize decoder weights. */
     const int has_gpu_dec = c->gpu && pk_gpu_cohere_has_decoder(c->gpu);
-    if (!pk_env_int("PKTITO_COHERE_BATCH", 0)) {
+    if (!pk_env_int("PIQUITO_COHERE_BATCH", 0)) {
         int want_b = has_gpu_dec ? (n < CO_BATCH_MAX ? (int)n : CO_BATCH_MAX)
                                  : (c->w->dec_layers > 4 ? (n < 12 ? (int)n : 12) : B);
         if (want_b > B)
@@ -1822,9 +1822,9 @@ static int co_lanes_pick(const pk_cohere *c, size_t nb) {
     /* Only the main lane can compare a GPU encode with the CPU.
      * Helpers run on CPU alone and would skip their chunks' checks.
      * A normal GPU run takes co_run_chunks_gpu instead. */
-    if (c->gpu && pk_env_on("PKTITO_GPU_CHECK"))
+    if (c->gpu && pk_env_on("PIQUITO_GPU_CHECK"))
         return 1;
-    int L = pk_env_int("PKTITO_COHERE_LANES", 0);
+    int L = pk_env_int("PIQUITO_COHERE_LANES", 0);
     if (L <= 0) {
         if (c->nth >= 12)
             L = CO_LANES_MAX;
@@ -2479,15 +2479,15 @@ int co_run_chunks(pk_cohere *c, const pk_audio *x, const pk_seg *segs, size_t n,
         return 0;
     const int B = co_batch_size(c, n);
 #ifdef PK_ANE
-    const int depth = pk_env_int("PKTITO_ANE_INFLIGHT", pk_os_cores() >= 20 ? 2 : 1);
+    const int depth = pk_env_int("PIQUITO_ANE_INFLIGHT", pk_os_cores() >= 20 ? 2 : 1);
     if (c->ane && n > 1 && depth >= 1)
         return co_run_chunks_ane(c, x, segs, n, NULL, NULL, 0, o, depth, B, fn, arg);
 #endif
 #ifdef PK_QNN
-    if (c->qnn && n > 1 && !pk_env_on("PKTITO_QNN_CHECK"))
+    if (c->qnn && n > 1 && !pk_env_on("PIQUITO_QNN_CHECK"))
         return co_run_chunks_qnn(c, x, segs, n, NULL, NULL, 0, o, B, fn, arg);
 #endif
-    if (n > 1 && pk_cohere_ensure_gpu(c) && !pk_env_on("PKTITO_GPU_CHECK"))
+    if (n > 1 && pk_cohere_ensure_gpu(c) && !pk_env_on("PIQUITO_GPU_CHECK"))
         return co_run_chunks_gpu(c, x, segs, n, o, B, fn, arg);
     if (n > 1 && B > 1)
         return co_run_chunks_batch(c, x, segs, n, o, B, fn, arg);
@@ -2543,12 +2543,12 @@ int co_run_source(pk_cohere *c, const pk_audio *x, const co_seg_src *src, pk_poo
     (void)longest;
     const int B = co_batch_size(c, CO_BATCH_MAX);
 #ifdef PK_ANE
-    const int depth = pk_env_int("PKTITO_ANE_INFLIGHT", pk_os_cores() >= 20 ? 2 : 1);
+    const int depth = pk_env_int("PIQUITO_ANE_INFLIGHT", pk_os_cores() >= 20 ? 2 : 1);
     if (c->ane && depth >= 1)
         return co_run_chunks_ane(c, x, NULL, 0, src, vad_pool, longest, o, depth, B, fn, arg);
 #endif
 #ifdef PK_QNN
-    if (c->qnn && !pk_env_on("PKTITO_QNN_CHECK"))
+    if (c->qnn && !pk_env_on("PIQUITO_QNN_CHECK"))
         return co_run_chunks_qnn(c, x, NULL, 0, src, vad_pool, longest, o, B, fn, arg);
 #endif
     /* CPU / GPU fallback: growing groups of 1, 2, 4, 8, ..., B chunks so the

@@ -26,7 +26,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
-from pktito_tools import canon, nemo, reference, spm, wer  # noqa: E402
+from piquito_tools import canon, nemo, reference, spm, wer  # noqa: E402
 from quantcheck import path_logp, read_wav  # noqa: E402
 from ane.enccheck import UNITS, load, run  # noqa: E402
 

@@ -414,7 +414,7 @@ int co_encode(pk_cohere *c, uint32_t T0) {
     if (c->qnn && T0 <= pk_qnn_frames(c->qnn)) {
         if (co_grow((void **)&c->qnn_x, &c->qnn_x_cap, (size_t)T3 * D * sizeof(float)))
             return -1;
-        const int check = pk_env_on("PKTITO_QNN_CHECK");
+        const int check = pk_env_on("PIQUITO_QNN_CHECK");
         if (check && w->has_align) {
             qnn_hc = co_alloc((size_t)T3 * D * sizeof(float));
             qnn_hb = co_alloc((size_t)T3 * D * sizeof(float));
@@ -451,7 +451,7 @@ int co_encode(pk_cohere *c, uint32_t T0) {
                                                  w->has_align ? c->hc : NULL,
                                                  w->has_align ? c->hb : NULL);
         if (Te) {
-            if (!pk_env_on("PKTITO_GPU_CHECK")) {
+            if (!pk_env_on("PIQUITO_GPU_CHECK")) {
                 c->x = c->gpu_x;
                 c->A = Te;
                 return 0;

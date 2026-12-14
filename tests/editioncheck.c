@@ -5,8 +5,8 @@
  * made-up models of tests/editions-rules.json (tests/rules-catalog.c),
  * whose preview and too-new editions hold choose() to its rules. The
  * order of versions, and what naming a model lifts, are checked on
- * literal cases, which no catalog's entries go stale against. pktito-app's
- * cargo test reads the same files.
+ * literal cases, which no catalog's entries go stale against. the Piquito
+ * app's cargo test reads the same files.
  *
  * And ed_best, the transcriber for the languages someone speaks:
  * tests/best.tsv's rows on models.json, tests/best-rules.tsv's on the
@@ -17,7 +17,7 @@
  *     tests/editioncheck --best tests/best.tsv
  *     tests/editioncheck --best-rules tests/best-rules.tsv */
 #include "editions.h"
-#include "pktito.h"
+#include "piquito.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,7 +43,7 @@ static int versions(void) {
     static const struct { const char *a, *b; int order; } pairs[] = {
         { "0.9.10", "0.9.8", 1 },  { "0.10.0", "0.9.6", 1 }, { "0.9.6", "0.9.6", 0 },
         { "0.9.8", "0.9.10", -1 }, { "1.0.0", "0.99.99", 1 }, { "0.9", "0.9.0", 0 },
-        { "99.0.0", PKTITO_VERSION, 1 },
+        { "99.0.0", PIQUITO_VERSION, 1 },
     };
     int ok = 1;
     for (size_t i = 0; i < sizeof pairs / sizeof *pairs; i++) {
@@ -58,7 +58,7 @@ static int versions(void) {
 }
 
 /* What naming a model lifts, on the rules' catalog: its own preview, and
- * nothing of an edition's, neither a preview nor a newer pktito's. piquito-c
+ * nothing of an edition's, neither a preview nor a newer libpiquito's. piquito-c
  * names a model when -m gives its file; the tables are of the unnamed. 1,
  * or 0 having said which was wrong */
 static int named(void) {

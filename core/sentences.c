@@ -44,11 +44,11 @@
  * (sentcheck --eval against the tree before, 2026-12-07).
  *
  * And a sentence that runs past LONG is broken where it reads best:
- * pktito-app's rule, measured there on 10.3 h of LibriVox in seven
- * languages (pktito-app 2899b83 and 223d209, 2026-11-03 and 04), which
+ * the Piquito app's rule, measured there on 10.3 h of LibriVox in seven
+ * languages (the app's 2899b83 and 223d209, 2026-11-03 and 04), which
  * these lines are the same as but where the rules above differ.
  */
-#include "pktito.h"
+#include "piquito.h"
 
 #include <stdint.h>
 #include <stdlib.h>

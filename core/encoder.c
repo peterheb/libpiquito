@@ -445,13 +445,13 @@ uint32_t pk_encode(pk_asr *a, uint32_t T0) {
 #endif
 #ifdef PK_QNN
     /* the NPU's, for an input its graph takes; a longer one the CPU's, a
-     * slim model's none. PKTITO_QNN_CHECK=1 runs the CPU's too and says
+     * slim model's none. PIQUITO_QNN_CHECK=1 runs the CPU's too and says
      * how far apart they are, keeping the NPU's (a slim model has no CPU's
      * to check against) */
     float *npu = NULL;
     if (a->qnn && T0 <= pk_qnn_frames(a->qnn)) {
         const uint32_t Te = pk_qnn_encode(a->qnn, a->feat, T0, a->x);
-        if (Te && (m->encoder_coreml || !pk_env_on("PKTITO_QNN_CHECK")))
+        if (Te && (m->encoder_coreml || !pk_env_on("PIQUITO_QNN_CHECK")))
             return Te;
         if (Te && (npu = malloc((size_t)Te * D * sizeof *npu)))
             memcpy(npu, a->x, (size_t)Te * D * sizeof *npu);
@@ -464,7 +464,7 @@ uint32_t pk_encode(pk_asr *a, uint32_t T0) {
     float *gpu_x = NULL;
     if (pk_asr_ensure_gpu(a)) {
         const uint32_t Te = pk_gpu_asr_encode(a->gpu, a->feat, T0, a->x);
-        if (Te && !pk_env_on("PKTITO_GPU_CHECK"))
+        if (Te && !pk_env_on("PIQUITO_GPU_CHECK"))
             return Te;
         if (!Te)
             pk_asr_drop_gpu(a, "GPU encode failed");

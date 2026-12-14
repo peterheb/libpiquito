@@ -10,7 +10,7 @@ them. A line of OUT is a recording: its set, file, language, the tokens the
 model wrote (the prompt and the end token left off), their text, and the
 set's own transcript; a recording the processor cuts in two, one over 35 s,
 is left out. --dither 0 turns off the feature extractor's noise,
-which pktito does not make. --times adds each recording's words with their
+which libpiquito does not make. --times adds each recording's words with their
 times, from the processor's align_word_timestamps (which needs torchaudio).
 
 Needs torch, transformers (a version with cohere_asr_v2) and soundfile:

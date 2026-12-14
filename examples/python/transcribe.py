@@ -8,10 +8,10 @@ it is long.
 prints each chunk as "start end text", the times in seconds. A 16 kHz file
 only, as there; a third argument is an NPU's encoder, as there. The library
 is the one `make shared` leaves at the top of the tree, or the file
-PKTITO_LIB names; Python 3.8 or later, and its standard library.
+PIQUITO_LIB names; Python 3.8 or later, and its standard library.
 
 An example of the wiring, not a package: it gives the functions it calls
-their C types, from core/pktito.h and core/wav.h, and a program of your own
+their C types, from core/piquito.h and core/wav.h, and a program of your own
 does the same for the ones it calls. `make check-ffi` holds its transcript to
 ./piquito-c's.
 """
@@ -120,11 +120,11 @@ def load():
     pointer, and passes a Python int as an int, which a size_t or int64_t
     argument reads garbage beside. The opaque handles (pk_model *, pk_asr *,
     ...) are c_void_p: None when C returns NULL."""
-    name = {"darwin": "libpktito.dylib", "win32": "libpktito.dll"}.get(
-        sys.platform, "libpktito.so"
+    name = {"darwin": "libpiquito.dylib", "win32": "libpiquito.dll"}.get(
+        sys.platform, "libpiquito.so"
     )
     lib = ctypes.CDLL(
-        os.environ.get("PKTITO_LIB") or str(Path(__file__).resolve().parents[2] / name)
+        os.environ.get("PIQUITO_LIB") or str(Path(__file__).resolve().parents[2] / name)
     )
     floats, segs = POINTER(c_float), POINTER(pk_seg)
     for fn, restype, argtypes in [

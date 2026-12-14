@@ -36,7 +36,7 @@
  * of the 22 known to be a saved person 15 were named and now 20, none
  * wrongly either way, and all 18 the rule had named kept their names
  * (docs/VOICES.md, "Speakers with little speech"). */
-#include "pktito.h"
+#include "piquito.h"
 
 #include <math.h>
 #include <string.h>

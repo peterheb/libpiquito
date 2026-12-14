@@ -53,7 +53,7 @@ from coremltools.converters.mil import Builder as mb
 from coremltools.converters.mil.mil import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pktito_tools import pkf  # noqa: E402
+from piquito_tools import pkf  # noqa: E402
 
 
 def sub_lengths(T):

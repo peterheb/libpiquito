@@ -25,7 +25,7 @@
  * frame.
  */
 #include "model.h"
-#include "pktito.h"
+#include "piquito.h"
 
 #include <math.h>
 #include <stdlib.h>

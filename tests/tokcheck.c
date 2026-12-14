@@ -6,7 +6,7 @@
  */
 #include "asr.h"
 #include "model.h"
-#include "pktito.h"
+#include "piquito.h"
 
 #include <stdio.h>
 #include <stdlib.h>

@@ -539,7 +539,7 @@ extern "C" __global__ void rope_qk(
 }
 
 /* One thread holding its stream for ns nanoseconds of the GPU's clock: the
- * stall PKTITO_GPU_STALL asks for (cu_device.c, wait_bound), a submission
+ * stall PIQUITO_GPU_STALL asks for (cu_device.c, wait_bound), a submission
  * that ends only after the wait for it has given up */
 extern "C" __global__ void pk_stall(u64 ns) {
     u64 t0, t;

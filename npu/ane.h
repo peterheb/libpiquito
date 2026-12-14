@@ -4,14 +4,14 @@
  * length (3072 feature frames by default) or several. It stands in for
  * core/encoder.c on an input that fits its longest length. Its arithmetic
  * is fp16, not ref's, and not the same bits on every chip, which is why it
- * is a build option, and not one of pktito's backends. Internal. */
+ * is a build option, and not one of libpiquito's backends. Internal. */
 #ifndef PK_ANE_H
 #define PK_ANE_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-#include "pktito.h"
+#include "piquito.h"
 
 typedef struct pk_ane pk_ane;
 

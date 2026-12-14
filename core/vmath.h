@@ -1,12 +1,12 @@
 /* fma, exp, sigmoid, tanh and erf: the definition every backend computes.
  *
  * exp, sigmoid and tanh are vadito's (core/vmath.h there), and with pk_erff,
- * pk_sincos and pk_logf below they are the whole of pktito's transcendental
+ * pk_sincos and pk_logf below they are the whole of libpiquito's transcendental
  * mathematics: SiLU and GLU's sigmoids, the softmax's exponentials, the
  * LSTM cells' gates, the diarizer's GELU, and the positional encodings'
  * sines.
  *
- * They are pktito's own rather than libm's for two reasons. The platform
+ * They are libpiquito's own rather than libm's for two reasons. The platform
  * libms disagree in the last bit (glibc's expf, macOS's and MSVC's each round
  * somewhere the others do not), and an engine that wants the same bits on a
  * Pi and a desktop cannot call any of them. And every backend computes these

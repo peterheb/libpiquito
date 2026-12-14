@@ -1,6 +1,6 @@
 """PalabraAI's ReDimNet2 speaker embedder, a v1.0.0 checkpoint to a .pkf.
 
-    pktito-tools convert b4-vox2-lm.pt out.pkf [--precision q8|f32]
+    piquito-tools convert b4-vox2-lm.pt out.pkf [--precision q8|f32]
 
 A ReDimNet2 hears a clip and gives a speaker embedding, 192 floats, whose
 cosine with another clip's says how alike the two voices are
@@ -137,7 +137,7 @@ def arch(config):
     for k, v in want.items():
         if cfg.get(k) != v:
             raise ValueError(
-                "%s is %r; pktito's ReDimNet2 runs %r" % (k, cfg.get(k), v)
+                "%s is %r; libpiquito's ReDimNet2 runs %r" % (k, cfg.get(k), v)
             )
     feat = dict(FEATURES)
     for k, v in cfg["spec_params"].items():
@@ -160,7 +160,7 @@ def arch(config):
         "stages": [],
     }
     if a["sample_rate"] != 16000:
-        raise ValueError("a model of %d Hz; pktito hears 16 kHz" % a["sample_rate"])
+        raise ValueError("a model of %d Hz; libpiquito hears 16 kHz" % a["sample_rate"])
     c, f, stt = C, F, 1
     for i, s in enumerate(cfg["stages_setup"]):
         (sf, st), nb, exp, _, red = s  # the kernel sizes: basic_resnet's are 3x3
@@ -465,14 +465,14 @@ def write_checkpoint(
         "license_text": license_text,
         "notice": "ReDimNet2 by Palabra.ai (github.com/PalabraAI/redimnet2), "
         "under the MIT License, whose text is license_text. This file holds "
-        "its weights%s, renamed by pktito-tools."
+        "its weights%s, renamed by piquito-tools."
         % (" with the larger kernels rounded to int8" if precision == "q8" else ""),
         "weight_storage": precision,
         "params": "%.1fM"
         % (sum(int(np.asarray(v).size) for v in state.values()) / 1e6),
         "model_config": json.dumps(config_json(config), allow_nan=False),
         "state_layout": json.dumps(layout, separators=(",", ":")),
-        "converter": "pktito-tools %s%s" % (__version__, " " + sha if sha else ""),
+        "converter": "piquito-tools %s%s" % (__version__, " " + sha if sha else ""),
     }
     with TemporaryDirectory(dir=target.parent) as temp:
         path = Path(temp) / "model.pkf"

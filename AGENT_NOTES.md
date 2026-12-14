@@ -1,4 +1,4 @@
-# libpktito: notes for agents and contributors
+# libpiquito: notes for agents and contributors
 
 These are the measurements and design history behind Piquito's library and
 its CLI, `piquito-c`, written for agents and contributors; README.md is the
@@ -57,7 +57,7 @@ the CPU picks the first it can run, `neon-sme`, `neon-i8mm` and
 cores; so a binary copied to another machine of the family runs at that
 machine's best (one built on an Alder Lake runs on a Zen 4, one built on a
 Pi 5 on a Pi 3). `./piquito-c info` says what the probe timed, and
-`PKTITO_KERNELS=neon` runs a given backend, to compare.
+`PIQUITO_KERNELS=neon` runs a given backend, to compare.
 
 On Windows, piquito-c.exe is linked statically and runs from cmd or
 PowerShell. It reads its arguments in UTF-16 and opens files by those
@@ -67,10 +67,10 @@ piquito-c.exe doesn't either, so it says so (core/cli.c, cannot_open).
 Windows PowerShell 5.1's `>` decodes a program's output in the console's
 code page, so first `[Console]::OutputEncoding = [Text.Encoding]::UTF8`.
 
-Each `.pkf` on models.pktito.net is the converter's file, byte for byte.
+Each `.pkf` on models.piquito.net is the converter's file, byte for byte.
 `make models` converts Parakeet v2 and v3 from NVIDIA's `.nemo` checkpoints
 and Silero's VAD, with a converter in Python whose only dependency is numpy
-(tools/pktito_tools/convert.py); Cohere's converter and checks are in
+(tools/piquito_tools/convert.py); Cohere's converter and checks are in
 docs/COHERE.md. A board needs memory for the file (mapped, so the page
 cache is its one copy) and 25 to 90 MB besides at the default chunking,
 more threads taking more (v2's peak: 652 MB on a Pi 3B+, 711 MB on an M4
@@ -87,7 +87,7 @@ that is not there), or 2 where the command line cannot be acted on.
 
 Each layer is held to the one above it.
 
-**The models.** `tools/pktito_tools/reference.py` is NeMo 3.0's arithmetic
+**The models.** `tools/piquito_tools/reference.py` is NeMo 3.0's arithmetic
 for Parakeet in float64 numpy, batch size one: the features, the
 FastConformer encoder, the prediction network and joint, and the
 label-looping TDT search `model.transcribe()` runs. On four test recordings
@@ -96,9 +96,9 @@ within 2e-6 of NeMo's. Cohere's reference is transformers' float32 run of
 the checkpoint over 499 recordings (tools/cohere_golden.py; docs/COHERE.md,
 "What the reference is").
 
-**The numerics.** pktito multiplies in int8 ("Why int8"). Cohere nano's int8
+**The numerics.** libpiquito multiplies in int8 ("Why int8"). Cohere nano's int8
 file writes 14 of the reference's 499 transcripts differently, 0.07% WER
-from pktito's own float32 (docs/COHERE.md, "The quantization: int8
+from libpiquito's own float32 (docs/COHERE.md, "The quantization: int8
 everywhere"); against float32, Parakeet v2's
 changes 4 of LibriSpeech test-clean's 200 (1.51% both), and v3's 45 of 360
 FLEURS recordings in six languages (4.42% against 4.41%), through
@@ -170,7 +170,7 @@ transcript is the same bytes on all fourteen machines, model by model (nano
 
 Since rc.1 an NVIDIA GPU from Ampere on runs through CUDA by default
 (gpu/cu\_\*.c). The GPU rows above for the 5090, the GB10 and the N1X are
-Vulkan's, which `PKTITO_GPU_CUDA=0` still gives. Through CUDA at e977e80,
+Vulkan's, which `PIQUITO_GPU_CUDA=0` still gives. Through CUDA at e977e80,
 2026-12-13 (gpu/CLIMB.md has the rounds, with Vulkan beside them; the
 N1X's Vulkan was slower that day than its row above, on main as well):
 
@@ -302,8 +302,8 @@ own.
 An NPU's edition of a model is its slim file, which leaves the encoder out,
 and the encoder made for that hardware. `./piquito-c models` says which
 edition this machine and this build run, and prints the commands that fetch
-it; `--all` lists every edition, from models.json, the catalog pktito-app
-builds from too. An edition models.json calls a preview is never chosen,
+it; `--all` lists every edition, from models.json, the catalog the Piquito
+app builds from too. An edition models.json calls a preview is never chosen,
 and runs where `--encoder` names its encoder. `--cpu` runs a whole model's
 own encoder, `--npu` means the NPU or nothing, `--encoder FILE` names an
 encoder, and `-v` says where it ran. A QNN graph runs on its own chip and on
@@ -319,7 +319,7 @@ system clears.
 
 On Windows on a Snapdragon, MSYS2's CLANGARM64 shell builds against
 Qualcomm's AI Runtime SDK, QAIRT. Its license lets an application carry
-QNN's runtime but not a source tree, so pktito ships none of it. QAIRT 2.51
+QNN's runtime but not a source tree, so libpiquito ships none of it. QAIRT 2.51
 is one public zip of 2.97 GB, with no login; a build takes its headers, and
 a run four of its files:
 
@@ -335,18 +335,18 @@ cp ~/$q/lib/aarch64-windows-msvc/{QnnHtp,QnnHtpV73Stub}.dll ~/$q/lib/hexagon-v73
 ```
 
 V73's files are the X Elite's; the X2 Elite takes V81's. The four go
-together: beside piquito-c.exe, beside a program that links libpktito.a, or
-beside libpktito.dll, or in a folder on PATH, but never in the current
+together: beside piquito-c.exe, beside a program that links libpiquito.a, or
+beside libpiquito.dll, or in a folder on PATH, but never in the current
 folder. Without the skel and its .cat beside QnnHtp.dll the NPU runs its
 driver's own older QNN, which refuses the graph ("Can't read future blob"),
 and the error says which is missing. An X Elite's FastRPC writes
 `DSP_INFO UNSUPPORTED_KEY` lines to stderr the first time a process
-reaches the NPU, which piquito-c sends to NUL unless `PKTITO_QNN_LOG` asks
+reaches the NPU, which piquito-c sends to NUL unless `PIQUITO_QNN_LOG` asks
 for QNN's messages (core/cli.c, hush_begin).
 
 ## GPU acceleration
 
-On Linux and Windows, `make` builds two GPU APIs into libpktito, CUDA and
+On Linux and Windows, `make` builds two GPU APIs into libpiquito, CUDA and
 Vulkan, and a model's encoder runs on the first that takes the GPU
 (`gpu/gpu.c`). CUDA is tried first. It takes an NVIDIA GPU of compute
 capability 8.0 or later (Ampere, Ada, Hopper, Blackwell) that its probe
@@ -367,7 +367,7 @@ tensor-core products on `PK_Q8` weights. Its transcripts are not ref's
 bits: three products split K, and the attention runs in TF32. Their
 distance from the CPU's is in Vulkan's band (`gpu/CLIMB.md`, 2026-12-13,
 "CUDA against the CPU"). A host program's own CUDA context is current
-again after every call into pktito.
+again after every call into libpiquito.
 
 Vulkan (`VULKAN=1`; `VULKAN=0` leaves it out, and it is off on macOS, which
 has SME2 and the Neural Engine, and on Android) needs no Vulkan SDK (SPIR-V
@@ -400,7 +400,7 @@ The encoders run end to end on the GPU (`gpu/vk_parakeet.c`,
 `gpu/vk_cohere.c`, `gpu/vk_diar.c`), chunks batched up to 4 and the CPU's
 decoder overlapped with the next encode (`core/asr.c`). A one-shot run pays
 0.35 to 0.55 s of driver start and weight upload, which long recordings,
-several files, pktito-server and the apps spread out (break-even about 1.5
+several files, piquito-server and the apps spread out (break-even about 1.5
 to 2 minutes on a GB10); `--cpu` is quicker for a short clip.
 
 A Parakeet encode is one submission where the GPU finishes it in about 0.1
@@ -423,7 +423,7 @@ cannot, and never runs another quietly. A GPU that fails partway through a
 `--gpu` run leaves the rest to the CPU, so the output is whole, and the run
 says so and ends 1. Without one it chooses (an NPU's edition that is all
 here, else a GPU the probe adopts, else the CPU) and `-v` says which.
-`PKTITO_GPU=0` keeps every model of the process off the GPU, whatever a
+`PIQUITO_GPU=0` keeps every model of the process off the GPU, whatever a
 program built on the library asks, for a machine whose GPU driver fails
 under a program that has no `--cpu` to give. In the library,
 `pk_gpu_describe` reports the probe without loading a model,
@@ -438,36 +438,36 @@ tables and each board's measurements.
 What a run does is said on the command line, or through the library's
 calls. The environment holds three settings, and switches for testing.
 Each takes what is listed and nothing else: `pk_model_load` refuses a model
-where one holds anything other (`PKTITO_GPU=off`, say), so a switch
+where one holds anything other (`PIQUITO_GPU=off`, say), so a switch
 misspelt is not a run believed switched (`core/env.c`).
 
-| Setting                 | Read by     |                                                                         |
-| ----------------------- | ----------- | ----------------------------------------------------------------------- |
-| `PKTITO_MODEL=FILE`     | piquito-c   | the recognizer's model, where no `-m` names one                         |
-| `PKTITO_QNN_CACHE=FILE` | piquito-c   | where `--npu` keeps a graph it builds, and finds it the next time       |
-| `PKTITO_GPU=0`          | the library | every model off the GPU, whatever the program asks ("GPU acceleration") |
+| Setting                  | Read by     |                                                                         |
+| ------------------------ | ----------- | ----------------------------------------------------------------------- |
+| `PIQUITO_MODEL=FILE`     | piquito-c   | the recognizer's model, where no `-m` names one                         |
+| `PIQUITO_QNN_CACHE=FILE` | piquito-c   | where `--npu` keeps a graph it builds, and finds it the next time       |
+| `PIQUITO_GPU=0`          | the library | every model off the GPU, whatever the program asks ("GPU acceleration") |
 
 The switches pin what the library would have chosen, or show its working;
 they are for a check or a measurement, and may change between versions.
-`PKTITO_KERNELS=NAME` picks the CPU backend, by the name `piquito-c info`
-prints. `PKTITO_GPU_DEV`, `PKTITO_GPU_TIER` and `PKTITO_GPU_BATCH` pick the
+`PIQUITO_KERNELS=NAME` picks the CPU backend, by the name `piquito-c info`
+prints. `PIQUITO_GPU_DEV`, `PIQUITO_GPU_TIER` and `PIQUITO_GPU_BATCH` pick the
 GPU, its tier and the chunks encoded together: the device's number is in
 the list of the API that opens it (CUDA's on an NVIDIA GPU CUDA takes,
 Vulkan's otherwise), tier 1 is CUDA's where CUDA opens the GPU, and tiers 2
-and 3 are Vulkan's alone. `PKTITO_GPU_CUDA=0` leaves every GPU to Vulkan, as
+and 3 are Vulkan's alone. `PIQUITO_GPU_CUDA=0` leaves every GPU to Vulkan, as
 a build without CUDA would, to measure Vulkan on an NVIDIA GPU.
-`PKTITO_GPU_CHECK=1` runs the CPU's encoder beside the GPU's and prints how
-far apart they are, `PKTITO_GPU_PROFILE=1` each encode's time, and
-`PKTITO_GPU_STALL=N` makes the Nth wait for the GPU a stall it gives up on,
-for a check. `PKTITO_COHERE_BATCH` (1 to 16) and
-`PKTITO_COHERE_LANES` (1 to 4) set the Cohere chunks decoded together and
-encoded together on the CPU. `PKTITO_ANE_INFLIGHT` (1 to 4, 2) and
-`PKTITO_ANE_LOG=1` are the Neural Engine's; `PKTITO_QNN_CHECK`,
-`PKTITO_QNN_LOG` (1 to 5), `PKTITO_QNN_PROFILE`, `PKTITO_QNN_LAYERS=K` (the
+`PIQUITO_GPU_CHECK=1` runs the CPU's encoder beside the GPU's and prints how
+far apart they are, `PIQUITO_GPU_PROFILE=1` each encode's time, and
+`PIQUITO_GPU_STALL=N` makes the Nth wait for the GPU a stall it gives up on,
+for a check. `PIQUITO_COHERE_BATCH` (1 to 16) and
+`PIQUITO_COHERE_LANES` (1 to 4) set the Cohere chunks decoded together and
+encoded together on the CPU. `PIQUITO_ANE_INFLIGHT` (1 to 4, 2) and
+`PIQUITO_ANE_LOG=1` are the Neural Engine's; `PIQUITO_QNN_CHECK`,
+`PIQUITO_QNN_LOG` (1 to 5), `PIQUITO_QNN_PROFILE`, `PIQUITO_QNN_LAYERS=K` (the
 graph through layer K, to find where the NPU's numbers leave the CPU's) and
-`PKTITO_QNN_TARGET` (a graph for another chip) are QNN's. core/env.c has
-each and what it takes, but for `PKTITO_KERNELS`, `PKTITO_QNN_LAYERS` and
-`PKTITO_QNN_TARGET`, which are checked where they are read.
+`PIQUITO_QNN_TARGET` (a graph for another chip) are QNN's. core/env.c has
+each and what it takes, but for `PIQUITO_KERNELS`, `PIQUITO_QNN_LAYERS` and
+`PIQUITO_QNN_TARGET`, which are checked where they are read.
 
 ## Transcribing a recording
 
@@ -789,7 +789,7 @@ Its file is made from NVIDIA's checkpoint as a recognizer's is:
 ```sh
 .venv/bin/hf download nvidia/Nemotron-3-Diarization Nemotron-3-Diarization.nemo README.md \
     --local-dir models/src/Nemotron-3-Diarization
-.venv/bin/python tools/pktito-tools convert \
+.venv/bin/python tools/piquito-tools convert \
     models/src/Nemotron-3-Diarization/Nemotron-3-Diarization.nemo models/nemotron-3-diarization.pkf  # 100 MB
 ```
 
@@ -864,21 +864,21 @@ one (converter, `canon.py`); the position products are taken over the
 window of positions each block of queries uses (core/encoder.c); and the
 prediction network runs once a token rather than once a step, since its
 input only changes with a token (core/decoder.c). The transcendental
-functions are pktito's own (core/vmath.h), not libm's, whose last bits
+functions are libpiquito's own (core/vmath.h), not libm's, whose last bits
 differ between platforms.
 
 Cohere Transcribe 2 is a FastConformer encoder and a Transformer decoder
 writing tokens one at a time, with two more heads on the encoder for the
 words' times; docs/COHERE.md, "The model, beside Parakeet", has its stages
-and what pktito does differently.
+and what libpiquito does differently.
 
 ## The library
 
-core/pktito.h is all of the library's interface, and docs/API-1.0.md has
+core/piquito.h is all of the library's interface, and docs/API-1.0.md has
 the 1.0 shapes and why. In brief:
 
 ```c
-#include "pktito.h"
+#include "piquito.h"
 
 pk_model *m = pk_model_load("models/cohere-transcribe-2.0-nano.pkf", err, sizeof err);
 pk_asr *a = pk_asr_new(m, 0);                     /* 0: a thread a core */
@@ -907,7 +907,7 @@ Beside these are `pk_steps` ("Transcribing a recording"), `pk_captions`
 `pk_marks` and the VAD's blocks. A model is read-only once loaded and may
 be shared by transcribers on any number of threads; a transcriber, or a
 diarizer, belongs to one thread at a time and runs its own pool. Every path
-it takes is UTF-8, on Windows too. `make libpktito.a` builds the library
+it takes is UTF-8, on Windows too. `make libpiquito.a` builds the library
 alone, `make shared` the shared library; core/wav.h and core/resample.h are
 the WAV and AIFF library's interface, and `pk_version()` the version it was
 built as. examples/transcribe.c is a whole program against it in a page,
@@ -926,7 +926,7 @@ The loader holds every extent, shape, type and value of the file to what
 the architecture and docs/MEMORY_SAFETY.md say before it forms a pointer,
 and tests/pkfcheck runs its malformed corpus at it.
 
-`tools/pktito-tools convert` writes one; `info` lists one; `ref` runs the
+`tools/piquito-tools convert` writes one; `info` lists one; `ref` runs the
 float64 reference on a WAV from either a `.nemo` or a `.pkf`, and `diar`
 the diarizer's on a `.nemo`; `tiny` writes a 1.2 MB model with random
 weights that has every tensor, param and piece type, for the checks, and
@@ -982,7 +982,7 @@ tools/       the converters, the float64 reference, the corpora, the
              quantization experiments; ane/ and qnn/, the NPUs' makers and
              CLIMB.md records; catalog.py, models.json as core/catalog.c
 tests/       the C checks, the Python ones, and test.wav with its golden files
-models.json  the model files models.pktito.net serves: each model's task,
+models.json  the model files models.piquito.net serves: each model's task,
              status, licence and source, and the hardware each edition runs
              on (`./piquito-c models`)
 examples/    the library from the outside: from C, Python, Go, Rust and Node

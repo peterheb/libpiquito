@@ -20,12 +20,12 @@
  *              kept in order and none shorter than 60 ms
  *
  * What comes out is a frame of 10 ms for every token, so that the rest of
- * pktito reads a Cohere transcript as it reads Parakeet's.
+ * libpiquito reads a Cohere transcript as it reads Parakeet's.
  *
  * Two things are not transformers' to the letter, and docs/COHERE.md has
  * what each was measured to change. The alignment tokenizer's text
  * folding is a table over the characters the vocabulary can write, made
- * with Python's unicodedata when the file was (tools/pktito_tools/
+ * with Python's unicodedata when the file was (tools/piquito_tools/
  * cohere.py), where transformers runs Unicode's algorithms on the text.
  * And the words are the transcript's tokens grouped at their word marks,
  * where transformers decodes the tokens to text and splits that again.

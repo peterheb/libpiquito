@@ -17,14 +17,14 @@ abi=$($ADB shell getprop ro.product.cpu.abi | tr -d '\r')
 case $abi in
   arm64-v8a) arch=aarch64 ;;
   x86_64) arch=x86_64 ;;
-  *) echo "make adb: the device is $abi, not a family pktito builds"; exit 1 ;;
+  *) echo "make adb: the device is $abi, not a family libpiquito builds"; exit 1 ;;
 esac
 bin=$(echo "$NDK"/toolchains/llvm/prebuilt/*/bin)
 b=build/android-$arch
 
 mkdir -p $b
 rsync -a --delete --exclude /build --exclude .git --exclude .venv --exclude .venv-nemo \
-  --exclude '*.o' --exclude '*.d' --exclude /piquito-c --exclude /pktito --exclude /models \
+  --exclude '*.o' --exclude '*.d' --exclude /piquito-c --exclude /models \
   --exclude '/tests/*check' ./ $b/
 cross="CC=$bin/$arch-linux-android$API-clang AR=$bin/llvm-ar UNAME_M=$arch UNAME_S=Linux CPU_PART="
 make -s -C $b $cross clean      # as remote does: nothing of this machine's build is taken as current

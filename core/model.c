@@ -43,7 +43,7 @@
 #define PK_EPS_MIN 1e-30f
 
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
-#error "a .pkf is little-endian and pktito reads it in place"
+#error "a .pkf is little-endian and libpiquito reads it in place"
 #endif
 
 static int fail(char *err, size_t errlen, const char *fmt, ...) {
@@ -112,7 +112,7 @@ static long version_of(const char *s) {
                 return -1;
             else
                 n = 10 * n + (*s - '0');
-        if (part < 2 ? *s != '.' : *s && *s != '-')   /* -beta.N, -rc.N: PKTITO_VERSION */
+        if (part < 2 ? *s != '.' : *s && *s != '-')   /* -beta.N, -rc.N: PIQUITO_VERSION */
             return -1;
         s += part < 2;
         v = 1000 * v + n;
@@ -128,7 +128,8 @@ static long version_of(const char *s) {
  * name it by: its languages, its licence, its source's SHA-256 and
  * `pktito_min` itself (docs/API-1.0.md, "The model file"). Parakeet's,
  * the diarizer's and the embedders' files were published before it, and
- * are read as they are. */
+ * are read as they are. The key keeps the project's name before
+ * Piquito, which the published files carry. */
 static int validate_meta(const char *meta, size_t size, int whole, char *err, size_t errlen) {
     static const char *NEED[] = { "languages", "license", "source_sha256", "pktito_min" };
     int have[4] = { 0 };
@@ -141,8 +142,8 @@ static int validate_meta(const char *meta, size_t size, int whole, char *err, si
             const long min = version_of(v);
             if (min < 0)
                 return fail(err, errlen, "pktito_min is not a version, a.b.c: %.20s", v);
-            if (min > version_of(PKTITO_VERSION))
-                return fail(err, errlen, "the file needs pktito %s or later: this is %s", v, PKTITO_VERSION);
+            if (min > version_of(PIQUITO_VERSION))
+                return fail(err, errlen, "the file needs libpiquito %s or later: this is %s", v, PIQUITO_VERSION);
         }
         if (!strcmp(k, "source_sha256") && whole
             && (strlen(v) != 64 || strspn(v, "0123456789abcdef") != 64))
@@ -205,7 +206,7 @@ int pk_pkf_validate(const unsigned char *p, size_t n, char *err, size_t errlen) 
         return fail(err, errlen, "%zu bytes is larger than any model file", n);
     memcpy(&h, p, sizeof h);
     if (h.magic != PK_MAGIC)
-        return fail(err, errlen, "not a pktito model file (magic %08x)", (unsigned)h.magic);
+        return fail(err, errlen, "not a Piquito model file (magic %08x)", (unsigned)h.magic);
     if (h.version != PK_VERSION)
         return fail(err, errlen, "model file version %u; this build reads %u",
                     (unsigned)h.version, PK_VERSION);
@@ -570,7 +571,7 @@ static int bind_params(pk_file *f, pk_model *m) {
     if ((m->n_fft & (m->n_fft - 1)) || m->n_mels % 8 || m->d_model % 32 || m->ff_dim % 32
         || m->sub_channels % 32 || m->pred_hidden % 32 || m->joint_hidden % 32
         || m->d_model % m->n_heads || dk % 16 || m->conv_kernel % 2 == 0)
-        return fail(f->err, f->errlen, "the model's shapes are not ones pktito's kernels take");
+        return fail(f->err, f->errlen, "the model's shapes are not ones libpiquito's kernels take");
     m->blank = m->vocab;
     m->n_out = m->vocab + 1 + m->n_dur;
     m->n_out_pad = (m->n_out + 15) & ~15u;
@@ -605,7 +606,7 @@ static int bind_tdt(pk_file *f, pk_model *m) {
     if (bind_params(f, m))
         return -1;
 #if defined(PK_ANE) || defined(PK_QNN)
-    /* A slim file (pktito-tools slim): the model with its encoder's tensors
+    /* A slim file (piquito-tools slim): the model with its encoder's tensors
      * left out - the subsampling and the layers, 612 MB of a v2 file's 624 -
      * for an encoder that brings its own weights: a Core ML model's
      * (tools/ane/encoder.py), given to a transcriber with pk_asr_use_ane, or
@@ -710,7 +711,7 @@ static int all_used(pk_file *f) {
 }
 
 /* The rotary positions' frequencies are the file's so that the engine
- * takes no power (tools/pktito_tools/diarconvert.py), and each must be the
+ * takes no power (tools/piquito_tools/diarconvert.py), and each must be the
  * float that theta^(-2i/dk) rounds to, within 2 ulp for the power's
  * rounding: anything else is a corrupt file, or one made for other
  * positions. They are in (0, 1], which keeps a step's angles, position
@@ -788,7 +789,7 @@ static int bind_sortformer(pk_file *f, pk_model *m) {
      * each speaker's silence frames and a frame of its own */
     if ((m->n_fft & (m->n_fft - 1)) || D % 32 || F % 32 || P % 32 || !dk || dk % 32
         || (w->stack * m->n_mels) % 32)
-        return fail(f->err, f->errlen, "the model's shapes are not ones pktito's kernels take");
+        return fail(f->err, f->errlen, "the model's shapes are not ones libpiquito's kernels take");
     /* a row of probabilities is a whole number of samples */
     if ((m->hop * w->stack) % w->upsample)
         return fail(f->err, f->errlen, "an upsampling of %u that does not divide %u samples",
@@ -822,7 +823,7 @@ static int bind_sortformer(pk_file *f, pk_model *m) {
 /* ------------------------------------------------ the speaker embedder --- */
 
 /* ReDimNet2's file holds the checkpoint's tensors as they are, a kernel
- * float32 or q8 (tools/pktito_tools/redimnet2.py): every weight here is
+ * float32 or q8 (tools/piquito_tools/redimnet2.py): every weight here is
  * read into float32 of the load's own, the q8 ones expanded to
  * int8 x scale, which is the arithmetic the research that chose the model
  * measured (core/embed.c). So the embedder's memory is its weights in
@@ -1225,7 +1226,7 @@ static int bind_co_align(pk_file *f, pk_model *m, pk_coherew *w) {
         return -1;
     const uint32_t A = a->A;
     if (A % 16 || a->K % 2 == 0)
-        return fail(f->err, f->errlen, "the alignment head's shapes are not ones pktito's kernels take");
+        return fail(f->err, f->errlen, "the alignment head's shapes are not ones libpiquito's kernels take");
     a->rows = (a->labels + 15) & ~15u;
     const int32_t *dil;
     if (matt(f, "align.ctc", a->rows, D, &a->ctc) || f32t(f, "align.ctc.b", a->rows, 1, &a->ctc_b)
@@ -1387,7 +1388,7 @@ static int bind_cohere(pk_file *f, pk_model *m) {
     if ((m->n_fft & (m->n_fft - 1)) || m->n_mels % 8 || D % 32 || F % 32 || C % 32 || !dk || dk % 16
         || K % 2 == 0 || H % 32 || P % 32 || HD % 16 || V % 16 || w->QH % w->KH
         || (uint64_t)w->QH * HD > 16384 || (C * (m->n_mels / 8)) % 32 || C * (m->n_mels / 8) > 16384)
-        return fail(f->err, f->errlen, "the model's shapes are not ones pktito's kernels take");
+        return fail(f->err, f->errlen, "the model's shapes are not ones libpiquito's kernels take");
     const uint32_t Q = w->QH * HD, KV = w->KH * HD;
 
     /* the vocabulary, as a recognizer's (bind_tdt), with no punctuation */
@@ -1526,7 +1527,7 @@ static int open_buffer(pk_model *m, char *why, size_t whylen) {
 
 /* 0, or -1 and why, if the backend asked for cannot run: some backend of
  * the build always can (ref if nothing else, backend/kernels.c), so only a
- * PKTITO_KERNELS naming one the build lacks or the CPU cannot run is
+ * PIQUITO_KERNELS naming one the build lacks or the CPU cannot run is
  * refused, rather than taking another one quietly. */
 static int cpu_ok(char *err, size_t errlen) {
     char why[160];
@@ -1600,7 +1601,7 @@ static pk_model *load_bytes(const void *bytes, size_t n, char *err, size_t errle
 }
 
 /* The checks run on the calling thread, and a load is the first thing a
- * program does, before any of its threads are pktito's: on Windows that
+ * program does, before any of its threads are libpiquito's: on Windows that
  * thread is out of power throttling for the call (core/os.h), as it is
  * for a pk_asr_run. One start of piquito-c on an i7-10875H was still
  * loading 4 s in, its thread system-managed and busy, where the checks

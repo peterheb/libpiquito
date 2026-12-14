@@ -4,7 +4,7 @@
  * no audio.
  *
  *   tests/voicecheck     exit 0 if every check holds */
-#include "pktito.h"
+#include "piquito.h"
 
 #include <math.h>
 #include <stdio.h>

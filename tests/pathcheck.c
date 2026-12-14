@@ -19,7 +19,7 @@
  *
  *     ./tests/pathcheck tests/data/tiny.pkf
  */
-#include "pktito.h"
+#include "piquito.h"
 #include "wav.h"
 
 #include <errno.h>

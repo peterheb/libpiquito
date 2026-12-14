@@ -922,7 +922,7 @@ int pk_vk_diar_step(pk_vk_diar *g, const float *in, uint32_t T, float *prob_out)
     double t0 = pk_os_now();
     if (pk_vk_submit_done(c, cmd, g->fen) != 0)
         return -1;
-    if (pk_env_on("PKTITO_GPU_PROFILE")) {
+    if (pk_env_on("PIQUITO_GPU_PROFILE")) {
         fprintf(stderr, "vk diar T=%u (tier %d): %.2f ms\n", T, tier, (pk_os_now() - t0) * 1000.0);
     }
 

@@ -1,7 +1,7 @@
 """models.json as core/catalog.c, the table piquito-c reads (core/editions.h).
 
-models.json catalogs the model files models.pktito.net serves, and the
-hardware each edition of a model runs on. pktito-app builds its own
+models.json catalogs the model files models.piquito.net serves, and the
+hardware each edition of a model runs on. The Piquito app builds its own
 catalog from the same file. This checks the file against the rules both
 read it by, and writes it out as C. It does the same for
 tests/editions-rules.json, a made-up catalog that tests/editions-rules.tsv
@@ -27,7 +27,7 @@ A model has:
   numbers, piquito-c embed);
 - its status: stable, offered by default, or preview, which piquito-c
   models --all lists and piquito-c runs only when it is named;
-- what it needs: the lowest pktito that loads its files (absent: any);
+- what it needs: the lowest libpiquito that loads its files (absent: any);
 - an about line;
 - the languages a transcriber writes (absent: any), as its files list them;
 - withheld, those of them it is not offered for, each with the measurement
@@ -46,9 +46,9 @@ A model has:
   everyday speech (a fraction), from the measurement the file's everyday
   block names: what core/editions.c's ed_best recommends by and its
   accuracy dots are drawn from;
-- its credit, which the apps' About shows (pktito-app, About, Models): who
+- its credit, which the apps' About shows (the Piquito app, About, Models): who
   it is by, its licence and the licence's page, its source page, what
-  pktito changed of it (absent: nothing; int8: weights rounded to int8),
+  Piquito changed of it (absent: nothing; int8: weights rounded to int8),
   and a notice its licence asks to be kept, as MIT's copyright line
   (absent: none);
 - the models its files include, each with a name, a task and a credit: the
@@ -118,7 +118,7 @@ PKF_MAGIC = b"PKF\x01"
 
 def version(v):
     """ "0.9.10" as (0, 9, 10), which orders as versions do; a pre-release,
-    "1.0.0-rc.1", as its release (core/pktito.h, PKTITO_VERSION)"""
+    "1.0.0-rc.1", as its release (core/piquito.h, PIQUITO_VERSION)"""
     return tuple(int(x) for x in v.split("-")[0].split("."))
 
 

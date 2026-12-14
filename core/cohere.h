@@ -1,5 +1,5 @@
 /* Cohere Transcribe 2's working memory, and the passes that use it.
- * Internal: the public interface is at the end of pktito.h, and
+ * Internal: the public interface is at the end of piquito.h, and
  * docs/COHERE.md says what was measured.
  *
  * Audio takes Parakeet's road as far as the features (core/mel.c). The

@@ -274,7 +274,7 @@ int pk_asr_use_ane(pk_asr *a, const char *path, char *err, size_t errlen) {
     (void)a;
     (void)path;
     if (err && errlen)
-        snprintf(err, errlen, "this pktito was built without ANE=1");
+        snprintf(err, errlen, "this libpiquito was built without ANE=1");
     return -1;
 #endif
 }
@@ -290,7 +290,7 @@ int pk_asr_ane_warm(pk_asr *a, char *err, size_t errlen) {
 #else
     (void)a;
     if (err && errlen)
-        snprintf(err, errlen, "this pktito was built without ANE=1");
+        snprintf(err, errlen, "this libpiquito was built without ANE=1");
     return -1;
 #endif
 }
@@ -310,7 +310,7 @@ int pk_asr_use_qnn(pk_asr *a, int on, const char *cache, char *err, size_t errle
     (void)on;
     (void)cache;
     if (err && errlen)
-        snprintf(err, errlen, "this pktito was built without QNN=1");
+        snprintf(err, errlen, "this libpiquito was built without QNN=1");
     return -1;
 #endif
 }
@@ -358,7 +358,7 @@ int pk_qnn_chip(char *chip, size_t cap, char *err, size_t errlen) {
     (void)chip;
     (void)cap;
     if (err && errlen)
-        snprintf(err, errlen, "this pktito was built without QNN=1");
+        snprintf(err, errlen, "this libpiquito was built without QNN=1");
     return -1;
 #endif
 }
@@ -820,10 +820,10 @@ static int ane_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t 
  * the transcript the same at each (tools/ane/CLIMB.md, 2026-11-02). Two
  * keep both of the Ultra's busy, a chunk every 31 ms; one Neural Engine
  * gains 5% from the CPU's side of a call hidden behind the other's.
- * PKTITO_ANE_INFLIGHT (1 to 4, 1 the one-at-a-time path) is for measuring
+ * PIQUITO_ANE_INFLIGHT (1 to 4, 1 the one-at-a-time path) is for measuring
  * a chip again. */
 static int ane_depth(void) {
-    return pk_env_int("PKTITO_ANE_INFLIGHT", 2);
+    return pk_env_int("PIQUITO_ANE_INFLIGHT", 2);
 }
 #endif
 
@@ -877,7 +877,7 @@ static int run_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t 
 }
 
 static int gpu_batch_max(const pk_asr *a) {
-    const int b = pk_env_int("PKTITO_GPU_BATCH", 0);
+    const int b = pk_env_int("PIQUITO_GPU_BATCH", 0);
     if (b)
         return b;
     pk_gpu_info gi;
@@ -1170,7 +1170,7 @@ int pk_run_chunks_with(pk_asr *a, const pk_audio *x, const pk_seg *c, size_t n,
 #endif
     const int has_gpu = !a->ane && !a->qnn && pk_asr_ensure_gpu(a);
     const int gbatch = has_gpu ? gpu_batch_max(a) : 1;
-    if (has_gpu && n > 1 && gbatch > 1 && !pk_env_on("PKTITO_GPU_CHECK"))
+    if (has_gpu && n > 1 && gbatch > 1 && !pk_env_on("PIQUITO_GPU_CHECK"))
         return gpu_chunks(a, x, c, n, most, gbatch, each, arg);
     /* one lane with the Neural Engine, NPU, or GPU: a lane's transcriber
      * has the CPU's encoder, and GPU runs best with one encoder stream
@@ -1274,7 +1274,7 @@ static int ane_next(pk_asr *a, const pk_audio *x, const chunk_list *l, pk_seg *c
  * chip of two Neural Engines (the M5 Ultra's H11ANE and H11ANE1) runs two
  * chunks' at once, where one call at a time left the second idle; AliceBench
  * v2 on it as separate processes, 1 380x, 2 756x, 3 842x, 4 868x
- * (libpktito, 2026-11-02). Each chunk's features are made here and its
+ * (libpiquito, 2026-11-02). Each chunk's features are made here and its
  * call sent off; the joint and the search take the chunks in order, as the
  * one-at-a-time path does, the search beside the next chunk's joint, so the
  * tokens are that path's.
@@ -1404,7 +1404,7 @@ long pk_retry_run(pk_asr *a, const float *x, size_t n, float *spare, const pk_ft
 
 const char *pk_backend(void) { return pk_k_name(); }
 
-const char *pk_version(void) { return PKTITO_VERSION; }
+const char *pk_version(void) { return PIQUITO_VERSION; }
 
 /* The compiler's own words for itself; Apple's clang names a version of its
  * own, unlike the LLVM one it comes from. */

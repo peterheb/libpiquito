@@ -1,13 +1,13 @@
 # Memory-safety rules
 
-Three things pktito reads come from outside it: a model file, a WAV or AIFF
+Three things libpiquito reads come from outside it: a model file, a WAV or AIFF
 file, and the samples a caller hands the library. A model file can be
 truncated, corrupt, written by some other program or written to do harm; a
 WAV or an AIFF can come down a pipe from anywhere; a sample can be anything a float can be. The rules
 below are the review contract for the code that turns those bytes into sizes,
 pointers and arithmetic: core/model.c, core/wav.c and the front ends of
 core/mel.c and core/vad.c. vadito's rules are the model, and these are the
-same rules at pktito's size. A build with QNN=1 reads a fourth thing, the
+same rules at libpiquito's size. A build with QNN=1 reads a fourth thing, the
 NPU's compiled graph, under the same rules (The NPU's graph file, below).
 
 ## Copy, then check, then point
@@ -145,7 +145,7 @@ Byte-valid is not model-valid. The binder then:
   transcript's text is UTF-8 whatever the tokens: a run of byte pieces
   that is not well-formed is written as U+FFFD, and a NUL not at all;
 - in a build with ANE=1 or QNN=1, takes the param
-  encoder_coreml, u32 1 and nothing else, as a slim file's (`pktito-tools
+  encoder_coreml, u32 1 and nothing else, as a slim file's (`piquito-tools
 slim`), whose encoder is a Core ML model's or the NPU's compiled graph:
   then binds none of the encoder's tensors and, as for any tensor it did not
   bind, refuses a file holding one. A build with neither refuses a file
@@ -159,7 +159,7 @@ the same change.
 
 A build with QNN=1 (Android or Windows on a Snapdragon) reads the
 encoder's graph compiled for the chip's NPU: the app downloads it for its
-chip, and the CLI takes it with `--encoder FILE` or from `$PKTITO_QNN_CACHE`. The file is a 616-byte
+chip, and the CLI takes it with `--encoder FILE` or from `$PIQUITO_QNN_CACHE`. The file is a 616-byte
 header, then QNN's binary of the context (npu/qnn.c's cache_head).
 read_cache measures the file and copies the header into a local struct.
 Before QNN sees a byte of the binary, check_head holds the header to these:
@@ -175,7 +175,7 @@ Before QNN sees a byte of the binary, check_head holds the header to these:
 - **the inputs and output**:
   - each name NUL-terminated within its 16 bytes, NUL-padded and not empty;
   - no name or id twice;
-  - each rank and shape exactly those of pktito's own buffer for it
+  - each rank and shape exactly those of libpiquito's own buffer for it
     (io_shape: the features [1][T0][n_mels][1], the masks, the stream
     [T3][d_model]), with the dims past the rank zero.
 - **the binary's size**: at least a byte and under 4 GiB, and with the
@@ -183,7 +183,7 @@ Before QNN sees a byte of the binary, check_head holds the header to these:
   anything is allocated. The bound is checked first, so the sum can't wrap.
 
 Byte-valid is not graph-valid. What follows the header is QNN's: its
-contextCreateFromBinary parses the binary, and pktito can't check what the
+contextCreateFromBinary parses the binary, and libpiquito can't check what the
 binary holds, so it is trusted input, like a model file's weights.
 
 - The ids are the binary's word too. QNN gave them when it compiled the

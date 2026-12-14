@@ -1,15 +1,15 @@
 /* The editions of each model, as models.json catalogs them: the files one
  * kind of hardware runs a model from, and the rule that picks one for a
- * device (fit, choose), the same as pktito-app's editions.rs. piquito-c's
+ * device (fit, choose), the same as the Piquito app's editions.rs. piquito-c's
  * `models` and its slim model's encoder come from here. tests/editions.tsv
  * holds both implementations to the same answers. Not the library's:
- * core/pktito.h has none of it. */
+ * core/piquito.h has none of it. */
 #ifndef PK_EDITIONS_H
 #define PK_EDITIONS_H
 
 #include <stdint.h>
 
-/* a file models.pktito.net serves, at its base, the first 12 digits of the
+/* a file models.piquito.net serves, at its base, the first 12 digits of the
  * SHA-256, a slash and the name */
 typedef struct {
     const char *file;
@@ -29,7 +29,7 @@ typedef struct {
     int kind;                         /* ED_CPU, ED_COREML or ED_QNN */
     int status;                       /* its own: ED_PREVIEW where models.json says so;
                                          its model's is the model's */
-    const char *needs;                /* the lowest pktito that runs it, its own or its
+    const char *needs;                /* the lowest libpiquito that runs it, its own or its
                                          model's; NULL: any */
     int macos[2], ios[2];             /* Core ML's: the systems it needs */
     const char *chip;                 /* QNN's name for its chip, as pk_qnn_chip */
@@ -66,7 +66,7 @@ typedef struct {
 typedef struct {
     const char *name, *about;
     int task, status;                 /* ED_TRANSCRIBE, ED_DIARIZE or ED_EMBED; ED_STABLE or ED_PREVIEW */
-    const char *needs;                /* the lowest pktito that loads its files; NULL: any */
+    const char *needs;                /* the lowest libpiquito that loads its files; NULL: any */
     const ed_edition *editions;
     int n_editions;
     const char *by;                   /* who the model is by: its vendor */
@@ -121,8 +121,8 @@ int ed_fit(const ed_edition *e, const ed_device *d);
  * >0, as strcmp */
 int ed_version_cmp(const char *a, const char *b);
 
-/* Whether e may run: never what needs a newer pktito than this one
- * (PKTITO_VERSION), nor an edition that is a preview itself; a preview
+/* Whether e may run: never what needs a newer libpiquito than this one
+ * (PIQUITO_VERSION), nor an edition that is a preview itself; a preview
  * model's editions only where named, its file given outright (-m). */
 int ed_may(const ed_model *m, const ed_edition *e, int named);
 
@@ -199,7 +199,7 @@ typedef struct {
  * size of v3 and 0.8 to 5.5 fewer errors in 100 in each it has a rate for.
  * Parakeet v3 and Ultra are not offered for Greek, at ~35% errors and a
  * bad failure in half the recordings, and that is the model's own: NeMo's
- * v3 drops word-final ς as pktito's does, word for word (checked
+ * v3 drops word-final ς as libpiquito's does, word for word (checked
  * 2026-12-10).
  *
  * n_languages is 1 to ED_MAX_LANGUAGES. */

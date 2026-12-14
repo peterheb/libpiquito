@@ -89,7 +89,7 @@
       "name": "rules-too-new-npu",
       "task": "transcribe",
       "status": "stable",
-      "about": "a stable model whose S24 edition needs a pktito no one has",
+      "about": "a stable model whose S24 edition needs a libpiquito no one has",
       "by": "no one",
       "license": "CC-BY-4.0",
       "license_url": "https://example.invalid/license",
@@ -139,7 +139,7 @@
         {
           "id": "qnn-sm8650",
           "needs": "99.0.0",
-          "about": "the S24's NPU, for a later pktito",
+          "about": "the S24's NPU, for a later libpiquito",
           "runtime": {
             "kind": "qnn",
             "chip": "57,75,8,1,0",

@@ -1,7 +1,7 @@
 /* Arbitrary float bit patterns through the model and the audio state around
  * it.  The synthetic tiny model has every kind of layer but makes a bounded
  * two-second iteration cheap enough for coverage-guided fuzzing. */
-#include "pktito.h"
+#include "piquito.h"
 
 #include "fuzz.h"
 

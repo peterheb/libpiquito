@@ -348,7 +348,7 @@ void pk_k_rmsnorm(float *out, size_t os, const float *x, size_t xs, uint32_t T, 
  * or AVX512-VNNI's with AMX), each compiled with its own instruction set,
  * the rest of the tree with the family's baseline. */
 typedef struct {
-    const char *id;                 /* "avx2-vnni", as PKTITO_KERNELS names it */
+    const char *id;                 /* "avx2-vnni", as PIQUITO_KERNELS names it */
     const char *name;               /* and what it is built for, for `piquito-c bench` */
     const char *const *needs;       /* the CPU features its code uses, NULL-ended:
                                        "avx2", "fma", "avxvnni", "avx512vnni",
@@ -416,9 +416,9 @@ extern const pk_kernels *const pk_kernels_built[];
  * pk_kernels_built whose needs this CPU meets, or where that one competes,
  * the fastest of it and the competitors after it, if 3% the faster than
  * the first that does not, timed on the fastest cores the process may use.
- * Or the one the environment's PKTITO_KERNELS names (to compare them; not
+ * Or the one the environment's PIQUITO_KERNELS names (to compare them; not
  * a setting anyone should need). NULL, with the reason in why, when
- * PKTITO_KERNELS names one the build lacks or the CPU cannot run. */
+ * PIQUITO_KERNELS names one the build lacks or the CPU cannot run. */
 const pk_kernels *pk_kernels_pick(char *why, size_t whylen);
 
 /* The name of the backend in use, for `piquito-c bench`. */

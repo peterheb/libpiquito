@@ -1,13 +1,13 @@
 """Are core/hold.c's rows rewind.py's, bit for bit?
 usage: same.py REF.npz FILE.wav   (REF.npz from rewind.py on FILE.wav; runs
-$PKTITO_C probs -m $PKTITO_DIARIZER FILE.wav, whose rows are pk_diar_run_held's)"""
+$PIQUITO_C probs -m $PIQUITO_DIARIZER FILE.wav, whose rows are pk_diar_run_held's)"""
 
 import os, subprocess, sys, numpy as np
 
 ref = np.load(sys.argv[1])["rows"]
 out = subprocess.run(
-    [os.environ.get("PKTITO_C", "./piquito-c"), "probs", "--diarizer"]
-    + [os.environ["PKTITO_DIARIZER"], sys.argv[2]],
+    [os.environ.get("PIQUITO_C", "./piquito-c"), "probs", "--diarizer"]
+    + [os.environ["PIQUITO_DIARIZER"], sys.argv[2]],
     capture_output=True,
     text=True,
     check=True,

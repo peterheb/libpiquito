@@ -65,12 +65,12 @@ run 'tests\markcheck.exe'
 run 'tests\editioncheck.exe tests\editions.tsv'
 run 'tests\editioncheck.exe tests\editions-rules.tsv'
 run 'tests\chunkcheck.exe'
-$wasGpu = $env:PKTITO_GPU
-$env:PKTITO_GPU = '0'
+$wasGpu = $env:PIQUITO_GPU
+$env:PIQUITO_GPU = '0'
 run "tests\transcheck.exe `"$Model`" tests\data\test.wav"
 run "tests\growcheck.exe `"$Model`" tests\data\test.wav"
 run "tests\sentcheck.exe `"$Model`" tests\data\test.wav"
-$env:PKTITO_GPU = $wasGpu
+$env:PIQUITO_GPU = $wasGpu
 run "tests\voicecheck.exe"
 
 cmd /c "piquito-c.exe -m $tiny --json tests\pkfcheck.wav > tests\pkfcheck.json"
@@ -117,14 +117,14 @@ cmd /c "piquito-c.exe -m `"$d\tiny-$e.pkf`" --json `"$d\pkfcheck.wav`" > tests\p
 $ok = (-not $LASTEXITCODE) -and (same tests\pathcheck.json tests\pkfcheck.json)
 # and the model through the environment, which getenv gives in the ANSI
 # code page, as main's argv
-$was = $env:PKTITO_MODEL
-$env:PKTITO_MODEL = "$d\tiny-$e.pkf"
+$was = $env:PIQUITO_MODEL
+$env:PIQUITO_MODEL = "$d\tiny-$e.pkf"
 cmd /c "piquito-c.exe --json `"$d\pkfcheck.wav`" > tests\pathcheck.json"
 $ok = $ok -and (-not $LASTEXITCODE) -and (same tests\pathcheck.json tests\pkfcheck.json)
-$env:PKTITO_MODEL = $was
+$env:PIQUITO_MODEL = $was
 Remove-Item -Recurse -Force $d, tests\pathcheck.json
 if (-not $ok) { 'piquito-c: FAIL on a model and a WAV named past ASCII'; exit 1 }
-'piquito-c: a model and a WAV named past ASCII, from its command line and $PKTITO_MODEL'
+'piquito-c: a model and a WAV named past ASCII, from its command line and $PIQUITO_MODEL'
 Remove-Item tests\pkfcheck.wav, tests\pkfcheck.json
 
 # a voice's embedding: the tiny embedder's and B4's, ref's numbers on one
@@ -210,7 +210,7 @@ if ($hasGpu -and -not $gpuRuns) { "piquito-c --gpu: this machine's default does 
 $defN = if ($gpuRuns) { 10 } else { 3 }
 # a command line that cannot be acted on ends 2, a run that failed 1; past -- every argument
 # is a file; --fast is refused beside --gpu; a variable of core\env.c holding what it does
-# not take is refused by the model's load, and PKTITO_GPU=0 keeps --gpu off the GPU
+# not take is refused by the model's load, and PIQUITO_GPU=0 keeps --gpu off the GPU
 function rc([int]$want, [string]$cmd) {
     cmd /c "$cmd > NUL 2>&1"
     if ($LASTEXITCODE -ne $want) { "piquito-c: FAIL - $cmd ended $LASTEXITCODE, not $want"; exit 1 }
@@ -226,26 +226,26 @@ rc 1 "piquito-c.exe embed --cpu -m $tinyembed tests\data\no-such.wav"
 rc 1 "piquito-c.exe --encoder tests\data\no-such.qnn -m $tinycohere tests\data\test.wav"
 rc 1 "piquito-c.exe -m `"$Model`" --diarizer `"$Model`" tests\data\test.wav"
 rc 0 "piquito-c.exe --cpu -m `"$Model`" -- tests\data\test.wav"
-$wasGpuEnv = $env:PKTITO_GPU
-$env:PKTITO_GPU = '1'
+$wasGpuEnv = $env:PIQUITO_GPU
+$env:PIQUITO_GPU = '1'
 rc 1 "piquito-c.exe -m `"$Model`" tests\data\test.wav"
-$wasCudaEnv = $env:PKTITO_GPU_CUDA
-$env:PKTITO_GPU_CUDA = '1'
+$wasCudaEnv = $env:PIQUITO_GPU_CUDA
+$env:PIQUITO_GPU_CUDA = '1'
 rc 1 "piquito-c.exe -m `"$Model`" tests\data\test.wav"
-$env:PKTITO_GPU_CUDA = $wasCudaEnv
-$env:PKTITO_GPU = '0'
+$env:PIQUITO_GPU_CUDA = $wasCudaEnv
+$env:PIQUITO_GPU = '0'
 rc 1 "piquito-c.exe --gpu -m `"$Model`" tests\data\test.wav"
 rc 1 "piquito-c.exe --gpu -m $tinycohere tests\data\test.wav"
 rc 1 "piquito-c.exe speakers --gpu --diarizer $tinydiar tests\data\conv2.wav"
-$env:PKTITO_GPU = $wasGpuEnv
-'piquito-c: ends 2 for a command line it cannot act on and 1 for a run that failed; PKTITO_GPU=0 keeps --gpu off the GPU'
+$env:PIQUITO_GPU = $wasGpuEnv
+'piquito-c: ends 2 for a command line it cannot act on and 1 for a run that failed; PIQUITO_GPU=0 keeps --gpu off the GPU'
 
 # check-c.sh's --language picks: with both of NVIDIA's recognizers in models\
 # and no -m, the catalog's best for the language of the files found (Cohere
 # nano for English where it is there, else v2; nano for Japanese and
 # German where it is there, else Ultra for German, v3 without Ultra, and
 # no model for Japanese), and nothing else does
-if ((Test-Path 'models\parakeet-tdt-0.6b-v2.pkf') -and (Test-Path 'models\parakeet-tdt-0.6b-v3.pkf') -and -not $env:PKTITO_MODEL) {
+if ((Test-Path 'models\parakeet-tdt-0.6b-v2.pkf') -and (Test-Path 'models\parakeet-tdt-0.6b-v3.pkf') -and -not $env:PIQUITO_MODEL) {
     $english = 'parakeet-tdt-0.6b-v2'
     $german = if (Test-Path 'models\parakeet-ultra.pkf') { 'parakeet-ultra' } else { 'parakeet-tdt-0.6b-v3' }
     $japanese = ''
@@ -264,7 +264,7 @@ if ((Test-Path 'models\parakeet-tdt-0.6b-v2.pkf') -and (Test-Path 'models\parake
     cmd /c "piquito-c.exe --language en tests\data\test.wav > nul 2>&1"
     if ($LASTEXITCODE) { "piquito-c: FAIL - --language en, with two models: the run failed"; exit 1 }
     'piquito-c: with two models and no -m, --language picks the one measured best for it'
-} else { "piquito-c: --language's picks need v2 and v3 in models\ and no PKTITO_MODEL - skipped" }
+} else { "piquito-c: --language's picks need v2 and v3 in models\ and no PIQUITO_MODEL - skipped" }
 # the speaker embedder has the CPU's path alone: embed, and bench with its model, take --cpu
 # and refuse --gpu and --npu, and every option that is a transcript's; --at and --seconds are
 # its own, refused of a transcript and of bench with a recognizer's model; a model of the
@@ -317,20 +317,20 @@ if ($gpuRuns) {
     if (-not $gok) { Remove-Item "$g-*" -ErrorAction SilentlyContinue; 'test.wav: FAIL - --gpu transcript unstable or diverged from CPU'; exit 1 }
     "test.wav: --gpu stable 3/3 and within CPU ref ($gdiff word diffs)"
     # A device that is lost (gpu\vk_device.c): Windows resets a GPU that does not answer, and a
-    # driver may never return from destroying what the device held. PKTITO_GPU_STALL=n gives up on
+    # driver may never return from destroying what the device held. PIQUITO_GPU_STALL=n gives up on
     # the process's nth wait at once, wherever it falls, which is the same path. Each run must
     # end, and with a whole transcript where it has one: unasked, the CPU takes the encoder and
     # the run ends 0; under --gpu it ends 1 and says either that the CPU ran the rest or that no
     # GPU runs the encoder here. Past the last wait the run is the GPU's.
     $stCpu = 0; $stNone = 0; $stGpu = 0
     foreach ($n in 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987) {
-        cmd /c "set PKTITO_GPU_STALL=$n&& piquito-c.exe -m `"$Model`" tests\data\test.wav > $g-st.txt 2> $g-st.err"
+        cmd /c "set PIQUITO_GPU_STALL=$n&& piquito-c.exe -m `"$Model`" tests\data\test.wav > $g-st.txt 2> $g-st.err"
         $sw = if (-not $LASTEXITCODE) { ((Get-Content "$g-st.txt" -Raw) -split '\s+') | Where-Object { $_ } } else { @() }
         if ($LASTEXITCODE -or (Compare-Object $cw $sw).Count -gt 8) {
             Get-Content "$g-st.err"; Remove-Item "$g-*" -ErrorAction SilentlyContinue
-            "test.wav: FAIL - PKTITO_GPU_STALL=$n, unasked: no whole transcript"; exit 1
+            "test.wav: FAIL - PIQUITO_GPU_STALL=$n, unasked: no whole transcript"; exit 1
         }
-        cmd /c "set PKTITO_GPU_STALL=$n&& piquito-c.exe --gpu -m `"$Model`" tests\data\test.wav > $g-st.txt 2> $g-st.err"
+        cmd /c "set PIQUITO_GPU_STALL=$n&& piquito-c.exe --gpu -m `"$Model`" tests\data\test.wav > $g-st.txt 2> $g-st.err"
         $src = $LASTEXITCODE
         $serr = Get-Content "$g-st.err" -Raw
         if (-not $src) { $stGpu++ }
@@ -339,13 +339,13 @@ if ($gpuRuns) {
             $sw = ((Get-Content "$g-st.txt" -Raw) -split '\s+') | Where-Object { $_ }
             if ((Compare-Object $cw $sw).Count -gt 8) {
                 Remove-Item "$g-*" -ErrorAction SilentlyContinue
-                "test.wav: FAIL - PKTITO_GPU_STALL=$n --gpu: the CPU's rest is not whole"; exit 1
+                "test.wav: FAIL - PIQUITO_GPU_STALL=$n --gpu: the CPU's rest is not whole"; exit 1
             }
         }
         elseif ($serr -match 'no GPU runs the encoder here') { $stNone++ }
         else {
             $serr; Remove-Item "$g-*" -ErrorAction SilentlyContinue
-            "test.wav: FAIL - PKTITO_GPU_STALL=$n --gpu ended another way"; exit 1
+            "test.wav: FAIL - PIQUITO_GPU_STALL=$n --gpu ended another way"; exit 1
         }
     }
     "test.wav: a GPU lost at any wait leaves the run whole (--gpu: $stNone before the model, $stCpu the CPU ran the rest, $stGpu past the last wait)"
@@ -357,9 +357,9 @@ if ($gpuRuns) {
         # Even where twelve workers could take three CPU lanes,
         # check all three GPU chunks and keep the GPU's word times.
         $co = "piquito-c.exe --gpu --json --no-retry -t 12 -m $nano tests\data\test.wav"
-        cmd /c "set PKTITO_GPU_CHECK=& set PKTITO_GPU_BATCH=1&& $co > $g-c1.json"
+        cmd /c "set PIQUITO_GPU_CHECK=& set PIQUITO_GPU_BATCH=1&& $co > $g-c1.json"
         $ok = -not $LASTEXITCODE
-        cmd /c "set PKTITO_GPU_BATCH=1&& set PKTITO_GPU_CHECK=1&& $co > $g-c2.json 2> $g-c2.err"
+        cmd /c "set PIQUITO_GPU_BATCH=1&& set PIQUITO_GPU_CHECK=1&& $co > $g-c2.json 2> $g-c2.err"
         $ok = $ok -and -not $LASTEXITCODE -and (same "$g-c1.json" "$g-c2.json")
         if (-not $ok -or @(Select-String -Path "$g-c2.err" -Pattern '^cohere gpu check:').Count -ne 3) {
             Get-Content "$g-c2.err"; Remove-Item "$g-*" -ErrorAction SilentlyContinue
@@ -404,16 +404,16 @@ else {
         "conv2.wav: --gpu diarizer stable 3/3 and turn edges within 0.05 s of ref"
     }
     # the held run as the recording is heard, against it read whole (CPU ref, plus GPU when present)
-    $wasGpu = $env:PKTITO_GPU
+    $wasGpu = $env:PIQUITO_GPU
     run "tests\holdcheck.exe --cpu `"$Diar`" tests\data\conv2.wav"
     if ($gpuRuns) { run "tests\holdcheck.exe --gpu `"$Diar`" tests\data\conv2.wav" }
     # what a transcriber and a diarizer say of the GPU before they hear anything, against the
-    # machine's probe: as the build is, and with PKTITO_GPU=0
+    # machine's probe: as the build is, and with PIQUITO_GPU=0
     if (Test-Path $Model) {
         run "tests\gpucheck.exe `"$Model`" `"$Diar`""
-        $env:PKTITO_GPU = '0'
+        $env:PIQUITO_GPU = '0'
         run "tests\gpucheck.exe `"$Model`" `"$Diar`""
-        $env:PKTITO_GPU = $wasGpu
+        $env:PIQUITO_GPU = $wasGpu
     }
     Remove-Item tests\t.txt
     if (-not $V2 -or -not (Test-Path $V2)) { "conv2.wav: no $V2 - skipped" }
@@ -499,11 +499,11 @@ if (-not $ok) { "piquito-c -: FAIL - a pipe's lines are not the file's, or it wa
 # ends (examples/transcribe writes the C runtime's CR LF) and less the two
 # times it puts before a chunk's text, then joined: the example writes a
 # chunk a line, the CLI a sentence. -cne, since -ne ignores case.
-$wasGpu = $env:PKTITO_GPU
-$env:PKTITO_GPU = '0'
+$wasGpu = $env:PIQUITO_GPU
+$env:PIQUITO_GPU = '0'
 $ex = cmd /c "examples\transcribe.exe `"$Model`" tests\data\test.wav" | ForEach-Object { ($_ -split ' ', 3)[2] }
 $cli = cmd /c "piquito-c.exe --cpu --no-context --no-retry -m `"$Model`" tests\data\test.wav"
-$env:PKTITO_GPU = $wasGpu
+$env:PIQUITO_GPU = $wasGpu
 if ((($ex -join ' ') -replace ' +', ' ') -cne (($cli -join ' ') -replace ' +', ' ')) { "examples/transcribe: FAIL - not the CLI's transcript"; exit 1 }
 "examples/transcribe: the CLI's transcript without the context and the retry, through the library alone"
 'check-c: all passed'

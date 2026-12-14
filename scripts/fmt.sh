@@ -1,6 +1,6 @@
 #!/bin/bash
 # Every source file in the tree in its language's standard form, as the
-# pktito app's scripts/fmt.sh keeps the app's: run before each commit.
+# Piquito app's scripts/fmt.sh keeps the app's: run before each commit.
 #
 #     scripts/fmt.sh            format in place
 #     scripts/fmt.sh --check    change nothing; list what isn't formatted,

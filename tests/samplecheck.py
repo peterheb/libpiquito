@@ -11,7 +11,7 @@ within a frame of 10 ms.
 
 Two things here are not disagreements. Their Chinese and Japanese words
 are the tokenizer's pieces without punctuation, a Latin name in pieces and
-a character written as bytes left out; pktito's keep the punctuation, give
+a character written as bytes left out; libpiquito's keep the punctuation, give
 a Latin run as one word and time every character (docs/COHERE.md, "Text
 that is not European"), so the count of "the same word" is under theirs by
 those. And a recording is heard between its pauses, not whole, which moves

@@ -5413,3 +5413,11 @@ had 3 workers (5, 5 and 4 threads), the change 1 of 4; at 2.5 CPUs 1 of
 check-c passed on the 12900HK, and the server's cargo test (33 tests)
 against the change's libpktito.a, with `pktito-c` linked to piquito-c,
 the name its tests still run.
+
+## 2026-12-14 — pktito is now Piquito (a note)
+
+The project is Piquito from 1.0, and the library libpiquito: its header is
+core/piquito.h, its archive libpiquito.a, its converter
+tools/piquito-tools, and every environment variable's prefix `PIQUITO_`
+(PKTITO_KERNELS is PIQUITO_KERNELS). The records above keep the names they
+were written under.

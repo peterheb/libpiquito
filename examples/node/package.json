@@ -1,5 +1,5 @@
 {
-  "name": "pktito-transcribe",
+  "name": "piquito-transcribe",
   "description": "examples/transcribe.c in Node, through koffi: an example of the wiring, not a package",
   "private": true,
   "type": "module",

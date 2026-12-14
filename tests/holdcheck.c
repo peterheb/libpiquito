@@ -11,7 +11,7 @@
  * tests/check-c.sh runs it on conv2.wav, which holds no one; on
  * a recording that does (docs/SHORT_SPEAKERS.md's podcasts) it is the
  * check that a going back gives the same rows in pk_hold_to's run. */
-#include "pktito.h"
+#include "piquito.h"
 #include "wav.h"
 
 #include <stdio.h>

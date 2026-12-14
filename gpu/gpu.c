@@ -1,7 +1,7 @@
 /* GPU accelerator dispatch facade: the CUDA Driver API on NVIDIA GPUs of sm_80
  * and later, Vulkan on any other GPU and on an NVIDIA GPU CUDA does not take,
  * and quietly the CPU where neither opens (pk_gpu_probe).
- * Always compiled into libpktito so callers can query pk_gpu_describe() on
+ * Always compiled into libpiquito so callers can query pk_gpu_describe() on
  * every platform, including macOS or CUDA=0 VULKAN=0 builds. */
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
@@ -10,7 +10,7 @@
 #include "env.h"
 #include "kernels.h"
 #include "os.h"
-#include "pktito.h"
+#include "piquito.h"
 #include "pool.h"
 
 #include <stdatomic.h>
@@ -145,11 +145,11 @@ double pk_gpu_cpu_gmac(void) {
 
 #if defined(PK_CUDA) || defined(PK_VULKAN)
 static int env_off(pk_gpu_info *out) {
-    if (pk_env_int("PKTITO_GPU", 1) != 0)
+    if (pk_env_int("PIQUITO_GPU", 1) != 0)
         return 0;
     if (out) {
         out->status = PK_GPU_OFF;
-        snprintf(out->reason, sizeof out->reason, "off: PKTITO_GPU=0");
+        snprintf(out->reason, sizeof out->reason, "off: PIQUITO_GPU=0");
     }
     return 1;
 }

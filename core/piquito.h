@@ -1,4 +1,4 @@
-/* pktito: NVIDIA's Parakeet TDT speech recognizers in C11, with nothing
+/* libpiquito: NVIDIA's Parakeet TDT speech recognizers in C11, with nothing
  * beyond the C library (and pthreads, where there are threads to use).
  *
  * Parakeet TDT 0.6B (huggingface.co/nvidia/parakeet-tdt-0.6b-v2, English,
@@ -56,8 +56,8 @@
  * another rate to the model's, from any sample on: piquito-c's file_audio
  * (core/cli.c) puts the two together as a pk_audio.
  */
-#ifndef PKTITO_H
-#define PKTITO_H
+#ifndef PIQUITO_H
+#define PIQUITO_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -66,7 +66,7 @@
  * candidates), as SemVer writes them. A pre-release is its release to
  * what a file or edition needs (pktito_min, models.json's needs): main
  * carries the formats it is to ship with. */
-#define PKTITO_VERSION "1.0.0-rc.1"
+#define PIQUITO_VERSION "1.0.0-rc.1"
 
 /* ---------------------------------------------------------------- model --- */
 
@@ -74,7 +74,7 @@ typedef struct pk_model pk_model;
 
 /* A .pkf file, mapped and checked before anything in it is used. NULL on
  * failure, with the reason in err (which may be NULL): a file that cannot
- * be read or is not a sound model, or a PKTITO_KERNELS in the environment
+ * be read or is not a sound model, or a PIQUITO_KERNELS in the environment
  * that names a backend the build lacks or the CPU cannot run. The path is
  * UTF-8 on every system: on Windows it is opened as UTF-16, so a model in
  * a user folder whose name is past ASCII loads whatever the process's
@@ -97,7 +97,7 @@ const char *pk_model_meta(const pk_model *m, const char *key);
 /* The i-th metadata pair, for listing: 0, or -1 past the last. */
 int pk_model_meta_at(const pk_model *m, int i, const char **key, const char **value);
 
-/* 0 for a slim model file (`pktito-tools slim`; a build with ANE=1 or
+/* 0 for a slim model file (`piquito-tools slim`; a build with ANE=1 or
  * QNN=1 loads one), which leaves its encoder out for an accelerator's: it
  * transcribes only with the encoder pk_asr_use_ane or pk_asr_use_qnn gives
  * it, and without one pk_asr_run returns -1. 1 for every other. */
@@ -248,7 +248,7 @@ int     pk_asr_use_encoder(pk_asr *a, const char *path, char *err, size_t errlen
  * longest function still takes the CPU's encoder, where the model has one
  * (pk_model_has_encoder). Its arithmetic is fp16, not the int8 every
  * backend computes the same bits of: a transcript can differ from
- * pktito's, and from one chip's to another's. 0, or -1 with why in err. */
+ * libpiquito's, and from one chip's to another's. 0, or -1 with why in err. */
 int     pk_asr_use_ane(pk_asr *a, const char *path, char *err, size_t errlen);
 
 /* The Neural Engine's encoder loaded and run once, on silence, now rather
@@ -256,7 +256,7 @@ int     pk_asr_use_ane(pk_asr *a, const char *path, char *err, size_t errlen);
  * device the first time (16 s on an M1 iPad), and keeps that for the build
  * of the app. 0, or -1 if there is none or this device can't run it, with
  * Core ML's why in err: where a slim model's can't, the caller's way on is
- * the full model file, whose encoder is pktito's own. */
+ * the full model file, whose encoder is libpiquito's own. */
 int     pk_asr_ane_warm(pk_asr *a, char *err, size_t errlen);
 
 /* The encoder on Qualcomm's Hexagon NPU (a build with QNN=1; Android or
@@ -268,18 +268,18 @@ int     pk_asr_ane_warm(pk_asr *a, char *err, size_t errlen);
  * Off (on 0) the CPU's again. An input longer than its 30.72 s still
  * takes the CPU's encoder. A slim model's (pk_model_has_encoder 0) is
  * the graph in cache alone, compiled ahead of time for this chip (on a
- * PC, PKTITO_QNN_TARGET: tools/qnn/CLIMB.md), and with no CPU encoder an
+ * PC, PIQUITO_QNN_TARGET: tools/qnn/CLIMB.md), and with no CPU encoder an
  * input longer than the graph's is not transcribed. Where QNN refuses the
  * graph there - made for another chip, or by a QNN this one does not
  * read - err says so and the QNN that made it, for the caller to fetch
  * the graph again. Its arithmetic is fp16 against the model's int8
  * weights, not the int8 every backend computes the same bits of: a
- * transcript can differ from pktito's, and from one chip's to another's.
+ * transcript can differ from libpiquito's, and from one chip's to another's.
  * 0, or -1 with why in err. */
 int     pk_asr_use_qnn(pk_asr *a, int on, const char *cache, char *err, size_t errlen);
 
 /* The NPU here as QNN describes it to a PC that compiles a graph for it
- * (PKTITO_QNN_TARGET): "57,75,8,1,0", the SoC's number in QNN's table,
+ * (PIQUITO_QNN_TARGET): "57,75,8,1,0", the SoC's number in QNN's table,
  * its Hexagon's version, its VTCM in MB, and whether it has DLBC and a
  * signed PD, into chip, cap bytes; for the caller to fetch the graph
  * compiled for this chip, which pk_asr_use_qnn reads. 0, or -1 where QNN
@@ -396,7 +396,7 @@ int pk_asr_run_chunks(pk_asr *a, const pk_audio *x, const pk_seg *c, size_t n, c
                       pk_chunk_fn fn, void *arg);
 
 /* A recording of any length, x, to its transcript, with all the
- * processing pktito does for one: the high-level path, where pk_asr_run is
+ * processing libpiquito does for one: the high-level path, where pk_asr_run is
  * the low-level one, transcript = f(x), NeMo's to the bit. In order:
  * Silero's VAD, its encoder over the transcriber's threads, and its speech
  * segments (pk_vad_probs, pk_segments); the chunks of at most max_chunk_s
@@ -514,7 +514,7 @@ const char *pk_piece(const pk_model *m, int32_t id, size_t *len);
 
 /* The backend the library runs, picked from those it was built with for
  * this CPU, e.g. "neon-dp (ARMv8.2 NEON: SDOT int8, fp32)": the text before
- * the first " (" is its id, as PKTITO_KERNELS names it. */
+ * the first " (" is its id, as PIQUITO_KERNELS names it. */
 const char *pk_backend(void);
 
 /* The compiler that built it, e.g. "gcc 15.2.0" or "Apple clang 21.0.0":
@@ -522,7 +522,7 @@ const char *pk_backend(void);
  * fast"). */
 const char *pk_compiler(void);
 
-/* The library's version, PKTITO_VERSION as it was built: for a caller that
+/* The library's version, PIQUITO_VERSION as it was built: for a caller that
  * loads it as a shared library, whose header may be another's. */
 const char *pk_version(void);
 
@@ -535,7 +535,7 @@ const char *pk_version(void);
  * for the diarizer when >= 1.50x; missing drivers, headless servers, or slower
  * GPUs quietly fall back to the CPU. */
 typedef enum {
-    PK_GPU_OFF      = 0,  /* built without GPU support, or disabled (--cpu / PKTITO_GPU=0) */
+    PK_GPU_OFF      = 0,  /* built without GPU support, or disabled (--cpu / PIQUITO_GPU=0) */
     PK_GPU_NONE     = 1,  /* no compatible GPU / Vulkan ICD found */
     PK_GPU_REJECTED = 2,  /* GPU found, but probe kept CPU (e.g. Radeon 880M, Core 3 304) */
     PK_GPU_ACTIVE   = 3   /* GPU selected and active */
@@ -738,7 +738,7 @@ enum {
  * timing read best - the cheapest of every possible cut by
  * core/captions.c's costs, not the first that fits. speaker, if not NULL,
  * is each word's (pk_speakers'), and a change of speaker ends a cue
- * wherever the words' times let one end (they always do for pktito's own
+ * wherever the words' times let one end (they always do for libpiquito's own
  * words, which never overlap); a speaker's name, to be counted in the
  * line, goes in the text of the first word of their turn. lang is the
  * words' language as pk_language_guess names it: "en" adds the English rules (no
@@ -1117,4 +1117,4 @@ void    pk_voice_profile(const float *clips, size_t n, int dim, float *out);
 int32_t pk_voice_name(const float *clips, size_t n, const float *profiles, const int32_t *person,
                       size_t n_profiles, int dim);
 
-#endif /* PKTITO_H */
+#endif /* PIQUITO_H */

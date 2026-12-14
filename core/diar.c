@@ -5,7 +5,7 @@
  * Diarization), a Streaming Sortformer, as NeMo runs it at commit cd61689
  * (SortformerEncLabelModel.forward_streaming, and SortformerModules'
  * streaming_update and _compress_spkcache) at batch size one, in the 30.4 s
- * configuration the file carries. tools/pktito_tools/nemotron3.py (the
+ * configuration the file carries. tools/piquito_tools/nemotron3.py (the
  * network) and sortformer.py (the cache) are the float64 reference this is
  * read beside:
  *
@@ -96,7 +96,7 @@ struct pk_diar {
     int nth;
     /* Every core, or every kind's but the slowest's (pk_os_cores_but_slowest,
      * `fast` of them, the narrow side) where the cores are of more kinds
-     * than one and the threads are pktito's choice: `tune` the steps still
+     * than one and the threads are libpiquito's choice: `tune` the steps still
      * to race (layers), their layers' times in took, every core's and the
      * narrow side's; `wide` the threads the passes run on; `ran` once a
      * step has. */
@@ -593,7 +593,7 @@ static void forward(pk_diar *d, uint32_t T) {
     float *gpu_p = NULL;
     if (diar_ensure_gpu(d)) {
         if (pk_gpu_diar_step(d->gpu, d->in, T, d->prob) == 0) {
-            if (!pk_env_on("PKTITO_GPU_CHECK"))
+            if (!pk_env_on("PIQUITO_GPU_CHECK"))
                 return;
             const size_t n = (size_t)d->U * T * d->S;
             if ((gpu_p = malloc(n * sizeof *gpu_p)))

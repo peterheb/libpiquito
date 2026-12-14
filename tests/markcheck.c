@@ -9,7 +9,7 @@
  * each, and its text; SPEECH a segment a line, start and end in seconds,
  * as piquito-c segments prints them. The second form is how the marks were
  * held to the internal set's transcripts (core/marks.c). */
-#include "pktito.h"
+#include "piquito.h"
 
 #include <stdio.h>
 #include <stdlib.h>

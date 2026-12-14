@@ -978,7 +978,7 @@ int pk_cu_cohere_encode_batch(pk_cu_cohere *g, uint32_t B, const float *const *f
 
     const uint32_t F0 = m->n_mels, F1 = F0 / 2u, F2 = F0 / 4u, F3 = F0 / 8u;
     const uint32_t C = m->sub_channels, D = m->d_model;
-    const double   t_start = pk_env_on("PKTITO_GPU_PROFILE") ? pk_os_now() : 0.0;
+    const double   t_start = pk_env_on("PIQUITO_GPU_PROFILE") ? pk_os_now() : 0.0;
 
     CUresult cr = c->cuMemcpyHtoDAsync(g->b_lens.ptr, T3_lens, sizeof T3_lens, g->stream);
 

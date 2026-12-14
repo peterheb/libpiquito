@@ -4,7 +4,7 @@ the one that chose its numerics (docs/DIARIZATION.md, "Why int8").
 
   diarquant.py MODEL.nemo WAV... --cache DIR [--configs a,b,...] [--jobs N] [--json OUT]
 
-Each configuration runs the model (tools/pktito_tools/nemotron3.py, here in
+Each configuration runs the model (tools/piquito_tools/nemotron3.py, here in
 float32, which is what NeMo computes in) over every WAV in the card's
 30.4 s configuration, with some of its matrices, and the activations
 entering them, rounded one of quantcheck.py's ways. Against the unrounded
@@ -24,7 +24,7 @@ float32 run it reports, over all the WAVs:
   DER      against the true speakers, where NAME.rttm is beside NAME.wav:
            no collar, overlapped speech scored (float32's own on its line),
            and the mean of each WAV's difference from float32's, with its t
-  words    where NAME.json beside the WAV is piquito-c --json's (pktito/1 or piquito/1):
+  words    where NAME.json beside the WAV is piquito-c --json's (piquito/1):
            words whose speaker (NeMo's rule on 80 ms means, speakers.py) is
            not float32's, and words not the true speaker's (float32's on
            its line)
@@ -70,7 +70,7 @@ is taken off its keys (no change before rounding, since a query's scores
 all move by the same amount, which its softmax undoes; "qk8raw" rounds
 without it); "pv8" rounds the weighted sum's, the probabilities in blocks
 of 32 along the step's keys and the values with a scale a channel. Each is
-the form pktito's int8 product would take: activations in blocks, a weight
+the form libpiquito's int8 product would take: activations in blocks, a weight
 a row.
 
 "f32@CLASSES" leaves those classes unrounded, and the rule "f32cuts" makes
@@ -94,7 +94,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import quantcheck  # noqa: E402  (its roundings)
-from pktito_tools import nemo, nemotron3, reference, sortformer, speakers, wavio  # noqa: E402
+from piquito_tools import nemo, nemotron3, reference, sortformer, speakers, wavio  # noqa: E402
 
 FINE = {
     "att.q": "qkv",
@@ -483,7 +483,7 @@ def load_words(path):
         return None
     with open(path, encoding="utf-8") as f:
         j = json.load(f)
-    # pktito/1 and piquito/1: the sentences' words, in order (AGENT_NOTES.md, "JSON"); "chunks" is
+    # piquito/1: the sentences' words, in order (AGENT_NOTES.md, "JSON"); "chunks" is
     # the layout before it, which the study's word files of 2026-11-08 have
     return [
         (w["start"], w["end"], w["word"])

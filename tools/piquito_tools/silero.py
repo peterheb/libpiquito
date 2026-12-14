@@ -103,7 +103,7 @@ def tensors(path):
         > 2e-7
     ):
         raise ValueError(
-            "the VAD's STFT basis is not the windowed DFT pktito computes as an FFT"
+            "the VAD's STFT basis is not the windowed DFT libpiquito computes as an FFT"
         )
     j = np.arange(n // 2)
     out = [

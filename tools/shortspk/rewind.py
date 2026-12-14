@@ -1,4 +1,4 @@
-"""Short speakers held back, as libpktito would do it while a recording plays:
+"""Short speakers held back, as libpiquito would do it while a recording plays:
 the diarizer's state is kept at every step; a speaker with under MIN seconds
 who has been quiet for QUIET is cut from the audio, and the diarizer goes back
 to the step before their first word and hears the rest again without them.
@@ -22,14 +22,14 @@ is one whole run here, and the cost reported is what the real one would pay
 these rows bit for bit (tools/shortspk/same.py): every count and comparison
 is of 10 ms frames, in integers.
 
-usage: PKTITO_DIARIZER=nemotron-3-diarization.pkf [NEED=7] rewind.py FILE.wav OUT.json [MIN QUIET GROUP]
+usage: PIQUITO_DIARIZER=nemotron-3-diarization.pkf [NEED=7] rewind.py FILE.wav OUT.json [MIN QUIET GROUP]
 (writes OUT.json and OUT.npz: each kept frame's speakers in the plain run and in this one)"""
 
 import sys, os, json, subprocess, wave, tempfile
 import numpy as np
 
-PK = os.environ.get("PKTITO_C", "./piquito-c")
-DIAR = os.environ["PKTITO_DIARIZER"]  # nemotron-3-diarization.pkf
+PK = os.environ.get("PIQUITO_C", "./piquito-c")
+DIAR = os.environ["PIQUITO_DIARIZER"]  # nemotron-3-diarization.pkf
 SR, HOP, STEP = 16000, 160, 2720  # 10 ms frames; a step is 27.2 s
 CTX = 320  # a step's chunk hears this far past its end: 3.2 s
 MIN = 100 * (

@@ -27,7 +27,7 @@
  * --speakers without --diarizer takes models/'s, as a recognizer is found
  * (find_diarizer).
  */
-#include "pktito.h"
+#include "piquito.h"
 #include "asr.h"
 #include "cohere.h"
 #ifdef PK_ANE
@@ -154,7 +154,7 @@ static const char *usage =
  * characters a C99 compiler has to take in one literal (-Wpedantic) */
 static const char *usage_options =
     "\n"
-    "  -m, --model FILE    the recognizer's model (default: $PKTITO_MODEL, else\n"
+    "  -m, --model FILE    the recognizer's model (default: $PIQUITO_MODEL, else\n"
     "                      the only model in ./models or in models/ beside\n"
     "                      piquito-c, in its edition for this machine where that\n"
     "                      is all there: piquito-c models; a preview runs only\n"
@@ -174,7 +174,7 @@ static const char *usage_options =
     "                               beside the model (piquito-c models); with QNN=1\n"
     "                               and none there, the graph is built here from\n"
     "                               the whole model, in a minute or two, and kept\n"
-    "                               in $PKTITO_QNN_CACHE\n"
+    "                               in $PIQUITO_QNN_CACHE\n"
     "      --encoder FILE  with --npu (which it implies), the NPU's encoder by\n"
     "                      name: a Core ML model (.mlmodelc) or a QNN graph (.qnn)\n"
     "      --max-chunk S   longest chunk, in seconds (the model's own: 30.72 for\n"
@@ -208,7 +208,7 @@ static const char *usage_options =
     "\n"
     "piquito-c ends 0, or 1 where the run failed (a file, a model or a device\n"
     "that is not there), or 2 where the command line cannot be acted on.\n"
-    "PKTITO_GPU=0 in the environment keeps every model off the GPU\n"
+    "PIQUITO_GPU=0 in the environment keeps every model off the GPU\n"
     "(AGENT_NOTES.md, \"Environment variables\", has the others).\n";
 
 enum { SUBS_SRT = 1, SUBS_VTT = 2 };
@@ -334,7 +334,7 @@ static void parse(int argc, char **argv, opts *o) {
         if (names) o->ins[o->nin++] = a;
         else if (!strcmp(a, "--")) names = 1;
         else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { fputs(usage, stdout); fputs(usage_options, stdout); exit(0); }
-        else if (!strcmp(a, "--version")) { puts("piquito-c " PKTITO_VERSION); exit(0); }
+        else if (!strcmp(a, "--version")) { puts("piquito-c " PIQUITO_VERSION); exit(0); }
         else if (!strcmp(a, "-m") || !strcmp(a, "--model")) {
             if (!v) bad("%s wants a file", a);
             if (o->model) bad("one -m, the recognizer's model; the diarizer's is --diarizer's");
@@ -430,7 +430,7 @@ static void parse(int argc, char **argv, opts *o) {
     }
 }
 
-/* -m, $PKTITO_MODEL, or the one .pkf in ./models/ or models/ beside argv[0] */
+/* -m, $PIQUITO_MODEL, or the one .pkf in ./models/ or models/ beside argv[0] */
 /* What this build runs: the CPU's editions always, an NPU's where it was
  * built with that NPU's code (make ANE=1, QNN=1) */
 static int can_run(const ed_edition *e) {
@@ -452,15 +452,15 @@ static char qnn_why[256];    /* why QNN named no chip, for piquito-c models */
  * "DSP_INFO UNSUPPORTED_KEY: 49" to 51, twice, on snappy's X1E78100 and
  * none on the X2E84100 (2026-12-03). A program's stderr is its own, so
  * piquito-c, not the library, turns it to NUL for that first reach, unless
- * PKTITO_QNN_LOG asks for what QNN says: the descriptor and the process's
- * handle, as pktito-app's model.rs (hushed) turns them. One thread runs
+ * PIQUITO_QNN_LOG asks for what QNN says: the descriptor and the process's
+ * handle, as the Piquito app's model.rs (hushed) turns them. One thread runs
  * here; the library's reasons come back in err, printed after. */
 #if defined(_WIN32) && defined(PK_QNN)
 static int npu_reached;    /* the DSP's lines come once a process */
 static int hush_fd = -1;   /* descriptor 2 as it was, while hushed */
 
 static void hush_begin(void) {
-    const char *log = utf8_getenv("PKTITO_QNN_LOG");
+    const char *log = utf8_getenv("PIQUITO_QNN_LOG");
     if (npu_reached++ || (log && *log))
         return;
     const int nul = _open("NUL", _O_WRONLY);
@@ -519,7 +519,7 @@ static const ed_device *device(void) {
 
 /* an edition's encoder as it sits in a models folder: a Core ML model
  * unpacked from its archive into the folder it names without .aar, as
- * pktito-app unpacks it; a graph as it downloads */
+ * the Piquito app unpacks it; a graph as it downloads */
 static void encoder_name(const ed_edition *e, char *out, size_t cap) {
     const char *f = e->encoder.file;
     size_t n = strlen(f);
@@ -587,7 +587,7 @@ static const char *model_path;    /* the model file, as loaded */
  * where it does, m stable and no newer than this piquito-c */
 static int named_only(const ed_model *m, char *why, size_t cap) {
     const ed_edition *cpu = ed_cpu(m);
-    if (cpu->needs && ed_version_cmp(cpu->needs, PKTITO_VERSION) > 0)
+    if (cpu->needs && ed_version_cmp(cpu->needs, PIQUITO_VERSION) > 0)
         snprintf(why, cap, "needs piquito-c %s or later", cpu->needs);
     else if (!ed_may(m, cpu, 0))
         snprintf(why, cap, "is a preview, which runs where -m names it");
@@ -596,7 +596,7 @@ static int named_only(const ed_model *m, char *why, size_t cap) {
     return 1;
 }
 
-/* The model where neither -m nor $PKTITO_MODEL names one: in ./models,
+/* The model where neither -m nor $PIQUITO_MODEL names one: in ./models,
  * else models/ beside piquito-c, each of models.json's transcribers that
  * piquito-c takes unasked in its edition for this machine where that
  * edition is all there (a slim file and its encoder), else its whole .pkf,
@@ -679,10 +679,10 @@ static pk_model *open_model(const char *path) {
     return m;
 }
 
-/* the recognizer: -m's, $PKTITO_MODEL, or models/'s */
+/* the recognizer: -m's, $PIQUITO_MODEL, or models/'s */
 static pk_model *load_model(const char *flag, const char *argv0) {
     static char found[4608];
-    const char *p = flag ? flag : utf8_getenv("PKTITO_MODEL");
+    const char *p = flag ? flag : utf8_getenv("PIQUITO_MODEL");
     if (!p)
         p = find_model(argv0, found, sizeof found);
     pk_model *m = open_model(p);
@@ -748,8 +748,8 @@ static int edition_encoder(const pk_model *m, char *out, size_t cap, const ed_ed
 /* A transcriber for m, its encoder where the command line says (--cpu,
  * --gpu, --npu: there, or piquito-c stops with the reason), else where
  * piquito-c chooses: on the NPU where its edition's encoder for this
- * machine is beside the model, a slim file or a whole one (as pktito-app
- * leaves a whole model it has added the NPU's encoder to), else on a GPU
+ * machine is beside the model, a slim file or a whole one (as the Piquito
+ * app leaves a whole model it has added the NPU's encoder to), else on a GPU
  * the library's probe adopts, else on the CPU. The VAD alone (encodes 0)
  * takes none. */
 /* --gpu is that device or nothing, to a run's end as at its start (asr_new,
@@ -791,7 +791,7 @@ static void asr_device(pk_asr *a, const opts *o, const pk_model *m, int encodes)
     else if (!npu && (o->dev == DEV_NPU || !whole)) {
 #ifdef PK_QNN
         if (o->dev == DEV_NPU && whole
-            && ((e && e->kind == ED_QNN) || getenv("PKTITO_QNN_TARGET") || getenv("PKTITO_QNN_CACHE")))
+            && ((e && e->kind == ED_QNN) || getenv("PIQUITO_QNN_TARGET") || getenv("PIQUITO_QNN_CACHE")))
             build = 1;
         else
 #endif
@@ -816,7 +816,7 @@ static void asr_device(pk_asr *a, const opts *o, const pk_model *m, int encodes)
         snprintf(npu_file, sizeof npu_file, "%s", npu);
     }
     if (build) {
-        const char *cache = utf8_getenv("PKTITO_QNN_CACHE");
+        const char *cache = utf8_getenv("PIQUITO_QNN_CACHE");
         hush_begin();
         const int rc = pk_asr_use_qnn(a, 1, cache, err, sizeof err);
         hush_end();
@@ -1316,7 +1316,7 @@ static void json_model(sbuf *b, const pk_model *m) {
  * and the models, m a recognizer's and dm a diarizer's, either NULL */
 static void json_made(sbuf *b, const pk_model *m, const pk_model *dm, const char *sep) {
     sb_printf(b, "\"engine\": {\"version\": ");
-    sb_str(b, PKTITO_VERSION);
+    sb_str(b, PIQUITO_VERSION);
     sb_printf(b, "}%s\"models\": {", sep);
     if (m) {
         sb_printf(b, "\"recognizer\": ");
@@ -2095,7 +2095,7 @@ static void json_marks(sbuf *b, const chunk_out *p, const capwords *c, const cha
 }
 
 /* A file's transcript as one document, piquito/1 (docs/API-1.0.md; the
- * apps' format.rs writes pktito/1 until they move), with what piquito-c
+ * apps' format.rs writes the same), with what piquito-c
  * adds: each chunk's tokens, and "run" with -v. In it: the engine and the
  * models that made it, each with its file's digest; the file's name and
  * length; what was asked; the language, the one asked for or the words'
@@ -2913,7 +2913,7 @@ static void check_size(const char *dir, const ed_part *f) {
 static void caveats(int preview, const char *needs, const char *named) {
     if (preview)
         printf("; a preview, which runs only where %s", named);
-    if (needs && ed_version_cmp(needs, PKTITO_VERSION) > 0)
+    if (needs && ed_version_cmp(needs, PIQUITO_VERSION) > 0)
         printf("; needs piquito-c %s or later", needs);
 }
 
@@ -3256,7 +3256,7 @@ static int cohere(const opts *o, pk_model *m) {
         else if (!npu && (o->dev == DEV_NPU || !whole)) {
 #ifdef PK_QNN
             if (o->dev == DEV_NPU && whole
-                && ((e && e->kind == ED_QNN) || getenv("PKTITO_QNN_TARGET") || getenv("PKTITO_QNN_CACHE")))
+                && ((e && e->kind == ED_QNN) || getenv("PIQUITO_QNN_TARGET") || getenv("PIQUITO_QNN_CACHE")))
                 build_qnn = 1;
             else
 #endif
@@ -3276,7 +3276,7 @@ static int cohere(const opts *o, pk_model *m) {
                 enc_name = npu;
 #else
                 (void)err;
-                die("%s: this pktito was built without QNN=1", npu);
+                die("%s: this piquito-c was built without QNN=1", npu);
 #endif
             } else {
 #ifdef PK_ANE
@@ -3290,12 +3290,12 @@ static int cohere(const opts *o, pk_model *m) {
                 enc_name = npu;
 #else
                 (void)err;
-                die("%s: this pktito was built without ANE=1", npu);
+                die("%s: this piquito-c was built without ANE=1", npu);
 #endif
             }
         } else if (build_qnn) {
 #ifdef PK_QNN
-            const char *cache = utf8_getenv("PKTITO_QNN_CACHE");
+            const char *cache = utf8_getenv("PIQUITO_QNN_CACHE");
             hush_begin();
             qnn = pk_qnn_open(m, 0, cache, err, sizeof err);
             hush_end();
@@ -3393,9 +3393,9 @@ int main(int argc, char **argv) {
     }
     int rc;
     if (!strcmp(o.cmd, "embed")) {
-        /* the embedder's model by name, -m's or $PKTITO_MODEL's: models/ is
+        /* the embedder's model by name, -m's or $PIQUITO_MODEL's: models/ is
          * not searched for it */
-        const char *p = o.model ? o.model : utf8_getenv("PKTITO_MODEL");
+        const char *p = o.model ? o.model : utf8_getenv("PIQUITO_MODEL");
         if (!p)
             die("piquito-c embed needs a speaker embedder's model: -m FILE.pkf, such as redimnet2-b4-vox2-lm.pkf "
                 "(piquito-c models --all says where to get it)");

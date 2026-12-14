@@ -859,7 +859,7 @@ void q8z_lone(float *f, const int8_t *w0, const uint8_t *x, size_t n, const floa
 /* What the tiles keep a thread: each block's starts for a pair of panels,
  * and the offset copy of a column block, which is at least a tile's twelve
  * columns of the widest input. Its address is taken once a call from a
- * function gcc does not inline: in libpktito.so a thread-local is reached
+ * function gcc does not inline: in libpiquito.so a thread-local is reached
  * through a call to __tls_get_addr, which gcc would make at each use and
  * clang makes once (2% of a run on one thread and 6% on sixteen when the
  * copy was reached from the product itself, CLIMB.md, 2026-10-27). */
@@ -1014,7 +1014,7 @@ static void q8_zmm(float *out, size_t os, const int8_t *w, const float *ws, cons
  * multiplies block b (tiles 0 1 into 2 for b even, 4 5 into 3 for b odd),
  * stores block b-1's C, multiplied a step before, and runs the chains of
  * block b-3, from a ring of four buffers: 57.5 cycles a block became 45.7
- * in a loop of it alone, and a c7i.large's `pktito bench` 25.8x became
+ * in a loop of it alone, and a c7i.large's `piquito-c bench` 25.8x became
  * 28.9x (CLIMB.md, 2026-10-24, AMX's pipelined loop). A last group short
  * of 16 columns is padded to 16 (k_gemm_q8); blocks no multiple of 4 (none
  * of the model's) take the zmm tile.
@@ -1284,7 +1284,7 @@ void q8_tile(float *out, size_t os, const int8_t *w, uint32_t n, const float *ws
 
 
 /* The offset copy, taken as q8_zmm's is and for its reason: gcc would make
- * 4 calls to __tls_get_addr here in libpktito.so, and taken once, its
+ * 4 calls to __tls_get_addr here in libpiquito.so, and taken once, its
  * shared library's avx2-vnni runs 2.4% faster on one thread and 3.8% on
  * sixteen, level with ./piquito-c (the 9950X, CLIMB.md, 2026-10-27). */
 static __attribute__((noinline)) uint8_t *ymm_xoff(void) {

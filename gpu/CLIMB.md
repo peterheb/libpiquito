@@ -1828,3 +1828,11 @@ above).
 
 The same tip passed check-c on the 5090 (Windows and WSL), the GB10, the
 N1X and the 3060 laptop, and cucheck (161/161) on all five GPUs.
+
+## 2026-12-14 — pktito is now Piquito (a note)
+
+The project is Piquito from 1.0, and the library libpiquito: its header is
+core/piquito.h, its archive libpiquito.a, its converter
+tools/piquito-tools, and every environment variable's prefix `PIQUITO_`
+(PKTITO_GPU is PIQUITO_GPU, and the other GPU variables likewise). The
+records above keep the names they were written under.

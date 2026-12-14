@@ -24,7 +24,7 @@ SOFTWARE.
 
 The model files are not covered by the license above.
 
-A recognizer's .pkf file, which tools/pktito-tools writes, holds the weights
+A recognizer's .pkf file, which tools/piquito-tools writes, holds the weights
 of one of these checkpoints, rounded to int8 and rearranged, and those
 weights are their makers', under the license named:
 

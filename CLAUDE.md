@@ -1,4 +1,4 @@
-# pktito
+# libpiquito
 
 The speech recognizers behind Piquito 1.0, in C11, for anything with a C
 compiler, written to be read: Cohere Transcribe 2 nano and 2B and Parakeet
@@ -7,7 +7,7 @@ and v3, still supported; beside them NVIDIA's Nemotron 3 Diarization for who
 spoke when. The reader is someone putting speech-to-text on a small device -
 a Pi, an old laptop, a board with no network - or learning how a speech
 recognizer runs, with the C library and nothing else. NeMo and transformers
-already exist for everyone with Python, PyTorch and a GPU; pktito is the
+already exist for everyone with Python, PyTorch and a GPU; libpiquito is the
 version you can read end to end, that gives their transcripts, and that
 gets as much out of the board as the silicon allows. README.md is the page
 for people; AGENT_NOTES.md has the measurements and design history behind
@@ -16,7 +16,7 @@ the code.
 ## What decides a change
 
 1. **Does NeMo agree?** The answer is NeMo's transcript. The float64
-   reference (tools/pktito_tools/reference.py) gives NeMo's token ids and
+   reference (tools/piquito_tools/reference.py) gives NeMo's token ids and
    timestamps; the engine's int8 numerics were chosen by measurement against
    float32 (AGENT_NOTES.md, "Why int8") and every backend computes the same bits as
    `ref` on every machine. A change that moves a transcript off that, or a
@@ -31,7 +31,7 @@ the code.
    documented too (docs/DIARIZATION.md, "From frames to words").
 
    **The CPU path is the reference.** Every default build has a CPU path
-   that gives `ref`'s exact bits on every machine (`--cpu` or `PKTITO_GPU=0`).
+   that gives `ref`'s exact bits on every machine (`--cpu` or `PIQUITO_GPU=0`).
    Because its output is exact, a check can compare bytes, and any change shows
    up right away. The other paths are measured against it.
 
@@ -94,8 +94,8 @@ the code.
   through `vk_device.c`, `vk_parakeet.c`, `vk_cohere.c` and `vk_diar.c`. Both
   are compiled by default on Linux and Windows (`CUDA=1`, `VULKAN=1`; `0` on
   macOS and Android). models.json is the catalog of
-  model files and the hardware each edition runs on, pktito-app's as well
-  as piquito-c's: tools/catalog.py writes core/catalog.c from it, and
+  model files and the hardware each edition runs on, the Piquito app's as
+  well as piquito-c's: tools/catalog.py writes core/catalog.c from it, and
   tests/editions.tsv holds core/editions.c's choice to the app's.
 - Comments explain _why_ and carry the number that justified it, and say
   where the number came from (a CLIMB.md row, a check), because a bare

@@ -1,4 +1,4 @@
-# Cohere Transcribe 2 on pktito's engine
+# Cohere Transcribe 2 on Piquito's engine
 
 An experiment, on the branch `cohere`: Cohere's Transcribe 2 Nano
 (CohereLabs/cohere-transcribe-2.0-nano, Apache-2.0, 14 languages) converted
@@ -7,7 +7,7 @@ here is the model, a quantization chosen by measurement, and the numbers;
 what a merge still needs is at the end. The larger model has a section of
 its own.
 
-    pktito-tools cohere cohere-transcribe-2.0-nano/ silero_vad.onnx nano.pkf
+    piquito-tools cohere cohere-transcribe-2.0-nano/ silero_vad.onnx nano.pkf
     piquito-c -m nano.pkf talk.wav                  the model tells the language
     piquito-c -m nano.pkf --language de talk.wav    or is told it
     piquito-c -m nano.pkf --clean talk.wav          fillers and repeats left out
@@ -57,7 +57,7 @@ probability it gives them and the tokens it would have written otherwise.
 ## The dither
 
 Cohere's feature extractor adds 1e-5 of Gaussian noise to the samples, from
-torch's generator seeded with the chunk's length. pktito does not make it.
+torch's generator seeded with the chunk's length. libpiquito does not make it.
 With it turned off in transformers, 2 of the 499 transcripts change (a
 comma and a semicolon) and WER does not move (2.83%); and against that run
 this engine with every matrix in float32 writes the same tokens on all 499.
@@ -440,7 +440,7 @@ compared with anything.
 
 ## The recording's cut
 
-The cut is pktito's, the transcriber's (core/transcribe.c): the VAD's
+The cut is Piquito's, the transcriber's (core/transcribe.c): the VAD's
 pauses, chunks of 30 s at most, the silence between them not heard. The
 checkpoint's processor has no VAD: it cuts audio past 30 s at the quietest
 tenth of a second in the last 5 s of each 35 s, and the model hears
@@ -641,6 +641,6 @@ threads that came of them. Not tried:
   recordings may differ, the int8 file's count against that run on
   2026-12-08, and one more fails
   (tools/cohere_quantcheck.py `--changed-at-most`). There is no numpy
-  float64 reference of Cohere's as tools/pktito_tools/reference.py is
+  float64 reference of Cohere's as tools/piquito_tools/reference.py is
   Parakeet's: the reference is transformers' own run, which needs torch
   to make and nothing to check against.

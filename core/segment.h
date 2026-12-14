@@ -4,7 +4,7 @@
 #ifndef PK_SEGMENT_H
 #define PK_SEGMENT_H
 
-#include "pktito.h"
+#include "piquito.h"
 
 /* get_speech_timestamps_from_probs' loop, its locals kept between frames */
 typedef struct {

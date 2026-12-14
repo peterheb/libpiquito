@@ -4,7 +4,7 @@
  * bounded search params, and valid text. */
 #include "model.h"
 #include "pkf.h"
-#include "pktito.h"
+#include "piquito.h"
 
 #include "fuzz.h"
 

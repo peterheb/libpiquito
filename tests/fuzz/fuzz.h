@@ -81,9 +81,9 @@ static inline unsigned char *fz_read_file(const char *path, size_t *size) {
 
 static inline void fz_force_ref(void) {
 #ifdef _WIN32
-    _putenv_s("PKTITO_KERNELS", "ref");
+    _putenv_s("PIQUITO_KERNELS", "ref");
 #else
-    setenv("PKTITO_KERNELS", "ref", 1);
+    setenv("PIQUITO_KERNELS", "ref", 1);
 #endif
 }
 

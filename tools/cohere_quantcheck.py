@@ -27,7 +27,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pktito_tools import wer  # noqa: E402
+from piquito_tools import wer  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 

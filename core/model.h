@@ -1,9 +1,9 @@
 /* What core/model.c binds out of a .pkf and the rest of core/ runs.
- * Internal: the public interface is pktito.h. */
+ * Internal: the public interface is piquito.h. */
 #ifndef PK_MODEL_H
 #define PK_MODEL_H
 
-#include "pktito.h"
+#include "piquito.h"
 #include "kernels.h"
 
 #include <stddef.h>

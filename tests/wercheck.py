@@ -2,7 +2,7 @@
 its transcripts compare with another run's, float32's from
 tools/quantcheck.py or another build's.
 
-  wercheck.py PKTITO MODEL.pkf CORPUS_DIR... [--against RUN.json] [--save OUT.json] [--retry]
+  wercheck.py PIQUITO_C MODEL.pkf CORPUS_DIR... [--against RUN.json] [--save OUT.json] [--retry]
                                              [--measured LANGUAGE SET]
 
 A corpus directory is tools/corpus.py's: WAVs and a refs.tsv. Each
@@ -29,12 +29,12 @@ import sys
 sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools")
 )
-from pktito_tools import wer  # noqa: E402
+from piquito_tools import wer  # noqa: E402
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("pktito")
+    ap.add_argument("piquito_c")
     ap.add_argument("model")
     ap.add_argument("corpus", nargs="+")
     ap.add_argument("--against")
@@ -43,7 +43,7 @@ def main():
     ap.add_argument(
         "--max-chunk",
         default="3600",
-        help="pktito's --max-chunk (default: whole recordings)",
+        help="piquito-c's --max-chunk (default: whole recordings)",
     )
     ap.add_argument(
         "--retry",
@@ -75,7 +75,7 @@ def main():
                     files.append(path)
                     refs[path] = text
     cmd = [
-        a.pktito,
+        a.piquito_c,
         "--gpu" if a.gpu else "--cpu",
         "-m",
         a.model,

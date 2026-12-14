@@ -27,7 +27,7 @@
  * stream is. The diarizer's chunks (steps: 27.2 s) fall on the stream.
  */
 #include "model.h"
-#include "pktito.h"
+#include "piquito.h"
 
 #include <stdlib.h>
 #include <string.h>

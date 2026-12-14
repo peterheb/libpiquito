@@ -3,9 +3,9 @@
  *
  * Every file here is built in memory by a writer of this test's own,
  * written from core/pkf.h rather than from the converter, out of the tables
- * and tensors of tests/data/tiny.pkf (`pktito-tools tiny` writes it), or of
- * tests/data/tiny-diar.pkf, the diarizer's (`pktito-tools tiny --diarizer`),
- * or of tests/data/tiny-embed.pkf, the speaker embedder's (`pktito-tools
+ * and tensors of tests/data/tiny.pkf (`piquito-tools tiny` writes it), or of
+ * tests/data/tiny-diar.pkf, the diarizer's (`piquito-tools tiny --diarizer`),
+ * or of tests/data/tiny-embed.pkf, the speaker embedder's (`piquito-tools
  * tiny --embedder`), whose cases below are their own where a recognizer's
  * would not apply. The
  * first check is that the writer remakes the converter's bytes exactly, so
@@ -54,7 +54,7 @@
 #include "model.h"
 #include "pkf.h"
 #include "vmath.h"
-#include "pktito.h"
+#include "piquito.h"
 #include "wav.h"
 #ifdef PK_QNN
 #include "qnn.h"
@@ -273,7 +273,7 @@ static void valid_cases(const char *path) {
     int pairs = 0;
     while (pk_model_meta_at(m, pairs, &k, &v) == 0) pairs++;
     g_cases++;
-    if (strcmp(pk_model_name(m), g_cohere ? "pktito-tiny-cohere" : g_embed ? "pktito-tiny-embed" : g_diar ? "pktito-tiny-diar" : "pktito-tiny") || !pk_model_meta(m, "family")
+    if (strcmp(pk_model_name(m), g_cohere ? "piquito-tiny-cohere" : g_embed ? "piquito-tiny-embed" : g_diar ? "piquito-tiny-diar" : "piquito-tiny") || !pk_model_meta(m, "family")
         || strcmp(pk_model_meta(m, "family"), "tiny") || pk_model_meta(m, "no such key") || pairs < 4)
         FAIL("the tiny model's name or metadata");
     pk_model_free(m);
@@ -1009,7 +1009,7 @@ static int encoder_tensor(const char *name) {
         || (head > 1 && name[0] == 'l' && strspn(name + 1, "0123456789") == head - 1);
 }
 
-/* The slim file (pktito-tools slim): the tiny model without its encoder's
+/* The slim file (piquito-tools slim): the tiny model without its encoder's
  * tensors, and the param encoder_coreml 1. A build with ANE=1 or QNN=1
  * loads it, and with no accelerator's encoder given runs nothing:
  * pk_asr_run returns -1; with QNN=1 the NPU asked for with no compiled
@@ -1080,7 +1080,7 @@ static void slim_cases(void) {
 #endif
     /* the chip a slim file's graph is fetched for (pk_qnn_chip): none in a
      * build without QNN=1, nor where QNN finds no NPU, as on a PC, each
-     * with why; on a phone PKTITO_QNN_TARGET's five numbers */
+     * with why; on a phone PIQUITO_QNN_TARGET's five numbers */
     {
         char chip[64] = "", why[256] = "";
         unsigned v[5];
@@ -1154,7 +1154,7 @@ static void graph_write(graph_head *h, const pk_model *m, const uint8_t digest[3
         snprintf(h->key, sizeof h->key, "%s %u %u", hex, T0, m->n_layers);
     }
     snprintf(h->chip, sizeof h->chip, "%s", chip);
-    strcpy(h->made, "pktito 0.1.0 pkfcheck");
+    strcpy(h->made, "piquito 0.1.0 pkfcheck");
     strcpy(h->built, "v2.51.0.260929181845");
     for (int k = 0; k < 6; k++) {
         snprintf(h->names[k], sizeof h->names[k], "t%d", k < 5 ? k : 5522);
@@ -1278,7 +1278,7 @@ static void graph_cases(void) {
      * writes it: its graph taken, and one keyed by its data refused */
     static const char named[] = "source_sha256\0"
                                 "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\0"
-                                "converter\0pktito-tools 0.1.0 pkfcheck\0";
+                                "converter\0piquito-tools 0.1.0 pkfcheck\0";
     unsigned char *meta = malloc(g_m.meta_n + sizeof named - 1);
     memcpy(meta, g_m.meta, g_m.meta_n);
     memcpy(meta + g_m.meta_n, named, sizeof named - 1);
@@ -1332,7 +1332,7 @@ static void cohere_graph_write(cohere_graph_head *h, const pk_model *m, const ui
         snprintf(h->key, sizeof h->key, "%s %u %u", hex, T0, m->n_layers);
     }
     snprintf(h->chip, sizeof h->chip, "%s", chip);
-    strcpy(h->made, "pktito 0.1.0 pkfcheck");
+    strcpy(h->made, "piquito 0.1.0 pkfcheck");
     strcpy(h->built, "v2.51.0.260929181845");
     h->n_out = n_out;
     h->pad = 0;
@@ -1942,7 +1942,7 @@ static void diar_engine_cases(const pk_model *m, int deep) {
         x[i] = i % 2 ? 1e30f : -3e38f;
     diar_run(d3, m, x, n, 0, 1, NULL, "samples of 1e30");
 
-    /* a diarizer of pktito's own threads (pk_diar_new, 0): one given its
+    /* a diarizer of libpiquito's own threads (pk_diar_new, 0): one given its
      * threads is settled from the first; this one once its turns are run,
      * the same bits through them, on a count from the lone core's up to
      * every core's, every core's if there were no turns to run; and a
@@ -1956,8 +1956,8 @@ static void diar_engine_cases(const pk_model *m, int deep) {
             FAIL("pk_diar_settled of a diarizer given its threads, or pk_diar_new on a thread a core");
         else if (!diar_run(d1, m, x0, n0, 0, 1, r0, "a recording to settle on")) {
             const int all = pk_diar_threads(d0), was = pk_diar_settled(d0);
-            if (!diar_run(d0, m, x0, n0, 0, 1, rk, "a recording on pktito's own threads"))
-                same_rows(r0, rk, rows0, "a recording on pktito's own threads");
+            if (!diar_run(d0, m, x0, n0, 0, 1, rk, "a recording on libpiquito's own threads"))
+                same_rows(r0, rk, rows0, "a recording on libpiquito's own threads");
             const int kept = pk_diar_threads(d0);
             g_cases++;
             if (!pk_diar_settled(d0) || kept < 1 || kept > all || (was && kept != all))
@@ -2012,7 +2012,7 @@ static void diar_engine_cases(const pk_model *m, int deep) {
  * NeMo's word rule (the frame before a word's counts, the first of equals
  * wins) without its floor (an average under 0.01 counts as itself), words
  * past the rows or of no samples, no rows at all, and the most stretches
- * rows can hold, in exactly the room pktito.h asks for */
+ * rows can hold, in exactly the room piquito.h asks for */
 static void speakers_cases(const pk_model *m) {
     const size_t S = (size_t)pk_model_speakers(m);
     const int64_t F = 1280, row = llround(pk_model_frame_seconds(m) * pk_model_rate(m)), rpf = F / row;

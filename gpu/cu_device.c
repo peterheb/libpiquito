@@ -245,9 +245,9 @@ static void unload_modules(pk_cu_ctx *c) {
 
 /* ------------------------------------------- context & memory helpers --- */
 
-/* A host program may use CUDA itself on the thread that calls pktito
+/* A host program may use CUDA itself on the thread that calls libpiquito
  * (PyTorch, ONNX Runtime), and the driver has one current context a thread.
- * pktito's is current only inside a call into this backend: gpu/gpu.c
+ * libpiquito's is current only inside a call into this backend: gpu/gpu.c
  * brackets each with pk_cu_enter and pk_cu_leave, and the outermost leave
  * puts back the context the caller had, read at the call's first bind. The
  * thread's stack of contexts is as deep after a call as before, its top the
@@ -258,7 +258,7 @@ static void unload_modules(pk_cu_ctx *c) {
  *     cuCtxPopCurrent (open_device_ctx);
  *   - cuCtxDestroy pops a context that is current, so none is destroyed
  *     while it is (cu_unbind).
- * A call not bracketed (tests/cucheck's own) leaves pktito's current. */
+ * A call not bracketed (tests/cucheck's own) leaves libpiquito's current. */
 static _Thread_local int                 tl_depth;
 static _Thread_local int                 tl_saved;
 static _Thread_local CUcontext           tl_prev;
@@ -314,7 +314,7 @@ static void cu_unbind(pk_cu_ctx *c, CUcontext ctx) {
  * (pk_cu_mark_lost), the caller falls back to the CPU, and the next model to
  * open gets a new context (reopen_locked).
  *
- * PKTITO_GPU_STALL=n makes the process's nth wait with it set a real stall,
+ * PIQUITO_GPU_STALL=n makes the process's nth wait with it set a real stall,
  * for tests/lostcheck: pk_stall holds the stream for PK_CU_STALL_S of the
  * GPU's clock, and that wait's bound is PK_CU_STALL_WAIT_S, so it is the
  * bound that ends it, by the same path as a GPU that stopped answering. The
@@ -336,7 +336,7 @@ static void cu_yield(void) {
 /* the bound of this wait in seconds; a stall asked for is queued on st */
 static double wait_bound(pk_cu_ctx *c, CUstream st) {
     static _Atomic int n_waits = 0;
-    const int stall = pk_env_int("PKTITO_GPU_STALL", 0);
+    const int stall = pk_env_int("PIQUITO_GPU_STALL", 0);
     if (stall > 0 && atomic_fetch_add(&n_waits, 1) + 1 == stall) {
         unsigned long long ns = (unsigned long long)(PK_CU_STALL_S * 1e9);
         void *p[] = { &ns };
@@ -661,10 +661,10 @@ static pk_cu_ctx  g_ctx0;
 static pk_cu_ctx *g_cur        = &g_ctx0;
 static pk_cu_ctx *g_retired    = NULL;
 
-/* PKTITO_GPU_TIER=1 pins CUDA's one tier; 2 and 3 are Vulkan's tiers, so
+/* PIQUITO_GPU_TIER=1 pins CUDA's one tier; 2 and 3 are Vulkan's tiers, so
  * they leave an NVIDIA GPU to Vulkan (run_probe_body_locked) */
 static int env_want_tier(void) {
-    return pk_env_int("PKTITO_GPU_TIER", 0) == 1 ? PK_CU_TIER_1_Q8_MMA : 0;
+    return pk_env_int("PIQUITO_GPU_TIER", 0) == 1 ? PK_CU_TIER_1_Q8_MMA : 0;
 }
 
 static int open_device_ctx(pk_cu_ctx *c, CUdevice dev) {
@@ -774,13 +774,13 @@ static void run_probe_body_locked(void) {
     pk_gpu_info *info = &g_cur->info;
     info->status = PK_GPU_NONE;
 
-    const int tier_env = pk_env_int("PKTITO_GPU_TIER", 0);
+    const int tier_env = pk_env_int("PIQUITO_GPU_TIER", 0);
     if (tier_env >= 2) {
-        snprintf(info->reason, sizeof info->reason, "PKTITO_GPU_TIER=%d is a Vulkan tier", tier_env);
+        snprintf(info->reason, sizeof info->reason, "PIQUITO_GPU_TIER=%d is a Vulkan tier", tier_env);
         return;
     }
-    if (pk_env_int("PKTITO_GPU_CUDA", 1) == 0) {
-        snprintf(info->reason, sizeof info->reason, "off: PKTITO_GPU_CUDA=0");
+    if (pk_env_int("PIQUITO_GPU_CUDA", 1) == 0) {
+        snprintf(info->reason, sizeof info->reason, "off: PIQUITO_GPU_CUDA=0");
         return;
     }
     g_cur->lib = dl_open_cuda();
@@ -815,7 +815,7 @@ static void run_probe_body_locked(void) {
     }
     if (nd > 16) nd = 16;
 
-    int want_dev  = pk_env_int("PKTITO_GPU_DEV", -1);
+    int want_dev  = pk_env_int("PIQUITO_GPU_DEV", -1);
     int want_tier = env_want_tier();
 
     double cpu_gmac   = 0.0;

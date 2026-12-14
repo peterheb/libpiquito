@@ -42,7 +42,7 @@ typedef struct {
 /* The engine's own tokens and words, in the model's time steps (Parakeet's
  * encoder frames; 10 ms for Cohere): what the search writes, and what the
  * transcriber's seams and retries were measured in. The public ones
- * (pktito.h) are these in samples, made by pk_heard_of. */
+ * (piquito.h) are these in samples, made by pk_heard_of. */
 /* pk_ftok and pk_fword are core/model.h's, which every engine includes. */
 
 /* SentencePiece's decoding of n tokens with NeMo's one change, or a Cohere
@@ -105,7 +105,7 @@ struct pk_asr {
     pk_ask ask;
     char ask_language[16];
     /* Every core, or the fast kind alone (pk_os_fast_cores, `fast` of them)
-     * where the cores are of two kinds and the threads are pktito's choice:
+     * where the cores are of two kinds and the threads are libpiquito's choice:
      * `tune` the long recordings until the one that times the encoder's
      * layers on each (encoder.c, layers), `wide` the threads the passes
      * run on. */

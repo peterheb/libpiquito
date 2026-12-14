@@ -5,7 +5,7 @@
 #ifndef PK_GPU_H
 #define PK_GPU_H
 
-#include "pktito.h"
+#include "piquito.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -30,7 +30,7 @@ enum {
 };
 
 /* A transcriber or a diarizer starts in PK_GPU_MODE_AUTO, and
- * pk_asr_set_gpu / pk_diar_set_gpu change it. PKTITO_GPU=0 in the
+ * pk_asr_set_gpu / pk_diar_set_gpu change it. PIQUITO_GPU=0 in the
  * environment refuses every open, whatever the mode (gpu.c). */
 
 /* Drop any cached GPU weights owned by model m (called from pk_model_free). */

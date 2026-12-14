@@ -1,13 +1,13 @@
 // The library from Go, through cgo: examples/transcribe.c line for line, a
 // WAV or AIFF file to its transcript, cut at its silences when it is long.
 //
-//	make libpktito.a
+//	make libpiquito.a
 //	cd examples/go && go build && ./transcribe ../../models/parakeet-tdt-0.6b-v2.pkf talk.wav
 //
 // prints each chunk as "start end text", the times in seconds. A 16 kHz file
 // only, as there; a third argument is an NPU's encoder, as there. It links
-// libpktito.a, the archive at the top of the tree, so the program is one
-// binary that needs nothing beside it but the model: cgo reads core/pktito.h
+// libpiquito.a, the archive at the top of the tree, so the program is one
+// binary that needs nothing beside it but the model: cgo reads core/piquito.h
 // and core/wav.h for the types, and Go's compiler checks each call against
 // them.
 //
@@ -17,7 +17,7 @@ package main
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../core
-#cgo LDFLAGS: ${SRCDIR}/../../libpktito.a -lm -lpthread
+#cgo LDFLAGS: ${SRCDIR}/../../libpiquito.a -lm -lpthread
 // dlopen for opportunistic Vulkan GPU loading (VULKAN=1, default on Linux)
 #cgo linux LDFLAGS: -ldl
 // what the archive calls when make ANE=1 built it; every macOS Go runs on
@@ -28,7 +28,7 @@ package main
 // binary rather than MSYS2's DLL, so it runs outside MSYS2's shell
 #cgo windows LDFLAGS: -static
 #include <stdlib.h>
-#include "pktito.h"
+#include "piquito.h"
 #include "wav.h"
 */
 import "C"

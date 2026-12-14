@@ -1,28 +1,28 @@
 # Who spoke when
 
-pktito writes what was said. An interview or a podcast also needs who said
+Piquito writes what was said. An interview or a podcast also needs who said
 it: Speaker 1, Speaker 2, each word given to the voice that said it. This is
-the study of doing that in pktito - which of NVIDIA's diarizers, how close to
+the study of doing that in Piquito - which of NVIDIA's diarizers, how close to
 NeMo it can be held, what it costs on the boards, how its output meets
 Parakeet's words, and in what order to build it. It was written on
 2026-11-08 on a Ryzen 9 9950X under WSL2, which is not one of the lab
 boards. The engine's C came after it (core/diar.c, core/speakers.c;
 AGENT_NOTES.md, "Who said what"); the study's prototype is Python:
 
-- `tools/pktito_tools/nemotron3.py`: NVIDIA's Nemotron 3 Diarization in
+- `tools/piquito_tools/nemotron3.py`: NVIDIA's Nemotron 3 Diarization in
   float64 numpy, NeMo's arithmetic at a pinned commit, what reference.py is
-  to Parakeet. `tools/pktito-tools diar Nemotron-3-Diarization.nemo
+  to Parakeet. `tools/piquito-tools diar Nemotron-3-Diarization.nemo
 talk.wav` prints its RTTM.
-- `tools/pktito_tools/sortformer.py`: the speaker cache that both of
+- `tools/piquito_tools/sortformer.py`: the speaker cache that both of
   NVIDIA's streaming diarizers keep, and the network of Streaming Sortformer
-  v2, the alternative measured here; `pktito-tools diar` runs it when given
+  v2, the alternative measured here; `piquito-tools diar` runs it when given
   v2's checkpoint.
-- `tools/pktito_tools/speakers.py`: words to speakers, NeMo's rule and the
+- `tools/piquito_tools/speakers.py`: words to speakers, NeMo's rule and the
   one alternative measured below.
 - `tools/diarquant.py`: tools/quantcheck.py's experiment for the diarizer,
   what rounding its matrices to int8 does to its labels and the words'
   speakers (section 6, "Why int8").
-- `tools/pktito_tools/reference.py`: the three things v2's encoder has and
+- `tools/piquito_tools/reference.py`: the three things v2's encoder has and
   Parakeet's lacks - a bias on its matrices, xscaling, features that are not
   normalized - each off for Parakeet, whose features, encoder output and
   tokens on the first 12 s of test.wav are unchanged bit for bit.
@@ -1096,7 +1096,7 @@ word one speaker. Each speaker's probability is averaged over the word's
 frames and the frame before them (a transducer emits a token a little after
 it is heard), each average raised to at least 0.01, and the largest wins,
 the first of equals. A turn - NeMo's "sentence" - is a run of words with one
-speaker. Nothing is smoothed. (pktito departs from it in one place: no
+speaker. Nothing is smoothed. (Piquito departs from it in one place: no
 average is raised to 0.01; below.) The rule considers the first
 `max_num_of_spks` speakers of its own configuration and zeroes the rest
 before choosing, and the multitalker example's configuration sets 4: with
@@ -1279,7 +1279,7 @@ diarizer's frames, which the word rule does not touch.
   between two known speakers is a cut. core/captions.c leaves speakers out
   today; with them, `pk_tword` gains a speaker and every change is a
   required cut. Where the cut falls inside words said over each other, the
-  spec stops for an editor; pktito's profile makes a forced cue instead, as
+  spec stops for an editor; Piquito's profile makes a forced cue instead, as
   it does with its other conflicts. WebVTT names the voice, `<v Speaker 1>`
   at the start of each cue. SRT has no markup for it; `Speaker 1: ` before a
   turn's first cue is the usual practice.

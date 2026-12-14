@@ -6369,3 +6369,11 @@ both queues with no work while jobs and borrowed calls
 came and went. 160,000 jobs and 3,480 loans at 2, 4, 8 and
 16 workers under each sanitizer run. Each item once within
 its allowed width. Also checked the serial pool.
+
+## 2026-12-14 — pktito is now Piquito (a note)
+
+The project is Piquito from 1.0, and the library libpiquito: its header is
+core/piquito.h, its archive libpiquito.a, its converter
+tools/piquito-tools, and every environment variable's prefix `PIQUITO_`
+(PKTITO_KERNELS is PIQUITO_KERNELS). The records above keep the names they
+were written under.

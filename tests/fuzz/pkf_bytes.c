@@ -2,7 +2,7 @@
  * file need not be a model this build implements; only a model the semantic
  * binder accepts is inspected through the public API. */
 #include "model.h"
-#include "pktito.h"
+#include "piquito.h"
 
 #include "fuzz.h"
 

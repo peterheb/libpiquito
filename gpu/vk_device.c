@@ -540,12 +540,12 @@ void pk_vk_write_ds(pk_vk_ctx *c, VkDescriptorSet ds, uint32_t n, const VkBuffer
  * working device was seen to take over one (3.1 s, the N1X, same entry;
  * an encode is cut into submissions of PK_VK_PART_S, 0.1 s), and as many
  * times longer as the device measured slower than the CPU, for one forced
- * with --gpu. PKTITO_GPU_STALL=n gives up on the process's nth wait at once, for
+ * with --gpu. PIQUITO_GPU_STALL=n gives up on the process's nth wait at once, for
  * the check (tests/check-c.sh), which is the same path as a lost device. */
 #define PK_VK_WAIT_S 120.0
 static uint64_t wait_ns(const pk_vk_ctx *c) {
     static int n_waits;
-    const int stall = pk_env_int("PKTITO_GPU_STALL", 0);
+    const int stall = pk_env_int("PIQUITO_GPU_STALL", 0);
     if (stall && ++n_waits == stall)
         return 0;
     double s = PK_VK_WAIT_S;
@@ -1432,10 +1432,10 @@ static VkPhysicalDevice g_best_phys = NULL;
 static int              g_best_tier = PK_VK_TIER_NONE;
 static int              g_best_exact = 0;
 
-/* PKTITO_GPU_TIER=1|2|3 and PKTITO_GPU_DEV=N pin the tier and the device
+/* PIQUITO_GPU_TIER=1|2|3 and PIQUITO_GPU_DEV=N pin the tier and the device
  * for a measurement (core/env.c holds what each takes) */
 static int env_want_tier(void) {
-    switch (pk_env_int("PKTITO_GPU_TIER", 0)) {
+    switch (pk_env_int("PIQUITO_GPU_TIER", 0)) {
     case 1: return PK_VK_TIER_1_W8A16;
     case 2: return PK_VK_TIER_2_Q8_DOT4X8;
     case 3: return PK_VK_TIER_3_W8A16;
@@ -1443,7 +1443,7 @@ static int env_want_tier(void) {
     return 0;
 }
 
-static int env_want_dev(void) { return pk_env_int("PKTITO_GPU_DEV", -1); }
+static int env_want_dev(void) { return pk_env_int("PIQUITO_GPU_DEV", -1); }
 
 /* Unified-memory GPUs measured offline and verified against their host CPU in
  * gpu/CLIMB.md. On unified memory, package TDP sharing and overlapping GEMM
@@ -1533,7 +1533,7 @@ static void list_devices_locked(void) {
 
     VkApplicationInfo app = {0};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app.pApplicationName = "pktito";
+    app.pApplicationName = "libpiquito";
     app.apiVersion = VK_API_VERSION_1_3;
     VkInstanceCreateInfo ici = {0};
     ici.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;

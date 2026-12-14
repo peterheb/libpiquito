@@ -1,6 +1,6 @@
 /* The library from the outside: a WAV or AIFF file to its transcript, cut at its
  * silences when it is long, in a page. Build with `make examples/transcribe`;
- * it links libpktito.a and includes pktito.h and wav.h, nothing else.
+ * it links libpiquito.a and includes piquito.h and wav.h, nothing else.
  *
  *     ./examples/transcribe models/parakeet-tdt-0.6b-v2.pkf talk.wav
  *
@@ -17,7 +17,7 @@
  * it does not arrive here whole. ./piquito-c asks Windows for the command
  * line in UTF-16 instead (core/cli.c's utf8_args); a program can do the
  * same, or set its code page to UTF-8 in its manifest. */
-#include "pktito.h"
+#include "piquito.h"
 #include "wav.h"
 
 #include <stdio.h>

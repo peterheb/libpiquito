@@ -1000,3 +1000,11 @@ Thread sweep on ch01 ANE (`d=1`, awake):
   Efficiency cores to speed up CPU encoder, mel, cross-keys, and word-time
   alignment (`word times` 0.388 -> 0.264 s on 2B CPU) while leaving ANE nano at
   492.9x real time.
+
+## 2026-12-14 — pktito is now Piquito (a note)
+
+The project is Piquito from 1.0, and the library libpiquito: its header is
+core/piquito.h, its archive libpiquito.a, its converter
+tools/piquito-tools, and every environment variable's prefix `PIQUITO_`
+(PKTITO_ANE_INFLIGHT is PIQUITO_ANE_INFLIGHT, and PKTITO_ANE_LOG
+likewise). The records above keep the names they were written under.

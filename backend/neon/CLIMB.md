@@ -2220,3 +2220,11 @@ Not done: the encoder on the P cores is no faster on eight than the
 twelve gave it and a fifth slower than on the 9950X's sixteen (0.127 s);
 a phone of three kinds, where the count is the prime and the big cores,
 is not measured for this model.
+
+## 2026-12-14 - pktito is now Piquito (a note)
+
+The project is Piquito from 1.0, and the library libpiquito: its header is
+core/piquito.h, its archive libpiquito.a, its converter
+tools/piquito-tools, and every environment variable's prefix `PIQUITO_`
+(PKTITO_KERNELS is PIQUITO_KERNELS). The records above keep the names they
+were written under.

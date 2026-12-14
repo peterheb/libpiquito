@@ -1,7 +1,7 @@
-/* core/editions.h: which edition of a model a device runs, as pktito-app's
- * editions.rs has it, and this machine as that rule sees it */
+/* core/editions.h: which edition of a model a device runs, as the Piquito
+ * app's editions.rs has it, and this machine as that rule sees it */
 #include "editions.h"
-#include "pktito.h"
+#include "piquito.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,7 +83,7 @@ int ed_version_cmp(const char *a, const char *b) {
 }
 
 int ed_may(const ed_model *m, const ed_edition *e, int named) {
-    if (e->needs && ed_version_cmp(e->needs, PKTITO_VERSION) > 0)
+    if (e->needs && ed_version_cmp(e->needs, PIQUITO_VERSION) > 0)
         return 0;
     return e->status == ED_STABLE && (m->status == ED_STABLE || named);
 }

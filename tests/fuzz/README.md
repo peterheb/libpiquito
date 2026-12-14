@@ -2,7 +2,7 @@
 
 The fuzzers are a development check built with Clang's libFuzzer, ASan and
 UBSan, on Linux or macOS (`wav_bytes` needs POSIX's `fmemopen`). They add
-no dependency to libpktito itself.
+no dependency to libpiquito itself.
 
 ```
 make fuzz                         # build and make the seed corpora
@@ -29,11 +29,11 @@ defaults suit 16 threads and 32 GB; its head lists what can be changed.
 On Linux, a user unit keeps it running:
 
 ```
-# ~/.config/systemd/user/pktito-fuzz.service
+# ~/.config/systemd/user/piquito-fuzz.service
 [Unit]
-Description=pktito fuzzing
+Description=libpiquito fuzzing
 [Service]
-ExecStart=%h/libpktito/tests/fuzz/campaign.sh
+ExecStart=%h/libpiquito/tests/fuzz/campaign.sh
 Environment=UPDATE=1
 Nice=10
 Restart=on-failure
@@ -42,8 +42,8 @@ RestartSec=60
 WantedBy=default.target
 ```
 
-`systemctl --user enable --now pktito-fuzz`, then `loginctl enable-linger`
-so it runs without a login. `cat ~/pktito-fuzz/STATUS` shows it. A finding
+`systemctl --user enable --now piquito-fuzz`, then `loginctl enable-linger`
+so it runs without a login. `cat ~/piquito-fuzz/STATUS` shows it. A finding
 is reproduced with `build/fuzz/<target> findings/<id>/input`.
 
 ## Targets
@@ -82,7 +82,7 @@ is reproduced with `build/fuzz/<target> findings/<id>/input`.
   function at a fuzz-picked row, it must hear the recording again as if it
   had not. Its speakers case sends rows of probabilities and words of any
   place and length through `pk_speakers` and `pk_speaker_segments`, the
-  second in exactly the room pktito.h asks for.
+  second in exactly the room piquito.h asks for.
 - `audio_pipeline` loads the synthetic tiny model once and interprets every
   remaining four bytes as an exact float bit pattern. It checks ASR token,
   text and word contracts; VAD batch and frame-at-a-time identity; segment and

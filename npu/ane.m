@@ -51,11 +51,11 @@ struct pk_ane {
     pthread_mutex_t load;            /* a length's first load, once, whichever slot asks */
 };
 
-/* PKTITO_ANE_LOG=1: each step of opening and loading on stderr, with the
+/* PIQUITO_ANE_LOG=1: each step of opening and loading on stderr, with the
  * seconds since the first, for a device where one of them hangs */
 static void trace(const char *fmt, ...) {
     static double t0;
-    if (!pk_env_on("PKTITO_ANE_LOG"))
+    if (!pk_env_on("PIQUITO_ANE_LOG"))
         return;
     const double now = CFAbsoluteTimeGetCurrent();
     if (t0 == 0)
@@ -269,7 +269,7 @@ API_AVAILABLE(macos(15.0), ios(18.0)) static pk_ane *open_model(const char *path
             NSArray<NSArray<NSNumber *> *> *shapes =
                 sc.type == MLMultiArrayShapeConstraintTypeEnumerated ? sc.enumeratedShapes : @[ mask ];
             if (a->nfn == PK_ANE_MAX_FNS) {
-                say(err, errlen, @"the Core ML model has more functions than pktito takes", nil);
+                say(err, errlen, @"the Core ML model has more functions than libpiquito takes", nil);
                 pk_ane_free(a);
                 return NULL;
             }
@@ -292,7 +292,7 @@ API_AVAILABLE(macos(15.0), ios(18.0)) static pk_ane *open_model(const char *path
                     i++;
                 if (i == a->n || a->len[i].frames != T) {
                     if (a->n == PK_ANE_MAX_LENS) {
-                        say(err, errlen, @"the Core ML model has more lengths than pktito takes", nil);
+                        say(err, errlen, @"the Core ML model has more lengths than libpiquito takes", nil);
                         pk_ane_free(a);
                         return NULL;
                     }

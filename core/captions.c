@@ -10,7 +10,7 @@
  * two to flash by at the end; this does not (tests/capcheck.c, the spec's
  * 11.3, where it finds the spec's own answer to the score).
  *
- * pktito's profile is the spec's en-web-v1 less what it has no use for:
+ * Piquito's profile is the spec's en-web-v1 less what it has no use for:
  *   - no speakers, shot changes, frame snapping or gap between cues, and no
  *     detector's pauses: a pause is the gap between words' times, which the
  *     spec allows (4.2), TDT's durations making them;
@@ -34,7 +34,7 @@
  * Every quantity is an integer - milliseconds, graphemes and the spec's
  * integer costs - so a track is the same on every machine.
  */
-#include "pktito.h"
+#include "piquito.h"
 
 #include <stdint.h>
 #include <stdlib.h>

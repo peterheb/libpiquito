@@ -30,9 +30,9 @@
  *            -1, never fewer chunks
  *
  * The numbers - 3 s, 1e-5 over 32 ms, a sample that is not finite read as
- * 0 - are AGENT_NOTES.md's ("Between the speech") and pktito.h's.
+ * 0 - are AGENT_NOTES.md's ("Between the speech") and piquito.h's.
  */
-#include "pktito.h"
+#include "piquito.h"
 #include "asr.h"
 
 #include <math.h>
@@ -107,7 +107,7 @@ static int reader_read(void *arg, int64_t at, float *out, size_t count) {
 
 /* pk_chunks over x; the chunks, their count in *nc, checked for what any
  * answer must be: in order, apart, inside the recording, none empty or
- * longer than max_len, no more than the room pktito.h promises */
+ * longer than max_len, no more than the room piquito.h promises */
 static pk_seg *chunks(const float *x, const pk_seg *s, size_t n, int64_t total, int64_t max_len, size_t *nc,
                       const char *what) {
     size_t room = 2 * n + 2 + (size_t)(total / max_len);

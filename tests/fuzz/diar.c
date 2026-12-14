@@ -9,9 +9,9 @@
  *             a fuzzed row, and whole once more, the same rows again
  *   speakers  rows of probabilities and words of any place and length
  *             through pk_speakers and pk_speaker_segments, the second in
- *             exactly the room pktito.h asks for
+ *             exactly the room piquito.h asks for
  */
-#include "pktito.h"
+#include "piquito.h"
 
 #include "fuzz.h"
 
@@ -138,7 +138,7 @@ static void speakers_case(fz_input *f) {
     for (size_t i = 0; i < nw; i++)
         FZ_ASSERT(who[i] >= 0 && (size_t)who[i] < S);
 
-    /* exactly the room pktito.h asks for, so that one more is an overflow */
+    /* exactly the room piquito.h asks for, so that one more is an overflow */
     const size_t room = S * ((nrows + 1) / 2);
     pk_spk_seg *seg = malloc((room ? room : 1) * sizeof *seg);
     FZ_ASSERT(seg);

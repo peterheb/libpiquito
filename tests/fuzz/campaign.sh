@@ -13,7 +13,7 @@
 #   tests/fuzz/campaign.sh                 tests/fuzz/README.md has a unit
 #
 # Environment (defaults suit 16 threads and 32 GB):
-#   FUZZ_HOME  where corpora, findings and logs live ($HOME/pktito-fuzz)
+#   FUZZ_HOME  where corpora, findings and logs live ($HOME/piquito-fuzz)
 #   CYCLE      seconds a cycle fuzzes (3600)
 #   WORKERS    target:workers ... (the slow inference targets get the most)
 #   UPDATE     1: git pull --ff-only before each cycle's build (0)
@@ -23,7 +23,7 @@
 set -u
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
-FUZZ_HOME=${FUZZ_HOME:-$HOME/pktito-fuzz}
+FUZZ_HOME=${FUZZ_HOME:-$HOME/piquito-fuzz}
 CYCLE=${CYCLE:-3600}
 WORKERS=${WORKERS:-"model_semantic:4 audio_pipeline:4 diar:2 state:2 pkf_bytes:1 wav_bytes:1 resample:1"}
 UPDATE=${UPDATE:-0}
@@ -128,7 +128,7 @@ triage() {
                 { echo "$sig"; echo "first seen $(date '+%Y-%m-%dT%H:%M:%S') at $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"; } > "$FIND/$id/signature"
                 echo 0 > "$FIND/$id/count"
                 log "NEW $id: $(echo "$sig" | head -n 2 | tr '\n' ' ')"
-                [ -z "$NOTIFY" ] || $NOTIFY "pktito fuzz: $t: $(echo "$sig" | head -n 2 | tr '\n' ' ')" || log "NOTIFY failed"
+                [ -z "$NOTIFY" ] || $NOTIFY "libpiquito fuzz: $t: $(echo "$sig" | head -n 2 | tr '\n' ' ')" || log "NOTIFY failed"
             fi
             echo $(( $(cat "$FIND/$id/count") + 1 )) > "$FIND/$id/count"
             rm -f "$a"

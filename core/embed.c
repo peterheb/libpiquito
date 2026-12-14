@@ -5,7 +5,7 @@
  * its ReDimNet2Wrap runs in eval mode at batch size one, for the
  * configurations its seven VoxCeleb2 checkpoints have (B0 to B6: 'tf'
  * features, basic_resnet blocks, 'conv+att' time context, attentive
- * statistics pooling; tools/pktito_tools/redimnet2.py refuses others). The
+ * statistics pooling; tools/piquito_tools/redimnet2.py refuses others). The
  * file's params give the sizes (core/model.c), so one code runs them all.
  * Read beside upstream's redimnet2.py and layers/:
  *

@@ -1,4 +1,4 @@
-# libpktito
+# libpiquito
 
 The speech recognition library behind Piquito: Cohere Transcribe 2 and
 NVIDIA's Parakeet in C11, with nothing beyond the C library, libm and
@@ -17,7 +17,7 @@ and phone are built on the same library.
 make                        # piquito-c, with every CPU backend of this machine's family
 ./piquito-c models           # the commands that fetch the models this machine runs
 curl -fL --create-dirs -o models/cohere-transcribe-2.0-nano.pkf \
-    https://models.pktito.net/964822bbf938/cohere-transcribe-2.0-nano.pkf
+    https://models.piquito.net/964822bbf938/cohere-transcribe-2.0-nano.pkf
 ./piquito-c talk.wav         # the transcript, a sentence a line
 ```
 
@@ -32,7 +32,7 @@ uv venv .venv && uv pip install --python .venv/bin/python numpy huggingface_hub
 .venv/bin/hf download nvidia/parakeet-tdt-0.6b-v2 parakeet-tdt-0.6b-v2.nemo README.md \
     --local-dir models/src/parakeet-tdt-0.6b-v2          # and -v3 for the multilingual one
 git clone --depth 1 --branch v6.2.3 https://github.com/snakers4/silero-vad models/src/silero-vad
-make models                 # models/parakeet-tdt-0.6b-v2.pkf, the file models.pktito.net serves
+make models                 # models/parakeet-tdt-0.6b-v2.pkf, the file models.piquito.net serves
 ```
 
 Then:
@@ -96,7 +96,7 @@ GPUs and NPUs.
 ## The library
 
 ```c
-#include "pktito.h"
+#include "piquito.h"
 
 pk_model *m = pk_model_load("models/cohere-transcribe-2.0-nano.pkf", err, sizeof err);
 pk_asr *a = pk_asr_new(m, 0);                     /* 0: a thread for each core */
@@ -104,8 +104,8 @@ pk_audio x = pk_audio_floats(samples, n);         /* 16 kHz mono float */
 pk_asr_transcribe(a, &x, NULL, show, arg);        /* show(arg, chunk) gets each chunk's words */
 ```
 
-`make libpktito.a` builds the library and `make shared` a shared one.
-core/pktito.h is its whole interface, and docs/API-1.0.md explains it.
+`make libpiquito.a` builds the library and `make shared` a shared one.
+core/piquito.h is its whole interface, and docs/API-1.0.md explains it.
 examples/ has a complete program in C, and the same program in Python, Go,
 Rust and Node.
 

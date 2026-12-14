@@ -1,4 +1,4 @@
-"""pktito-tools convert | tiny | info | ref | diar"""
+"""piquito-tools convert | tiny | info | ref | diar"""
 
 import argparse
 import sys
@@ -48,7 +48,7 @@ def pkf_weights(path):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="pktito-tools")
+    ap = argparse.ArgumentParser(prog="piquito-tools")
     ap.add_argument("--version", action="version", version=__version__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser(
@@ -139,7 +139,7 @@ def main(argv=None):
             convert.convert(*a.files, base=a.nemo_base, repo=a.repo)
         else:
             sys.exit(
-                "pktito-tools convert: model.nemo silero_vad.onnx out.pkf, "
+                "piquito-tools convert: model.nemo silero_vad.onnx out.pkf, "
                 "Nemotron-3-Diarization.nemo out.pkf, or b4-vox2-lm.pt out.pkf"
             )
     elif a.cmd == "cohere":

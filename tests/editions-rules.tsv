@@ -1,7 +1,7 @@
 # tests/editions.tsv's devices against the made-up models of
 # tests/editions-rules.json, whose editions hold choose() to its rules:
 # a preview edition is never chosen (the S24's, of rules-preview-npu), nor
-# one that needs a newer pktito (the S24's, of rules-too-new-npu), nor any
+# one that needs a newer libpiquito (the S24's, of rules-too-new-npu), nor any
 # edition of a preview model not named (rules-preview-model, "-": none).
 # The rules-best models are ed_best's (tests/best-rules.tsv), and have a
 # column here because every model of the catalog has one: each has the

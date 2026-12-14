@@ -1,8 +1,8 @@
 """A tiny .pkf: every tensor, param and piece type a real one has, at sizes
 that make it a megabyte, with seeded random weights.
 
-    pktito-tools tiny tests/data/tiny.pkf
-    pktito-tools tiny --diarizer tests/data/tiny-diar.pkf
+    piquito-tools tiny tests/data/tiny.pkf
+    piquito-tools tiny --diarizer tests/data/tiny-diar.pkf
 
 It is not a speech recognizer; it is what the C side's checks run on when
 they want a model whose every byte they can afford to touch. tests/pkfcheck
@@ -311,11 +311,11 @@ def write_diarizer(path):
     meta = {
         "family": "tiny",
         "params": "%.0fK" % (sum(int(np.prod(d)) for _, _, d, _ in ts) / 1e3),
-        "source": "pktito-tools tiny --diarizer, seed %d" % SEED,
+        "source": "piquito-tools tiny --diarizer, seed %d" % SEED,
         "license": "MIT",
-        "notice": "Synthetic weights for pktito's checks: seeded random, not a diarizer.",
+        "notice": "Synthetic weights for libpiquito's checks: seeded random, not a diarizer.",
     }
-    return pkf.write(path, "sortformer", "pktito-tiny-diar", DIAR_ARCH, ts, b"", meta)
+    return pkf.write(path, "sortformer", "piquito-tiny-diar", DIAR_ARCH, ts, b"", meta)
 
 
 def write(path):
@@ -328,11 +328,11 @@ def write(path):
     meta = {
         "family": "tiny",
         "params": "%.0fK" % (sum(int(np.prod(d)) for _, _, d, _ in ts) / 1e3),
-        "source": "pktito-tools tiny, seed %d" % SEED,
+        "source": "piquito-tools tiny, seed %d" % SEED,
         "license": "MIT",
-        "notice": "Synthetic weights for pktito's checks: seeded random, not a speech recognizer.",
+        "notice": "Synthetic weights for libpiquito's checks: seeded random, not a speech recognizer.",
     }
-    return pkf.write(path, "parakeet-tdt", "pktito-tiny", params, ts, vocab, meta)
+    return pkf.write(path, "parakeet-tdt", "piquito-tiny", params, ts, vocab, meta)
 
 
 # A speaker embedder's ("redimnet2", core/embed.c): every kind of tensor
@@ -438,14 +438,14 @@ def write_embedder(path):
     meta = {
         "family": "tiny",
         "task": "embed",
-        "source": "pktito-tools tiny --embedder, seed %d" % SEED,
+        "source": "piquito-tools tiny --embedder, seed %d" % SEED,
         "license": "MIT",
-        "notice": "Synthetic weights for pktito's checks: seeded random, not a speaker embedder.",
+        "notice": "Synthetic weights for libpiquito's checks: seeded random, not a speaker embedder.",
         "model_config": json.dumps(redimnet2.config_json(EMBED_CONFIG)),
         "state_layout": json.dumps(layout, separators=(",", ":")),
     }
     return pkf.write(
-        path, "redimnet2", "pktito-tiny-embed", redimnet2.params(a), ts, b"", meta
+        path, "redimnet2", "piquito-tiny-embed", redimnet2.params(a), ts, b"", meta
     )
 
 
@@ -723,15 +723,15 @@ def write_cohere(path):
     meta = {
         "family": "tiny",
         "params": "%.0fK" % (sum(int(np.prod(d)) for _, _, d, _ in ts) / 1e3),
-        "source": "pktito-tools tiny --cohere, seed %d" % SEED,
+        "source": "piquito-tools tiny --cohere, seed %d" % SEED,
         # there is no checkpoint: what a real file's digest of one stands for
         "source_sha256": hashlib.sha256(
-            b"pktito-tools tiny --cohere, seed %d" % SEED
+            b"piquito-tools tiny --cohere, seed %d" % SEED
         ).hexdigest(),
         "license": "MIT",
-        "notice": "Synthetic weights for pktito's checks: seeded random, not a speech recognizer.",
+        "notice": "Synthetic weights for libpiquito's checks: seeded random, not a speech recognizer.",
         "languages": "en,ja",
         "pktito_min": "0.9.9",
     }
     vocab = pkf.vocab_blob(cohere.file_pieces(pcs, types), types, "")
-    return pkf.write(path, cohere.ARCH, "pktito-tiny-cohere", params, ts, vocab, meta)
+    return pkf.write(path, cohere.ARCH, "piquito-tiny-cohere", params, ts, vocab, meta)

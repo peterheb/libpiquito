@@ -1,4 +1,4 @@
-/* Minimal, self-contained CUDA Driver API declarations for pktito's
+/* Minimal, self-contained CUDA Driver API declarations for libpiquito's
  * zero-SDK, zero-runtime-dependency CUDA compute backend.
  *
  * Covers only the stable Driver API entry points dynamically resolved at

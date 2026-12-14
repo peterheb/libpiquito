@@ -1,9 +1,9 @@
-/* pktito's model file (.pkf): a Parakeet TDT model, its vocabulary, and the
+/* Piquito's model file (.pkf): a Parakeet TDT model, its vocabulary, and the
  * Silero VAD that cuts long recordings into its input, in one file, with a
  * table saying where every number in it came from; or a diarizer's, the
  * "sortformer" architecture, or a speaker embedder's, "redimnet2", or a
  * Cohere Transcribe 2 model's, "cohere-asr", each at the end. Plain C11;
- * tools/pktito_tools/pkf.py mirrors these structs and writes the file.
+ * tools/piquito_tools/pkf.py mirrors these structs and writes the file.
  *
  *   [pk_header]                      256 bytes
  *   [pk_param * n_params]            40 bytes each: the architecture's numbers
@@ -84,7 +84,7 @@
  *   sub.dw2.w, .b, sub.pw2.w, .b    the same again
  *   sub.out.w [D][C*M/8] q8, .b [D] the projection; its inputs in the order
  *                                   frequency-major, channel-minor, which is
- *                                   NeMo's columns permuted (pktito keeps the
+ *                                   NeMo's columns permuted (libpiquito keeps the
  *                                   subsampling's activations channel-last)
  *   l<i>.ff1.norm.w, .b [D]         and so on for ff2, att, conv, out
  *   l<i>.ff1.up [F][D] q8, l<i>.ff1.down [D][F] q8 (holding 0.5 x NeMo's)
@@ -107,7 +107,7 @@
  * ----------------------------------------------------------- sortformer --
  *
  * A diarizer: NVIDIA's Nemotron 3 Diarization, a Streaming Sortformer
- * (core/diar.c; tools/pktito_tools/diarconvert.py writes it). The same
+ * (core/diar.c; tools/piquito_tools/diarconvert.py writes it). The same
  * header, types and tables, with no vocabulary (vocab_size 0) and no VAD.
  * Its params:
  *
@@ -146,7 +146,7 @@
  * ------------------------------------------------------------ redimnet2 --
  *
  * A speaker embedder: PalabraAI's ReDimNet2, any of B0 to B6 (core/embed.c;
- * tools/pktito_tools/redimnet2.py writes it). The same header, types and
+ * tools/piquito_tools/redimnet2.py writes it). The same header, types and
  * tables, with no vocabulary and no VAD. Its params:
  *
  *   sample_rate n_fft win_length hop_length n_mels         the features
@@ -189,7 +189,7 @@
  * ----------------------------------------------------------- cohere-asr --
  *
  * Cohere Transcribe 2 and Transcribe 2 Nano (core/cohere.h, docs/COHERE.md;
- * tools/pktito_tools/cohere.py writes it): a Conformer encoder with rotary
+ * tools/piquito_tools/cohere.py writes it): a Conformer encoder with rotary
  * positions, and a Transformer decoder that reads it through
  * cross-attention and writes the transcript a token at a time. The same
  * header, types and tables. Its vocabulary is the tokenizer's pieces by

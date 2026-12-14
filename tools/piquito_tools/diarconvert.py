@@ -1,6 +1,6 @@
 """NVIDIA's Nemotron 3 Diarization .nemo to a .pkf of its own.
 
-    pktito-tools convert Nemotron-3-Diarization.nemo out.pkf
+    piquito-tools convert Nemotron-3-Diarization.nemo out.pkf
 
 The numbers are nemotron3.py's (the reference's tensors() and arch(), in
 the 30.4 s configuration its OFFLINE names); this lays them out as
@@ -180,7 +180,7 @@ def convert_file(src, dst, log=print):
     meta["notice"] = (
         "%s by NVIDIA, https://huggingface.co/nvidia/%s, under the OpenMDW License "
         "Agreement, version 1.1 (openmdw.ai/license/1-1), whose text is license_text. "
-        "This file holds its weights rounded to int8 and rearranged by pktito-tools."
+        "This file holds its weights rounded to int8 and rearranged by piquito-tools."
         % (name, name)
     )
     meta["license_text"] = agreement
@@ -200,7 +200,7 @@ def convert_file(src, dst, log=print):
         "convert: matrices q8 (int8, a scale a row); activations int8 in blocks of 32"
     )
     sha = convert.git_sha()
-    meta["converter"] = "pktito-tools %s%s" % (__version__, " " + sha if sha else "")
+    meta["converter"] = "piquito-tools %s%s" % (__version__, " " + sha if sha else "")
     meta["converted"] = datetime.date.today().isoformat()
     size = pkf.write(dst, ARCH, name, params(a), tensors, b"", meta)
     log(

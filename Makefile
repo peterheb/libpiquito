@@ -1,4 +1,4 @@
-# pktito
+# libpiquito
 #
 #   make                          ./piquito-c for this machine's family, every backend in it:
 #                                 neon-sve, neon-i8mm, neon-dp-a76, neon-dp and neon on AArch64
@@ -17,9 +17,9 @@
 #                                 avx512-vnni  and AVX512-VNNI in zmm: Ice Lake, Zen 4 and 5
 #                                 amx-int8     and AMX's int8 tiles: Sapphire and Granite Rapids
 #                                 ref      scalar C, any host
-#   PKTITO_KERNELS=<name> ./piquito-c  runs that backend, of those built, to compare them
-#   make libpktito.a               the library alone (examples/transcribe.c uses it)
-#   make shared                   the library as libpktito.so (.dylib on macOS, .dll on
+#   PIQUITO_KERNELS=<name> ./piquito-c  runs that backend, of those built, to compare them
+#   make libpiquito.a             the library alone (examples/transcribe.c uses it)
+#   make shared                   the library as libpiquito.so (.dylib on macOS, .dll on
 #                                 Windows), for other languages: examples/README.md
 #   make models                   models/*.pkf from the checkpoints (Python with numpy)
 #   make check                    the C half and, where it can run, the Python half
@@ -247,29 +247,29 @@ FORCE:
 piquito-c: core/cli.o core/editions.o core/catalog.o $(LIB_OBJ)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-libpktito.a: $(LIB_OBJ)
+libpiquito.a: $(LIB_OBJ)
 	$(AR) rcs $@ $^
 
 # The library as a shared object, for a language that loads one: Python's
 # ctypes, Node's koffi, C#'s P/Invoke (examples/README.md). Its objects are
 # compiled again, beside the others as *.pic.o, so that ./piquito-c and
-# libpktito.a stay what they were: with -fPIC, which ELF needs and macOS has
+# libpiquito.a stay what they were: with -fPIC, which ELF needs and macOS has
 # by default, and without it for a DLL, which Windows relocates as it loads
 # and which takes in winpthreads as piquito-c.exe does. Every name in the
-# library is pk_'s, so it exports them all, as libpktito.a does; core/pktito.h,
+# library is pk_'s, so it exports them all, as libpiquito.a does; core/piquito.h,
 # wav.h and resample.h say which are the interface. It runs level with
 # ./piquito-c under gcc and clang on the 9950X, once the int8 products take
 # their thread-local copies' addresses once a call (backend/avx2/kernels.c,
 # zmm_xoff; CLIMB.md, 2026-10-27).
 ifeq ($(UNAME_S),Darwin)
-  SHLIB   := libpktito.dylib
+  SHLIB   := libpiquito.dylib
   SHFLAGS := -dynamiclib -install_name @rpath/$(SHLIB)
   PIC     := -fPIC
 else ifneq ($(filter MINGW% MSYS% UCRT% CLANG%,$(UNAME_S)),)
-  SHLIB   := libpktito.dll
+  SHLIB   := libpiquito.dll
   SHFLAGS := -shared
 else
-  SHLIB   := libpktito.so
+  SHLIB   := libpiquito.so
   SHFLAGS := -shared
   PIC     := -fPIC
 endif
@@ -283,8 +283,8 @@ $(SHLIB): $(SH_OBJ)
 	$(CC) $(CFLAGS) $(PIC) $(PLATFLAGS) $(INC) -MMD -MP -c $< -o $@
 
 # The library from the outside: examples/transcribe.c is a page of it.
-examples/transcribe: examples/transcribe.c libpktito.a
-	$(CC) $(CFLAGS) -Icore -o $@ examples/transcribe.c libpktito.a $(LDLIBS)
+examples/transcribe: examples/transcribe.c libpiquito.a
+	$(CC) $(CFLAGS) -Icore -o $@ examples/transcribe.c libpiquito.a $(LDLIBS)
 
 %.o: %.c
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -MMD -MP -c $< -o $@
@@ -303,7 +303,7 @@ models: models/parakeet-tdt-0.6b-v2.pkf models/parakeet-tdt-0.6b-v3.pkf
 models/parakeet-tdt-0.6b-v2.pkf: $(SRC)/parakeet-tdt-0.6b-v2/parakeet-tdt-0.6b-v2.nemo
 models/parakeet-tdt-0.6b-v3.pkf: $(SRC)/parakeet-tdt-0.6b-v3/parakeet-tdt-0.6b-v3.nemo
 models/%.pkf:
-	$(PYTHON) tools/pktito-tools convert $< $(VAD) $@
+	$(PYTHON) tools/piquito-tools convert $< $(VAD) $@
 
 # ---------------------------------------------------------------- tests ----
 
@@ -365,15 +365,15 @@ tests/streamcheck: tests/streamcheck.c core/wav.o core/resample.o core/os.o $(BA
 	  $(BACK_OBJ) $(LDLIBS)
 # capcheck includes core/captions.c itself, for its static parts, and
 # langcheck core/language.c
-tests/capcheck: tests/capcheck.c core/captions.c core/language.c core/langwords.h core/pktito.h
+tests/capcheck: tests/capcheck.c core/captions.c core/language.c core/langwords.h core/piquito.h
 	$(CC) $(CFLAGS) $(INC) -o $@ tests/capcheck.c core/language.c $(LDLIBS)
-tests/langcheck: tests/langcheck.c core/language.c core/langwords.h core/pktito.h
+tests/langcheck: tests/langcheck.c core/language.c core/langwords.h core/piquito.h
 	$(CC) $(CFLAGS) $(INC) -o $@ tests/langcheck.c $(LDLIBS)
-# editioncheck holds core/editions.c to tests/editions.tsv, which pktito-app's
+# editioncheck holds core/editions.c to tests/editions.tsv, which the Piquito app's
 # own copy of the rule reads too
 tests/editioncheck: tests/editioncheck.c core/editions.c core/catalog.c tests/rules-catalog.c core/editions.h
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/editioncheck.c core/editions.c core/catalog.c tests/rules-catalog.c $(LDLIBS)
-tests/markcheck: tests/markcheck.c core/marks.c core/pktito.h
+tests/markcheck: tests/markcheck.c core/marks.c core/piquito.h
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/markcheck.c core/marks.c $(LDLIBS)
 
 # The int8 product alone, for the kernel climbs, and not part of any check:
@@ -391,8 +391,8 @@ benches: $(BENCHES)
 # check-c needs a compiler and nothing else but MODEL, so it runs on any
 # board: the math library; every kernel against ref; the model file's
 # validator on its malformed corpus and the whole engine on the tiny model
-# (tests/data/tiny.pkf, `pktito-tools tiny` writes it) and on the tiny
-# diarizer (tests/data/tiny-diar.pkf, `pktito-tools tiny --diarizer`); the
+# (tests/data/tiny.pkf, `piquito-tools tiny` writes it) and on the tiny
+# diarizer (tests/data/tiny-diar.pkf, `piquito-tools tiny --diarizer`); the
 # WAV reader on its own; a WAV and a model under a name past ASCII, through
 # the library and through the CLI's arguments (a path is UTF-8 everywhere);
 # the CLI on the tiny models' 35 s recording, which it cuts into chunks,
@@ -424,8 +424,8 @@ check-c: piquito-c $(TESTS) examples/transcribe
 PYNEMO ?= $(firstword $(wildcard .venv-nemo/bin/python) $(PYTHON))
 SILERO ?= $(firstword $(wildcard $(SRC)/silero-vad-master) $(wildcard $(SRC)/silero-vad))
 PYTESTS := tests/tokcheck tests/segcheck tests/rscheck
-tests/tokcheck: tests/tokcheck.c libpktito.a
-	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/tokcheck.c libpktito.a $(LDLIBS)
+tests/tokcheck: tests/tokcheck.c libpiquito.a
+	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/tokcheck.c libpiquito.a $(LDLIBS)
 tests/segcheck: tests/segcheck.c core/segment.o
 	$(CC) $(CFLAGS) $(INC) -o $@ tests/segcheck.c core/segment.o $(LDLIBS)
 tests/rscheck: tests/rscheck.c core/resample.o core/os.o $(BACK_OBJ)
@@ -500,35 +500,35 @@ check-tsan:
 	$(CC) $(TSAN) -o tests/poolcheck-tsan tests/poolcheck.c core/pool.c core/os.c $(LDLIBS)
 	TSAN_OPTIONS=halt_on_error=1 ./tests/poolcheck-tsan
 	$(foreach b,$(BACKENDS) ref,$(CC) $(TSAN) $(ISA_$(b)) -c backend/$(b)/kernels.c -o tests/tsan-$(b).o &&) true
-	$(CC) $(TSAN) $(HAVE) -o tests/pktito-tsan core/cli.c core/editions.c core/catalog.c $(LIB_SRC) \
+	$(CC) $(TSAN) $(HAVE) -o tests/piquito-c-tsan core/cli.c core/editions.c core/catalog.c $(LIB_SRC) \
 	  backend/kernels.c $(foreach b,$(BACKENDS) ref,tests/tsan-$(b).o) $(LDLIBS)
-	TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan -t 6 -m $(MODEL) tests/data/test.wav > /dev/null
-	TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan -t 6 --stream -m $(MODEL) tests/data/test.wav > /dev/null
-	TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan -t 8 --max-chunk 4 -m $(MODEL) tests/data/test.wav > /dev/null
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan -t 6 -m $(MODEL) tests/data/test.wav > /dev/null
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan -t 6 --stream -m $(MODEL) tests/data/test.wav > /dev/null
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan -t 8 --max-chunk 4 -m $(MODEL) tests/data/test.wav > /dev/null
 	@# and on the default threads, which on a chip of two kinds of core switch
 	@# between every core and the fast kind as the first recording is timed
-	TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan -m $(MODEL) tests/data/test.wav > /dev/null
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan -m $(MODEL) tests/data/test.wav > /dev/null
 	@# a pipe transcribed as it is read, its chunks cut by the lanes that
 	@# take them while the calling thread has their tokens: on two lanes,
 	@# and a chunk at a time
-	cat tests/data/test.wav | TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan -t 8 --max-chunk 4 -m $(MODEL) - > /dev/null
-	cat tests/data/test.wav | TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan -t 6 --max-chunk 12 -m $(MODEL) - > /dev/null
+	cat tests/data/test.wav | TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan -t 8 --max-chunk 4 -m $(MODEL) - > /dev/null
+	cat tests/data/test.wav | TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan -t 6 --max-chunk 12 -m $(MODEL) - > /dev/null
 	@# Cohere's default including the small decoder width trial on
 	@# hybrid CPUs, then three unequal chunks on three lanes and a
 	@# longer queue than there are lanes, with a partial last wave
-	TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan --cpu -m $(TINY_COHERE) tests/data/test.wav > /dev/null
-	TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan --cpu -t 12 -m $(TINY_COHERE) tests/data/test.wav > /dev/null
-	PKTITO_COHERE_BATCH=6 TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan --cpu -t 12 --max-chunk 8 \
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -m $(TINY_COHERE) tests/data/test.wav > /dev/null
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 -m $(TINY_COHERE) tests/data/test.wav > /dev/null
+	PIQUITO_COHERE_BATCH=6 TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 \
 	  -m $(TINY_COHERE) tests/data/test.wav > /dev/null
 	@# the diarizer's passes, on the tiny models: with a transcript, down a
 	@# pipe beside two lanes, and alone, on six threads and on the default,
 	@# where a chip of two kinds of core takes its steps on every core and on
 	@# the fast kind by turns
-	TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan -t 6 -m $(TINY) --diarizer $(TINY_DIAR) tests/data/conv2.wav > /dev/null
-	cat tests/data/conv2.wav | TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan -t 8 --max-chunk 4 --json \
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan -t 6 -m $(TINY) --diarizer $(TINY_DIAR) tests/data/conv2.wav > /dev/null
+	cat tests/data/conv2.wav | TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan -t 8 --max-chunk 4 --json \
 	  -m $(TINY) --diarizer $(TINY_DIAR) - > /dev/null
-	TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan speakers -t 6 --diarizer $(TINY_DIAR) tests/data/conv2.wav > /dev/null
-	TSAN_OPTIONS=halt_on_error=1 ./tests/pktito-tsan speakers --diarizer $(TINY_DIAR) tests/data/conv2.wav > /dev/null
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan speakers -t 6 --diarizer $(TINY_DIAR) tests/data/conv2.wav > /dev/null
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan speakers --diarizer $(TINY_DIAR) tests/data/conv2.wav > /dev/null
 	@echo "check-tsan: no race on six threads, on two lanes of four, on the default, down a pipe as it is read, nor in the diarizer"
 
 check-math: tests/mathcheck
@@ -542,7 +542,7 @@ check-math: tests/mathcheck
 # every example run on it, examples/transcribe too.
 # Apart from check, since they are examples of the wiring, not the library:
 # a language missing or changed on a board is no reason to hold up a commit.
-check-ffi: piquito-c libpktito.a $(SHLIB) $(if $(ENCODER),examples/transcribe)
+check-ffi: piquito-c libpiquito.a $(SHLIB) $(if $(ENCODER),examples/transcribe)
 	@sh examples/check.sh $(MODEL) "$(PYTHON)" "$(ENCODER)"
 
 # --------------------------------------------------------------- fuzzing ----
@@ -633,7 +633,7 @@ BENCH ?= tests/data/test.wav
 remote:
 	@[ -n "$(HOST)" ] || { echo "make remote HOST=user@board"; exit 1; }
 	rsync -a --copy-dirlinks --delete --exclude .venv --exclude .venv-nemo --exclude .git \
-	  --exclude '*.o' --exclude '*.d' --exclude /piquito-c --exclude /pktito --exclude 'models/src' \
+	  --exclude '*.o' --exclude '*.d' --exclude /piquito-c --exclude 'models/src' \
 	  --exclude 'models/corpus' --exclude '/tests/*check' --exclude /build ./ $(HOST):$(RDIR)/
 	ssh $(HOST) 'cd $(RDIR) && make -s clean && make -s -j4 $(if $(BACKEND),BACKEND=$(BACKEND)) check-c MODEL=$(MODEL) && ./piquito-c bench -m $(MODEL) $(BENCH)'
 
@@ -654,8 +654,8 @@ ptx:
 .PHONY: FORCE models shared shaders ptx check-c check-sanitize check-math check-ffi fuzz fuzz-corpus fuzz-smoke fuzz-run fuzz-max fuzz-replay remote adb clean benches
 
 clean:
-	rm -f piquito-c pktito libpktito.a libpktito.so libpktito.dylib libpktito.dll examples/transcribe build.opts
+	rm -f piquito-c libpiquito.a libpiquito.so libpiquito.dylib libpiquito.dll examples/transcribe build.opts
 	rm -f core/*.o core/*.d npu/*.o npu/*.d gpu/*.o gpu/*.d backend/*.o backend/*.d backend/*/*.o backend/*/*.d tests/*.o tests/*.d $(TESTS) $(PYTESTS) $(BENCHES)
-	rm -f tests/*-san tests/poolcheck-tsan tests/pktito-tsan tests/tsan-*.o tests/ane-san.o tests/*.tmp tests/pkfcheck.wav tests/pkfcheck.json
+	rm -f tests/*-san tests/poolcheck-tsan tests/piquito-c-tsan tests/tsan-*.o tests/ane-san.o tests/*.tmp tests/pkfcheck.wav tests/pkfcheck.json
 	rm -rf tests/*.dSYM tests/pathcheck-* build/android-*
 	rm -f $(FUZZ_BINS) $(FUZZ_DIR)/seeds   # not the corpora a campaign grew

@@ -14,7 +14,7 @@ On those 100 episodes it hears 9.9% more audio than the recording on
 average and 44% at most. piquito-c's speakers go by it, and `--no-hold`
 gives the model's own rows; nothing here changes what `pk_diar_run`
 computes. tools/shortspk/rewind.py is the reference for the rule, as
-tools/pktito_tools/reference.py is for the model: on the 100 episodes the
+tools/piquito_tools/reference.py is for the model: on the 100 episodes the
 C's rows are its rows bit for bit, and the stretches held the same.
 
 ## The rewind

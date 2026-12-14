@@ -1,4 +1,4 @@
-/* Self-contained, zero-CUDA-SDK PTX 7.0 device header for pktito CUDA kernels.
+/* Self-contained, zero-CUDA-SDK PTX 7.0 device header for libpiquito CUDA kernels.
  *
  * Compiled offline by gpu/gen_ptx.py, as one translation unit of every
  * gpu/cuda/*.cu, via:

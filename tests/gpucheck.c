@@ -11,11 +11,11 @@
  *   - the answer is the same asked twice, and pk_asr_gpu's after it, and
  *     the same asked before the machine's probe has run, when the list of
  *     GPUs alone may settle it and nothing is timed (pk_vk_asr_never);
- *   - in a build without a GPU path, or with PKTITO_GPU=0 (which keeps
+ *   - in a build without a GPU path, or with PIQUITO_GPU=0 (which keeps
  *     every model off the GPU, whatever mode is set), one opens nothing,
  *     left as it was made or told the GPU.
- * tests/check-c.sh runs it as the build is, and again with PKTITO_GPU=0. */
-#include "pktito.h"
+ * tests/check-c.sh runs it as the build is, and again with PIQUITO_GPU=0. */
+#include "piquito.h"
 
 #include <stdio.h>
 #include <stdlib.h>

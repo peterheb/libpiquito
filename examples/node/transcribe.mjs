@@ -8,8 +8,8 @@
 // prints each chunk as "start end text", the times in seconds. A 16 kHz file
 // only, as there; a third argument is an NPU's encoder, as there. Node has no
 // foreign-function interface of its own; koffi is one, and reads C prototypes
-// as written in core/pktito.h and core/wav.h. The library is the one
-// `make shared` leaves at the top of the tree, or the file PKTITO_LIB names.
+// as written in core/piquito.h and core/wav.h. The library is the one
+// `make shared` leaves at the top of the tree, or the file PIQUITO_LIB names.
 //
 // An example of the wiring, not a package. `make check-ffi` holds its
 // transcript to ./piquito-c's.
@@ -17,10 +17,10 @@ import koffi from "koffi";
 import { fileURLToPath } from "node:url";
 
 const name =
-  { darwin: "libpktito.dylib", win32: "libpktito.dll" }[process.platform] ??
-  "libpktito.so";
+  { darwin: "libpiquito.dylib", win32: "libpiquito.dll" }[process.platform] ??
+  "libpiquito.so";
 const lib = koffi.load(
-  process.env.PKTITO_LIB ??
+  process.env.PIQUITO_LIB ??
     fileURLToPath(new URL(`../../${name}`, import.meta.url)),
 );
 

@@ -13,7 +13,7 @@
  * are checked on their own.
  *
  * The measurement: each recording's sentences against a sentence at every
- * . ? ! and ellipsis, with the same 30 s breaking - pktito-app's lines
+ * . ? ! and ellipsis, with the same 30 s breaking - the Piquito app's lines
  * before this - every break where the two differ on a line, and every word
  * shaped like an abbreviation before one that starts with no small letter,
  * ended or not, with its period's frames and the pause after its letters,
@@ -236,7 +236,7 @@ static void rules(void) {
     CHECK(!strcmp(got, "0"), "done 1, one word: %s", got);
 
     /* past 30 s: a part of 10 to 20 s after its last comma, else at its
-     * longest pause, the first word's pause a candidate as in pktito-app */
+     * longest pause, the first word's pause a candidate as in the Piquito app */
     spec run[40];
     for (int i = 0; i < 40; i++)
         run[i] = (spec){ "go", i * 12, i * 12 + 12, 0 };

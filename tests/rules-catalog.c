@@ -61,7 +61,7 @@ static const ed_edition model1[] = {
     },
     {
         .id = "qnn-sm8650",
-        .about = "the S24's NPU, for a later pktito",
+        .about = "the S24's NPU, for a later libpiquito",
         .kind = ED_QNN,
         .status = ED_STABLE,
         .needs = "99.0.0",
@@ -293,7 +293,7 @@ const ed_model ed_rules_catalog[] = {
     },
     {
         .name = "rules-too-new-npu",
-        .about = "a stable model whose S24 edition needs a pktito no one has",
+        .about = "a stable model whose S24 edition needs a libpiquito no one has",
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
         .needs = NULL,

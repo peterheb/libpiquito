@@ -15,7 +15,7 @@ import numpy as np
 import coremltools as ct
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pktito_tools import canon, nemo, reference as R, spm, wavio  # noqa: E402
+from piquito_tools import canon, nemo, reference as R, spm, wavio  # noqa: E402
 from ane.encoder import sub_lengths, turn_tables  # noqa: E402
 
 UNITS = {

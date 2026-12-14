@@ -17,7 +17,7 @@
  * machine. tests/langcheck.c has the measurements that set LANG_MIN_WORDS
  * and the margin.
  */
-#include "pktito.h"
+#include "piquito.h"
 
 #include <stdint.h>
 #include <string.h>

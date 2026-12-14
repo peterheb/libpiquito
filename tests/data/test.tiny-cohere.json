@@ -1,6 +1,6 @@
 {
   "format": "piquito/1",
-  "models": {"recognizer": {"name": "pktito-tiny-cohere", "id": "53ed4fb82f7cf4066c0659ec9eb8e07688a8e7cca9cc0477ecbfdb53a0b274bd", "family": "cohere-asr"}},
+  "models": {"recognizer": {"name": "piquito-tiny-cohere", "id": "62e72edabcf231bbc744b75d7fbe231a9f97a98ce783ee532fd6db66f0e8d9ce", "family": "cohere-asr"}},
   "file": "test.wav",
   "duration": 60,
   "asked": {"language": null, "style": null, "context": null, "max_chunk": 30, "retry": true, "context_cut": false, "fast": false},

@@ -13,7 +13,7 @@
  * the first recording, and the defaults on the rest: for a corpus. --npu
  * runs the encoder on an NPU (pk_asr_use_encoder), in a build that has
  * one: the Neural Engine's calls in flight, of a recording as it comes. */
-#include "pktito.h"
+#include "piquito.h"
 #include "wav.h"
 
 #include <stdatomic.h>

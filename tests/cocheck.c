@@ -28,7 +28,7 @@
 #include "asr.h"
 #include "cohere.h"
 #include "os.h"
-#include "pktito.h"
+#include "piquito.h"
 #include "wav.h"
 #ifdef PK_ANE
 #include "ane.h"

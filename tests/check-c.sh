@@ -39,9 +39,9 @@ run ./tests/editioncheck tests/editions-rules.tsv
 run ./tests/editioncheck --best tests/best.tsv
 run ./tests/editioncheck --best-rules tests/best-rules.tsv
 run ./tests/chunkcheck
-run env PKTITO_GPU=0 ./tests/transcheck "$MODEL" tests/data/test.wav
-run env PKTITO_GPU=0 ./tests/growcheck "$MODEL" tests/data/test.wav
-run env PKTITO_GPU=0 ./tests/sentcheck "$MODEL" tests/data/test.wav
+run env PIQUITO_GPU=0 ./tests/transcheck "$MODEL" tests/data/test.wav
+run env PIQUITO_GPU=0 ./tests/growcheck "$MODEL" tests/data/test.wav
+run env PIQUITO_GPU=0 ./tests/sentcheck "$MODEL" tests/data/test.wav
 run ./tests/voicecheck
 
 ./piquito-c -m $TINY --json tests/pkfcheck.wav > tests/pkfcheck.json \
@@ -76,8 +76,8 @@ rm -f $e tests/empty.out "$b"
 # the WAV keeps its own name, which --json writes, in a folder named past ASCII
 d="tests/pathcheck-tést-ñ-я"; mkdir -p "$d" && cp $TINY "$d/tiny-é.pkf" && cp tests/pkfcheck.wav "$d/pkfcheck.wav" \
   && ./piquito-c -m "$d/tiny-é.pkf" --json "$d/pkfcheck.wav" | cmp -s - tests/pkfcheck.json \
-  && PKTITO_MODEL="$d/tiny-é.pkf" ./piquito-c --json "$d/pkfcheck.wav" | cmp -s - tests/pkfcheck.json; r=$?; rm -rf "$d"
-[ $r = 0 ] && echo "piquito-c: a model and a WAV named past ASCII, from its command line and \$PKTITO_MODEL" \
+  && PIQUITO_MODEL="$d/tiny-é.pkf" ./piquito-c --json "$d/pkfcheck.wav" | cmp -s - tests/pkfcheck.json; r=$?; rm -rf "$d"
+[ $r = 0 ] && echo "piquito-c: a model and a WAV named past ASCII, from its command line and \$PIQUITO_MODEL" \
   || { echo "piquito-c: FAIL on a model and a WAV named past ASCII"; exit 1; }
 rm -f tests/pkfcheck.wav tests/pkfcheck.json
 
@@ -164,7 +164,7 @@ o=$(./piquito-c --cpu --gpu -m "$MODEL" tests/data/test.wav 2>&1) && { echo "piq
 echo "piquito-c: --cpu, --gpu and --npu name one device, and --gpu stops where there is no GPU$([ "$has_gpu" = 1 ] && echo " (one is here: not tried)")"
 # a command line that cannot be acted on ends 2, a run that failed 1; past -- every argument
 # is a file; --fast is the CPU's and Parakeet's, refused beside --gpu and of a Cohere model; a variable of core/env.c holding
-# what it does not take is refused by the model's load, and PKTITO_GPU=0 keeps --gpu off the GPU
+# what it does not take is refused by the model's load, and PIQUITO_GPU=0 keeps --gpu off the GPU
 rc() { want=$1; shift; "$@" > /dev/null 2>&1; got=$?
   [ $got = $want ] || { echo "piquito-c: FAIL - $* ended $got, not $want"; exit 1; }; }
 rc 2 ./piquito-c --nope -m "$MODEL" tests/data/test.wav
@@ -181,16 +181,16 @@ rc 1 ./piquito-c embed --cpu -m "$TINY_EMBED" tests/data/no-such.wav
 rc 1 ./piquito-c --encoder tests/data/no-such.qnn -m "$TINY_COHERE" tests/data/test.wav
 rc 1 ./piquito-c -m "$MODEL" --diarizer "$MODEL" tests/data/test.wav
 rc 0 ./piquito-c --cpu -m "$MODEL" -- tests/data/test.wav
-rc 1 env PKTITO_GPU=1 ./piquito-c -m "$MODEL" tests/data/test.wav
-rc 1 env PKTITO_GPU_TIER=tier1 ./piquito-c -m "$MODEL" tests/data/test.wav
-rc 1 env PKTITO_GPU_CUDA=1 ./piquito-c -m "$MODEL" tests/data/test.wav
-rc 1 env PKTITO_GPU_CHECK=yes ./piquito-c -m "$MODEL" tests/data/test.wav
-rc 1 env PKTITO_GPU=0 ./piquito-c --gpu -m "$MODEL" tests/data/test.wav
-rc 1 env PKTITO_GPU=0 ./piquito-c --gpu -m "$TINY_COHERE" tests/data/test.wav
-rc 1 env PKTITO_GPU=0 ./piquito-c speakers --gpu --diarizer "$TINY_DIAR" tests/data/conv2.wav
-[ "$has_gpu" = 0 ] || PKTITO_GPU=0 ./piquito-c --gpu -m "$MODEL" tests/data/test.wav 2>&1 | grep -q 'PKTITO_GPU=0' \
-  || { echo "piquito-c: FAIL - PKTITO_GPU=0 --gpu did not name the variable"; exit 1; }
-echo "piquito-c: ends 2 for a command line it cannot act on and 1 for a run that failed; PKTITO_GPU=0 keeps --gpu off the GPU"
+rc 1 env PIQUITO_GPU=1 ./piquito-c -m "$MODEL" tests/data/test.wav
+rc 1 env PIQUITO_GPU_TIER=tier1 ./piquito-c -m "$MODEL" tests/data/test.wav
+rc 1 env PIQUITO_GPU_CUDA=1 ./piquito-c -m "$MODEL" tests/data/test.wav
+rc 1 env PIQUITO_GPU_CHECK=yes ./piquito-c -m "$MODEL" tests/data/test.wav
+rc 1 env PIQUITO_GPU=0 ./piquito-c --gpu -m "$MODEL" tests/data/test.wav
+rc 1 env PIQUITO_GPU=0 ./piquito-c --gpu -m "$TINY_COHERE" tests/data/test.wav
+rc 1 env PIQUITO_GPU=0 ./piquito-c speakers --gpu --diarizer "$TINY_DIAR" tests/data/conv2.wav
+[ "$has_gpu" = 0 ] || PIQUITO_GPU=0 ./piquito-c --gpu -m "$MODEL" tests/data/test.wav 2>&1 | grep -q 'PIQUITO_GPU=0' \
+  || { echo "piquito-c: FAIL - PIQUITO_GPU=0 --gpu did not name the variable"; exit 1; }
+echo "piquito-c: ends 2 for a command line it cannot act on and 1 for a run that failed; PIQUITO_GPU=0 keeps --gpu off the GPU"
 
 # With both of NVIDIA's recognizers in models/ and no -m, --language picks
 # the one ed_best recommends of the files found (core/editions.h): the
@@ -199,7 +199,7 @@ echo "piquito-c: ends 2 for a command line it cannot act on and 1 for a run that
 # in 100, under the 1.5 a larger file must make), else v2 for English,
 # Ultra for German (v3's size, fewer errors), v3 where there is no Ultra,
 # and no model for Japanese; and nothing else does.
-if [ -f models/parakeet-tdt-0.6b-v2.pkf ] && [ -f models/parakeet-tdt-0.6b-v3.pkf ] && [ -z "${PKTITO_MODEL:-}" ]; then
+if [ -f models/parakeet-tdt-0.6b-v2.pkf ] && [ -f models/parakeet-tdt-0.6b-v3.pkf ] && [ -z "${PIQUITO_MODEL:-}" ]; then
   english=parakeet-tdt-0.6b-v2
   german=parakeet-tdt-0.6b-v3
   [ ! -f models/parakeet-ultra.pkf ] || german=parakeet-ultra
@@ -213,7 +213,7 @@ if [ -f models/parakeet-tdt-0.6b-v2.pkf ] && [ -f models/parakeet-tdt-0.6b-v3.pk
   ./piquito-c --language en tests/data/test.wav > /dev/null 2>&1 \
     || { echo "piquito-c: --language en, with two models: the run failed"; exit 1; }
   echo "piquito-c: with two models and no -m, --language picks the one measured best for it"
-else echo "piquito-c: --language's picks need v2 and v3 in models/ and no PKTITO_MODEL - skipped"
+else echo "piquito-c: --language's picks need v2 and v3 in models/ and no PIQUITO_MODEL - skipped"
 fi
 # the speaker embedder has the CPU's path alone: embed, and bench with its model, take --cpu
 # and refuse --gpu and --npu, and every option that is a transcript's; --at and --seconds are
@@ -268,7 +268,7 @@ if [ "$gpu_runs" = 1 ]; then
     && echo "test.wav: --gpu stable 3/3 and within CPU ref ($gdiff word lines)" \
     || { rm -f $g-*; echo "test.wav: FAIL - --gpu transcript unstable or diverged from CPU"; exit 1; }
   # A device that is lost (gpu/vk_device.c): Windows resets a GPU that does not answer, and a
-  # driver may never return from destroying what the device held. PKTITO_GPU_STALL=n gives up on
+  # driver may never return from destroying what the device held. PIQUITO_GPU_STALL=n gives up on
   # the process's nth wait at once, wherever it falls - the probe's timing, a weight's upload, an
   # encode - which is the same path. Each run must end, and with a whole transcript where it has
   # one: unasked, the CPU takes the encoder and the run ends 0; under --gpu it ends 1 and says
@@ -276,20 +276,20 @@ if [ "$gpu_runs" = 1 ]; then
   # the run is the GPU's.
   st_cpu=0 st_none=0 st_gpu=0
   for n in 1 2 3 5 8 13 21 34 55 89 144 233 377 610 987; do
-    PKTITO_GPU_STALL=$n ./piquito-c -m "$MODEL" tests/data/test.wav 2> $g-st.err | tr -s ' \t\r\n' '\n' > $g-st.w \
+    PIQUITO_GPU_STALL=$n ./piquito-c -m "$MODEL" tests/data/test.wav 2> $g-st.err | tr -s ' \t\r\n' '\n' > $g-st.w \
       && [ "$(diff -u $g-cpu.w $g-st.w | grep -c '^[+-][^+-]' || true)" -le 8 ] \
-      || { cat $g-st.err >&2; rm -f $g-*; echo "test.wav: FAIL - PKTITO_GPU_STALL=$n, unasked: no whole transcript"; exit 1; }
-    if PKTITO_GPU_STALL=$n ./piquito-c --gpu -m "$MODEL" tests/data/test.wav > $g-st.out 2> $g-st.err; then
+      || { cat $g-st.err >&2; rm -f $g-*; echo "test.wav: FAIL - PIQUITO_GPU_STALL=$n, unasked: no whole transcript"; exit 1; }
+    if PIQUITO_GPU_STALL=$n ./piquito-c --gpu -m "$MODEL" tests/data/test.wav > $g-st.out 2> $g-st.err; then
       st_gpu=$((st_gpu + 1))
     elif grep -q 'the CPU ran the rest' $g-st.err; then
       st_cpu=$((st_cpu + 1))
       tr -s ' \t\r\n' '\n' < $g-st.out > $g-st.w
       [ "$(diff -u $g-cpu.w $g-st.w | grep -c '^[+-][^+-]' || true)" -le 8 ] \
-        || { rm -f $g-*; echo "test.wav: FAIL - PKTITO_GPU_STALL=$n --gpu: the CPU's rest is not whole"; exit 1; }
+        || { rm -f $g-*; echo "test.wav: FAIL - PIQUITO_GPU_STALL=$n --gpu: the CPU's rest is not whole"; exit 1; }
     elif grep -q 'no GPU runs the encoder here' $g-st.err; then
       st_none=$((st_none + 1))
     else
-      cat $g-st.err >&2; rm -f $g-*; echo "test.wav: FAIL - PKTITO_GPU_STALL=$n --gpu ended another way"; exit 1
+      cat $g-st.err >&2; rm -f $g-*; echo "test.wav: FAIL - PIQUITO_GPU_STALL=$n --gpu ended another way"; exit 1
     fi
   done
   echo "test.wav: a GPU lost at any wait leaves the run whole (--gpu: $st_none before the model, $st_cpu the CPU ran the rest, $st_gpu past the last wait)"
@@ -312,8 +312,8 @@ if [ "$gpu_runs" = 1 ]; then
       || { rm -f $g-*; echo "test.wav: FAIL - Cohere nano --gpu transcript unstable or diverged from CPU"; exit 1; }
     # With twelve workers the CPU could take three lanes. A GPU
     # check must compare all three chunks and keep the GPU's word times.
-    (unset PKTITO_GPU_CHECK; PKTITO_GPU_BATCH=1 ./piquito-c --gpu --json --no-retry -t 12 -m "$cf" tests/data/test.wav > $g-c1.json) \
-      && PKTITO_GPU_BATCH=1 PKTITO_GPU_CHECK=1 ./piquito-c --gpu --json --no-retry -t 12 -m "$cf" tests/data/test.wav > $g-c2.json 2> $g-c2.err \
+    (unset PIQUITO_GPU_CHECK; PIQUITO_GPU_BATCH=1 ./piquito-c --gpu --json --no-retry -t 12 -m "$cf" tests/data/test.wav > $g-c1.json) \
+      && PIQUITO_GPU_BATCH=1 PIQUITO_GPU_CHECK=1 ./piquito-c --gpu --json --no-retry -t 12 -m "$cf" tests/data/test.wav > $g-c2.json 2> $g-c2.err \
       && [ "$(grep -c '^cohere gpu check:' $g-c2.err)" -eq 3 ] && cmp -s $g-c1.json $g-c2.json \
       && echo "test.wav: Cohere nano compared all three GPU chunks and kept the GPU document" \
       || { cat $g-c2.err >&2; rm -f $g-*; echo "test.wav: FAIL - Cohere GPU check"; exit 1; }
@@ -350,13 +350,13 @@ else
     echo "gpu $(echo "$o" | tail -1)"
   fi
   # what a transcriber and a diarizer say of the GPU before they hear anything, against the
-  # machine's probe: as the build is, and with PKTITO_GPU=0
+  # machine's probe: as the build is, and with PIQUITO_GPU=0
   pm=models/parakeet-tdt-0.6b-v2.pkf
   [ -f $pm ] || pm=models/parakeet-tdt-0.6b-v3.pkf
   if [ -f $pm ]; then
     o=$(./tests/gpucheck $pm $d) || { echo "$o"; exit 1; }
     echo "$o" | grep -v '^gpucheck: ok'
-    o=$(PKTITO_GPU=0 ./tests/gpucheck $pm $d) || { echo "$o"; exit 1; }
+    o=$(PIQUITO_GPU=0 ./tests/gpucheck $pm $d) || { echo "$o"; exit 1; }
     echo "$o" | tail -1
   fi
   f=models/parakeet-tdt-0.6b-v2.pkf
@@ -416,7 +416,7 @@ rm -f $p-48k.wav $p-16k.wav $p-a.json $p-b.json
 [ $r = 0 ] && echo "piquito-c -: a pipe at 16 and 48 kHz, transcribed as it is read, as the file reads" \
   || { echo "piquito-c -: FAIL - a pipe's lines are not the file's, or it was not transcribed as it was read"; exit 1; }
 # the example writes a chunk a line, the CLI a sentence: the words held in order
-PKTITO_GPU=0 ./examples/transcribe "$MODEL" tests/data/test.wav | tr -d '\r' | cut -d' ' -f3- | tr -s '\n' ' ' > tests/example.out
+PIQUITO_GPU=0 ./examples/transcribe "$MODEL" tests/data/test.wav | tr -d '\r' | cut -d' ' -f3- | tr -s '\n' ' ' > tests/example.out
 ./piquito-c --cpu --no-context --no-retry -m "$MODEL" tests/data/test.wav | tr -s '\n' ' ' | cmp -s - tests/example.out \
   && echo "examples/transcribe: the CLI's transcript without the context and the retry, through the library alone" \
   || { echo "examples/transcribe: FAIL - not the CLI's transcript"; exit 1; }

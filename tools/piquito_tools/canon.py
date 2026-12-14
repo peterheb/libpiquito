@@ -1,4 +1,4 @@
-"""A Parakeet TDT checkpoint's tensors under pktito's names, in float64, and
+"""A Parakeet TDT checkpoint's tensors under libpiquito's names, in float64, and
 the architecture numbers the engine needs, read off its config.
 
 Four things are done to the numbers here, each exact or closer to exact
@@ -31,7 +31,7 @@ BN_EPS = 1e-5  # torch.nn.BatchNorm1d's default, which NeMo leaves alone
 
 def arch(cfg):
     """The numbers core/pkf.h's params carry, from a NeMo config; anything
-    pktito does not implement is refused here rather than run wrongly."""
+    libpiquito does not implement is refused here rather than run wrongly."""
     pre, enc, dec, joint = (
         cfg["preprocessor"],
         cfg["encoder"],
@@ -74,7 +74,8 @@ def arch(cfg):
     for ok, what in want:
         if not ok:
             raise ValueError(
-                "pktito implements Parakeet TDT with %s; this checkpoint differs" % what
+                "libpiquito implements Parakeet TDT with %s; this checkpoint differs"
+                % what
             )
     sr = int(pre["sample_rate"])
     win, hop = round(pre["window_size"] * sr), round(pre["window_stride"] * sr)
@@ -200,5 +201,7 @@ def tensors(state, a):
     ]
     left = sorted(set(s) - used)
     if left:
-        raise ValueError("tensors pktito does not know what to do with: %s" % left[:8])
+        raise ValueError(
+            "tensors libpiquito does not know what to do with: %s" % left[:8]
+        )
     return out
