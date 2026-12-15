@@ -130,6 +130,10 @@ the code.
 
 - `make check-c` before every commit, on every backend touched, on its board.
 - `make check` where Python and NeMo's checkpoints are, before every merge.
+- Before a release, `make check` runs, on the machine that holds the reference
+  data, with nothing skipped for a missing file or package (its last lines
+  say); a step skipped for hardware a machine lacks is run on a board that
+  has it.
 - `make check-sanitize` for any change to core/model.c or core/wav.c.
 - A change to npu/ runs check-c with ANE=1 or QNN=1, and
   `make check-ffi ENCODER=`, on a machine with that NPU.
