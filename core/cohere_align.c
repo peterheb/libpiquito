@@ -403,7 +403,12 @@ size_t co_tok_words(const pk_model *m, const pk_ftok *t, size_t n, pk_fword *out
         out[k - 1].ntok++;
         out[k - 1].end = t[i].frame + t[i].dur;
     }
-    return k;
+    /* with nothing after it to take, a word that wrote nothing is none:
+     * Cohere writes the word mark alone for a chunk with no words in it
+     * (nano and 2B, for the 14.4 s that end a 12.8-minute recording), and
+     * kept, it made a caption and a segment with no text that spanned the
+     * chunk; after a chunk's last word it made an empty word glued to it */
+    return k - (k && !text);
 }
 
 /* The chunk's tokens as words, each with its labels: c->words, c->labels.

@@ -121,11 +121,13 @@ else
   # cocheck.in, a chunk a line) for two of FLEURS's recordings: a Chinese
   # one with characters in byte pieces (采 阻 宗 增), a Japanese one with
   # marks inside a name (・), and a mixed Chinese/English chunk (where Latin
-  # outnumbers CJK, as after a language-switch retry); "+" joins two with
-  # no space in tests/data/cocheck.words
+  # outnumbers CJK, as after a language-switch retry); and the word mark
+  # alone, which Cohere writes for a chunk with no words in it, and the same
+  # after a chunk's last word, which make no word (an empty one shows as
+  # "∅"); "+" joins two with no space in tests/data/cocheck.words
   ./tests/cocheck $f --words < tests/data/cocheck.in | cmp -s - tests/data/cocheck.words \
-    && echo "cocheck: Chinese and Japanese tokens make whole words, their marks with them" \
-    || { echo "cocheck: FAIL - nano's Chinese and Japanese words differ from tests/data/cocheck.words"; exit 1; }
+    && echo "cocheck: Chinese and Japanese tokens make whole words, their marks with them, and a lone mark none" \
+    || { echo "cocheck: FAIL - nano's words differ from tests/data/cocheck.words"; exit 1; }
 fi
 for v in v2 v3; do f=models/parakeet-tdt-0.6b-$v.pkf
   if [ ! -f $f ]; then echo "test.wav: no $f - skipped"; continue; fi

@@ -23,7 +23,9 @@
  *
  * And what was heard of a transcript's tokens alone (pk_heard_of): a line
  * is the tokens, its result the words, each on from the one before with a
- * space, or with "+" where it is glued to it (pk_twords).
+ * space, or with "+" where it is glued to it (pk_twords), and a word with
+ * no text as "∅", so that a line of no words shows apart from one of an
+ * empty word.
  */
 #include "asr.h"
 #include "cohere.h"
@@ -132,7 +134,7 @@ int main(int argc, char **argv) {
             return 1;
         }
         for (long i = 0; i < h.n_words; i++)
-            printf("%s%s", !i ? "" : tw[i].glued ? "+" : " ", tw[i].text);
+            printf("%s%s", !i ? "" : tw[i].glued ? "+" : " ", tw[i].text[0] ? tw[i].text : "∅");
         printf("\n");
     }
     while (labels && fgets(line, sizeof line, stdin)) {

@@ -261,6 +261,12 @@ marks. Measured on nano's transcripts of FLEURS's 60 recordings a language
   a piece of Latin letters or digits after another. Before this a
   character in byte pieces was three words of no text, and each word after
   it in its chunk lost its text too, in 29 of the 60 Chinese recordings.
+  A chunk with no words in it (noise, music, a recording's quiet end) the
+  model writes as the word mark alone, and that makes no word; nor does a
+  mark after a chunk's last word. Kept, the first was a caption of no text
+  as long as its chunk and the second an empty word glued to the one
+  before (20 such chunks in 15 test recordings of speech around noise,
+  clicks, music and silence, both models, 2026-12-14).
 - **Characters with no time.** The vocabulary has no piece for many
   Chinese characters (采 阻 宗 增 in one sentence), the model writes them
   as their three bytes, and transformers gives such a word no labels, so
