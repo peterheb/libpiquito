@@ -15,8 +15,9 @@ VERSION = 1
 ALIGN = 64
 NAME, KEY = 48, 32
 QR, QG = 16, 4  # a q8 panel's rows, a group's inputs
-F32, Q8, I32 = 0, 1, 2
-TYPE_NAMES = {F32: "f32", Q8: "q8", I32: "i32"}
+F32, Q8, I32, BF16 = 0, 1, 2, 3
+TYPE_NAMES = {F32: "f32", Q8: "q8", I32: "i32", BF16: "bf16"}
+TYPE_BYTES = {F32: 4, Q8: 1, I32: 4, BF16: 2}
 PARAM_U32, PARAM_I32, PARAM_F32 = 0, 1, 2
 
 HEADER = struct.Struct("<II32s64sII8Q32s48s")
@@ -102,6 +103,23 @@ def read_vocab(blob):
     return pieces, types, blob[p0 + 4 : p0 + 4 + np_].decode("utf-8")
 
 
+def f32_bf16(a):
+    """float32 values as bfloat16, their top halves: exactly, or not at all.
+    A value whose low 16 bits are not zero is refused, not rounded, so that
+    a checkpoint that is not bfloat16 says so rather than losing bits."""
+    u = np.ascontiguousarray(a, np.float32).view(np.uint32)
+    if (u & 0xFFFF).any():
+        raise ValueError(
+            "not bfloat16: %d values have low bits" % int(np.count_nonzero(u & 0xFFFF))
+        )
+    return (u >> 16).astype("<u2")
+
+
+def bf16_f32(h):
+    """bfloat16 values widened to float32, as pk_k_bf16_f32 does."""
+    return (np.asarray(h, np.uint32) << 16).view(np.float32)
+
+
 def meta_blob(meta):
     out = bytearray()
     for k, v in meta.items():
@@ -138,7 +156,7 @@ def write(path, arch, name, params, tensors, vocab, meta):
             raise ValueError("tensor name %r is too long" % tname)
         ndim = len(dims)
         d = list(dims) + [1] * (2 - ndim)
-        want = d[0] * d[1] * (1 if typ == Q8 else 4)
+        want = d[0] * d[1] * TYPE_BYTES[typ]
         if len(raw) != want:
             raise ValueError(
                 "%s: %d bytes for %s %s" % (tname, len(raw), TYPE_NAMES[typ], dims)
@@ -262,13 +280,15 @@ class File:
 
     def raw(self, name):
         typ, ndim, (d0, d1), off, nbytes = self.descs[name]
-        dt = {F32: np.float32, Q8: np.int8, I32: np.int32}[typ]
+        dt = {F32: np.float32, Q8: np.int8, I32: np.int32, BF16: np.uint16}[typ]
         a = np.frombuffer(self.buf, dt, d0 * d1, off).reshape(d0, d1)
         return a if ndim == 2 else a.reshape(d0)
 
     def tensor(self, name):
-        """A tensor as float32, a q8 matrix dequantized."""
+        """A tensor as float32, a q8 matrix dequantized, a bf16 one widened."""
         typ = self.descs[name][0]
         if typ == Q8:
             return dequantize_q8(self.raw(name), self.raw(name + ".scale"))
+        if typ == BF16:
+            return bf16_f32(self.raw(name))
         return np.array(self.raw(name))

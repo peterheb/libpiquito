@@ -48,6 +48,14 @@
  * PK_I32   int32, little-endian, row-major: a "cohere-asr" file's tables
  *          (below), each checked value by value when it is bound.
  *
+ * PK_BF16  bfloat16, little-endian: a float32's top 16 bits, its sign,
+ *          exponent and seven bits of mantissa, the type a Cohere
+ *          Transcribe 2 checkpoint holds. A "cohere-asr" file's CTC head
+ *          alone (below), which as float32 would be the checkpoint's own
+ *          numbers and 16 zero bits each, 23 MB of nano's 46 and 38 MB of
+ *          the 2B's 77; widened to float32 for the product
+ *          (pk_k_bf16_f32), it is the same floats exactly.
+ *
  * ----------------------------------------------------------- vocabulary --
  *
  *   u32  n                      pieces, the vocabulary without the blank
@@ -212,8 +220,8 @@
  *   tok_start tok_eos tok_context tok_transcript tok_pnc    the prompt's tokens
  *   tok_verbatim tok_clean tok_unklang
  *
- * A matrix ("mat" below) is PK_Q8, or PK_F32 in pk_k_gemm_f32's panels,
- * W(k, r) at ((r / 16) cols + k) 16 + r % 16, or PK_Q8 with a second
+ * A matrix ("mat" below) is PK_Q8, or PK_F32 or PK_BF16 in pk_k_gemm_f32's
+ * panels, W(k, r) at ((r / 16) cols + k) 16 + r % 16, or PK_Q8 with a second
  * PK_Q8 "<name>.lo" beside it, the first's rounding error: the matrix is
  * their sum. D = d_model, F = ff_dim, C = sub_channels, M = n_mels, K =
  * conv_kernel, dk = D / n_heads; H = dec_hidden, P = dec_mlp, HD =
@@ -254,7 +262,8 @@
  *
  * and tensors, A = align_hidden, R = align_labels rounded up to 16:
  *
- *   align.ctc [R][D] mat, .b [R]      rows past the labels are 0
+ *   align.ctc [R][D] mat, .b [R]      rows past the labels are 0; bf16, as the
+ *                                     converter writes it
  *   align.enc [A][D] f32 panels, .b   the block's output at the head's width
  *   align.sub [8][A]                  what each of a frame's eight 10 ms adds
  *   align.mel [A][5 M] f32 panels, .b a convolution over the features, input [tap][band]
@@ -292,7 +301,7 @@
 #define PK_QR       16            /* rows in a q8 panel */
 #define PK_QG       4             /* inputs in a q8 group */
 
-enum { PK_F32 = 0, PK_Q8 = 1, PK_I32 = 2, PK_NTYPES };
+enum { PK_F32 = 0, PK_Q8 = 1, PK_I32 = 2, PK_BF16 = 3, PK_NTYPES };
 enum { PK_PARAM_U32 = 0, PK_PARAM_I32 = 1, PK_PARAM_F32 = 2 };
 enum { PK_PIECE_NORMAL = 1, PK_PIECE_UNKNOWN = 2, PK_PIECE_CONTROL = 3,
        PK_PIECE_USER = 4, PK_PIECE_UNUSED = 5,
@@ -320,11 +329,11 @@ typedef struct {
 
 typedef struct {
     char     name[PK_NAME];       /* NUL-terminated, NUL-padded */
-    uint32_t type;                /* PK_F32, PK_Q8, or in a "cohere-asr" file PK_I32 */
+    uint32_t type;                /* PK_F32, PK_Q8, or in a "cohere-asr" file PK_I32 or PK_BF16 */
     uint32_t ndim;                /* 1 or 2 */
     uint32_t dims[2];             /* rows, cols; cols is 1 when ndim is 1 */
     uint64_t offset;              /* from the start of the file, PK_ALIGN-aligned */
-    uint64_t bytes;               /* 4 rows cols for f32, rows cols for q8 */
+    uint64_t bytes;               /* 4 rows cols for f32 and i32, rows cols for q8, 2 for bf16 */
     uint64_t reserved[2];         /* zero */
 } pk_tensor;
 

@@ -336,6 +336,15 @@ void pk_k_tanh(float *x, size_t n);
 void pk_k_rmsnorm(float *out, size_t os, const float *x, size_t xs, uint32_t T, uint32_t n,
                   const float *w, float eps);
 
+/* ------------------------------------------------------------ widening --
+ *
+ * n bfloat16 values made float32: out[i] is the float whose bits are w[i]
+ * << 16. A bfloat16 is a float32's top half, so this is exact, and a
+ * product over the widened panel is the product over the float32 the
+ * checkpoint's bfloat16 was (core/pkf.h, PK_BF16: Cohere's CTC head).
+ * ref's alone: a shift does not want a backend's own. */
+void pk_k_bf16_f32(float *out, const uint16_t *w, size_t n);
+
 /* ------------------------------------------------------------ backends --
  *
  * Every function above is a call through the table of the backend in use.
@@ -403,6 +412,7 @@ typedef struct {
     void (*tanh)(float *x, size_t n);
     void (*rmsnorm)(float *out, size_t os, const float *x, size_t xs, uint32_t T, uint32_t n,
                     const float *w, float eps);
+    void (*bf16_f32)(float *out, const uint16_t *w, size_t n);   /* ref's alone */
 } pk_kernels;
 
 extern const pk_kernels pk_kernels_ref, pk_kernels_neon, pk_kernels_neon_dp, pk_kernels_neon_sve,

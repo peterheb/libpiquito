@@ -52,10 +52,10 @@
           },
           "model": {
             "file": "cohere-transcribe-2.0-nano.pkf",
-            "bytes": 502011204,
-            "sha256": "964822bbf938176a58a5f4e111c4cc1c22ea3079c90dfc60325f11d502d2f238",
+            "bytes": 479008068,
+            "sha256": "b8c39da4045a8dc077ab4410500ca4d5475d05e85bfd41066ee5dc1bff4cbf7f",
             "made": {
-              "by": "pktito-tools cohere, from CohereLabs/cohere-transcribe-2.0-nano 5c711e6 and Silero VAD; the file names its converter pktito-tools 0.9.9 c6c6bb6"
+              "by": "pktito-tools cohere, from CohereLabs/cohere-transcribe-2.0-nano 5c711e6 and Silero VAD; the file names its converter pktito-tools 0.9.9 c6c6bb6; its CTC head then stored as the checkpoint's bfloat16, every other byte that file's"
             }
           }
         },
@@ -69,8 +69,8 @@
           },
           "model": {
             "file": "cohere-transcribe-2.0-nano-slim.pkf",
-            "bytes": 140777156,
-            "sha256": "4109618f292df9ca171d8e6d43d29b3861ad9f18def36f05dbc72aed793eecc8",
+            "bytes": 117774020,
+            "sha256": "7979fe1caace10bff3d40c275576e834297654f27570747f7c411e95b110ae82",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -98,8 +98,8 @@
           },
           "model": {
             "file": "cohere-transcribe-2.0-nano-slim.pkf",
-            "bytes": 140777156,
-            "sha256": "4109618f292df9ca171d8e6d43d29b3861ad9f18def36f05dbc72aed793eecc8",
+            "bytes": 117774020,
+            "sha256": "7979fe1caace10bff3d40c275576e834297654f27570747f7c411e95b110ae82",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -127,8 +127,8 @@
           },
           "model": {
             "file": "cohere-transcribe-2.0-nano-slim.pkf",
-            "bytes": 140777156,
-            "sha256": "4109618f292df9ca171d8e6d43d29b3861ad9f18def36f05dbc72aed793eecc8",
+            "bytes": 117774020,
+            "sha256": "7979fe1caace10bff3d40c275576e834297654f27570747f7c411e95b110ae82",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -156,8 +156,8 @@
           },
           "model": {
             "file": "cohere-transcribe-2.0-nano-slim.pkf",
-            "bytes": 140777156,
-            "sha256": "4109618f292df9ca171d8e6d43d29b3861ad9f18def36f05dbc72aed793eecc8",
+            "bytes": 117774020,
+            "sha256": "7979fe1caace10bff3d40c275576e834297654f27570747f7c411e95b110ae82",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -185,8 +185,8 @@
           },
           "model": {
             "file": "cohere-transcribe-2.0-nano-slim.pkf",
-            "bytes": 140777156,
-            "sha256": "4109618f292df9ca171d8e6d43d29b3861ad9f18def36f05dbc72aed793eecc8",
+            "bytes": 117774020,
+            "sha256": "7979fe1caace10bff3d40c275576e834297654f27570747f7c411e95b110ae82",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -214,8 +214,8 @@
           },
           "model": {
             "file": "cohere-transcribe-2.0-nano-slim.pkf",
-            "bytes": 140777156,
-            "sha256": "4109618f292df9ca171d8e6d43d29b3861ad9f18def36f05dbc72aed793eecc8",
+            "bytes": 117774020,
+            "sha256": "7979fe1caace10bff3d40c275576e834297654f27570747f7c411e95b110ae82",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -385,10 +385,10 @@
           },
           "model": {
             "file": "cohere-transcribe-2.0.pkf",
-            "bytes": 2224681476,
-            "sha256": "472947c2e7eba869c8ceffc9e1df807853cdbc53b4d789a6958b92d5295a5b78",
+            "bytes": 2186342916,
+            "sha256": "f5a1103fb47043f92bf512a7f69ce56c5d647d57de636faed545935fd0016ffd",
             "made": {
-              "by": "pktito-tools cohere, from CohereLabs/cohere-transcribe-2.0 and Silero VAD; the file names its converter pktito-tools 0.9.9 e978b93"
+              "by": "pktito-tools cohere, from CohereLabs/cohere-transcribe-2.0 and Silero VAD; the file names its converter pktito-tools 0.9.9 e978b93; its CTC head then stored as the checkpoint's bfloat16, every other byte that file's"
             }
           }
         },
@@ -403,8 +403,8 @@
           "fast_memory": 7,
           "model": {
             "file": "cohere-transcribe-2.0-slim.pkf",
-            "bytes": 239905412,
-            "sha256": "f217a22fdd8b29d05b407836552b77c31747468014a0144c2b6c5eaed69a0a72",
+            "bytes": 201566852,
+            "sha256": "c679c6f8f1990f59e338b8f56d0dd492952c981b8a7262ae1fb2d25fbff26bbd",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -432,8 +432,8 @@
           },
           "model": {
             "file": "cohere-transcribe-2.0-slim.pkf",
-            "bytes": 239905412,
-            "sha256": "f217a22fdd8b29d05b407836552b77c31747468014a0144c2b6c5eaed69a0a72",
+            "bytes": 201566852,
+            "sha256": "c679c6f8f1990f59e338b8f56d0dd492952c981b8a7262ae1fb2d25fbff26bbd",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -461,8 +461,8 @@
           },
           "model": {
             "file": "cohere-transcribe-2.0-slim.pkf",
-            "bytes": 239905412,
-            "sha256": "f217a22fdd8b29d05b407836552b77c31747468014a0144c2b6c5eaed69a0a72",
+            "bytes": 201566852,
+            "sha256": "c679c6f8f1990f59e338b8f56d0dd492952c981b8a7262ae1fb2d25fbff26bbd",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -490,8 +490,8 @@
           },
           "model": {
             "file": "cohere-transcribe-2.0-slim.pkf",
-            "bytes": 239905412,
-            "sha256": "f217a22fdd8b29d05b407836552b77c31747468014a0144c2b6c5eaed69a0a72",
+            "bytes": 201566852,
+            "sha256": "c679c6f8f1990f59e338b8f56d0dd492952c981b8a7262ae1fb2d25fbff26bbd",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -519,8 +519,8 @@
           },
           "model": {
             "file": "cohere-transcribe-2.0-slim.pkf",
-            "bytes": 239905412,
-            "sha256": "f217a22fdd8b29d05b407836552b77c31747468014a0144c2b6c5eaed69a0a72",
+            "bytes": 201566852,
+            "sha256": "c679c6f8f1990f59e338b8f56d0dd492952c981b8a7262ae1fb2d25fbff26bbd",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -548,8 +548,8 @@
           },
           "model": {
             "file": "cohere-transcribe-2.0-slim.pkf",
-            "bytes": 239905412,
-            "sha256": "f217a22fdd8b29d05b407836552b77c31747468014a0144c2b6c5eaed69a0a72",
+            "bytes": 201566852,
+            "sha256": "c679c6f8f1990f59e338b8f56d0dd492952c981b8a7262ae1fb2d25fbff26bbd",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }

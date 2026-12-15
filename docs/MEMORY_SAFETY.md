@@ -74,7 +74,7 @@ pointer into the file. It checks:
   `pktito_min` and a `source_sha256` of 64 hex digits, each there and not
   empty.
 - **each tensor**: its name NUL-terminated within 48 bytes, NUL-padded, no name
-  twice; type f32 or q8, or in a "cohere-asr" file i32, a table; one or two dimensions, neither zero, a vector's second
+  twice; type f32 or q8, or in a "cohere-asr" file i32, a table, or bf16; one or two dimensions, neither zero, a vector's second
   one; the offset 64-byte aligned, at or past the data's start and inside the
   file; the byte count equal to the element count times the element size, the
   product formed in 64 bits from two 32-bit dimensions; both reserved words
@@ -129,7 +129,10 @@ Byte-valid is not model-valid. The binder then:
   a chunk - and the prompt's tokens, each a control piece inside the
   vocabulary; checks both rotations' frequencies against their theta as
   the diarizer's are; and takes the word times' heads and tables all
-  together or not at all. Each table is an i32 tensor of a fixed width and
+  together or not at all. The CTC head alone may be bf16, 16-row panels
+  with no second plane and no value whose exponent bits are all ones (an
+  infinity or a NaN); a bf16 tensor anywhere else is refused, since nothing
+  else widens one. Each table is an i32 tensor of a fixed width and
   a bounded length, and every value in it is checked where it is bound,
   because core/cohere_align.c follows them without looking: a piece's label
   inside the labels or -1, a merge's three pieces inside the vocabulary and

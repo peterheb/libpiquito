@@ -311,7 +311,7 @@ void pk_cohere_free(pk_cohere *c) {
     co_free(c->kc), co_free(c->vc), co_free(c->xb), co_free(c->logits), co_free(c->ids);
     co_cross_kv_free(&c->cross);
     co_free(c->text);
-    co_free(c->hc), co_free(c->hb), co_free(c->words), co_free(c->labels), co_free(c->ctc), co_free(c->em), co_free(c->alpha);
+    co_free(c->hc), co_free(c->hb), co_free(c->words), co_free(c->labels), co_free(c->ctc), co_free(c->ctcw), co_free(c->em), co_free(c->alpha);
     co_free(c->bbuf), co_free(c->bp), co_free(c->span), co_free(c->score), co_free(c->dp), co_free(c->toks), co_free(c->wout), co_free(c->panel);
     co_align_free(c->bh_q8);
     for (int i = 0; c->slots && i < c->n_slots; i++)

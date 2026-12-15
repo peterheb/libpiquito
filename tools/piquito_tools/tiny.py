@@ -715,7 +715,7 @@ def write_cohere(path):
         {"max_length": 32},
         pc,
         atok,
-        ("8:align",),
+        (),
     )
     ts = L.out + [
         t for t in tensors(np.random.default_rng(SEED)) if t[0].startswith("vad.")

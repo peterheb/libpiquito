@@ -88,7 +88,7 @@ def main(argv=None):
         default="",
         metavar="CLASSES",
         help="classes of matrices kept float32, with 2: in two int8 planes, or with 8: "
-        "in int8 (all are but align): "
+        "in int8 (all are but align, kept bfloat16): "
         "sub,ff,att,atto,conv,bridge,self,cross,mlp,head,embed,align",
     )
     t = sub.add_parser("tiny", help="a tiny .pkf with random weights, for the C checks")
