@@ -66,7 +66,7 @@
  * candidates), as SemVer writes them. A pre-release is its release to
  * what a file or edition needs (pktito_min, models.json's needs): main
  * carries the formats it is to ship with. */
-#define PIQUITO_VERSION "1.0.0-rc.1"
+#define PIQUITO_VERSION "1.0.0"
 
 /* ---------------------------------------------------------------- model --- */
 
