@@ -733,10 +733,10 @@
           },
           "model": {
             "file": "parakeet-ultra.pkf",
-            "bytes": 647552772,
-            "sha256": "e7f9345c8bfc257deb8686e510f7ee262243b84ded91289e6b5aeb75b9da0fc2",
+            "bytes": 647552900,
+            "sha256": "87994e070ee533becbaea7dfef93db67d68aafa028905c556c0714ac3eba5270",
             "made": {
-              "by": "pktito-tools convert --nemo-base parakeet-tdt-0.6b-v3.nemo, from moondream/parakeet-ultra 73175eb; the file names its converter pktito-tools 0.9.8 4332856, the ultra branch's hf.py (8c37f0c) before its commit"
+              "by": "pktito-tools convert --nemo-base parakeet-tdt-0.6b-v3.nemo, from moondream/parakeet-ultra 73175eb; the file names its converter pktito-tools 0.9.8 4332856, the ultra branch's hf.py (8c37f0c) before its commit; its languages then added to the metadata, where the converter now writes them from the base's card, every other byte that file's"
             }
           }
         },
@@ -750,8 +750,8 @@
           },
           "model": {
             "file": "parakeet-ultra-slim.pkf",
-            "bytes": 35188100,
-            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
+            "bytes": 35188228,
+            "sha256": "762ac07c2497d85d0d7701563f0241bee11460cd64dcfb5a3ec25bee763d2a2d",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -778,8 +778,8 @@
           },
           "model": {
             "file": "parakeet-ultra-slim.pkf",
-            "bytes": 35188100,
-            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
+            "bytes": 35188228,
+            "sha256": "762ac07c2497d85d0d7701563f0241bee11460cd64dcfb5a3ec25bee763d2a2d",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -807,8 +807,8 @@
           },
           "model": {
             "file": "parakeet-ultra-slim.pkf",
-            "bytes": 35188100,
-            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
+            "bytes": 35188228,
+            "sha256": "762ac07c2497d85d0d7701563f0241bee11460cd64dcfb5a3ec25bee763d2a2d",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -836,8 +836,8 @@
           },
           "model": {
             "file": "parakeet-ultra-slim.pkf",
-            "bytes": 35188100,
-            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
+            "bytes": 35188228,
+            "sha256": "762ac07c2497d85d0d7701563f0241bee11460cd64dcfb5a3ec25bee763d2a2d",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -865,8 +865,8 @@
           },
           "model": {
             "file": "parakeet-ultra-slim.pkf",
-            "bytes": 35188100,
-            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
+            "bytes": 35188228,
+            "sha256": "762ac07c2497d85d0d7701563f0241bee11460cd64dcfb5a3ec25bee763d2a2d",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }
@@ -894,8 +894,8 @@
           },
           "model": {
             "file": "parakeet-ultra-slim.pkf",
-            "bytes": 35188100,
-            "sha256": "9ce392cb86413d1cc8606bd8c63af15badc62f30d9cce4b49f33c34f833dcbaa",
+            "bytes": 35188228,
+            "sha256": "762ac07c2497d85d0d7701563f0241bee11460cd64dcfb5a3ec25bee763d2a2d",
             "made": {
               "by": "pktito-tools slim, from the CPU edition's file"
             }

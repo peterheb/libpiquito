@@ -258,9 +258,20 @@ def convert(src, vad_src, dst, log=print, base=None, repo=None):
             "(creativecommons.org/licenses/by/4.0). This file holds its weights "
             "rounded to int8 and rearranged by piquito-tools." % (name, name)
         )
+    # the languages it writes (pk_model_info, core/catalog.c's check): its
+    # card's, or for a post-trained derivative whose card lists none, the
+    # base's card beside the base's .nemo, which it was trained from.
+    # moondream/parakeet-ultra's card lists none, and the file published
+    # without them reported any language until its metadata was rewritten.
     langs = card_languages(card)
-    if langs:
-        meta["languages"] = langs
+    if not langs and isinstance(nm, hf.HF):
+        langs = card_languages(os.path.join(os.path.dirname(base), "README.md"))
+    if not langs:
+        raise ValueError(
+            "%s: no `language:` list in its card%s"
+            % (repo, " or its base's" if isinstance(nm, hf.HF) else "")
+        )
+    meta["languages"] = langs
     if not isinstance(nm, hf.HF):
         meta["nemo_version"] = str(nm.config.get("nemo_version", ""))
     meta["vad"] = (
