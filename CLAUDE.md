@@ -102,6 +102,8 @@ the code.
   figure goes stale when the code under it changes.
 - Comments and commit messages describe the code and its measurements as
   they stand. A reader has the tree, not the conversation that produced it.
+- A change that moves a rule or a number that AGENT_NOTES.md or a docs/ page
+  gives updates that section in the same commit.
 - backend/\*/CLIMB.md are dated records. Append to them; do not rewrite old
   rows, and keep the rejected ones.
 - The model file and WAV parsing follow docs/MEMORY_SAFETY.md; a format
