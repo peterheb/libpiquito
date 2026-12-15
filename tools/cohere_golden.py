@@ -6,7 +6,9 @@ against (docs/COHERE.md).
                    [--dither 0] [--times] [--device cuda]
 
 Each SET_DIR is one of tools/corpus.py's: 16 kHz WAVs with refs.tsv beside
-them. A line of OUT is a recording: its set, file, language, the tokens the
+them. A line of OUT is a recording: its set, file (its path from OUT's
+folder, so that a golden in models/corpus serves any machine with the sets
+beside it), language, the tokens the
 model wrote (the prompt and the end token left off), their text, and the
 set's own transcript; a recording the processor cuts in two, one over 35 s,
 is left out. --dither 0 turns off the feature extractor's noise,
@@ -65,7 +67,9 @@ def main():
                 text = proc.tokenizer.decode(ids, skip_special_tokens=True).strip()
                 rec = dict(
                     set=os.path.basename(d),
-                    wav=os.path.abspath(os.path.join(d, name)),
+                    wav=os.path.relpath(
+                        os.path.join(d, name), os.path.dirname(os.path.abspath(a.out))
+                    ),
                     lang=lang,
                     ids=ids,
                     text=text,

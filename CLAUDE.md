@@ -102,6 +102,8 @@ the code.
   figure goes stale when the code under it changes.
 - Comments and commit messages describe the code and its measurements as
   they stand. A reader has the tree, not the conversation that produced it.
+- A change that moves a rule or a number that AGENT_NOTES.md or a docs/ page
+  gives updates that section in the same commit.
 - backend/\*/CLIMB.md are dated records. Append to them; do not rewrite old
   rows, and keep the rejected ones.
 - The model file and WAV parsing follow docs/MEMORY_SAFETY.md; a format
@@ -130,6 +132,10 @@ the code.
 
 - `make check-c` before every commit, on every backend touched, on its board.
 - `make check` where Python and NeMo's checkpoints are, before every merge.
+- Before a release, `make check` runs, on the machine that holds the reference
+  data, with nothing skipped for a missing file or package (its last lines
+  say); a step skipped for hardware a machine lacks is run on a board that
+  has it.
 - `make check-sanitize` for any change to core/model.c or core/wav.c.
 - A change to npu/ runs check-c with ANE=1 or QNN=1, and
   `make check-ffi ENCODER=`, on a machine with that NPU.

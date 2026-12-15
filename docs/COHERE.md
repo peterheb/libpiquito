@@ -38,7 +38,8 @@ or "tell it yourself"; verbatim or clean) and writes a token at a time,
 reading every frame through cross-attention at each (core/cohere_decoder.c).
 So it takes a language and a style where Parakeet takes neither; its memory
 grows with the chunk and the tokens written (8.4 MB of self-attention keys
-and values at the file's 512 tokens, 14.4 MB of cross-attention at 35 s);
+and values at the file's 512 tokens, 3.8 MB of cross-attention, int8, at
+35 s);
 a chunk is 35 s at most; and a token has no time of its own: the
 checkpoint's word times come from two more heads on the encoder
 (`aux_ctc.*`, a CTC head at layer 8 and a boundary head at layer 18) and an
@@ -92,7 +93,19 @@ model gives them the log probability the table's row does, with no flip;
 every matrix int8, against the reference with its dither, changes 14
 transcripts as before, with WER 2.81% (0.07% against float32), log p a
 token -0.0209 and 14 flips. With the word times' heads and tables, and
-the CTC head of those float32 ("Word times"), the file is 502.0 MB.
+the CTC head of those in the checkpoint's bfloat16 ("Word times"), the
+file is 479.0 MB (502.0 with that head float32).
+
+The cross-attention's keys and values int8 since 2026-12-10
+(core/cohere_decoder.c, a scale for each frame and head, 3.8 MB at 35 s
+where float32's was 14.7), measured on the same machine 2026-12-14 against
+the same reference: 16 transcripts change, where 14 did with them float32.
+Six moved, four off the reference and two onto it, each by punctuation or
+a capital ("Surely one" became "Surely, one", "Las Canitas-Polofeldern"
+lost its hyphen, and two Italian recordings gained the reference's comma
+and its brackets). WER (2.81%, 0.07% against float32) and every set's WER
+do not move, log p a token is -0.0208 (-0.0209 before), and the flips are
+the 16 changed. The check holds the file to 16 (`make check`).
 
 Eight more of the model's languages, 60 FLEURS recordings each, the same
 file against the reference with its dither (2026-12-07). Japanese and
@@ -143,8 +156,9 @@ arithmetic: the alignment is given the head's logits for the transcript's
 labels where torchaudio is given log probabilities over all of them. What
 that leaves out of a frame is the same for every path through it, so it
 chooses nothing, and the head is computed for a tenth of its rows
-(backend/avx2/CLIMB.md, 2026-12-07). The file carries the two heads, both float32 (the CTC head 46 MB, the
-boundary head 7.7 MB), and the alignment tokenizer.
+(backend/avx2/CLIMB.md, 2026-12-07). The file carries the two heads, the CTC head in the
+checkpoint's bfloat16 (23 MB; core/pkf.h, PK_BF16), each panel the product needs widened into
+float32 first, and the boundary head in float32 (7.7 MB); and the alignment tokenizer.
 
 That tokenizer is the transcript's own with fewer pieces and fewer merges,
 over text that is NFKC, case-folded and stripped of punctuation. The file
@@ -182,10 +196,17 @@ moves by a frame of those:
 | ko                 | 874   | 873              | 870           | 866                 |
 | ar, el, vi, nl, pt | 6688  | 6678             | 6559          | 6521                |
 
-That is why the CTC head is float32, for 34 MB: in int8 it moves 113 of
-the 2239 Japanese words, 109 of them by 80 ms or more; in float32 22, and
-in two int8 planes (11 MB) 48. In the languages with spaces what moves is
-mostly one 10 ms frame, the boundary head's, whatever the CTC head is.
+That is why the CTC head is not int8: in int8 it moves 113 of the 2239
+Japanese words, 109 of them by 80 ms or more; in float32 22, and in two
+int8 planes (11 MB) 48. In the languages with spaces what moves is mostly
+one 10 ms frame, the boundary head's, whatever the CTC head is. It is the
+checkpoint's own bfloat16, which float32 held exactly, each value with 16
+zero bits (all 11.5 million of nano's and 19.2 million of the 2B's,
+2026-12-14): 23 MB of nano's file where float32 took 46, and the same
+floats once widened, so the same words and times to the byte (nano and
+the 2B, six recordings in English, German, Chinese and Japanese, the
+float32 file's JSON and the bfloat16 file's alike but for the model's id,
+2026-12-14; tests/pkfcheck, the tiny model's head both ways).
 
 ref and avx512-vnni write the same bytes for tests/data/test.wav's
 subtitles, on 16 threads and on one (tests/data/test.cohere-nano.vtt,
@@ -240,6 +261,12 @@ marks. Measured on nano's transcripts of FLEURS's 60 recordings a language
   a piece of Latin letters or digits after another. Before this a
   character in byte pieces was three words of no text, and each word after
   it in its chunk lost its text too, in 29 of the 60 Chinese recordings.
+  A chunk with no words in it (noise, music, a recording's quiet end) the
+  model writes as the word mark alone, and that makes no word; nor does a
+  mark after a chunk's last word. Kept, the first was a caption of no text
+  as long as its chunk and the second an empty word glued to the one
+  before (20 such chunks in 15 test recordings of speech around noise,
+  clicks, music and silence, both models, 2026-12-14).
 - **Characters with no time.** The vocabulary has no piece for many
   Chinese characters (采 阻 宗 增 in one sentence), the model writes them
   as their three bytes, and transformers gives such a word no labels, so
@@ -502,7 +529,7 @@ tests/data/test.wav, 60 s in three chunks, 180 tokens, a quiet 9950X,
 | Cohere nano | 0.365 s (164x) | 1.068 s (56x) |
 | Parakeet v3 | 0.161 s (374x) | 1.239 s (48x) |
 
-Nano's peak is 634 MB, of which the file is 502. At 16 threads: encoder 0.127 s, tokens 0.191 (1.06 ms each), word times
+Nano's peak is 634 MB, of which the file was 502 (479 since its CTC head is bfloat16). At 16 threads: encoder 0.127 s, tokens 0.191 (1.06 ms each), word times
 0.018. At 1: encoder 0.678, tokens 0.264 (1.47 ms), word times 0.076.
 
 Nano's encoder is the smaller, and on one thread the whole run is faster
@@ -536,7 +563,7 @@ CohereLabs/cohere-transcribe-2.0 goes through the same converter and the
 same code: an encoder of 48 blocks of 1280 and a decoder of 8 layers of
 1024, where nano is 24 of 768 and 4. Int8 everywhere it was 2139.1 MB, and
 with the word times' heads and tables (the boundary head on its
-twenty-fifth block) it is 2224.7 MB. Before those, the
+twenty-fifth block) it is 2186.3 MB, its CTC head bfloat16 (2224.7 float32). Before those, the
 same 499 recordings against its own float32 run, the same day and machine:
 10 transcripts changed, WER 2.04% against float32's 2.02%, log p a token
 -0.0136, 11 flips. On the six sets together nano's int8 file is 2.86%,

@@ -18,7 +18,7 @@ recordings with ReDimNet2 B4 (docs/VOICES.md).
 
 ## What this is
 
-- **Models:** Cohere Transcribe 2 nano (502 MB) and 2B (2,225 MB), Parakeet
+- **Models:** Cohere Transcribe 2 nano (479 MB) and 2B (2,186 MB), Parakeet
   Ultra (648 MB), Parakeet TDT 0.6B v2 (624 MB) and v3 (648 MB); Nemotron 3
   Diarization (100 MB); ReDimNet2 B4 (9 MB). models.json is the catalog;
   `./piquito-c models --all` lists it.

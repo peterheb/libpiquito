@@ -292,6 +292,8 @@ struct pk_cohere {
     size_t n_words, n_labels, words_cap, labels_cap;
     int timed;                 /* 0 no word timed, 1 by the alignment alone, 2 placed */
     float *ctc, *em, *bbuf;
+    float *ctcw;               /* a bf16 CTC head's panel widened, one a thread */
+    size_t ctcw_cap;
     double *alpha;
     uint32_t *panel;           /* the CTC head's panels a transcript needs */
     size_t panel_cap;

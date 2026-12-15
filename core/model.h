@@ -162,12 +162,14 @@ typedef struct {
 /* ------------------------------------------------- Cohere Transcribe 2 --- */
 
 /* A matrix of a "cohere-asr" file (core/pkf.h): int8, or float32 panels
- * where f is set. With lo.q set, q + lo is the matrix: lo the first's
- * rounding error in int8 of its own, about 14 bits a weight through the
- * same kernel. */
+ * where f is set, or bfloat16 panels where h is (the CTC head, widened a
+ * panel at a time for the float32 product). With lo.q set, q + lo is the
+ * matrix: lo the first's rounding error in int8 of its own, about 14 bits
+ * a weight through the same kernel. */
 typedef struct {
     pk_q8 q, lo;
     const float *f;
+    const uint16_t *h;
     uint32_t rows, cols;
 } pk_mat;
 

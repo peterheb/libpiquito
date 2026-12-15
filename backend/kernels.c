@@ -441,3 +441,5 @@ void pk_k_rmsnorm(float *out, size_t os, const float *x, size_t xs, uint32_t T, 
                   const float *w, float eps) {
     K_OR_REF(rmsnorm)(out, os, x, xs, T, n, w, eps);
 }
+
+void pk_k_bf16_f32(float *out, const uint16_t *w, size_t n) { K_OR_REF(bf16_f32)(out, w, n); }

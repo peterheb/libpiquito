@@ -302,7 +302,8 @@ int pk_pkf_validate(const unsigned char *p, size_t n, char *err, size_t errlen) 
         const pk_tensor *t = &d[i];
         if (!name_ok(t->name, PK_NAME))
             rc = fail(err, errlen, "tensor %u: the name is empty or not terminated", (unsigned)i);
-        else if (t->type >= PK_NTYPES || (t->type == PK_I32 && strcmp(h.arch, "cohere-asr")))
+        else if (t->type >= PK_NTYPES
+                 || ((t->type == PK_I32 || t->type == PK_BF16) && strcmp(h.arch, "cohere-asr")))
             rc = fail(err, errlen, "tensor %s: type %u", t->name, (unsigned)t->type);
         else if (t->ndim < 1 || t->ndim > 2 || t->dims[0] == 0 || t->dims[1] == 0
                  || (t->ndim == 1 && t->dims[1] != 1))
@@ -314,7 +315,8 @@ int pk_pkf_validate(const unsigned char *p, size_t n, char *err, size_t errlen) 
         else if (t->offset > n || t->bytes > n - t->offset)
             rc = fail(err, errlen, "tensor %s runs past the end of the file", t->name);
         /* both dims are u32, so their product times 4 fits a u64 */
-        else if ((uint64_t)t->dims[0] * t->dims[1] * (t->type == PK_Q8 ? 1 : 4) != t->bytes)
+        else if ((uint64_t)t->dims[0] * t->dims[1] * (t->type == PK_Q8 ? 1 : t->type == PK_BF16 ? 2 : 4)
+                 != t->bytes)
             rc = fail(err, errlen, "tensor %s: %llu bytes for %ux%u", t->name,
                       (unsigned long long)t->bytes, (unsigned)t->dims[0], (unsigned)t->dims[1]);
         else if (t->reserved[0] || t->reserved[1])
@@ -384,6 +386,11 @@ static int f32p(pk_file *f, const char *key, float lo, float hi, float *v) {
     return 0;
 }
 
+/* A tensor's type as an error names it */
+static const char *type_name(uint32_t type) {
+    return type == PK_F32 ? "f32" : type == PK_Q8 ? "q8" : type == PK_I32 ? "i32" : "bf16";
+}
+
 static int find(pk_file *f, const char *name, pk_tensor *t) {
     for (uint32_t i = 0; i < f->h.n_tensors; i++) {
         memcpy(t, f->buf + f->h.tensors_off + (size_t)i * sizeof *t, sizeof *t);
@@ -403,7 +410,7 @@ static int f32t(pk_file *f, const char *name, uint32_t d0, uint32_t d1, const fl
         return -1;
     if (t.type != PK_F32 || t.dims[0] != d0 || t.dims[1] != d1 || t.ndim != (d1 == 1 ? 1u : 2u))
         return fail(f->err, f->errlen, "tensor %s is %s %ux%u; the model's is f32 %ux%u", name,
-                    t.type == PK_F32 ? "f32" : "q8", (unsigned)t.dims[0], (unsigned)t.dims[1],
+                    type_name(t.type), (unsigned)t.dims[0], (unsigned)t.dims[1],
                     (unsigned)d0, (unsigned)d1);
     const float *x = (const float *)(f->buf + t.offset);
     for (uint64_t k = 0; k < (uint64_t)d0 * d1; k++)
@@ -422,7 +429,7 @@ static int q8t(pk_file *f, const char *name, uint32_t rows, uint32_t cols, pk_q8
         return -1;
     if (t.type != PK_Q8 || t.ndim != 2 || t.dims[0] != rows || t.dims[1] != cols)
         return fail(f->err, f->errlen, "tensor %s is %s %ux%u; the model's is q8 %ux%u", name,
-                    t.type == PK_F32 ? "f32" : "q8", (unsigned)t.dims[0], (unsigned)t.dims[1],
+                    type_name(t.type), (unsigned)t.dims[0], (unsigned)t.dims[1],
                     (unsigned)rows, (unsigned)cols);
     if (rows % PK_QR || cols % 32 || cols / 32 > PK_MAX_BLOCKS)
         return fail(f->err, f->errlen, "tensor %s: a q8 matrix is 16 rows by 32 columns at a time, "
@@ -433,6 +440,25 @@ static int q8t(pk_file *f, const char *name, uint32_t rows, uint32_t cols, pk_q8
     out->q = (const int8_t *)(f->buf + t.offset);
     out->rows = rows;
     out->cols = cols;
+    return 0;
+}
+
+/* The bf16 tensor `name`, rows x cols, which must hold only finite values:
+ * a bfloat16 whose exponent bits are all ones is an infinity or a NaN */
+static int bf16t(pk_file *f, const char *name, uint32_t rows, uint32_t cols, const uint16_t **out) {
+    pk_tensor t;
+    if (find(f, name, &t))
+        return -1;
+    if (t.type != PK_BF16 || t.ndim != 2 || t.dims[0] != rows || t.dims[1] != cols)
+        return fail(f->err, f->errlen, "tensor %s is %s %ux%u; the model's is bf16 %ux%u", name,
+                    type_name(t.type), (unsigned)t.dims[0], (unsigned)t.dims[1], (unsigned)rows,
+                    (unsigned)cols);
+    const uint16_t *x = (const uint16_t *)(f->buf + t.offset);
+    for (uint64_t k = 0; k < (uint64_t)rows * cols; k++)
+        if ((x[k] & 0x7F80) == 0x7F80)
+            return fail(f->err, f->errlen, "tensor %s: element %llu is not finite", name,
+                        (unsigned long long)k);
+    *out = x;
     return 0;
 }
 
@@ -1190,6 +1216,21 @@ static int matt(pk_file *f, const char *name, uint32_t rows, uint32_t cols, pk_m
     return type_of(f, lo) >= 0 ? q8t(f, lo, rows, cols, &out->lo) : 0;
 }
 
+/* The CTC head: bfloat16 panels, as the converter writes it, the one
+ * matrix whose product widens it first (core/cohere_align.c, ctc_item);
+ * or as any matrix. Anywhere else a bf16 tensor is refused by matt. */
+static int ctc_head(pk_file *f, uint32_t rows, uint32_t cols, pk_mat *out) {
+    if (type_of(f, "align.ctc") != PK_BF16)
+        return matt(f, "align.ctc", rows, cols, out);
+    memset(out, 0, sizeof *out);
+    out->rows = rows;
+    out->cols = cols;
+    if (rows % 16 || type_of(f, "align.ctc.lo") >= 0)
+        return fail(f->err, f->errlen,
+                    "tensor align.ctc: bfloat16 panels are 16 rows at a time, with no second plane");
+    return bf16t(f, "align.ctc", rows, cols, &out->h);
+}
+
 /* The i32 table `name`, cols wide and at most max_rows long: its rows */
 static int i32t(pk_file *f, const char *name, uint32_t cols, uint32_t max_rows, const int32_t **out,
                 uint32_t *rows) {
@@ -1229,7 +1270,7 @@ static int bind_co_align(pk_file *f, pk_model *m, pk_coherew *w) {
         return fail(f->err, f->errlen, "the alignment head's shapes are not ones libpiquito's kernels take");
     a->rows = (a->labels + 15) & ~15u;
     const int32_t *dil;
-    if (matt(f, "align.ctc", a->rows, D, &a->ctc) || f32t(f, "align.ctc.b", a->rows, 1, &a->ctc_b)
+    if (ctc_head(f, a->rows, D, &a->ctc) || f32t(f, "align.ctc.b", a->rows, 1, &a->ctc_b)
         || f32t(f, "align.enc", A, D, &a->enc) || f32t(f, "align.enc.b", A, 1, &a->enc_b)
         || f32t(f, "align.sub", 8, A, &a->sub)
         || f32t(f, "align.mel", A, 5 * m->n_mels, &a->mel) || f32t(f, "align.mel.b", A, 1, &a->mel_b)
