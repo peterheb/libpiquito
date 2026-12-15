@@ -23,18 +23,27 @@
  * Two caches make a token cost one column through the weights. The
  * cross-attention's keys and values depend on the audio alone, so they are
  * computed once a chunk, every layer's (co_cross). The self-attention's of
- * every token so far are kept and a new token's appended. Both lie as
- * pk_k_gemm_f32 wants its operands, so the attention's two products read
- * them in place, for a head h of layer l (KH key heads of self-attention,
- * QH of cross, n tokens or frames of room, n16 that rounded up to 16):
+ * every token so far are kept and a new token's appended. The
+ * self-attention's lie as pk_k_gemm_f32 wants its operands, so the
+ * attention's two products read them in place, for a head h of layer l (KH
+ * key heads, n tokens of room, n16 that rounded up to 16):
  *
  *   key (j, dim d)     (l heads + h) n16 HD + ((j / 16) HD + d) 16 + j % 16
  *   value (j, dim d)   (l heads + h) n HD   + ((d / 16) n + j) 16 + d % 16
  *
+ * The cross-attention's are int8, a scale for each frame and head: the
+ * keys as pk_k_gemm_q8's panels, the values a frame a row (cross_item,
+ * cross_pv_q8). Against float32 there, 16 of 499 transcripts change where
+ * 14 did, each by punctuation or a capital, and WER not at all
+ * (docs/COHERE.md, "The quantization"). A head wider than 256 or not a
+ * multiple of 32 keeps them float32, laid out as the self-attention's
+ * (QH heads, n frames).
+ *
  * At nano's 4 layers, 4 key heads of 128 and 512 tokens that is 8.4 MB of
- * self-attention, and at 35 s (438 frames) 14.4 MB of cross: the decoder's
- * memory is bounded by the file's max_tokens and the chunk's length, where
- * a transducer's is a state of fixed size.
+ * self-attention, and at 35 s (438 frames, room for 448) 3.8 MB of cross,
+ * where float32's was 14.7: the decoder's memory is bounded by the file's
+ * max_tokens and the chunk's length, where a transducer's is a state of
+ * fixed size.
  */
 #include "cohere.h"
 #include "kernels.h"

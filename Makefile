@@ -452,7 +452,7 @@ check-python: piquito-c $(PYTESTS) tests/cocheck
 	else echo "wercheck: no models/corpus/fleurs-* - skipped"; fi
 	@if [ -f $(COHERE_GOLDEN) ] && [ -f models/cohere-transcribe-2.0-nano.pkf ]; then \
 	  $(PYTHON) tools/cohere_quantcheck.py $(COHERE_GOLDEN) models/cohere-transcribe-2.0-nano.pkf \
-	    --changed-at-most 14 || exit 1; \
+	    --changed-at-most 16 || exit 1; \
 	else echo "cohere_quantcheck: no $(COHERE_GOLDEN) or models/cohere-transcribe-2.0-nano.pkf - skipped"; fi
 
 check: check-c check-python

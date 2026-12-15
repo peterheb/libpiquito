@@ -38,7 +38,8 @@ or "tell it yourself"; verbatim or clean) and writes a token at a time,
 reading every frame through cross-attention at each (core/cohere_decoder.c).
 So it takes a language and a style where Parakeet takes neither; its memory
 grows with the chunk and the tokens written (8.4 MB of self-attention keys
-and values at the file's 512 tokens, 14.4 MB of cross-attention at 35 s);
+and values at the file's 512 tokens, 3.8 MB of cross-attention, int8, at
+35 s);
 a chunk is 35 s at most; and a token has no time of its own: the
 checkpoint's word times come from two more heads on the encoder
 (`aux_ctc.*`, a CTC head at layer 8 and a boundary head at layer 18) and an
@@ -94,6 +95,17 @@ transcripts as before, with WER 2.81% (0.07% against float32), log p a
 token -0.0209 and 14 flips. With the word times' heads and tables, and
 the CTC head of those in the checkpoint's bfloat16 ("Word times"), the
 file is 479.0 MB (502.0 with that head float32).
+
+The cross-attention's keys and values int8 since 2026-12-10
+(core/cohere_decoder.c, a scale for each frame and head, 3.8 MB at 35 s
+where float32's was 14.7), measured on the same machine 2026-12-14 against
+the same reference: 16 transcripts change, where 14 did with them float32.
+Six moved, four off the reference and two onto it, each by punctuation or
+a capital ("Surely one" became "Surely, one", "Las Canitas-Polofeldern"
+lost its hyphen, and two Italian recordings gained the reference's comma
+and its brackets). WER (2.81%, 0.07% against float32) and every set's WER
+do not move, log p a token is -0.0208 (-0.0209 before), and the flips are
+the 16 changed. The check holds the file to 16 (`make check`).
 
 Eight more of the model's languages, 60 FLEURS recordings each, the same
 file against the reference with its dither (2026-12-07). Japanese and
