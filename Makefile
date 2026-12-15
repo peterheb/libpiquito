@@ -455,7 +455,13 @@ check-python: piquito-c $(PYTESTS) tests/cocheck
 	    --changed-at-most 16 || exit 1; \
 	else echo "cohere_quantcheck: no $(COHERE_GOLDEN) or models/cohere-transcribe-2.0-nano.pkf - skipped"; fi
 
-check: check-c check-python
+# Both halves, then what they skipped (tests/skipped.sh): for what the
+# machine lacks, which another board runs, and for a missing file or
+# package, which makes it not a clean run. The exit is the checks'.
+check:
+	@{ $(MAKE) --no-print-directory check-c check-python; echo $$? > tests/check-exit.tmp; } 2>&1 \
+	  | tee tests/check-log.tmp
+	@sh tests/skipped.sh tests/check-log.tmp; exit $$(cat tests/check-exit.tmp)
 
 # The two parsers of untrusted bytes and the engine behind them, under ASan
 # and UBSan, on the same corpora, against backend/ref. Apart from check-c
@@ -651,7 +657,7 @@ shaders:
 ptx:
 	$(PYTHON) gpu/gen_ptx.py
 
-.PHONY: FORCE models shared shaders ptx check-c check-sanitize check-math check-ffi fuzz fuzz-corpus fuzz-smoke fuzz-run fuzz-max fuzz-replay remote adb clean benches
+.PHONY: FORCE models shared shaders ptx check check-c check-python check-sanitize check-math check-ffi fuzz fuzz-corpus fuzz-smoke fuzz-run fuzz-max fuzz-replay remote adb clean benches
 
 clean:
 	rm -f piquito-c libpiquito.a libpiquito.so libpiquito.dylib libpiquito.dll examples/transcribe build.opts

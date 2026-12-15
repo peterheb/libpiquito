@@ -32,6 +32,17 @@ from piquito_tools import wer  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+def read(golden):
+    """A golden's rows, each recording's path read from the golden's folder,
+    as cohere_golden.py writes it, and links followed, so that two goldens
+    that reach a recording by different links agree on it"""
+    at = os.path.dirname(os.path.abspath(golden))
+    rows = [json.loads(line) for line in open(golden, encoding="utf-8")]
+    for r in rows:
+        r["wav"] = os.path.realpath(os.path.join(at, r["wav"]))
+    return rows
+
+
 def rate(pairs):
     """The word error rate over (reference, hypothesis) texts, in percent"""
     e, n = wer.wer(pairs)
@@ -82,13 +93,11 @@ def main():
     ap.add_argument("--threads", default="0")
     ap.add_argument("--changed-at-most", type=int)
     a = ap.parse_args()
-    rows = [json.loads(line) for line in open(a.golden, encoding="utf-8")]
+    rows = read(a.golden)
     sets = list(dict.fromkeys(r["set"] for r in rows))
     results = {}
     if a.against:
-        other = {
-            r["wav"]: r for r in map(json.loads, open(a.against, encoding="utf-8"))
-        }
+        other = {r["wav"]: r for r in read(a.against)}
         t = table(
             rows,
             sets,

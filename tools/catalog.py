@@ -365,9 +365,13 @@ def check(d, src, langs):
 
 def check_files(d, src):
     """Each of the catalog's .pkf files models/ holds, against its entry:
-    the files it checked"""
-    seen = []
+    the files it checked, and the models none of whose files is there,
+    which go unchecked (make check names them, so that a run without a
+    model's file does not read as one that checked it)"""
+    seen, absent = [], []
     for m in d["models"]:
+        if not any((MODELS / e["model"]["file"]).is_file() for e in m["editions"]):
+            absent.append(m["name"])
         for e in m["editions"]:
             path = MODELS / e["model"]["file"]
             if e["model"]["file"] in seen or not path.is_file():
@@ -393,7 +397,7 @@ def check_files(d, src):
                     f"{where}: its architecture {meta['arch']!r}, not {m['family']!r}"
                 )
             seen.append(e["model"]["file"])
-    return seen
+    return seen, absent
 
 
 def c_str(s):
@@ -605,12 +609,12 @@ def main():
     if sys.argv[1:] not in ([], ["--check"]):
         sys.exit(__doc__)
     langs = languages_core()
-    said = []
+    said, skipped = [], []
     for source, out, prefix in CATALOGS:
         src = source.relative_to(TOP).as_posix()
         d = json.loads(source.read_text(encoding="utf-8"))
         check(d, src, langs)
-        files = check_files(d, src) if prefix == "ed_" else []
+        files, absent = check_files(d, src) if prefix == "ed_" else ([], [])
         c = write(d, src, prefix)
         if sys.argv[1:] == ["--check"]:
             if not out.exists() or out.read_text(encoding="utf-8") != c:
@@ -625,10 +629,17 @@ def main():
                     else ""
                 )
             )
+            if absent:
+                skipped.append(
+                    f"catalog: {src}'s {', '.join(absent)}: no file in models/,"
+                    " its metadata unchecked - skipped"
+                )
         else:
             out.write_text(c, encoding="utf-8")
     if said:
         print("catalog: " + "; ".join(said) + "; the C current")
+    for line in skipped:
+        print(line)
 
 
 main()
