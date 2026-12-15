@@ -118,6 +118,13 @@ Rust and Node.
 - [models.json](models.json): every model file, its source and licence,
   and the hardware each edition runs on.
 
+## Contributing
+
+Much of Piquito's code is written with AI coding tools, but the product is
+designed and curated by people. We welcome careful contributions in the
+spirit of the product: please read the
+[contributor guidelines](CONTRIBUTING.md) first.
+
 ## License
 
 The code is MIT (LICENSE). Each model file carries its own licence and its
