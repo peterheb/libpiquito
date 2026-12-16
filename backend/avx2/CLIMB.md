@@ -5421,3 +5421,15 @@ core/piquito.h, its archive libpiquito.a, its converter
 tools/piquito-tools, and every environment variable's prefix `PIQUITO_`
 (PKTITO_KERNELS is PIQUITO_KERNELS). The records above keep the names they
 were written under.
+
+## 2026-12-16 — Cohere on the CPU: chunks join the batch as slots free
+
+core/cohere.c's CPU path now admits each chunk to a slot when one frees,
+instead of in waves of B. The hypothesis and result, for every board, are
+in backend/neon-dp/CLIMB.md under this date. On the 12900HK (storage1, gcc
+15.2, four lanes), `piquito-c bench --cpu`, main (ddca376) against the
+change, means of eight alternating runs in seconds: nano on ch01 6.072 and
+6.071; 2B on ch01 25.331 and 25.447; nano on test.wav 0.648 and 0.656; 2B
+on test.wav 2.481 and 2.448. Before the final admission rule, an earlier
+version that took four chunks at a time onto the four lanes took 6.391 s
+for nano on ch01 against main's 6.171. `make check-c` passed.
