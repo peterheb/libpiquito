@@ -570,7 +570,8 @@ Built on the merge; docs/QWEN.md, "In pk_asr", has the measurements.
   `pk_qwen_transcribe`, its chunk type and `raw_times` are gone, and
   piquito-c's Qwen path with them (core/cli.c is 304 lines shorter): `--align`, `--no-align`
   and `--context` stay, `--raw-times` does not, and the JSON is
-  pktito/2 with `"times": {"from": "aligner"}`.
+  piquito/1 with `"times": {"from": "aligner"}`, the value piquito/1
+  keeps for it.
 - tests/qwencheck.c holds the hosted recognizer to the engine's own text
   on the tiny models, its tokens to spelling that text, and its words to
   times in order inside the chunk; `make check-qwen` runs piquito-c's

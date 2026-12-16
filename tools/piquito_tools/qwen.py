@@ -248,7 +248,7 @@ def convert(src, vad_src, dst, f32_classes=(), log=print):
     f32("mel.fb", mel_filterbank(M, NFFT, rate))
     f32("mel.dft", panels_f32(dft_matrix(NFFT, bins)))
 
-    # the subsampling: torch's image is [freq][time], pktito's [time][freq]
+    # the subsampling: torch's image is [freq][time], libpiquito's [time][freq]
     w = ck.get(AT + "conv2d1.weight")[:, 0]  # [C][freq][time]
     f32("enc.conv0.w", w.transpose(0, 2, 1).reshape(C, 9))
     f32("enc.conv0.b", ck.get(AT + "conv2d1.bias"))

@@ -1,8 +1,9 @@
-# Qwen3-ASR in pktito: an experiment
+# Qwen3-ASR in libpiquito: an experiment
 
-This branch runs Qwen3-ASR 0.6B and 1.7B, and Qwen3-ForcedAligner 0.6B, on
-pktito's weights, kernels, VAD and thread pool, in C, for Chinese. It is not
-on main. Its reference is transformers' float32 run of Qwen's model, since NeMo
+libpiquito runs Qwen3-ASR 0.6B and 1.7B, and Qwen3-ForcedAligner 0.6B, on
+its own weights, kernels, VAD and thread pool, in C, for Chinese. The models
+are not in the catalog (models.json): nothing offers or downloads them, and
+their files are converted by hand, as below. Its reference is transformers' float32 run of Qwen's model, since NeMo
 does not hold this model, and only the tiny models are in `make check-qwen`.
 
 ## Running it
@@ -36,8 +37,8 @@ tokens' are, so running without it is the exception, `--no-align`.
 A Qwen recognizer is a `pk_asr` like any other (`pk_asr_new`), and the
 forced aligner is given to it (`pk_asr_use_aligner`; `pk_model_caps` says
 `word_times` 2 for the one and `PK_TASK_ALIGN` for the other). So its
-transcripts, sentences, captions, speakers, `--stream` and the pktito/2
-JSON are the code Parakeet's and Cohere's are. What the engine hands the
+transcripts, sentences, captions, speakers, `--stream` and the piquito/1
+JSON (`"times": {"from": "aligner"}`) are the code Parakeet's and Cohere's are. What the engine hands the
 transcriber for a chunk is tokens in 10 ms steps (core/qwen.h,
 `qw_chunk`):
 
@@ -56,7 +57,7 @@ transcriber for a chunk is tokens in 10 ms steps (core/qwen.h,
   is no tokens, and the words are fitted to it ("Word times").
 - A language is told by its code (`--language zh`; core/qwen.c, `QW_LANG`,
   has Qwen's name for each), and a file's `languages` are codes.
-- The cut is pktito's (`pk_asr_transcribe`'s), not the one the path it
+- The cut is libpiquito's (`pk_asr_transcribe`'s), not the one the path it
   replaced made of the same Silero segments.
 
 Against the path it replaced (a build of e6c452f with its own files), the
@@ -539,7 +540,7 @@ verification results.
   float32 on all 640 tested: 200 LibriSpeech and 120 FLEURS Mandarin, for each of
   0.6B and 1.7B. Tokens, prompt and aligner times also match on `asr_zh` (11 tokens,
   26 timestamps) and the tokens on `asr_en16` (46).
-- `asr_en` gains "Mhm." at its start through int8, or through pktito's resampler
+- `asr_en` gains "Mhm." at its start through int8, or through libpiquito's resampler
   from its 48 kHz file, even in float32. On the same 16 kHz samples, float32 does
   not. The token is a near tie that either perturbation tips.
 - Chunks are Silero's, at most 30.72 s, where upstream cuts at low energy and up

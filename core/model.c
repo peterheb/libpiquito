@@ -1628,7 +1628,7 @@ static int bind_qwen(pk_file *f, pk_model *m) {
         || w->enc_out % 32 || H % 32 || w->P % 32 || w->HD % 16 || w->QH % w->KH
         || Q % 32 || K % 32 || window_mels % w->chunk_mels
         || (uint64_t)9 * C > 32 * PK_MAX_BLOCKS || (uint64_t)Fo * C > 32 * PK_MAX_BLOCKS)
-        return fail(f->err, f->errlen, "the model's shapes are not ones pktito's kernels take");
+        return fail(f->err, f->errlen, "the model's shapes are not ones libpiquito's kernels take");
     w->window = window_mels / w->chunk_mels * 13;
     w->bins = bins;
     w->dft_rows = (2 * bins + 15) & ~15u;

@@ -729,7 +729,7 @@ static void corrupt(const char *path, const char *fa) {
     REFUSED("merges typed float32", d[merges].type = PK_F32);
     REFUSED("floats typed uint32", d[floats].type = PK_U32);
     REFUSED("a file that does not say its pktito_min", min[9] = 'x');
-    REFUSED("a file for a later pktito", min[11] = '9');   /* 9.9.9 */
+    REFUSED("a file for a later libpiquito", min[11] = '9');   /* 9.9.9 */
     REFUSED("a pktito_min that is no version", min[11] = 'v');
 #undef REFUSED
     long loaded = 0, refused = 0;
