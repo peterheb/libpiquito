@@ -13,9 +13,13 @@
 typedef struct pk_gpu_asr    pk_gpu_asr;
 typedef struct pk_gpu_diar   pk_gpu_diar;
 typedef struct pk_gpu_cohere pk_gpu_cohere;
+typedef struct pk_gpu_qwen   pk_gpu_qwen;
 
 /* Machine-level probe (lazy, cached once per process). */
-void pk_gpu_probe(pk_gpu_info *out);
+void   pk_gpu_probe(pk_gpu_info *out);
+/* Optional diagnostic note from the last probe (e.g., small UEFI UMA fallback);
+ * returns bytes written (0 when there is no note). */
+size_t pk_gpu_note(char *buf, size_t cap);
 
 /* The CPU's int8 GEMM rate in GMAC/s, all cores, that the GPU backends'
  * probes race (gpu.c); 0 where it could not be measured. */
@@ -86,5 +90,33 @@ int            pk_gpu_cohere_decode_admit(pk_gpu_cohere *g, uint32_t slot,
 int            pk_gpu_cohere_decode_step(pk_gpu_cohere *g, uint32_t n_run,
                                          const uint32_t *slots, const uint32_t *in_toks,
                                          const uint32_t *pos, uint32_t *out_toks);
+
+/* Qwen3-ASR / Qwen3-ForcedAligner GPU encoder + decoder (CUDA). */
+pk_gpu_qwen   *pk_gpu_qwen_open(const pk_model *m, int mode, pk_gpu_info *info_out);
+void           pk_gpu_qwen_free(pk_gpu_qwen *g);
+int            pk_gpu_qwen_info(const pk_gpu_qwen *g, pk_gpu_info *out);
+int            pk_gpu_qwen_has_encoder(const pk_gpu_qwen *g);
+int            pk_gpu_qwen_decode_setup(pk_gpu_qwen *g, uint32_t n_slots, uint32_t max_tokens);
+int            pk_gpu_qwen_prefill(pk_gpu_qwen *g, uint32_t slot,
+                                   const uint32_t *prompt, uint32_t P,
+                                   const float *audio, uint32_t A,
+                                   uint32_t *first_tok_out);
+int            pk_gpu_qwen_encode_prefill(pk_gpu_qwen *g, uint32_t slot,
+                                          const float *mel, uint32_t T, uint32_t C,
+                                          const uint32_t *prompt, uint32_t P,
+                                          uint32_t *first_tok_out, double *enc_sec_out);
+int            pk_gpu_qwen_decode_step(pk_gpu_qwen *g, uint32_t n_run,
+                                       const uint32_t *slots, const uint32_t *in_toks,
+                                       const uint32_t *pos, uint32_t *out_toks);
+int            pk_gpu_qwen_align_pass(pk_gpu_qwen *g,
+                                      const uint32_t *prompt, uint32_t P,
+                                      const float *audio, uint32_t A,
+                                      const uint32_t *ts_pos, uint32_t n_ts,
+                                      uint32_t *pred_out);
+int            pk_gpu_qwen_encode_align(pk_gpu_qwen *g,
+                                        const float *mel, uint32_t T, uint32_t C,
+                                        const uint32_t *prompt, uint32_t P,
+                                        const uint32_t *ts_pos, uint32_t n_ts,
+                                        uint32_t *pred_out, double *enc_sec_out);
 
 #endif /* PK_GPU_H */

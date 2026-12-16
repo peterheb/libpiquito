@@ -6,6 +6,7 @@
  */
 #include "asr.h"
 #include "cohere.h"
+#include "qwen.h"
 #include "env.h"
 #include "gpu.h"
 #include "kernels.h"
@@ -141,9 +142,26 @@ static pk_asr *transcriber(const pk_model *m, int threads) {
     return a;
 }
 
+/* A model with an engine of its own, which the transcriber hosts: one
+ * chunk after another on the engine's pool, on the CPU alone */
+#define OWN(a) ((a)->co || (a)->qw)
+
 pk_asr *pk_asr_new(const pk_model *m, int threads) {
-    if (!m || m->diar || m->embedder)       /* a diarizer's model or an embedder's */
+    if (!m || m->diar || m->embedder || (m->qwen && m->qwen->aligner))   /* a diarizer's, an embedder's, an aligner's */
         return NULL;
+    if (m->qwen) {
+        pk_asr *c = calloc(1, sizeof *c);
+        if (!c || !(c->qw = pk_qwen_new(m, threads))) {
+            free(c);
+            return NULL;
+        }
+        c->m = m;
+        c->pool = c->qw->pool;
+        c->nth = c->wide = c->qw->nth;
+        c->fast = c->qw->fast_nth;
+        c->gpu_mode = PK_GPU_MODE_AUTO;
+        return c;
+    }
     if (m->co) {                            /* its own engine, on its own pool */
         pk_asr *c = calloc(1, sizeof *c);
         if (!c || !(c->co = pk_cohere_new(m, threads))) {
@@ -179,6 +197,12 @@ int pk_asr_ensure_gpu(pk_asr *a) {
         return 0;
     if (a->co)
         return pk_cohere_ensure_gpu(a->co);
+    if (a->qw) {
+        const int on = pk_qwen_ensure_gpu(a->qw);
+        if (on && a->aligner)
+            pk_qwen_ensure_gpu(a->aligner);
+        return on;
+    }
     if (!a->gpu_tried) {
         a->gpu_tried = 1;
         a->gpu = pk_gpu_asr_open(a->m, a->gpu_mode, &a->gpu_info);
@@ -190,6 +214,12 @@ void pk_asr_drop_gpu(pk_asr *a, const char *reason) {
     if (!a) return;
     if (a->co) {
         pk_cohere_drop_gpu(a->co, reason);
+        return;
+    }
+    if (a->qw) {
+        pk_qwen_drop_gpu(a->qw, reason);
+        if (a->aligner)
+            pk_qwen_drop_gpu(a->aligner, reason);
         return;
     }
     if (a->gpu) {
@@ -204,8 +234,13 @@ void pk_asr_drop_gpu(pk_asr *a, const char *reason) {
 }
 
 int pk_asr_set_gpu(pk_asr *a, int mode) {
-    if (!a) return -1;
-    if (mode < 0 || mode > 2) return -1;
+    if (!a || mode < 0 || mode > 2) return -1;
+    if (a->qw) {
+        a->gpu_mode = mode;
+        if (a->aligner)
+            pk_qwen_set_gpu(a->aligner, mode);
+        return pk_qwen_set_gpu(a->qw, mode);
+    }
     if (a->co) {
         a->gpu_mode = mode;
         return pk_cohere_set_gpu(a->co, mode);
@@ -235,6 +270,8 @@ int pk_asr_gpu(const pk_asr *a, pk_gpu_info *out) {
     }
     if (a->co)
         return pk_cohere_gpu(a->co, out);
+    if (a->qw)
+        return pk_qwen_gpu(a->qw, out);
     if (a->gpu_mode == PK_GPU_MODE_OFF) {
         if (out) {
             memset(out, 0, sizeof *out);
@@ -261,6 +298,11 @@ int pk_asr_gpu_open(pk_asr *a, pk_gpu_info *out) {
 }
 
 int pk_asr_use_ane(pk_asr *a, const char *path, char *err, size_t errlen) {
+    if (a->qw && path) {
+        if (err && errlen)
+            snprintf(err, errlen, "%s runs on the CPU alone", pk_model_name(a->m));
+        return -1;
+    }
 #ifdef PK_ANE
     pk_ane *e = NULL;
     if (path && !(e = pk_ane_open(path, a->m, err, errlen)))
@@ -305,6 +347,11 @@ int pk_asr_ane_warm(pk_asr *a, char *err, size_t errlen) {
 }
 
 int pk_asr_use_qnn(pk_asr *a, int on, const char *cache, char *err, size_t errlen) {
+    if (a->qw && on) {
+        if (err && errlen)
+            snprintf(err, errlen, "%s runs on the CPU alone", pk_model_name(a->m));
+        return -1;
+    }
 #ifdef PK_QNN
     pk_qnn *e = NULL;
     if (on && !(e = pk_qnn_open(a->m, 0, cache, err, errlen)))
@@ -336,6 +383,11 @@ static int refuse(char *err, size_t errlen, const char *why) {
 }
 
 int pk_asr_use_encoder(pk_asr *a, const char *path, char *err, size_t errlen) {
+    if (a->qw && path) {
+        if (err && errlen)
+            snprintf(err, errlen, "%s runs on the CPU alone", pk_model_name(a->m));
+        return -1;
+    }
     char p[4096];
     size_t n = path ? strlen(path) : 0;
     while (n > 1 && (path[n - 1] == '/' || path[n - 1] == '\\'))    /* a folder given with its slash */
@@ -376,10 +428,13 @@ void pk_asr_free(pk_asr *a) {
     if (!a)
         return;
     pk_hbuf_free(&a->heard);
-    if (a->co) {                            /* the pool is the engine's */
+    if (OWN(a)) {                           /* the pool is the engine's */
         pk_cohere_free(a->co);
+        pk_qwen_free(a->qw);
+        pk_qwen_free(a->aligner);
         a->pool = NULL;
     }
+    free(a->ask_context);
     pk_pool_free(a->drive);
     for (int j = 1; a->lane && j < a->lanes; j++)
         pk_asr_free(a->lane[j]);
@@ -501,7 +556,15 @@ int pk_asr_set_ask(pk_asr *a, const pk_ask *ask) {
     if (pk_asr_check(a->m, ask, NULL, 0))
         return -1;
     a->ask = *ask;
-    a->ask.context = NULL;                  /* no model here takes one yet */
+    a->ask.context = NULL;
+    if (ask->context) {                     /* a model that takes one: pk_asr_check passed it */
+        char *c = malloc(strlen(ask->context) + 1);
+        if (!c)
+            return -1;
+        strcpy(c, ask->context);
+        free(a->ask_context);
+        a->ask.context = a->ask_context = c;
+    }
     if (ask->language) {
         snprintf(a->ask_language, sizeof a->ask_language, "%s", ask->language);
         a->ask.language = a->ask_language;
@@ -513,6 +576,8 @@ int pk_asr_set_ask(pk_asr *a, const pk_ask *ask) {
  * frame the alignment gives it (core/cohere_align.c), a word's tokens
  * sharing its span, so that pk_words has the word's own times back */
 static long co_run(pk_asr *a, const float *x, size_t n, const pk_ftok **toks) {
+    if (a->qw)                              /* Qwen's: its text's tokens, at the aligner's words' times */
+        return qw_chunk(a->qw, a->aligner, x, n, a->ask.language, a->ask.context, toks);
     pk_cohere_opts o;
     pk_cohere_defaults(&o);
     o.language = a->ask.language;
@@ -524,18 +589,66 @@ static long co_run(pk_asr *a, const float *x, size_t n, const pk_ftok **toks) {
     return nt;
 }
 
+int pk_asr_use_aligner(pk_asr *a, const pk_model *aligner, char *err, size_t errlen) {
+    pk_qwen *al = NULL;
+    if (aligner) {
+        const int takes = a->qw != NULL, is = aligner->qwen && aligner->qwen->aligner;
+        if (!takes || !is) {
+            if (err && errlen)
+                snprintf(err, errlen, takes ? "%s is not a forced aligner's model"
+                                            : "%s takes no aligner: its words' times are its own, or it has none",
+                         pk_model_name(takes ? aligner : a->m));
+            return -1;
+        }
+        if (!(al = pk_qwen_new(aligner, a->qw->pinned ? a->qw->nth : 0))) {
+            if (err && errlen)
+                snprintf(err, errlen, "out of memory");
+            return -1;
+        }
+        pk_qwen_set_gpu(al, a->gpu_mode);
+    }
+    pk_qwen_free(a->aligner);
+    a->aligner = al;
+    return 0;
+}
+
+int pk_asr_has_aligner(const pk_asr *a) { return a->aligner != NULL; }
+
+/* The language of the nt tokens a has just heard: the one asked, or the one
+ * a model that tells it said; NULL where neither is. */
+const char *pk_heard_language(const pk_asr *a, long nt) {
+    if (a->ask.language || !a->qw || nt <= 0 || !a->qw->lang)
+        return a->ask.language;
+    return qw_language_code(a->qw->lang);
+}
+
+int pk_asr_qwen_times(const pk_asr *a, double *mel, double *enc, double *pre, double *gen,
+                      size_t *toks, double *align) {
+    if (!a || !a->qw)
+        return 0;
+    pk_qwen_times(a->qw, mel, enc, pre, gen, toks);
+    if (align) {
+        double am = 0, ae = 0, ap = 0, ag = 0;
+        size_t at = 0;
+        if (a->aligner)
+            pk_qwen_times(a->aligner, &am, &ae, &ap, &ag, &at);
+        *align = am + ae + ap + ag;
+    }
+    return 1;
+}
+
 long pk_asr_run(pk_asr *a, const float *x, size_t n, const pk_ask *ask, pk_heard *out) {
     const pk_ftok *t;
     if (n > INT32_MAX || pk_asr_set_ask(a, ask))
         return -1;
     const long nt = pk_asr_run_f(a, x, n, &t);
-    if (nt < 0 || pk_heard_of(a->m, a->ask.language, t, nt, &a->heard, out))
+    if (nt < 0 || pk_heard_of(a->m, pk_heard_language(a, nt), t, nt, &a->heard, out))
         return -1;
     return nt;
 }
 
 long pk_asr_run_f(pk_asr *a, const float *x, size_t n, const pk_ftok **toks) {
-    if (a->co)
+    if (OWN(a))
         return co_run(a, x, n, toks);
     const size_t T0 = pk_mel_frames(a->m, n);
     *toks = a->toks;
@@ -1168,6 +1281,8 @@ int pk_run_chunks_with(pk_asr *a, const pk_audio *x, const pk_seg *c, size_t n,
         co_each_ctx ctx = { each, arg };
         return co_run_chunks(a->co, x, c, n, &o, co_each_cb, &ctx);
     }
+    if (a->qw)
+        return qw_run_chunks(a->qw, a->aligner, x, c, n, a->ask.language, a->ask.context, each, arg);
     if (most > UINT32_MAX / 4 || reserve(a, most) || reserve_pcm(a, longest))
         return -1;
     if (n == 0)
@@ -1205,6 +1320,11 @@ int pk_run_source_with(pk_asr *a, const pk_audio *x, const pk_chunk_src *src, si
         co_each_ctx ctx = { each, arg };
         const co_seg_src csrc = { src->get, src->arg };
         return co_run_source(a->co, x, &csrc, a->pool, longest, &o, co_each_cb, &ctx);
+    }
+    if (a->qw) {
+        const qw_seg_src qsrc = { src->get, src->arg };
+        return qw_run_source(a->qw, a->aligner, x, &qsrc, a->pool, longest, a->ask.language,
+                             a->ask.context, each, arg);
     }
     if (most > UINT32_MAX / 4 || reserve(a, most) || reserve_pcm(a, longest))
         return -1;
@@ -1378,7 +1498,7 @@ static int plain(void *arg, size_t i, const pk_ftok *t, long nt, float *spare) {
     plain_each *p = arg;
     p->done += p->c[i].end - p->c[i].start;
     pk_chunk_out out = { i, p->n, p->c[i], { 0 }, 0, p->done, p->total, 0, NULL, 0 };
-    if (pk_heard_of(p->m, p->a->ask.language, t, nt, &p->a->heard, &out.heard))
+    if (pk_heard_of(p->m, pk_heard_language(p->a, nt), t, nt, &p->a->heard, &out.heard))
         return -1;
     return p->fn(p->arg, &out) ? 1 : 0;
 }

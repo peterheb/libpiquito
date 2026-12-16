@@ -1,0 +1,115 @@
+#version 450
+#extension GL_EXT_integer_dot_product : require
+
+/* Fused Gate + Up batched PK_Q8 decode GEMM for T = 1..16 (bit-exact qb=32).
+ * 256 threads (16 rows x 16 K-stripes), 9 KB LDS shA reused for parallel epilogue.
+ * Both weight matrices reside in the same BufW chunk.
+ * Dispatch: ((R0 + R1) / 16, 1, 1).
+ */
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer BufW    { int   W[];    };
+layout(set = 0, binding = 1) readonly  buffer BufF    { float F[];    };
+layout(set = 0, binding = 2) readonly  buffer BufAq   { int   Aq[];   };
+layout(set = 0, binding = 3) readonly  buffer BufAd   { float Ad[];   };
+layout(set = 0, binding = 4)           buffer BufOut0 { float Out0[]; };
+layout(set = 0, binding = 5)           buffer BufOut1 { float Out1[]; };
+
+layout(push_constant) uniform PC {
+    uint R0, R1, K, T;
+    uint w0, ws0, w1, ws1;
+};
+
+shared int   shA[16][128];
+shared float shD[16][16];
+
+void main() {
+    uint gp = gl_WorkGroupID.x;
+    uint p0 = R0 >> 4u;
+    uint which, p, R_out, w_off, ws_off;
+    if (gp < p0) {
+        which = 0u; p = gp; R_out = R0; w_off = w0; ws_off = ws0;
+    } else {
+        which = 1u; p = gp - p0; R_out = R1; w_off = w1; ws_off = ws1;
+    }
+
+    uint lid = gl_LocalInvocationID.x;
+    uint l   = lid & 15u;
+    uint sub = lid >> 4u;
+    uint r   = p * 16u + l;
+    uint K4  = K >> 2u;
+    uint nb  = K >> 5u;
+
+    precise float acc[16];
+    for (uint t = 0u; t < 16u; t++) acc[t] = 0.0;
+
+    uint w_panel = w_off + p * K4 * 16u + l;
+
+    for (uint b0 = 0u; b0 < nb; b0 += 16u) {
+        uint n_blk   = min(16u, nb - b0);
+        uint total_a = T * 128u;
+        for (uint idx = lid; idx < total_a; idx += 256u) {
+            uint t  = idx >> 7u;
+            uint k  = idx & 127u;
+            uint bi = k >> 3u;
+            shA[t][k] = (bi < n_blk) ? Aq[t * K4 + (b0 + bi) * 8u + (k & 7u)] : 0;
+        }
+        uint total_d = T * 16u;
+        if (lid < total_d) {
+            uint t  = lid >> 4u;
+            uint bi = lid & 15u;
+            shD[t][bi] = (bi < n_blk) ? Ad[t * nb + b0 + bi] : 0.0;
+        }
+        barrier();
+
+        if (sub < n_blk) {
+            uint wb = w_panel + (b0 + sub) * 128u;
+            int wv0 = W[wb +   0u];
+            int wv1 = W[wb +  16u];
+            int wv2 = W[wb +  32u];
+            int wv3 = W[wb +  48u];
+            int wv4 = W[wb +  64u];
+            int wv5 = W[wb +  80u];
+            int wv6 = W[wb +  96u];
+            int wv7 = W[wb + 112u];
+            uint a0 = sub * 8u;
+
+            for (uint t = 0u; t < T; t++) {
+                int s = dotPacked4x8EXT(wv0, shA[t][a0 + 0u]);
+                s += dotPacked4x8EXT(wv1, shA[t][a0 + 1u]);
+                s += dotPacked4x8EXT(wv2, shA[t][a0 + 2u]);
+                s += dotPacked4x8EXT(wv3, shA[t][a0 + 3u]);
+                s += dotPacked4x8EXT(wv4, shA[t][a0 + 4u]);
+                s += dotPacked4x8EXT(wv5, shA[t][a0 + 5u]);
+                s += dotPacked4x8EXT(wv6, shA[t][a0 + 6u]);
+                s += dotPacked4x8EXT(wv7, shA[t][a0 + 7u]);
+                acc[t] = fma(float(s), shD[t][sub], acc[t]);
+            }
+        }
+        barrier();
+    }
+
+    float sc = F[ws_off + r];
+    for (uint t0 = 0u; t0 < T; t0 += 8u) {
+        uint nt = min(8u, T - t0);
+        for (uint dt = 0u; dt < nt; dt++)
+            shA[sub][dt * 16u + l] = floatBitsToInt(acc[t0 + dt]);
+        barrier();
+        if (sub < nt) {
+            uint off = sub * 16u + l;
+            precise float sum = ((intBitsToFloat(shA[0][off])  + intBitsToFloat(shA[1][off]))
+                               + (intBitsToFloat(shA[2][off])  + intBitsToFloat(shA[3][off])))
+                              + ((intBitsToFloat(shA[4][off])  + intBitsToFloat(shA[5][off]))
+                               + (intBitsToFloat(shA[6][off])  + intBitsToFloat(shA[7][off])))
+                              + ((intBitsToFloat(shA[8][off])  + intBitsToFloat(shA[9][off]))
+                               + (intBitsToFloat(shA[10][off]) + intBitsToFloat(shA[11][off])))
+                              + ((intBitsToFloat(shA[12][off]) + intBitsToFloat(shA[13][off]))
+                               + (intBitsToFloat(shA[14][off]) + intBitsToFloat(shA[15][off])));
+            precise float v = sum * sc;
+            uint idx = (t0 + sub) * R_out + r;
+            if (which == 0u) Out0[idx] = v;
+            else             Out1[idx] = v;
+        }
+        if (t0 + 8u < T) barrier();
+    }
+}

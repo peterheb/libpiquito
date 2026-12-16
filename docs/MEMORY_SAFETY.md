@@ -47,8 +47,9 @@ pointer into the file. It checks:
 - **the header**: at least 256 bytes and at most 16 GB, which bounds every sum
   below well inside 64 bits; the magic and the version; the declared size
   equal to the real one; the architecture, "parakeet-tdt", "sortformer"
-  (a diarizer's), "redimnet2" (a speaker embedder's) or "cohere-asr" (a
-  Cohere Transcribe 2 model's), and the model's name each NUL-terminated within its field
+  (a diarizer's), "redimnet2" (a speaker embedder's), "cohere-asr" (a
+  Cohere Transcribe 2 model's) or "qwen3-asr" (a Qwen3-ASR model's or its
+  forced aligner's), and the model's name each NUL-terminated within its field
   and NUL-padded after; the reserved bytes zero; 1 to 256 params and 1 to
   4096 tensors.
 - **the layout**: the tables sit end to end in one fixed order - the params at
@@ -66,15 +67,18 @@ pointer into the file. It checks:
   and in a "cohere-asr" file 6 too, a byte piece, whose text is one byte
   and may be any; every other piece and the punctuation well-formed UTF-8 - no
   overlong form, no surrogate, nothing past U+10FFFF - and free of NUL, since
-  a transcript is a C string; the punctuation's length exactly what is left.
+  a transcript is a C string; but in a "qwen3-asr" file a piece of types 1
+  to 5 is bytes of any length and any value, a NUL among them, since
+  byte-level BPE cuts characters across tokens, and core/qwen.c takes a
+  piece by its length; the punctuation's length exactly what is left.
 - **the metadata**: whole strings, each terminated inside the table, in key and
   value pairs, no empty key, every string UTF-8; `pktito_min`, where there
   is one, a version of three numbers of three digits at most and no later
-  than the engine's own; and in a "cohere-asr" file `languages`, `license`,
+  than the engine's own; and in a "cohere-asr" or "qwen3-asr" file `languages`, `license`,
   `pktito_min` and a `source_sha256` of 64 hex digits, each there and not
   empty.
 - **each tensor**: its name NUL-terminated within 48 bytes, NUL-padded, no name
-  twice; type f32 or q8, or in a "cohere-asr" file i32, a table, or bf16; one or two dimensions, neither zero, a vector's second
+  twice; type f32 or q8, or in a "cohere-asr" file i32, a table, or bf16, or in a "qwen3-asr" file u32, its merges (tests/qwencheck.c holds a "qwen3-asr" file to these by name); one or two dimensions, neither zero, a vector's second
   one; the offset 64-byte aligned, at or past the data's start and inside the
   file; the byte count equal to the element count times the element size, the
   product formed in 64 bits from two 32-bit dimensions; both reserved words

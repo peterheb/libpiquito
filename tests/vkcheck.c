@@ -207,6 +207,8 @@ static void test_gemm(vk_runner *r) {
         { 128, 256,  19,  0, 1 | 16 },    /* bias + gelu */
         { 512, 1024, 37,  0, 2 },         /* residual add only */
         { 144,  32,  41, 16, 3 },         /* one block, partial Xe row and frame tiles */
+        { 128,  96,  64,  0, 0 },         /* exact 1-WG interior tile (XMX fast epilogue) */
+        { 144,  64, 144, 16, 3 },         /* interior + edge tiles (WMMA & XMX fast+general) */
         { 64,  4096, 17,  0, 1 },         /* long K=4096 (FP16 chunked accum test!) */
     };
     const size_t nc = sizeof cases / sizeof cases[0];
@@ -276,6 +278,28 @@ static void test_gemm(vk_runner *r) {
                 check_exact(name, ogot, oref, (size_t)T * os * 4);
             else
                 check_t2_near(name, ogot, oref, (size_t)T * os);
+
+            if (c->pipes.gemm_t2_wmma.pipe) {
+                pk_vk_buf_upload(c, &bo, o0, (size_t)T * os * 4, 0);
+                run_one(r, &c->pipes.gemm_t2_wmma, 5, bufs, &pc, (R + 127u) / 128u, (T + 127u) / 128u, 1);
+                pk_vk_buf_download(c, ogot, &bo, (size_t)T * os * 4, 0);
+                snprintf(name, sizeof name, "gemm_q8_t2_wmma R=%u K=%u T=%u os=%u f=%u", R, K, T, os, flags);
+                if ((flags & 28u) != 0u)
+                    check_close(name, ogot, oref, (size_t)T * os, 1e-4f, 1e-4f);
+                else
+                    check_exact(name, ogot, oref, (size_t)T * os * 4);
+            }
+
+            if (c->pipes.gemm_t2_xmx.pipe) {
+                pk_vk_buf_upload(c, &bo, o0, (size_t)T * os * 4, 0);
+                run_one(r, &c->pipes.gemm_t2_xmx, 5, bufs, &pc, (R + 127u) / 128u, (T + 127u) / 128u, 1);
+                pk_vk_buf_download(c, ogot, &bo, (size_t)T * os * 4, 0);
+                snprintf(name, sizeof name, "gemm_q8_t2_xmx R=%u K=%u T=%u os=%u f=%u", R, K, T, os, flags);
+                if ((flags & 28u) != 0u)
+                    check_close(name, ogot, oref, (size_t)T * os, 1e-4f, 1e-4f);
+                else
+                    check_exact(name, ogot, oref, (size_t)T * os * 4);
+            }
 
             pk_vk_buf_free(c, &bw); pk_vk_buf_free(c, &bf); pk_vk_buf_free(c, &baq);
             pk_vk_buf_free(c, &bad); pk_vk_buf_free(c, &bo);
@@ -858,6 +882,7 @@ static void test_rel_attn(vk_runner *r) {
         { 17, 8, 128 },
         { 45, 8, 128 },
         { 33, 8, 128 }, /* one key in the last tile */
+        { 73, 8, 128 }, /* multi-tile query + key window shift */
     };
     for (size_t ci = 0; ci < sizeof cases / sizeof cases[0]; ci++) {
         uint32_t T = cases[ci].T, H = cases[ci].H, dk = cases[ci].dk, D = H * dk, R = 2 * T - 1;
@@ -913,6 +938,31 @@ static void test_rel_attn(vk_runner *r) {
         char name[96];
         snprintf(name, sizeof name, "rel_attn T=%u H=%u dk=%u", T, H, dk);
         check_close(name, ogot, oref, (size_t)T * D, 2e-5f, 2e-5f);
+
+        if (dk == 128u && c->pipes.rel_attn_wmma.pipe) {
+            pk_vk_buf bau, bad;
+            pk_vk_buf_alloc(c, &bau, (size_t)T * D, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            pk_vk_buf_alloc(c, &bad, (size_t)T * (D / 32u) * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            VkBuffer wbufs[8] = { bq.buf, bk.buf, bv.buf, bp.buf, bbuv.buf, bo.buf, bau.buf, bad.buf };
+            pk_vk_pc_relattn_wmma wpc = { T, D, H, dk, 0, D, scale, T, 0, 0, 0, 0u };
+            const uint32_t bq = c->pipes.rel_attn_bq ? c->pipes.rel_attn_bq : 64u;
+            run_one(r, &c->pipes.rel_attn_wmma, 8, wbufs, &wpc, H, (T + bq - 1u) / bq, 1);
+            pk_vk_buf_download(c, ogot, &bo, (size_t)T * D * 4, 0);
+            snprintf(name, sizeof name, "rel_attn_wmma f32 T=%u H=%u", T, H);
+            check_close(name, ogot, oref, (size_t)T * D, 2e-3f, 2e-3f);
+
+            wpc.flags = 1u;
+            run_one(r, &c->pipes.rel_attn_wmma, 8, wbufs, &wpc, H, (T + bq - 1u) / bq, 1);
+            int8_t *qu = xmalloc((size_t)T * D);
+            float  *qd = xmalloc((size_t)T * (D / 32u) * 4u);
+            pk_vk_buf_download(c, qu, &bau, (size_t)T * D, 0);
+            pk_vk_buf_download(c, qd, &bad, (size_t)T * (D / 32u) * 4u, 0);
+            for (size_t i = 0; i < (size_t)T * D; i++) ogot[i] = (float)qu[i] * qd[i / 32u];
+            snprintf(name, sizeof name, "rel_attn_wmma q8 T=%u H=%u", T, H);
+            check_close(name, ogot, oref, (size_t)T * D, 2e-2f, 2e-2f);
+            free(qu); free(qd);
+            pk_vk_buf_free(c, &bau); pk_vk_buf_free(c, &bad);
+        }
 
         pk_vk_buf_free(c, &bq); pk_vk_buf_free(c, &bk); pk_vk_buf_free(c, &bv);
         pk_vk_buf_free(c, &bp); pk_vk_buf_free(c, &bbuv); pk_vk_buf_free(c, &bo);
@@ -978,6 +1028,29 @@ static void test_rel_attn(vk_runner *r) {
         run_one(r, &c->pipes.rel_attn, 6, bufs, &pc, H, (Ts_max + 31u) / 32u, B);
         pk_vk_buf_download(c, ogot, &bo, tot * D * 4, 0);
         check_close("rel_attn batch B=3 H=8 dk=128", ogot, oref, tot * D, 2e-5f, 2e-5f);
+
+        if (c->pipes.rel_attn_wmma.pipe) {
+            pk_vk_buf bau, bad;
+            pk_vk_buf_alloc(c, &bau, tot * D, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            pk_vk_buf_alloc(c, &bad, tot * (D / 32u) * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            VkBuffer wbufs[8] = { bq.buf, bk.buf, bv.buf, bp.buf, bbuv.buf, bo.buf, bau.buf, bad.buf };
+            pk_vk_pc_relattn_wmma wpc = { Ts_max, D, H, dk, 0, D, scale, Ts[0], Ts[1], Ts[2], Ts[3], 0u };
+            const uint32_t bq = c->pipes.rel_attn_bq ? c->pipes.rel_attn_bq : 64u;
+            run_one(r, &c->pipes.rel_attn_wmma, 8, wbufs, &wpc, H, (Ts_max + bq - 1u) / bq, B);
+            pk_vk_buf_download(c, ogot, &bo, tot * D * 4, 0);
+            check_close("rel_attn_wmma f32 batch B=3", ogot, oref, tot * D, 2e-3f, 2e-3f);
+
+            wpc.flags = 1u;
+            run_one(r, &c->pipes.rel_attn_wmma, 8, wbufs, &wpc, H, (Ts_max + bq - 1u) / bq, B);
+            int8_t *qu = xmalloc(tot * D);
+            float  *qd = xmalloc(tot * (D / 32u) * 4u);
+            pk_vk_buf_download(c, qu, &bau, tot * D, 0);
+            pk_vk_buf_download(c, qd, &bad, tot * (D / 32u) * 4u, 0);
+            for (size_t i = 0; i < tot * D; i++) ogot[i] = (float)qu[i] * qd[i / 32u];
+            check_close("rel_attn_wmma q8 batch B=3", ogot, oref, tot * D, 2e-2f, 2e-2f);
+            free(qu); free(qd);
+            pk_vk_buf_free(c, &bau); pk_vk_buf_free(c, &bad);
+        }
 
         pk_vk_buf_free(c, &bq); pk_vk_buf_free(c, &bk); pk_vk_buf_free(c, &bv);
         pk_vk_buf_free(c, &bp); pk_vk_buf_free(c, &bbuv); pk_vk_buf_free(c, &bo);
@@ -1313,10 +1386,209 @@ static void test_cohere_attn(vk_runner *r) {
         snprintf(name, sizeof name, "cohere_attn B=%u H=%u dk=%u sc=%.0f", B, H, dk, qk_sc);
         check_close(name, ogot, oref, tot * D, 2e-5f, 2e-5f);
 
+        const pk_vk_pipe *cw = (dk == 96u)  ? &c->pipes.cohere_attn_wmma96
+                             : (dk == 160u) ? &c->pipes.cohere_attn_wmma160 : NULL;
+        if (cw && cw->pipe) {
+            pk_vk_buf bau, bad;
+            pk_vk_buf_alloc(c, &bau, tot * D, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            pk_vk_buf_alloc(c, &bad, tot * (D / 32u) * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            VkBuffer wbufs[6] = { bq.buf, bk.buf, bv.buf, bo.buf, bau.buf, bad.buf };
+            pk_vk_pc_co_attn_wmma wpc = { Ts_max, D, H, dk, scale,
+                                          cases[ci].Ts[0], cases[ci].Ts[1], cases[ci].Ts[2], cases[ci].Ts[3], 0u };
+            run_one(r, cw, 6, wbufs, &wpc, H, (Ts_max + 63u) / 64u, B);
+            pk_vk_buf_download(c, ogot, &bo, tot * D * 4, 0);
+            snprintf(name, sizeof name, "cohere_attn_wmma f32 B=%u dk=%u", B, dk);
+            check_close(name, ogot, oref, tot * D, 2e-3f, 2e-3f);
+
+            wpc.flags = 1u;
+            run_one(r, cw, 6, wbufs, &wpc, H, (Ts_max + 63u) / 64u, B);
+            int8_t *qu = xmalloc(tot * D);
+            float  *qd = xmalloc(tot * (D / 32u) * 4u);
+            pk_vk_buf_download(c, qu, &bau, tot * D, 0);
+            pk_vk_buf_download(c, qd, &bad, tot * (D / 32u) * 4u, 0);
+            for (size_t i = 0; i < tot * D; i++) ogot[i] = (float)qu[i] * qd[i / 32u];
+            snprintf(name, sizeof name, "cohere_attn_wmma q8 B=%u dk=%u", B, dk);
+            check_close(name, ogot, oref, tot * D, 2e-2f, 2e-2f);
+            free(qu); free(qd);
+            pk_vk_buf_free(c, &bau); pk_vk_buf_free(c, &bad);
+        }
+
         pk_vk_buf_free(c, &bq); pk_vk_buf_free(c, &bk); pk_vk_buf_free(c, &bv);
         pk_vk_buf_free(c, &bp); pk_vk_buf_free(c, &bc); pk_vk_buf_free(c, &bs); pk_vk_buf_free(c, &bo);
         free(Q); free(K); free(V); free(Qs); free(Ks); free(Qref); free(Kref);
         free(Qgot); free(Kgot); free(qkn); free(cosr); free(sinr); free(oref); free(ogot); free(sc);
+    }
+}
+
+static void test_qwen_dec_ops(vk_runner *r) {
+    pk_vk_ctx *c = r->c;
+    if (c->pipes.qw_prefill_attn.pipe) {
+        const uint32_t T = 73u, QH = 4u, KH = 2u, HD = 128u, Q = QH * HD, KV = KH * HD;
+        const float scale = 1.0f / sqrtf((float)HD);
+        float *Qf = xmalloc((size_t)T * Q * 4u);
+        float *Kf = xmalloc((size_t)T * KV * 4u);
+        float *Vf = xmalloc((size_t)T * KV * 4u);
+        float *oref = xmalloc((size_t)T * Q * 4u);
+        float *ogot = xmalloc((size_t)T * Q * 4u);
+        float *sc = xmalloc((size_t)T * 4u);
+        for (size_t i = 0; i < (size_t)T * Q; i++) Qf[i] = frand(1.0f);
+        for (size_t i = 0; i < (size_t)T * KV; i++) { Kf[i] = frand(1.0f); Vf[i] = frand(1.0f); }
+        for (uint32_t h = 0; h < QH; h++) {
+            uint32_t kh = h / (QH / KH);
+            for (uint32_t i = 0; i < T; i++) {
+                for (uint32_t j = 0; j <= i; j++) {
+                    double s = 0.0;
+                    for (uint32_t d = 0; d < HD; d++)
+                        s += (double)Qf[(size_t)i * Q + h * HD + d] * Kf[(size_t)j * KV + kh * HD + d];
+                    sc[j] = (float)s;
+                }
+                kr->softmax(sc, i + 1u, scale);
+                for (uint32_t d = 0; d < HD; d++) {
+                    double acc = 0.0;
+                    for (uint32_t j = 0; j <= i; j++) acc += (double)sc[j] * Vf[(size_t)j * KV + kh * HD + d];
+                    oref[(size_t)i * Q + h * HD + d] = (float)acc;
+                }
+            }
+        }
+        pk_vk_buf bq, bk, bv, bau, bad;
+        pk_vk_buf_alloc(c, &bq,  (size_t)T * Q * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bk,  (size_t)T * KV * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bv,  (size_t)T * KV * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bau, (size_t)T * Q, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bad, (size_t)T * (Q / 32u) * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_upload(c, &bq, Qf, (size_t)T * Q * 4u, 0);
+        pk_vk_buf_upload(c, &bk, Kf, (size_t)T * KV * 4u, 0);
+        pk_vk_buf_upload(c, &bv, Vf, (size_t)T * KV * 4u, 0);
+
+        VkBuffer bufs[5] = { bq.buf, bk.buf, bv.buf, bau.buf, bad.buf };
+        pk_vk_pc_pf_attn pc = { T, QH, KH, scale };
+        int8_t *qu = xmalloc((size_t)T * Q);
+        float  *qd = xmalloc((size_t)T * (Q / 32u) * 4u);
+
+        run_one(r, &c->pipes.qw_prefill_attn, 5, bufs, &pc, QH, (T + 31u) / 32u, 1);
+        pk_vk_buf_download(c, qu, &bau, (size_t)T * Q, 0);
+        pk_vk_buf_download(c, qd, &bad, (size_t)T * (Q / 32u) * 4u, 0);
+        for (size_t i = 0; i < (size_t)T * Q; i++) ogot[i] = (float)qu[i] * qd[i / 32u];
+        check_close("qw_prefill_attn T=73", ogot, oref, (size_t)T * Q, 2e-2f, 2e-2f);
+
+        if (c->pipes.qw_prefill_attn_wmma.pipe) {
+            run_one(r, &c->pipes.qw_prefill_attn_wmma, 5, bufs, &pc, QH, (T + 31u) / 32u, 1);
+            pk_vk_buf_download(c, qu, &bau, (size_t)T * Q, 0);
+            pk_vk_buf_download(c, qd, &bad, (size_t)T * (Q / 32u) * 4u, 0);
+            for (size_t i = 0; i < (size_t)T * Q; i++) ogot[i] = (float)qu[i] * qd[i / 32u];
+            check_close("qw_prefill_attn_wmma T=73", ogot, oref, (size_t)T * Q, 2e-2f, 2e-2f);
+        }
+
+        free(qu); free(qd); free(Qf); free(Kf); free(Vf); free(oref); free(ogot); free(sc);
+        pk_vk_buf_free(c, &bq); pk_vk_buf_free(c, &bk); pk_vk_buf_free(c, &bv);
+        pk_vk_buf_free(c, &bau); pk_vk_buf_free(c, &bad);
+    }
+
+    if (c->pipes.qw_enc_attn.pipe) {
+        const uint32_t A = 137u, H = 4u, HD = 64u, D = H * HD, W = 100u;
+        const float scale = 1.0f / sqrtf((float)HD);
+        float *QKV = xmalloc((size_t)A * 3u * D * 4u);
+        float *oref = xmalloc((size_t)A * D * 4u), *ogot = xmalloc((size_t)A * D * 4u);
+        float *sc = xmalloc((size_t)W * 4u);
+        for (size_t i = 0; i < (size_t)A * 3u * D; i++) QKV[i] = frand(1.0f);
+        for (uint32_t ws = 0; ws < A; ws += W) {
+            uint32_t we = (ws + W < A) ? (ws + W) : A;
+            uint32_t wn = we - ws;
+            for (uint32_t h = 0; h < H; h++) {
+                for (uint32_t i = 0; i < wn; i++) {
+                    for (uint32_t j = 0; j < wn; j++) {
+                        double s = 0.0;
+                        for (uint32_t d = 0; d < HD; d++)
+                            s += (double)QKV[(size_t)(ws + i) * 3u * D + h * HD + d]
+                               * QKV[(size_t)(ws + j) * 3u * D + D + h * HD + d];
+                        sc[j] = (float)s;
+                    }
+                    kr->softmax(sc, wn, scale);
+                    for (uint32_t d = 0; d < HD; d++) {
+                        double acc = 0.0;
+                        for (uint32_t j = 0; j < wn; j++)
+                            acc += (double)sc[j] * QKV[(size_t)(ws + j) * 3u * D + 2u * D + h * HD + d];
+                        oref[(size_t)(ws + i) * D + h * HD + d] = (float)acc;
+                    }
+                }
+            }
+        }
+        pk_vk_buf bqkv, bau, bad;
+        pk_vk_buf_alloc(c, &bqkv, (size_t)A * 3u * D * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bau,  (size_t)A * D, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bad,  (size_t)A * (D / 32u) * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_upload(c, &bqkv, QKV, (size_t)A * 3u * D * 4u, 0);
+        VkBuffer bufs[3] = { bqkv.buf, bau.buf, bad.buf };
+        pk_vk_pc_qw_enc_attn pc = { A, D, W, scale };
+        int8_t *qu = xmalloc((size_t)A * D);
+        float  *qd = xmalloc((size_t)A * (D / 32u) * 4u);
+
+        run_one(r, &c->pipes.qw_enc_attn, 3, bufs, &pc, H, (W + 31u) / 32u, (A + W - 1u) / W);
+        pk_vk_buf_download(c, qu, &bau, (size_t)A * D, 0);
+        pk_vk_buf_download(c, qd, &bad, (size_t)A * (D / 32u) * 4u, 0);
+        for (size_t i = 0; i < (size_t)A * D; i++) ogot[i] = (float)qu[i] * qd[i / 32u];
+        check_close("qw_enc_attn A=137 W=100", ogot, oref, (size_t)A * D, 2e-2f, 2e-2f);
+
+        if (c->pipes.qw_enc_attn_xmx.pipe) {
+            run_one(r, &c->pipes.qw_enc_attn_xmx, 3, bufs, &pc, H, (W + 31u) / 32u, (A + W - 1u) / W);
+            pk_vk_buf_download(c, qu, &bau, (size_t)A * D, 0);
+            pk_vk_buf_download(c, qd, &bad, (size_t)A * (D / 32u) * 4u, 0);
+            for (size_t i = 0; i < (size_t)A * D; i++) ogot[i] = (float)qu[i] * qd[i / 32u];
+            check_close("qw_enc_attn_xmx A=137 W=100", ogot, oref, (size_t)A * D, 2e-2f, 2e-2f);
+        }
+
+        free(qu); free(qd); free(QKV); free(oref); free(ogot); free(sc);
+        pk_vk_buf_free(c, &bqkv); pk_vk_buf_free(c, &bau); pk_vk_buf_free(c, &bad);
+    }
+
+    if (c->pipes.dec_util.pipe) {
+        const uint32_t N = 5u, V = 50003u, stride = 50016u, S = 16u;
+        float *logits = xmalloc((size_t)N * stride * 4u);
+        uint32_t ref[5], got0[5], got34[5];
+        for (uint32_t t = 0; t < N; t++) {
+            float best = -1e38f; uint32_t bi = 0;
+            for (uint32_t i = 0; i < V; i++) {
+                float v = frand(5.0f);
+                logits[(size_t)t * stride + i] = v;
+                if (i == 0 || v > best) { best = v; bi = i; }
+            }
+            /* Force exact tie across split boundary on token 2 to verify lowest-index rule */
+            if (t == 2u) {
+                logits[(size_t)t * stride + 1234u]  = 9.5f;
+                logits[(size_t)t * stride + 35000u] = 9.5f;
+                bi = 1234u;
+            }
+            ref[t] = bi;
+        }
+        pk_vk_buf bsrc, bidx, bdst, bout;
+        pk_vk_buf_alloc(c, &bsrc, (size_t)N * stride * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bidx, 64u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bdst, (size_t)N * S * 2u * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bout, (size_t)N * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_upload(c, &bsrc, logits, (size_t)N * stride * 4u, 0);
+        VkBuffer bufs[4] = { bsrc.buf, bidx.buf, bdst.buf, bout.buf };
+
+        pk_vk_pc_dec_util pc0 = { 0u, N, stride, V, 0u, 0u };
+        run_one(r, &c->pipes.dec_util, 4, bufs, &pc0, N, 1, 1);
+        pk_vk_buf_download(c, got0, &bout, sizeof got0, 0);
+
+        pk_vk_pc_dec_util pc3 = { 3u, N, stride, V, S, 0u };
+        run_one(r, &c->pipes.dec_util, 4, bufs, &pc3, S, N, 1);
+        pk_vk_pc_dec_util pc4 = { 4u, N, S, 0u, 0u, 0u };
+        run_one(r, &c->pipes.dec_util, 4, bufs, &pc4, N, 1, 1);
+        pk_vk_buf_download(c, got34, &bout, sizeof got34, 0);
+
+        g_cases++;
+        int bad = 0;
+        for (uint32_t t = 0; t < N; t++)
+            if (got0[t] != ref[t] || got34[t] != ref[t]) bad++;
+        if (bad) {
+            g_fail++;
+            printf("FAIL dec_util split argmax: %d mismatches\n", bad);
+        }
+        free(logits);
+        pk_vk_buf_free(c, &bsrc); pk_vk_buf_free(c, &bidx);
+        pk_vk_buf_free(c, &bdst); pk_vk_buf_free(c, &bout);
     }
 }
 
@@ -1373,6 +1645,7 @@ int main(void) {
     test_diar_ops(&r);
     test_cohere_swiglu(&r);
     test_cohere_attn(&r);
+    test_qwen_dec_ops(&r);
     test_submit_done(&r);
 
     runner_free(&r);

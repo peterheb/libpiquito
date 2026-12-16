@@ -106,6 +106,13 @@ const ed_edition *ed_choose(const ed_model *m, const ed_device *d, int (*can_run
     return top ? top : cpu;
 }
 
+const ed_model *ed_aligner(const ed_model *catalog, int n, const ed_model *m) {
+    for (int i = 0; m->word_times_from && i < n; i++)
+        if (catalog[i].task == ED_ALIGN && !strcmp(catalog[i].name, m->word_times_from))
+            return &catalog[i];
+    return NULL;
+}
+
 const ed_measured *ed_row(const ed_model *m, const char *language) {
     for (int i = 0; i < m->n_measured; i++)
         if (!strcmp(m->measured[i].language, language))

@@ -1,0 +1,251 @@
+#version 450
+
+/* Qwen3 audio encoder front-end & positional ops (all 4 modes in 1 shader):
+ *   mode == 0 (qw_conv0_gelu_q8):
+ *     Batched 2D 3x3 stride-2 pad-1 conv (Cin=1 -> C, C % 32 == 0) + bias + GELU + fused PK_Q8.
+ *     Reads InF[in_off + bi*Ti*Fi ..], Params[w_off / b_off], writes OutU, OutD.
+ *     Dispatch: (C / 32, Fo, B * ((To + 3) / 4)), Block: (32, 1, 1).
+ *   mode == 1 (qw_im2col_copy_q8):
+ *     Batched 2D 3x3 stride-2 pad-1 im2col over pre-quantized PK_Q8 InU/InD -> OutU/OutD.
+ *     Dispatch: (9 * ((nb_c + 15) / 16), Fo, B * To), Block: (128, 1, 1).
+ *   mode == 2 (qw_im2col_q8):
+ *     Fused batched 2D 3x3 stride-2 pad-1 im2col + PK_Q8 (qb=32) quantize on InF -> OutU/OutD.
+ *     Dispatch: (9 * ((nb_c + 15) / 16), Fo, B * To), Block: (128, 1, 1).
+ *   mode == 3 (qw_enc_add_pos):
+ *     In-place chunk-periodic sinusoidal positional embedding add:
+ *       OutF[t * D + d] += Params[w_off + (t % T3) * D + d]
+ *     Dispatch: (A, 1, 1), Block: (128, 1, 1).
+ */
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer BufInF   { float InF[];   };
+layout(set = 0, binding = 1) readonly  buffer BufInU   { uint  InU[];   };
+layout(set = 0, binding = 2) readonly  buffer BufInD   { float InD[];   };
+layout(set = 0, binding = 3) readonly  buffer BufParam { float Params[];};
+layout(set = 0, binding = 4)           buffer BufOutU  { uint  OutU[];  };
+layout(set = 0, binding = 5)           buffer BufOutD  { float OutD[];  };
+layout(set = 0, binding = 6)           buffer BufOutF  { float OutF[];  };
+
+layout(push_constant) uniform PC {
+    uint mode;
+    uint B;      /* mode 0..2: batch; mode 3: A */
+    uint Ti;     /* mode 0..2: Ti;    mode 3: D */
+    uint Fi;     /* mode 0..2: Fi;    mode 3: T3 */
+    uint C;      /* mode 0..2: C */
+    uint in_off; /* mode 0: float offset into InF */
+    uint w_off;  /* mode 0: conv0_w;  mode 3: enc_pos */
+    uint b_off;  /* mode 0: conv0_b */
+};
+
+shared float s_red[128];
+shared uint  s_q[128];
+
+float exact_div127(float amax) {
+    uint u   = floatBitsToUint(amax);
+    uint exp = (u >> 23u) & 0xFFu;
+    if (exp <= 7u) return amax / 127.0;
+    uint sig = (u & 0x7FFFFFu) | 0x800000u;
+    uint num = sig << 7u;
+    uint q   = num / 127u;
+    uint rem = num - q * 127u;
+    uint out_exp;
+    bool rup;
+    if (q >= 0x1000000u) {
+        uint rem2 = rem + (q & 1u) * 127u;
+        q >>= 1u;
+        out_exp = exp - 6u;
+        rup = (rem2 > 127u) || (rem2 == 127u && (q & 1u) != 0u);
+    } else {
+        out_exp = exp - 7u;
+        rup = (rem >= 64u);
+    }
+    if (rup) {
+        q += 1u;
+        if (q == 0x1000000u) { q = 0x800000u; out_exp += 1u; }
+    }
+    return uintBitsToFloat((out_exp << 23u) | (q & 0x7FFFFFu));
+}
+
+float gelu_erf(float x) {
+    float z = abs(x) * 0.7071067811865475;
+    float t = 1.0 / (1.0 + 0.3275911 * z);
+    float p = ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t
+                - 0.284496736) * t + 0.254829592) * t;
+    float e = 1.0 - p * exp(-z * z);
+    if (x < 0.0) e = -e;
+    return x * 0.5 * (1.0 + e);
+}
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+
+    if (mode == 3u) {
+        uint t  = gl_WorkGroupID.x;
+        uint A  = B;
+        uint D  = Ti;
+        uint T3 = Fi;
+        if (t >= A) return;
+        uint p_base = w_off + (t % T3) * D;
+        uint x_base = t * D;
+        for (uint d = tid; d < D; d += 128u)
+            OutF[x_base + d] = OutF[x_base + d] + Params[p_base + d];
+        return;
+    }
+
+    if (mode == 0u) {
+        /* 128 threads = 4 consecutive qb=32 channel blocks (128 channels per WG)!
+         * Dispatch: ((C + 127) / 128, Fo, B * ((To + 3) / 4)), Block: (128, 1, 1). */
+        uint nb_c  = C >> 5u;
+        uint c_blk = gl_WorkGroupID.x * 4u + (tid >> 5u);
+        uint lane  = tid & 31u;
+        uint c     = c_blk * 32u + lane;
+        uint f     = gl_WorkGroupID.y;
+        uint To    = (Ti + 1u) >> 1u;
+        uint Fo    = (Fi + 1u) >> 1u;
+        uint ntb   = (To + 3u) >> 2u;
+        uint bz    = gl_WorkGroupID.z;
+        uint bi    = bz / ntb;
+        uint t     = (bz - bi * ntb) * 4u;
+        bool ok    = (c_blk < nb_c) && (bi < B) && (f < Fo);
+
+        uint in_b  = in_off + bi * Ti * Fi;
+        uint wbase = w_off + c * 9u;
+        float acc[4] = float[4](0.0, 0.0, 0.0, 0.0);
+        if (ok) {
+            for (uint di = 0u; di < 3u; di++) {
+                for (uint dj = 0u; dj < 3u; dj++) {
+                    uint fi = 2u * f + dj - 1u;
+                    if (fi >= Fi) continue;
+                    float w = Params[wbase + 3u * di + dj];
+                    for (uint u = 0u; u < 4u; u++) {
+                        uint ti = 2u * (t + u) + di - 1u;
+                        if (ti < Ti)
+                            acc[u] = fma(w, InF[in_b + ti * Fi + fi], acc[u]);
+                    }
+                }
+            }
+        }
+
+        float bias     = ok ? Params[b_off + c] : 0.0;
+        float min_amax = uintBitsToFloat(0x03000000u);
+        uint  b0       = tid & ~31u;
+        for (uint u = 0u; u < 4u; u++) {
+            float v = (ok && (t + u < To)) ? gelu_erf(acc[u] + bias) : 0.0;
+            bool bad_v = isnan(v) || isinf(v);
+            s_red[tid] = bad_v ? -1.0 : abs(v);
+            barrier();
+            float amax = 0.0;
+            bool bad = false;
+            for (uint k = 0u; k < 32u; k++) {
+                float mk = s_red[b0 + k];
+                if (mk < 0.0) bad = true;
+                else amax = max(amax, mk);
+            }
+            int qv = 0;
+            float dv = 0.0;
+            if (!bad && amax >= min_amax) {
+                dv = exact_div127(amax);
+                precise float id = 127.0 / amax;
+                qv = clamp(int(roundEven(v * id)), -127, 127);
+            }
+            s_q[tid] = uint(qv) & 0xFFu;
+            barrier();
+            if (ok && (t + u < To)) {
+                uint g_blk = (((bi * To + (t + u)) * Fo + f) * nb_c) + c_blk;
+                if ((lane & 3u) == 0u) {
+                    uint i = b0 + lane;
+                    OutU[g_blk * 8u + (lane >> 2u)] =
+                        s_q[i] | (s_q[i + 1u] << 8u) | (s_q[i + 2u] << 16u) | (s_q[i + 3u] << 24u);
+                }
+                if (lane == 0u)
+                    OutD[g_blk] = dv;
+            }
+            barrier();
+        }
+        return;
+    }
+
+    /* mode == 1 (im2col_copy_q8) or mode == 2 (im2col_q8) */
+    uint nb_c   = C >> 5u;
+    uint cgx    = (nb_c + 15u) >> 4u;
+    uint bx     = gl_WorkGroupID.x;
+    uint tap    = bx / cgx;
+    uint c_tile = bx - tap * cgx;
+    uint c_blk  = c_tile * 16u + (tid >> 3u);
+    uint lane8  = tid & 7u;
+    bool valid  = (c_blk < nb_c);
+
+    uint To = (Ti + 1u) >> 1u;
+    uint Fo = (Fi + 1u) >> 1u;
+    uint f  = gl_WorkGroupID.y;
+    uint bz = gl_WorkGroupID.z;
+    uint bi = bz / To;
+    uint t  = bz - bi * To;
+    if (bi >= B || f >= Fo || tap >= 9u) return;
+
+    uint row   = bz * Fo + f;
+    uint d_blk = row * (9u * nb_c) + tap * nb_c + c_blk;
+    uint dt    = tap / 3u;
+    uint df    = tap - dt * 3u;
+    uint ti    = 2u * t + dt - 1u;
+    uint fi    = 2u * f + df - 1u;
+
+    if (ti >= Ti || fi >= Fi) {
+        if (valid) {
+            OutU[d_blk * 8u + lane8] = 0u;
+            if (lane8 == 0u) OutD[d_blk] = 0.0;
+        }
+        return;
+    }
+
+    if (mode == 1u) {
+        if (!valid) return;
+        uint s_blk = (((bi * Ti + ti) * Fi + fi) * nb_c) + c_blk;
+        OutU[d_blk * 8u + lane8] = InU[s_blk * 8u + lane8];
+        if (lane8 == 0u) OutD[d_blk] = InD[s_blk];
+        return;
+    }
+
+    /* mode == 2u: fused im2col + PK_Q8 qb=32 quantize (8 threads per 32-elem block) */
+    float v0 = 0.0, v1 = 0.0, v2 = 0.0, v3 = 0.0;
+    float m4 = 0.0;
+    if (valid) {
+        uint idx = (((bi * Ti + ti) * Fi + fi) * C) + (c_blk * 32u + lane8 * 4u);
+        v0 = InF[idx + 0u];
+        v1 = InF[idx + 1u];
+        v2 = InF[idx + 2u];
+        v3 = InF[idx + 3u];
+        if (isnan(v0) || isnan(v1) || isnan(v2) || isnan(v3)
+            || isinf(v0) || isinf(v1) || isinf(v2) || isinf(v3))
+            m4 = -1.0;
+        else
+            m4 = max(max(abs(v0), abs(v1)), max(abs(v2), abs(v3)));
+    }
+    s_red[tid] = m4;
+    barrier();
+    if (!valid) return;
+
+    uint g0 = tid & ~7u;
+    float amax = 0.0;
+    bool bad = false;
+    for (uint k = 0u; k < 8u; k++) {
+        float mk = s_red[g0 + k];
+        if (mk < 0.0) bad = true;
+        else amax = max(amax, mk);
+    }
+    float min_amax = uintBitsToFloat(0x03000000u);
+    if (bad || amax < min_amax) {
+        if (lane8 == 0u) OutD[d_blk] = 0.0;
+        OutU[d_blk * 8u + lane8] = 0u;
+    } else {
+        if (lane8 == 0u) OutD[d_blk] = exact_div127(amax);
+        precise float id = 127.0 / amax;
+        int q0 = clamp(int(roundEven(v0 * id)), -127, 127);
+        int q1 = clamp(int(roundEven(v1 * id)), -127, 127);
+        int q2 = clamp(int(roundEven(v2 * id)), -127, 127);
+        int q3 = clamp(int(roundEven(v3 * id)), -127, 127);
+        OutU[d_blk * 8u + lane8] =
+            (uint(q0) & 0xFFu) | ((uint(q1) & 0xFFu) << 8u)
+            | ((uint(q2) & 0xFFu) << 16u) | ((uint(q3) & 0xFFu) << 24u);
+    }
+}

@@ -15,9 +15,9 @@ VERSION = 1
 ALIGN = 64
 NAME, KEY = 48, 32
 QR, QG = 16, 4  # a q8 panel's rows, a group's inputs
-F32, Q8, I32, BF16 = 0, 1, 2, 3
-TYPE_NAMES = {F32: "f32", Q8: "q8", I32: "i32", BF16: "bf16"}
-TYPE_BYTES = {F32: 4, Q8: 1, I32: 4, BF16: 2}
+F32, Q8, I32, BF16, U32 = 0, 1, 2, 3, 4
+TYPE_NAMES = {F32: "f32", Q8: "q8", I32: "i32", BF16: "bf16", U32: "u32"}
+TYPE_BYTES = {F32: 4, Q8: 1, I32: 4, BF16: 2, U32: 4}
 PARAM_U32, PARAM_I32, PARAM_F32 = 0, 1, 2
 
 HEADER = struct.Struct("<II32s64sII8Q32s48s")
@@ -94,9 +94,12 @@ def read_vocab(blob):
     off = np.frombuffer(blob, np.uint32, n + 1, 4)
     types = list(blob[4 + 4 * (n + 1) : 4 + 4 * (n + 1) + n])
     t0 = 4 + 4 * (n + 1) + n
+    # a byte piece stays bytes; a Qwen piece is raw bytes too, not always
+    # UTF-8 alone (core/pkf.h), and reads as text with its odd bytes escaped
     pieces = [blob[t0 + off[i] : t0 + off[i + 1]] for i in range(n)]
     pieces = [
-        p if t == 6 else p.decode("utf-8") for p, t in zip(pieces, types)
+        p if t == 6 else p.decode("utf-8", "surrogateescape")
+        for p, t in zip(pieces, types)
     ]  # a byte piece stays bytes
     p0 = t0 + int(off[n])
     np_ = struct.unpack_from("<I", blob, p0)[0]
@@ -280,7 +283,13 @@ class File:
 
     def raw(self, name):
         typ, ndim, (d0, d1), off, nbytes = self.descs[name]
-        dt = {F32: np.float32, Q8: np.int8, I32: np.int32, BF16: np.uint16}[typ]
+        dt = {
+            F32: np.float32,
+            Q8: np.int8,
+            I32: np.int32,
+            BF16: np.uint16,
+            U32: np.uint32,
+        }[typ]
         a = np.frombuffer(self.buf, dt, d0 * d1, off).reshape(d0, d1)
         return a if ndim == 2 else a.reshape(d0)
 

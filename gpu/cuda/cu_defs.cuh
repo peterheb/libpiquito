@@ -16,6 +16,7 @@
 #define __device__ __attribute__((device))
 #define __shared__ __attribute__((shared))
 
+typedef unsigned short     u16;
 typedef unsigned int       u32;
 typedef int                i32;
 typedef unsigned long long u64;
@@ -118,6 +119,27 @@ static __device__ inline double rint_f64(double a) {
     double r;
     asm("cvt.rni.f64.f64 %0, %1;" : "=d"(r) : "d"(a));
     return r;
+}
+
+static __device__ inline u16 f32_to_f16(float x) {
+    u16 h;
+    asm("cvt.rn.f16.f32 %0, %1;" : "=h"(h) : "f"(x));
+    return h;
+}
+
+static __device__ inline float f16_to_f32(u16 h) {
+    float x;
+    asm("cvt.f32.f16 %0, %1;" : "=f"(x) : "h"(h));
+    return x;
+}
+
+static __device__ inline u32 pack_f16x2(float lo, float hi) {
+    return (u32)f32_to_f16(lo) | ((u32)f32_to_f16(hi) << 16u);
+}
+
+static __device__ inline void f16x2_to_f32x2(u32 p, float *lo, float *hi) {
+    *lo = f16_to_f32((u16)(p & 0xFFFFu));
+    *hi = f16_to_f32((u16)(p >> 16u));
 }
 
 static __device__ inline i32 dp4a_s32(u32 a, u32 b, i32 c) {
@@ -341,6 +363,9 @@ static __device__ inline void cp_async_commit() {
 }
 static __device__ inline void cp_async_wait0() {
     asm volatile("cp.async.wait_group 0;" ::: "memory");
+}
+static __device__ inline void cp_async_wait1() {
+    asm volatile("cp.async.wait_group 1;" ::: "memory");
 }
 static __device__ inline u32 cvt_tf32(float x) {
     u32 r;

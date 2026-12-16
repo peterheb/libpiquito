@@ -54,6 +54,9 @@ int pk_os_remove(const char *path);
  * cgroup gives it, in CPUs: what -t defaults from. 1 when unknown. */
 int pk_os_cores(void);
 
+/* Physical memory of the machine in bytes, or 0 when unknown. */
+uint64_t pk_os_memory(void);
+
 /* Of those, the fastest kind's, where the cores are of two kinds (P and E,
  * big and LITTLE, performance and efficiency) and the OS says which: on
  * Linux the highest cpu_capacity, else cpufreq maximum, and those within

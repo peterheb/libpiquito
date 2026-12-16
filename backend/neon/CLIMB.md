@@ -2228,3 +2228,19 @@ core/piquito.h, its archive libpiquito.a, its converter
 tools/piquito-tools, and every environment variable's prefix `PIQUITO_`
 (PKTITO_KERNELS is PIQUITO_KERNELS). The records above keep the names they
 were written under.
+
+## 2026-12-08 - Qwen's threads on the M4 Pro (a measurement)
+
+backend/avx2/CLIMB.md, the same day, made pk_qwen_new's count a core of
+every kind but the slowest on a 12900HK's numbers and left the M4 Pro
+unmeasured. Qwen3-ASR 0.6B in pk_asr, `pktito-c bench --no-align
+tests/data/test.wav` (60 s), best of 5, neon-sme, the Mac in light use
+(load 1.7 to 2.3):
+
+| `-t`    | default (8)  | 12           | 10    | 8            | 6     |
+| ------- | ------------ | ------------ | ----- | ------------ | ----- |
+| seconds | 1.244, 1.238 | 1.955, 1.935 | 1.317 | 1.232, 1.281 | 1.326 |
+
+The eight performance cores are the best count and the rule's; a thread
+a core, as it was, is 57% slower here. The `--json` document is the
+9950X's bytes; make check-c and check-qwen pass on it.

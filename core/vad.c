@@ -137,6 +137,8 @@ static void context(float *ctx, const float *end) {
 }
 
 pk_vad *pk_vad_new(const pk_model *m) {
+    if (m->qwen && !m->qwen->has_vad)
+        return NULL;
     if (!m || !m->vad.wx)
         return NULL;
     pk_vad *v = calloc(1, sizeof *v);

@@ -22,7 +22,18 @@ import shutil
 import subprocess
 
 BUNDLES = [
-    ("sm80", "sm_80", ["enc_ops.cu", "enc_attn.cu", "cohere_dec.cu", "gemm_q8_mma.cu"]),
+    (
+        "sm80",
+        "sm_80",
+        [
+            "enc_ops.cu",
+            "enc_attn.cu",
+            "cohere_dec.cu",
+            "gemm_q8_mma.cu",
+            "qwen_dec.cu",
+            "qwen_enc.cu",
+        ],
+    ),
 ]
 
 
@@ -212,8 +223,14 @@ def compile_bundle(cuda_dir, arch, files):
             f"clang failed for {arch}:\n{p1.stderr.decode('utf-8', 'replace')}"
         )
 
+    clang_bin = shutil.which("clang") or "clang"
+    llc_bin = shutil.which("llc")
+    if not llc_bin:
+        cand = os.path.join(os.path.dirname(os.path.realpath(clang_bin)), "llc")
+        llc_bin = cand if os.path.exists(cand) else "llc"
+
     p2 = subprocess.run(
-        ["llc", "-march=nvptx64", f"-mcpu={arch}", "-mattr=+ptx70", "-o", "-"],
+        [llc_bin, "-march=nvptx64", f"-mcpu={arch}", "-mattr=+ptx70", "-o", "-"],
         input=p1.stdout,
         capture_output=True,
     )
