@@ -1164,8 +1164,18 @@ pk_vk_cohere *pk_vk_cohere_open(const pk_model *m, int mode, pk_gpu_info *info_o
         }
     }
 
-    int want_dec = (tier == PK_VK_TIER_2_Q8_DOT4X8 && c->has_dot4x8 && c->has_subg_shuffle && de > 0
-                    && we + de + headroom <= cap_vram);
+    /* Vulkan Cohere decoder serializes encode + decode on one queue instead of
+     * overlapping GPU encode with CPU decode. On compact unified iGPUs
+     * (< 4000 GMAC/s: Iris Xe, Intel Xe3 304, Radeon 680M/780M/880M) and on
+     * Nano's small 4-layer decoder on unified memory, overlapped CPU decoding
+     * beats the serialized Vulkan decoder (gpu/CLIMB.md, 2026-12-16). Enable
+     * it only on discrete GPUs (>= 2x CPU) or large unified APUs
+     * (>= 4000 GMAC/s) with heavy decoders (dec_layers > 4, i.e. Cohere 2B). */
+    int dec_fast = !c->is_unified
+        ? (c->info.cpu_gmac <= 0.0 || c->info.gpu_gmac >= c->info.cpu_gmac * 2.0)
+        : (c->info.gpu_gmac >= 4000.0 && m->co->dec_layers > 4u);
+    int want_dec = (dec_fast && tier == PK_VK_TIER_2_Q8_DOT4X8 && c->has_dot4x8 && c->has_subg_shuffle
+                    && de > 0 && we + de + headroom <= cap_vram);
     int pflags = PK_VK_PIPES_COHERE | (want_dec ? PK_VK_PIPES_DEC : 0);
     if (pk_vk_ensure_model_pipes(c, pflags, tier) != 0) {
         if (want_dec) {
@@ -1199,7 +1209,7 @@ pk_vk_cohere *pk_vk_cohere_open(const pk_model *m, int mode, pk_gpu_info *info_o
         tier = PK_VK_TIER_2_Q8_DOT4X8;
         snprintf(gi.tier, sizeof gi.tier, "%s", pk_vk_t2_label(c));
         gi.exact = c->exact_t2;
-        want_dec = (c->has_subg_shuffle && de > 0 && we + de + headroom <= cap_vram);
+        want_dec = (dec_fast && c->has_subg_shuffle && de > 0 && we + de + headroom <= cap_vram);
         if (pk_vk_ensure_model_pipes(c, PK_VK_PIPES_COHERE | (want_dec ? PK_VK_PIPES_DEC : 0), tier) == 0)
             cm = get_co_model(c, m, tier, want_dec);
         if (!cm && want_dec) {

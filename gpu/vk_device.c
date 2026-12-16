@@ -1221,7 +1221,13 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
      * others: 16-bit storage and float16 (gemm_w8a16_t1, _t3), the 4x8
      * integer dot product (gemm_q8_t2), the subgroup size the cooperative
      * matrices need, the matrices themselves, shaderInt8 (gemm_q8_t2_wmma),
-     * and the memory model their shaders compile to. */
+     * and the memory model their shaders compile to. That list is the
+     * capabilities the modules in shaders_spv.h declare, and the validation
+     * layer holds it to them: it reports a module whose capability has no
+     * feature enabled (gpu/CLIMB.md, 2026-12-12). The structs the driver
+     * filled above name everything it has, and handing those back turned all
+     * of it on (ray queries, descriptor indexing, the rest): legal, and a
+     * larger surface than this program has any use for. */
     int has_coop_any = cap.has_coop_f16 || cap.has_coop_i8;
     VkPhysicalDeviceCooperativeMatrixFeaturesKHR ecm = {0};
     ecm.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;

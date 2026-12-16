@@ -1456,8 +1456,18 @@ static int co_run_chunks_gpu(pk_cohere *c, const pk_audio *x, const pk_seg *segs
         return -2;
     /* Continuous batching on GPU benefits from a larger decoder slot pool on 2B
      * so incoming GPU batches don't wait for older slots to retire. With a GPU
-     * decoder, up to 16 slots fit easily in VRAM and amortize decoder weights. */
-    const int has_gpu_dec = c->gpu && pk_gpu_cohere_has_decoder(c->gpu);
+     * decoder, up to 16 slots fit easily in VRAM and amortize decoder weights.
+     * On unified Vulkan APUs (e.g. Strix Halo 2B), short clips (< 4 chunks)
+     * cannot fill a large decode batch and run faster overlapping GPU encode
+     * with CPU decode (gpu/CLIMB.md, 2026-12-16). */
+    int is_vk_unified = 0;
+    if (c->gpu) {
+        pk_gpu_info gi;
+        pk_cohere_gpu(c, &gi);
+        is_vk_unified = (!strcmp(gi.api, "vulkan") && strstr(gi.driver, "unified)") != NULL);
+    }
+    const int has_gpu_dec = c->gpu && pk_gpu_cohere_has_decoder(c->gpu)
+                            && (!is_vk_unified || n >= 4);
     if (!pk_env_int("PIQUITO_COHERE_BATCH", 0)) {
         int want_b = has_gpu_dec ? (n < CO_BATCH_MAX ? (int)n : CO_BATCH_MAX)
                                  : (c->w->dec_layers > 4 ? (n < 12 ? (int)n : 12) : B);

@@ -2370,3 +2370,60 @@ Ubuntu Linux kernel `7.0.0-30-generic`, **AMD Radeon 680M (`RADV REMBRANDT`)**,
     Ultra + Cohere Nano, 3/3 byte-identical auto-GPU `--json` on Parakeet Ultra,
     Cohere Nano, and Qwen 0.6B+FA; also verified simulated unlisted 680M on
     `orbot1` and simulated unlisted `GFX1151` on `evo1`).
+
+### Cohere Vulkan decoder gating & review findings (2026-12-16)
+
+Investigating the Cohere `--gpu` regression reported on Intel Iris Xe
+(`qwen-batch-review/REVIEW.md`) revealed a general pipeline-overlap rule rather
+than an Intel shader defect:
+
+- **Shader audit on Intel Iris Xe (`storage1`, Mesa 26.2.4 ANV, `INTEL_DEBUG=cs`):**
+  every Vulkan shader compiles cleanly with **0 spills:fills** (`dec_q8_gemm`,
+  `dec_q8_qkv`, `dec_q8_pair` all `SIMD16`, coalesced `untyped_read:x`,
+  hardware `dp4a`).
+- **Root cause (serialized queue vs GPU-encode/CPU-decode overlap):** putting
+  Cohere's decoder on Vulkan serializes encode and decode on the single Vulkan
+  queue (`wall = T_enc + T_gpu_dec`) and waits for `min_batch = B` before
+  stepping, whereas keeping the decoder on CPU overlaps GPU encoding with CPU
+  decoding (`wall = max(T_enc, T_cpu_dec)`). Across 7 machines, overlapped CPU
+  decoding beats the serialized Vulkan decoder on **every compact unified iGPU
+  (`< 4000 GMAC/s`)**, on **Cohere Nano's tiny 4-layer decoder even on Strix
+  Halo**, and on **short `< 4`-chunk clips of Cohere 2B on Strix Halo**, while
+  the Vulkan decoder wins on **discrete GPUs (`RTX A4000 T2`, +21–55%)** and
+  **multi-chunk Cohere 2B on Strix Halo (`ch01.wav`, 2.64 vs 2.88 s, +9%)**:
+
+| Machine (GPU / Driver)                                    | Model & Clip                            |        Vulkan Dec ON |    **CPU Overlapped (Fix)** |               Delta |
+| --------------------------------------------------------- | --------------------------------------- | -------------------: | --------------------------: | ------------------: |
+| **`storage1`** (Iris Xe ADL, ANV `1.4.354`)               | Nano `test.wav` / `ch01.wav`            |     0.637 s / 5.11 s |        **0.479 s / 4.21 s** |     **+33% / +21%** |
+|                                                           | 2B `test.wav` / `ch01.wav`              |    1.818 s / 16.24 s |       **1.591 s / 15.03 s** |      **+14% / +8%** |
+| **`surface8`** (Iris Xe TGL, Win11 `1.4.323`)             | Nano `test.wav` / 2B `test.wav`         |    0.558 s / 1.690 s |       **0.429 s / 1.438 s** |     **+30% / +18%** |
+| **`desktop-9bulfme`** (Core 3 304 Xe3, `0.49x` auto-CPU)  | Nano `test.wav` (`--gpu`)               |              1.729 s |                 **1.491 s** |            **+16%** |
+| **`vivobook`** (Radeon 880M, Win11 `1.4.359`, auto-GPU)   | Nano `test.wav` / `ch01.wav`            |     0.312 s / 2.63 s |        **0.273 s / 2.31 s** |     **+14% / +14%** |
+|                                                           | 2B `test.wav` / `ch01.wav`              |     0.943 s / 9.45 s |   **0.864 s / 9.02–9.89 s** |       **+9% / +5%** |
+| **`lenny`** (Radeon 780M, Win11 `1.4.359`, auto-GPU)      | Nano `ch01.wav`                         |               2.52 s |             **2.30–2.46 s** |            **+10%** |
+| **`orbot1`** (Radeon 680M, RADV `1.4.354`, auto-GPU)      | Nano `ch01.wav`                         |               3.47 s |                  **3.35 s** |             **+4%** |
+| **`evo1`** (Strix Halo 8060S, RADV `1.4.318`, auto-GPU)   | Nano `test.wav` / `ch01.wav`            |     0.122 s / 0.96 s | **0.114 s / 0.90 s (713x)** |       **+7% / +7%** |
+|                                                           | 2B `test.wav` (`n=2 < 4`)               |              0.334 s |        **0.290 s (206.9x)** |            **+15%** |
+|                                                           | 2B `ch01.wav` (`n=24 >= 4`, stays ON)   |  **2.64 s (242.5x)** |             2.88 s (222.1x) |         **GPU +9%** |
+| **`RTX A4000`** (discrete Vulkan T2, `PKTITO_GPU_CUDA=0`) | Nano `test.wav` / `ch01.wav` (stays ON) | **0.168 s / 1.51 s** |            0.261 s / 1.83 s | **GPU +55% / +21%** |
+|                                                           | 2B `test.wav` (stays ON)                |          **0.520 s** |                     0.653 s |        **GPU +26%** |
+
+- **Fix (`gpu/vk_cohere.c`, `core/cohere.c`):** enable the Vulkan Cohere decoder
+  only on discrete GPUs (`>= 2x` CPU) or large unified APUs
+  (`gpu_gmac >= 4000`) with heavy decoders (`dec_layers > 4`, i.e. Cohere 2B),
+  and on unified Vulkan APUs require `n >= 4` chunks before switching off
+  CPU-overlapped decode (leaving CUDA and discrete Vulkan unchanged). On
+  `storage1`, `ch01.wav` Nano CPU-diff lines also returned from 4 changed lines
+  back to base's 1 changed line (`diff -u` count `2`).
+- **NVIDIA Vulkan FP16 WMMA attention (`rel_attn_wmma`, `cohere_attn_wmma`)
+  distance vs CPU (`PKTITO_GPU_CUDA=0`):**
+  - **RTX 5090 (Blackwell, Win11 Vulkan `1.4.351`, `vkcheck` 157/157):**
+    Parakeet v2 `ch01.wav` `0.40 s (1,612.3x)` T1 (`2` diff lines / 110, same
+    on T2 `0.43 s`); Parakeet v3 `ch01.wav` `0.40 s (1,584.5x)` T1 (**`0` diff
+    lines / 114**, same on T2 `0.43 s`).
+  - **RTX A4000 (Ampere, Linux Vulkan `1.4.312`, `vkcheck` 157/157):**
+    Parakeet Ultra `ch01.wav` `1.22 s (525.6x)` (`3` diff lines / 114);
+    Cohere Nano `ch01.wav` `1.82 s (352.2x)` (`2` diff lines / 135);
+    Cohere 2B `ch01.wav` `3.96 s (161.9x)` (`5` diff lines / 118).
+- **Restored `open_physical_device()` feature comment (`gpu/vk_device.c`):**
+  restored the validation-layer explanation citing `gpu/CLIMB.md, 2026-12-12`.
