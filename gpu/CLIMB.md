@@ -2261,3 +2261,16 @@ driver + tighter thin-and-light TDP keep its 880M ~1.5x slower than `lenny`'s
   45 ms GEMM probe matched `lenny` (`2,139` vs `2,137 GMAC/s`), isolating the
   remaining ~1.4x sustained gap on `vivobook` to its older `1.3.302` OEM driver
   and thinner chassis TDP envelope rather than UMA alone.
+- **AMD Adrenalin 26.11.2 (`32.0.32029.2010`, Vulkan `1.4.359`, `2026-11-17`)
+  update on `vivobook` (keeping 4 GB UMA, identical `--cpu` anchor):**
+  `vkcheck.exe` passed **157/157 ok**; INT8 WMMA GEMM probe jumped **+81%**
+  (`2,139 -> 3,865 GMAC/s`, `1.6–1.9x` CPU, automatically adopting the
+  diarizer!), and every ASR workload jumped another **+20–45%** — overtaking
+  `lenny`'s 780M: `Parakeet v2` `test.wav` `0.317 -> 0.218 s` (**`274.8x`**,
+  **`1.83x` CPU**, **`2.49x` faster** than pre-WMMA `CLIMB.md` `0.542 s`),
+  `Cohere Nano` `test.wav` `0.432 -> 0.361 s` (encoder `0.210 -> 0.142 s`),
+  `Cohere 2B` `test.wav` `1.327 -> 1.055 s` (**`56.9x`**, **`1.43x` CPU**,
+  encoder `0.996 -> 0.714 s`), `Parakeet Ultra` `ch01.wav` `3.67 -> 2.55 s`
+  (**`251.6x`**, **`2.25x` CPU**), `Cohere Nano` `ch01.wav` `3.50 -> 2.77 s`
+  (**`231.6x`**, **`1.29x` CPU**), `Cohere 2B` `ch01.wav` `12.82 -> 10.95 s`
+  (**`58.5x`**, **`1.33x` CPU**).
