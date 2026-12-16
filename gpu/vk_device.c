@@ -1249,6 +1249,22 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
     c->dev_mem_flags = mp.memoryTypes[dev_mt].propertyFlags;
     c->host_mem_type = host_mt;
     c->host_mem_flags = mp.memoryTypes[host_mt].propertyFlags;
+    c->small_uma_mb = 0;
+    if (p10.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
+        && !(c->dev_mem_flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
+        uint64_t dev_local_max = 0, shared_max = 0;
+        for (uint32_t i = 0; i < mp.memoryHeapCount; i++) {
+            if (mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+                if (mp.memoryHeaps[i].size > dev_local_max)
+                    dev_local_max = mp.memoryHeaps[i].size;
+            } else if (mp.memoryHeaps[i].size > shared_max) {
+                shared_max = mp.memoryHeaps[i].size;
+            }
+        }
+        if (dev_local_max > 0 && dev_local_max <= ((uint64_t)512u << 20)
+            && shared_max >= ((uint64_t)4096u << 20))
+            c->small_uma_mb = (uint32_t)(dev_local_max >> 20);
+    }
     c->has_dot4x8 = has_dot;
     c->has_fp16 = has_fp16;
     c->has_coop_f16 = has_coop_f16;
@@ -1626,6 +1642,7 @@ static VkPhysicalDevice g_best_phys = NULL;
 static int              g_best_tier = PK_VK_TIER_NONE;
 static int              g_best_exact = 0;
 static int              g_best_wmma = 0;
+static uint32_t         g_small_uma_mb = 0;
 
 /* PIQUITO_GPU_TIER=1|2|3 and PIQUITO_GPU_DEV=N pin the tier and the device
  * for a measurement (core/env.c holds what each takes) */
@@ -1810,6 +1827,7 @@ static void run_probe_locked(void) {
     int      best_unified = 0;
     int      best_uflags = 0;
     int      best_verified = 0;
+    uint32_t best_small_uma = 0;
     char     best_name[128] = "";
     char     best_drv[64]   = "";
 
@@ -1891,6 +1909,7 @@ static void run_probe_locked(void) {
             if (g_ctx.is_unified && ud && ud->pref_tier == PK_VK_TIER_2_Q8_DOT4X8 && !pick_wmma)
                 best_uflags &= ~PK_VK_U_ASR;
             best_verified = pick_ver;
+            best_small_uma = g_ctx.small_uma_mb;
             snprintf(best_name, sizeof best_name, "%.127s", p10.deviceName);
             snprintf(best_drv, sizeof best_drv, "Vulkan %u.%u.%u (%s)",
                      VK_API_VERSION_MAJOR(p10.apiVersion),
@@ -1926,6 +1945,7 @@ static void run_probe_locked(void) {
     g_best_tier     = best_tier;
     g_best_exact    = best_exact;
     g_best_wmma     = best_wmma;
+    g_small_uma_mb  = best_small_uma;
     g_ctx.pinned_tier = want_tier;
 
     snprintf(info->api,    sizeof info->api,    "vulkan");
@@ -2048,6 +2068,20 @@ void pk_vk_probe(pk_gpu_info *out) {
     run_probe_locked();
     pk_vk_context_info(&g_ctx, &g_ctx.info, out);
     vk_unlock();
+}
+
+size_t pk_vk_note(char *buf, size_t cap) {
+    if (!buf || !cap) return 0;
+    buf[0] = '\0';
+    vk_lock();
+    uint32_t mb = g_probed ? g_small_uma_mb : 0u;
+    vk_unlock();
+    if (!mb) return 0;
+    int n = snprintf(buf, cap,
+                     "dedicated UMA VRAM is %u MB (using shared GART memory; "
+                     "raising UEFI UMA to 4 GB+ improves GPU speed)",
+                     (unsigned)mb);
+    return n > 0 ? (size_t)n : 0;
 }
 
 /* A new device where the last was lost, for the next model that opens. A

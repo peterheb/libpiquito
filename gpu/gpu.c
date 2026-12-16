@@ -224,6 +224,17 @@ void pk_gpu_probe(pk_gpu_info *out) {
 
 void pk_gpu_describe(pk_gpu_info *out) { pk_gpu_probe(out); }
 
+size_t pk_gpu_note(char *buf, size_t cap) {
+    if (!buf || !cap) return 0;
+    buf[0] = '\0';
+#ifdef PK_VULKAN
+    if (env_off(NULL)) return 0;
+    return pk_vk_note(buf, cap);
+#else
+    return 0;
+#endif
+}
+
 void pk_gpu_model_release(const pk_model *m) {
 #ifdef PK_CUDA
     pk_cu_enter();

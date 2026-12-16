@@ -216,6 +216,7 @@ typedef struct {
     uint32_t         dev_mem_flags;
     uint32_t         host_mem_type;
     uint32_t         host_mem_flags;
+    uint32_t         small_uma_mb; /* >0 if integrated GPU fell back from <=512 MB UMA to GART */
 
     int              has_dot4x8;
     int              has_fp16;
@@ -250,6 +251,7 @@ static inline const char *pk_vk_t2_label(const pk_vk_ctx *c) {
 }
 
 void       pk_vk_probe(pk_gpu_info *out);
+size_t     pk_vk_note(char *buf, size_t cap);
 int        pk_vk_context_info(const pk_vk_ctx *c, const pk_gpu_info *info, pk_gpu_info *out);
 pk_vk_ctx *pk_vk_acquire(int mode, pk_gpu_info *info_out);
 int        pk_vk_asr_never(pk_gpu_info *out);

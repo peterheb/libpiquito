@@ -37,6 +37,7 @@
 #include "qnn.h"
 #endif
 #include "editions.h"
+#include "gpu.h"
 #include "kernels.h"
 #include "os.h"
 #include "resample.h"
@@ -2392,6 +2393,11 @@ static int transcribe(const opts *o, pk_model *m, const pk_model *dm) {
         fprintf(stderr, "piquito-c: %.1f s of audio: transcribed in %.2f s with its VAD (%.1fx "
                 "real time)%s, %s, %d threads%s%s\n", audio_s, asr_s, asr_s > 0 ? audio_s / asr_s : 0.0, who,
                 pk_backend(), pk_asr_threads(a), (o->fast && !on_gpu && !npu_name) ? ", fast mode" : "", on);
+        if (on_gpu && !strcmp(gi.api, "vulkan")) {
+            char note[256];
+            if (pk_gpu_note(note, sizeof note))
+                fprintf(stderr, "piquito-c: note: %s\n", note);
+        }
         double qm, qe, qp, qg, qa;
         size_t qt;
         if (pk_asr_qwen_times(a, &qm, &qe, &qp, &qg, &qt, &qa))
@@ -2709,6 +2715,11 @@ static int bench(const opts *o, pk_model *m) {
     else if (pk_asr_gpu(a, &gi)) {
         on_gpu = 1;
         printf("gpu       %s (%s, %s; %s)\n", gi.device, gi.driver, gi.tier, gi.reason);
+        if (!strcmp(gi.api, "vulkan")) {
+            char note[256];
+            if (pk_gpu_note(note, sizeof note))
+                printf("note      %s\n", note);
+        }
     }
     if (o->fast && !on_gpu && !npu_name)
         printf("mode      fast: the encoder's activations in blocks of 64\n");
@@ -2759,8 +2770,14 @@ static int bench_diar(const opts *o, const pk_model *dm) {
     printf("model     %s\n", pk_model_name(dm));
     printf("backend   %s, %d threads\n", pk_backend(), pk_diar_threads(dz));
     pk_gpu_info gi;
-    if (pk_diar_gpu(dz, &gi))
+    if (pk_diar_gpu(dz, &gi)) {
         printf("gpu       %s (%s, %s; %s)\n", gi.device, gi.driver, gi.tier, gi.reason);
+        if (!strcmp(gi.api, "vulkan")) {
+            char note[256];
+            if (pk_gpu_note(note, sizeof note))
+                printf("note      %s\n", note);
+        }
+    }
     printf("compiler  %s\n", pk_compiler());
     printf("audio     %.1f s, %zu rows of %d speakers\n", audio, rb.n, pk_model_speakers(dm));
     printf("best of 5 %.3f s  %.1fx real time\n", best, audio / best);
@@ -3244,6 +3261,11 @@ static int info(pk_model *m) {
             printf("gpu       %s — not used (%s)\n", gi.device, gi.reason);
         else
             printf("gpu       none (%s)\n", gi.reason);
+        if (!strcmp(gi.api, "vulkan")) {
+            char note[256];
+            if (pk_gpu_note(note, sizeof note))
+                printf("note      %s\n", note);
+        }
     }
     printf("compiler  %s\n", pk_compiler());
     const char *k, *v;
@@ -3416,8 +3438,12 @@ static int cohere(const opts *o, pk_model *m) {
         printf("backend   %s, %d threads\n", pk_backend(), pk_cohere_threads(c));
         if (enc_name)
             printf("encoder   %s (%s)\n", enc_kind, enc_name);
-        else if (on_gpu)
+        else if (on_gpu) {
             printf("encoder   %s (%s, %s)\n", gi.device, gi.api, gi.tier);
+            char note[256];
+            if (pk_gpu_note(note, sizeof note))
+                printf("note      %s\n", note);
+        }
         printf("audio     %.2f s, %zu chunks of %.2f s in all, %zu tokens\n", audio, out.chunks, out.audio,
                out.tokens);
         printf("time      %.3f s, best of 3: %.1fx real time\n", best, audio / best);

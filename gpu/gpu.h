@@ -16,7 +16,10 @@ typedef struct pk_gpu_cohere pk_gpu_cohere;
 typedef struct pk_gpu_qwen   pk_gpu_qwen;
 
 /* Machine-level probe (lazy, cached once per process). */
-void pk_gpu_probe(pk_gpu_info *out);
+void   pk_gpu_probe(pk_gpu_info *out);
+/* Optional diagnostic note from the last probe (e.g., small UEFI UMA fallback);
+ * returns bytes written (0 when there is no note). */
+size_t pk_gpu_note(char *buf, size_t cap);
 
 /* The CPU's int8 GEMM rate in GMAC/s, all cores, that the GPU backends'
  * probes race (gpu.c); 0 where it could not be measured. */
