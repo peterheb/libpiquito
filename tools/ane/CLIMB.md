@@ -1008,3 +1008,48 @@ core/piquito.h, its archive libpiquito.a, its converter
 tools/piquito-tools, and every environment variable's prefix `PIQUITO_`
 (PKTITO_ANE_INFLIGHT is PIQUITO_ANE_INFLIGHT, and PKTITO_ANE_LOG
 likewise). The records above keep the names they were written under.
+
+## 2026-12-15 — telling Core ML's CPU from the Neural Engine (kept)
+
+On 2026-12-15 an M1 iPad Pro 11 (iPadOS 27.2.1, the 1.0.0 app, build 8)
+ran the 2B at 6.9x and 7.2x where it had given 21.5x: Instruments (the
+Core ML template with the Neural Engine instrument) showed every 2B
+encoder prediction dispatched to the CPU, 1.4 to 1.9 s a part, and no
+Neural Engine work at all, while nano, recorded the same way, had 50
+stretches of it. Core ML raised no error; the library had asked for
+CPUAndNeuralEngine, and the app said "Ready: Neural Engine". The 12-13
+build that had run it at 21.2x went to the CPU too (4.5x), so the code
+was not the cause, and neither were the threads (2, 4, 8: 7.2 to 7.7x),
+a fresh prepare or Core ML's cache cleared. After a restart the whole
+book ran on the Neural Engine twice, 22.7x and 21.5x. The one lead is the
+iPad's 12-10 analytics: iOS killed ANECompilerService at its per-process
+memory limit.
+
+How to tell, measured on the M4 Pro (macOS 27.2):
+
+- MLComputePlan says where each operation would run, weighted by cost:
+  100.0% Neural Engine for each of the 2B's four parts, 100.0% CPU with
+  MLComputeUnitsCPUOnly. But a plan is a compile of its own, sharing
+  nothing with the model's load in either order (nano, a new client:
+  load 5.9 s then plan 6.5 s; plan 7.1 s then load 6.2 s), and a cache
+  of its own (about 520 MB for nano's plan, 174 MB for its load, as free
+  space showed): every install and update would pay a second compile of
+  each function and keep a second copy. Rejected.
+- The warm run's predictions (pk_ane_warm, the longest length once, on
+  silence, the loading left out), Neural Engine against Core ML's CPU
+  (PIQUITO_ANE_CPU=1), a new client, two launches each:
+
+  | Model | Neural Engine, first warm | Core ML's CPU, first warm | Ratio |
+  | ----- | ------------------------- | ------------------------- | ----- |
+  | nano  | 0.050, 0.045 s            | 0.148, 0.136 s            | 2.9x  |
+  | 2B    | 0.189, 0.166 s            | 0.514, 0.529 s            | 2.9x  |
+
+  A second warm in the same process: nano 0.033 s and 0.11 to 0.12 s, the
+  2B 0.134 to 0.135 s and 0.40 to 0.41 s. On the M1 iPad the 2B was about
+  0.2 s a part on the Neural Engine and 1.4 to 1.9 s on the CPU, near
+  8x. The shapes are fixed, so a warm is the work of any chunk of its
+  length, and its time against the least the same device has taken for
+  the same encoder tells the CPU from the Neural Engine: over 2x that is
+  the CPU on both machines measured, with the Neural Engine's own spread
+  at about 15%. pk_asr_ane_warm_seconds gives it; the apps keep the least
+  (kept).

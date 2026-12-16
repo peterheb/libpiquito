@@ -279,6 +279,15 @@ int pk_asr_use_ane(pk_asr *a, const char *path, char *err, size_t errlen) {
 #endif
 }
 
+double pk_asr_ane_warm_seconds(pk_asr *a) {
+#ifdef PK_ANE
+    return a && a->ane ? pk_ane_warm_seconds(a->ane) : 0;
+#else
+    (void)a;
+    return 0;
+#endif
+}
+
 int pk_asr_ane_warm(pk_asr *a, char *err, size_t errlen) {
 #ifdef PK_ANE
     if (!a->ane) {

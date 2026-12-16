@@ -44,6 +44,7 @@ typedef struct {
 struct pk_ane {
     uint32_t n_mels, d, n, nfn;
     uint32_t last;                   /* the length run last, 1 + its index in len; 0 none */
+    double warm_s;                   /* pk_ane_warm's run of the longest length, its predictions alone */
     float *freq;                     /* [d/2], the position encoding's frequencies */
     void *url;                       /* NSURL */
     ane_fn fn[PK_ANE_MAX_FNS];
@@ -134,7 +135,10 @@ API_AVAILABLE(macos(15.0), ios(18.0)) static int len_load(pk_ane *a, ane_len *l,
             if (f->model)
                 continue;
             MLModelConfiguration *c = [MLModelConfiguration new];
-            c.computeUnits = MLComputeUnitsCPUAndNeuralEngine;
+            /* PIQUITO_ANE_CPU=1: Core ML's CPU alone, where the M1 iPad's
+             * Core ML put the 2B's encoder on 2026-12-15 without a word
+             * (pk_asr_ane_warm_seconds), on demand for a check */
+            c.computeUnits = pk_env_on("PIQUITO_ANE_CPU") ? MLComputeUnitsCPUOnly : MLComputeUnitsCPUAndNeuralEngine;
             NSString *name = (__bridge NSString *)f->name;
             if (name.length)
                 c.functionName = name;
@@ -359,7 +363,7 @@ static int copy_out(MLMultiArray *arr, uint32_t Te, uint32_t D, float *dst) {
  * predictions on one MLModel may, each with inputs and outputs of its own. */
 API_AVAILABLE(macos(15.0), ios(18.0)) static uint32_t len_run(pk_ane *a, ane_len *l, int k_slot, const float *feat,
                                                                uint32_t T0, float *x, float *hc, float *hb,
-                                                               char *err, size_t errlen) {
+                                                               double *secs, char *err, size_t errlen) {
     pthread_mutex_lock(&a->load);
     const int bad = !l->loaded && len_load(a, l, err, errlen);
     pthread_mutex_unlock(&a->load);
@@ -399,6 +403,7 @@ API_AVAILABLE(macos(15.0), ios(18.0)) static uint32_t len_run(pk_ane *a, ane_len
         } : @{};
         NSDictionary *in = @{ @"mel": [MLFeatureValue featureValueWithMultiArray:mel], @"mask": maskv };
         MLMultiArray *enc = nil;
+        const CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
         for (uint32_t k = 0; k < l->nparts; k++) {
             if (a->fn[l->fn[k] - 1].tables) {
                 NSMutableDictionary *all = [in mutableCopy];
@@ -437,6 +442,8 @@ API_AVAILABLE(macos(15.0), ios(18.0)) static uint32_t len_run(pk_ane *a, ane_len
                 enc = [out featureValueForName:@"enc"].multiArrayValue;
             }
         }
+        if (secs)
+            *secs = CFAbsoluteTimeGetCurrent() - t0;
         if (copy_out(enc, Te, D, x)) {
             say(err, errlen, enc ? @"the Core ML model's output isn't this model's encoder's"
                                  : @"the Core ML model's prediction failed", enc ? nil : e);
@@ -459,8 +466,10 @@ int pk_ane_warm(pk_ane *a, char *err, size_t errlen) {
         say(err, errlen, @"out of memory", nil);
     if (@available(macOS 15.0, iOS 18.0, *))    /* always: a pk_ane is open_model's */
         for (uint32_t i = 0; i < a->n && rc == 0; i++)
-            if (!len_run(a, &a->len[i], PK_ANE_SLOTS - 1, feat, a->len[i].frames, x, NULL, NULL, err, errlen))
+            if (!len_run(a, &a->len[i], PK_ANE_SLOTS - 1, feat, a->len[i].frames, x, NULL, NULL,
+                         i + 1 == a->n ? &a->warm_s : NULL, err, errlen))
                 rc = -1;
+    trace("warm: the longest length's predictions in %.3f s", a->warm_s);
     free(feat);
     free(x);
     return rc;
@@ -498,6 +507,8 @@ void pk_ane_free(pk_ane *a) {
 
 uint32_t pk_ane_frames(const pk_ane *a) { return a->n ? a->len[a->n - 1].frames : 0; }
 
+double pk_ane_warm_seconds(const pk_ane *a) { return a->warm_s; }
+
 uint32_t pk_ane_encode(pk_ane *a, const float *feat, uint32_t T0, float *x) {
     return pk_ane_encode_in(a, PK_ANE_SLOTS - 1, feat, T0, x);
 }
@@ -525,6 +536,6 @@ uint32_t pk_ane_encode_taps(pk_ane *a, int slot, const float *feat, uint32_t T0,
     if (!l || !T0)
         return 0;
     if (@available(macOS 15.0, iOS 18.0, *))    /* always: a pk_ane is open_model's */
-        return len_run(a, l, slot, feat, T0, x, hc, hb, NULL, 0);
+        return len_run(a, l, slot, feat, T0, x, hc, hb, NULL, NULL, 0);
     return 0;
 }

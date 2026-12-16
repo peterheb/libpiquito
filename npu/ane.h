@@ -40,6 +40,10 @@ int pk_ane_warm(pk_ane *e, char *err, size_t errlen);
 /* The feature frames its longest function takes */
 uint32_t pk_ane_frames(const pk_ane *e);
 
+/* The seconds pk_ane_warm's run of the longest length took, its predictions
+ * alone (not the loading): 0 before a warm */
+double pk_ane_warm_seconds(const pk_ane *e);
+
 /* feat [T0][n_mels] through the shortest length that takes T0 frames,
  * padded to it, or the length run last where that one is less than 1536
  * frames longer (a change of length costs the Neural Engine more than its

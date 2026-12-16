@@ -261,6 +261,15 @@ int     pk_asr_use_ane(pk_asr *a, const char *path, char *err, size_t errlen);
  * the full model file, whose encoder is libpiquito's own. */
 int     pk_asr_ane_warm(pk_asr *a, char *err, size_t errlen);
 
+/* The seconds pk_asr_ane_warm's run of the encoder took, its longest
+ * length's predictions on silence (not the loading): a model of fixed
+ * shapes, so the work of any chunk of that length. Core ML can place the
+ * encoder on the CPU and say nothing: an M1 iPad's put the 2B's there on
+ * 2026-12-15 until it restarted, 7.8x real time where the Neural Engine
+ * gives 22x. The time is what tells, against the least this device has
+ * taken for the same encoder. 0 before a warm, or with no Core ML model. */
+double  pk_asr_ane_warm_seconds(pk_asr *a);
+
 /* The encoder on Qualcomm's Hexagon NPU (a build with QNN=1; Android or
  * Windows on a Snapdragon), on: a graph built from the model's own weights
  * (npu/qnn.h), which QNN compiles now, in a minute or two (94 to 114 s

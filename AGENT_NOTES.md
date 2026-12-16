@@ -461,8 +461,10 @@ far apart they are, `PIQUITO_GPU_PROFILE=1` each encode's time, and
 `PIQUITO_GPU_STALL=N` makes the Nth wait for the GPU a stall it gives up on,
 for a check. `PIQUITO_COHERE_BATCH` (1 to 16) and
 `PIQUITO_COHERE_LANES` (1 to 4) set the Cohere chunks decoded together and
-encoded together on the CPU. `PIQUITO_ANE_INFLIGHT` (1 to 4, 2) and
-`PIQUITO_ANE_LOG=1` are the Neural Engine's; `PIQUITO_QNN_CHECK`,
+encoded together on the CPU. `PIQUITO_ANE_INFLIGHT` (1 to 4, 2),
+`PIQUITO_ANE_LOG=1` and `PIQUITO_ANE_CPU=1` (Core ML's CPU alone, the state
+an M1 iPad was in on 2026-12-15, for a check: tools/ane/CLIMB.md) are the
+Neural Engine's; `PIQUITO_QNN_CHECK`,
 `PIQUITO_QNN_LOG` (1 to 5), `PIQUITO_QNN_PROFILE`, `PIQUITO_QNN_LAYERS=K` (the
 graph through layer K, to find where the NPU's numbers leave the CPU's) and
 `PIQUITO_QNN_TARGET` (a graph for another chip) are QNN's. core/env.c has
