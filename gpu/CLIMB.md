@@ -2289,3 +2289,23 @@ driver + tighter thin-and-light TDP keep its 880M ~1.5x slower than `lenny`'s
     `29.51 -> 13.50 s` (**`47.5x`**, **`2.19x` CPU**, `2.65 ms/tok`);
     `1.7B + FA` `42.38 -> 18.48 s` (**`34.7x`**, **`2.29x` CPU**, align
     `11.28 -> 4.55 s`).
+- **Qwen3-ASR 0.6B / 1.7B + ForcedAligner 0.6B on `lenny` (8c Zen 4 8840HS /
+  Radeon 780M 12 CU, 64 GB DDR5-5600, 32 GB UMA, Vulkan `1.4.359`, probe up to
+  `3,003 GMAC/s`):** **EXACT MATCH (0 line diffs vs CPU)** on `test.wav`:
+  - `test.wav` (60 s warm `bench`): `0.6B --no-align` `1.791 -> 1.012 s`
+    (**`59.3x`**, **`1.77x` CPU**); `0.6B + FA` `2.828 -> 1.381 s`
+    (**`43.4x`**, **`2.05x` CPU**); `1.7B --no-align` `4.160 -> 2.567 s`
+    (**`23.4x`**, **`1.62x` CPU**); `1.7B + FA` `5.332 -> 2.920 s`
+    (**`20.5x`**, **`1.83x` CPU**).
+  - `ch01.wav` (640.5 s cold `-v`): `0.6B --no-align` `16.91 -> 6.99 s`
+    (**`91.6x`**, **`2.42x` CPU**, `1.39 ms/tok`); `0.6B + FA`
+    `30.46 -> 11.43 s` (**`56.1x`**, **`2.66x` CPU**, align `13.52 -> 4.41 s`);
+    `1.7B --no-align` `31.61 -> 14.33 s` (**`44.7x`**, **`2.21x` CPU**,
+    `2.95 ms/tok`); `1.7B + FA` `44.66 -> 18.92 s` (**`33.9x`**,
+    **`2.36x` CPU**, align `13.58 -> 4.39 s`).
+  - **780M vs 880M on identical Vulkan `1.4.359`:** `lenny`'s higher-TDP
+    chassis edges out `vivobook` on compute-bound `0.6B` (`6.99` vs `7.55 s`,
+    `11.43` vs `12.13 s` with FA), while `vivobook`'s faster LPDDR5X-7500
+    beats `lenny`'s DDR5-5600 on bandwidth-bound `1.7B` decode (`7.15` vs
+    `7.97 s` tokens -> `13.50` vs `14.33 s` total, `18.48` vs `18.92 s` with
+    FA).
