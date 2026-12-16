@@ -782,17 +782,18 @@ pk_vk_asr *pk_vk_asr_open(const pk_model *m, int mode, pk_gpu_info *info_out) {
         return NULL;
     }
 
-    /* Per-model auto-adoption: on unified iGPUs, only devices verified for ASR
-     * in k_unified_devs (gpu/vk_device.c, backed by gpu/CLIMB.md) auto-adopt
-     * Parakeet; unlisted unified GPUs stay on CPU for Parakeet and still
-     * accelerate the smaller Nemotron diarizer. */
+    /* Per-model auto-adoption: unified iGPUs auto-adopt ASR when either
+     * table-verified in k_unified_devs or passing the Vulkan 1.4+ / >=1 GB UMA
+     * / speedup gates in gpu/vk_device.c; others stay on CPU for ASR while
+     * still accelerating the smaller Nemotron diarizer when faster. */
     if (mode == PK_GPU_MODE_AUTO && !c->pinned_tier && c->is_unified
         && !(c->unified_flags & PK_VK_U_ASR)) {
         if (info_out) {
             *info_out = gi;
             info_out->status = PK_GPU_REJECTED;
-            snprintf(info_out->reason, sizeof info_out->reason,
-                     "unified GPU not in verified ASR table");
+            if (!info_out->reason[0])
+                snprintf(info_out->reason, sizeof info_out->reason,
+                         "unified GPU below ASR auto-adoption threshold");
         }
         return NULL;
     }

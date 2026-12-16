@@ -1076,7 +1076,9 @@ pk_vk_qwen *pk_vk_qwen_open(const pk_model *m, int mode, pk_gpu_info *info_out) 
         if (info_out) {
             *info_out = gi;
             info_out->status = PK_GPU_REJECTED;
-            snprintf(info_out->reason, sizeof info_out->reason, "unified GPU not in verified ASR table");
+            if (!info_out->reason[0])
+                snprintf(info_out->reason, sizeof info_out->reason,
+                         "unified GPU below ASR auto-adoption threshold");
         }
         return NULL;
     }

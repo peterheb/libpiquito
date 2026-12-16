@@ -914,8 +914,12 @@ static void run_probe_body_locked(void) {
     info->exact    = 0;
 
     /* a CPU that could not be measured wins no race: only a listed GPU, or
-     * one asked for, is taken without one */
+     * one asked for, is taken without one. Every sm_80+ CUDA GPU has Tensor
+     * Cores, so unlisted unified GPUs that clear PK_CU_ADOPT_RATIO_UNIFIED_ASR
+     * auto-adopt both diarizer and ASR. */
     double ratio = cpu_gmac > 0.0 ? best_gmac / cpu_gmac : 0.0;
+    if (best_unif && !best_uflag && ratio >= PK_CU_ADOPT_RATIO_UNIFIED_ASR)
+        best_uflag = PK_CU_U_DIAR | PK_CU_U_ASR;
     double floor = !best_unif ? PK_CU_ADOPT_RATIO_DISCRETE : PK_CU_ADOPT_RATIO_UNIFIED_DIAR;
     int adopt = (best_uflag != 0 && best_unif) || ratio >= floor || want_tier != 0;
 

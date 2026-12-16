@@ -26,6 +26,7 @@ enum {
 
 #define PK_CU_ADOPT_RATIO_DISCRETE     1.35
 #define PK_CU_ADOPT_RATIO_UNIFIED_DIAR 1.50
+#define PK_CU_ADOPT_RATIO_UNIFIED_ASR  1.50 /* sm_80+ Tensor Core unified GPUs */
 
 typedef struct {
     CUdeviceptr ptr;

@@ -2319,3 +2319,54 @@ driver + tighter thin-and-light TDP keep its 880M ~1.5x slower than `lenny`'s
   `PKTITO_GPU=0`), `lostcheck` (Parakeet v2 + Cohere Nano), 3/3 byte-identical
   default auto-GPU `--json` (0 line diffs vs CPU, identical JSON hashes across
   both laptops: `3DEE53E40B2C` Parakeet v2, `9D974584120B` Cohere Nano).
+
+### Radeon 680M (RDNA 2) & generalized unified-GPU auto-adoption (2026-12-16)
+
+Benchmarked **`orbot1`** (Ryzen 7 7735HS, 8c/16t Zen 3+ AVX2-only, 32 GB RAM,
+Ubuntu Linux kernel `7.0.0-30-generic`, **AMD Radeon 680M (`RADV REMBRANDT`)**,
+12 CU RDNA 2, no WMMA, Vulkan `1.4.354`):
+
+- **`vkcheck`:** **129/129 ok** (`T1=0 T2=1 T3=1`).
+- **Probe:** `tier2-q8 (dot4x8, exact)` **`2,134–2,162 GMAC/s`** vs CPU `avx2`
+  (`VPMADDUBSW`, 8 threads) **`435–497 GMAC/s`** (**`4.3–4.9x`**); T3 fp16
+  `1,550 GMAC/s` (`3.1x`). Because Zen 3+ lacks AVX-512 VNNI, scalar RDNA 2
+  `dot4x8` beats the host CPU by **1.57–2.80x** across every ASR model with
+  **0 diff lines vs CPU** on `test.wav`:
+
+| Model & Clip                                     | CPU (`avx2`, 8t) | **680M T2 `dot4x8` (`--gpu`)** |    vs CPU |
+| ------------------------------------------------ | ---------------: | -----------------------------: | --------: |
+| Parakeet Ultra `test.wav` (60 s `bench`)         |  0.891 s (67.3x) |           **0.355 s (169.0x)** | **2.51x** |
+| Parakeet Ultra `ch01.wav` (640.5 s `-v`)         |  10.94 s (58.5x) |            **4.35 s (147.1x)** | **2.51x** |
+| Cohere Nano `test.wav` (60 s `bench`)            |  0.691 s (86.8x) |           **0.439 s (136.8x)** | **1.57x** |
+| Cohere Nano `ch01.wav` (640.5 s `-v`)            |   7.61 s (84.2x) |            **3.46 s (185.1x)** | **2.20x** |
+| Qwen 0.6B `--no-align` `test.wav` (60 s `bench`) |  2.404 s (25.0x) |            **1.312 s (45.7x)** | **1.83x** |
+| Qwen 0.6B `--no-align` `ch01.wav` (640.5 s `-v`) |  23.73 s (27.0x) |             **9.13 s (70.2x)** | **2.60x** |
+| Qwen 0.6B + FA `test.wav` (60 s `bench`)         |  4.114 s (14.6x) |            **1.917 s (31.3x)** | **2.15x** |
+| Qwen 0.6B + FA `ch01.wav` (640.5 s `-v`)         |  46.38 s (13.8x) |            **16.57 s (38.7x)** | **2.80x** |
+
+- **Added `"680M"` to `k_unified_devs[]` & generalized unlisted unified-GPU
+  auto-adoption (`gpu/vk_device.c`, `gpu/vk_internal.h`, `gpu/cu_device.c`):**
+  - Added `PK_VK_U_NEED_WMMA` so `GFX1151`, `880M`, and `780M` explicitly
+    require verified WMMA while `"680M"` (`ref_gmac = 2150`, Vulkan `1.4+`,
+    `>= 1 GB` UMA) auto-adopts on exact scalar `dot4x8`; added `"X1-"` /
+    `"X2-"` (`0x5143`, `flags = 0`) so Snapdragon X1/X2 Adreno keeps its
+    zero-timing fast-reject in `pk_vk_asr_never()`.
+  - **Generalized unlisted unified GPUs** (no SKU safelisting needed for
+    890M, 760M, 860M, 8050S, 8040S, 660M, Steam Deck `VANGOGH`, future RDNA 4,
+    Intel Arc 130V/140V/140T, future NVIDIA unified SoCs, or Windows 680M
+    drivers reporting generic `"AMD Radeon(TM) Graphics"`): any unlisted modern
+    unified GPU (`has_dot || has_coop_f16`, Vulkan `1.4+`, `>= 1 GB` UMA) runs
+    the timing probe and auto-adopts ASR + diarizer when either (a) hardware
+    matrix cores (`T1 coop_f16` or exact `T2 WMMA`) beat CPU by **`>= 1.50x`**
+    (`PK_VK_ADOPT_RATIO_UNIFIED_ASR_MAT`, matching CUDA's
+    `PK_CU_ADOPT_RATIO_UNIFIED_ASR = 1.50` for unlisted `sm_80+` unified GPUs)
+    or (b) exact scalar `T2 dot4x8` beats CPU by **`>= 2.80x`**
+    (`PK_VK_ADOPT_RATIO_UNIFIED_ASR_SCALAR`, clearing Iris Xe / pre-WMMA Strix
+    Halo `<= 2.7x` while cleanly adopting RDNA 2 `680M` at `2.9–4.9x` even if
+    unlisted, Steam Deck `VANGOGH`, and fast scalar iGPUs). Legacy Tier-3-only
+    iGPUs and known slow chips still short-circuit in `pk_vk_asr_never()`
+    without device creation or timing. Verified on `orbot1` (listed `"680M"`:
+    `vkcheck` 129/129, `gpucheck` auto + `PKTITO_GPU=0`, `lostcheck` Parakeet
+    Ultra + Cohere Nano, 3/3 byte-identical auto-GPU `--json` on Parakeet Ultra,
+    Cohere Nano, and Qwen 0.6B+FA; also verified simulated unlisted 680M on
+    `orbot1` and simulated unlisted `GFX1151` on `evo1`).

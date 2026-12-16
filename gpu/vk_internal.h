@@ -27,12 +27,15 @@ enum {
 };
 
 enum {
-    PK_VK_U_DIAR = 1,
-    PK_VK_U_ASR  = 2
+    PK_VK_U_DIAR      = 1,
+    PK_VK_U_ASR       = 2,
+    PK_VK_U_NEED_WMMA = 4 /* ASR auto-adoption requires verified INT8 WMMA */
 };
 
-#define PK_VK_ADOPT_RATIO_DISCRETE       1.35
-#define PK_VK_ADOPT_RATIO_UNIFIED_DIAR   1.50
+#define PK_VK_ADOPT_RATIO_DISCRETE           1.35
+#define PK_VK_ADOPT_RATIO_UNIFIED_DIAR       1.50
+#define PK_VK_ADOPT_RATIO_UNIFIED_ASR_MAT    1.50 /* T1 coop_f16 or exact T2 WMMA (Vk 1.4+, >=1 GB UMA) */
+#define PK_VK_ADOPT_RATIO_UNIFIED_ASR_SCALAR 2.80 /* exact scalar T2 dot4x8 (Vk 1.4+, >=1 GB UMA) */
 
 typedef struct {
     VkBuffer       buf;

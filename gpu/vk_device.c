@@ -1077,54 +1077,69 @@ static uint32_t detect_small_uma_mb(const VkPhysicalDeviceMemoryProperties *mp,
     return 0u;
 }
 
-static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
-    VkPhysicalDeviceProperties p10;
-    memset(&p10, 0, sizeof p10);
-    c->vkGetPhysicalDeviceProperties(phys, &p10);
-    if (p10.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
-        return -1;
+typedef struct {
+    VkPhysicalDeviceProperties       p10;
+    VkPhysicalDeviceMemoryProperties mp;
+    uint32_t dev_mt, host_mt, qfam, subg_size, small_uma_mb;
+    uint64_t vram;
+    int      viable;
+    int      is_unified;
+    int      has_13;
+    int      has_mem_budget;
+    int      has_fp16;
+    int      has_dot;
+    int      has_subg_ctrl;
+    int      has_subg_shuffle;
+    int      has_coop_f16;
+    int      has_coop_i8;
+} pk_vk_phys_caps;
 
-    uint32_t api_maj = VK_API_VERSION_MAJOR(p10.apiVersion);
-    uint32_t api_min = VK_API_VERSION_MINOR(p10.apiVersion);
+/* Query physical-device queues, memory heaps, and compute capabilities without
+ * creating a logical device. Shared by open_physical_device() and
+ * pk_vk_asr_never(). */
+static void query_phys_caps(pk_vk_ctx *c, VkPhysicalDevice phys, pk_vk_phys_caps *out) {
+    memset(out, 0, sizeof *out);
+    out->dev_mt = out->host_mt = out->qfam = UINT32_MAX;
+    c->vkGetPhysicalDeviceProperties(phys, &out->p10);
+    if (out->p10.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
+        return;
+
+    uint32_t api_maj = VK_API_VERSION_MAJOR(out->p10.apiVersion);
+    uint32_t api_min = VK_API_VERSION_MINOR(out->p10.apiVersion);
     if (api_maj == 1 && api_min < 2)
-        return -1;
+        return;
 
-    /* Find a compute queue family */
     uint32_t nq = 0;
     c->vkGetPhysicalDeviceQueueFamilyProperties(phys, &nq, NULL);
-    if (nq == 0 || nq > 64) return -1;
+    if (nq == 0 || nq > 64) return;
     VkQueueFamilyProperties qps[64];
     c->vkGetPhysicalDeviceQueueFamilyProperties(phys, &nq, qps);
-    uint32_t qfam = UINT32_MAX;
     for (uint32_t i = 0; i < nq; i++) {
-        if (qps[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { qfam = i; break; }
+        if (qps[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { out->qfam = i; break; }
     }
-    if (qfam == UINT32_MAX) return -1;
+    if (out->qfam == UINT32_MAX) return;
 
-    /* Memory heaps & types */
-    VkPhysicalDeviceMemoryProperties mp;
-    memset(&mp, 0, sizeof mp);
-    c->vkGetPhysicalDeviceMemoryProperties(phys, &mp);
-    uint32_t dev_mt, host_mt;
-    int is_unified = mem_types(&mp, p10.deviceType, &dev_mt, &host_mt);
-    if (dev_mt == UINT32_MAX || host_mt == UINT32_MAX) return -1;
-    uint64_t vram = mp.memoryHeaps[mp.memoryTypes[dev_mt].heapIndex].size;
-    if (vram < PK_VK_MIN_VRAM) return -1;
+    c->vkGetPhysicalDeviceMemoryProperties(phys, &out->mp);
+    out->is_unified = mem_types(&out->mp, out->p10.deviceType, &out->dev_mt, &out->host_mt);
+    if (out->dev_mt == UINT32_MAX || out->host_mt == UINT32_MAX) return;
+    out->vram = out->mp.memoryHeaps[out->mp.memoryTypes[out->dev_mt].heapIndex].size;
+    if (out->vram < PK_VK_MIN_VRAM) return;
+    out->small_uma_mb = detect_small_uma_mb(&out->mp, out->p10.deviceType, out->dev_mt);
 
     /* What Vulkan 1.3 adds may be used only where the device and the
      * instance both have it: an instance the loader would create at 1.2
      * only (below, at vkCreateInstance) makes a 1.3 device a 1.2 one for
      * this program, and a 1.3 struct in a chain is then one the driver was
      * never told to expect. */
-    int has_13 = ((api_maj > 1) || (api_min >= 3)) && c->inst_api >= VK_API_VERSION_1_3;
-    int has_coop_ext = has_13 && has_device_ext(c, phys, "VK_KHR_cooperative_matrix");
-    int has_mem_budget = has_device_ext(c, phys, "VK_EXT_memory_budget");
+    out->has_13 = ((api_maj > 1) || (api_min >= 3)) && c->inst_api >= VK_API_VERSION_1_3;
+    int has_coop_ext = out->has_13 && has_device_ext(c, phys, "VK_KHR_cooperative_matrix");
+    out->has_mem_budget = has_device_ext(c, phys, "VK_EXT_memory_budget");
 
     VkPhysicalDeviceVulkan13Properties p13 = {0};
     p13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES;
     VkPhysicalDeviceVulkan11Properties p11 = {0};
     p11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES;
-    p11.pNext = has_13 ? (void *)&p13 : NULL;
+    p11.pNext = out->has_13 ? (void *)&p13 : NULL;
     VkPhysicalDeviceProperties2 p2 = {0};
     p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
     p2.pNext = &p11;
@@ -1137,7 +1152,7 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
     f13.pNext = has_coop_ext ? (void *)&fcm : NULL;
     VkPhysicalDeviceVulkan12Features f12 = {0};
     f12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    f12.pNext = has_13 ? (void *)&f13 : NULL;
+    f12.pNext = out->has_13 ? (void *)&f13 : NULL;
     VkPhysicalDeviceVulkan11Features f11 = {0};
     f11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
     f11.pNext = &f12;
@@ -1146,16 +1161,17 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
     f2.pNext = &f11;
     c->vkGetPhysicalDeviceFeatures2(phys, &f2);
 
-    int has_fp16 = f12.shaderFloat16 && f11.storageBuffer16BitAccess;
-    int has_dot  = has_13 && f13.shaderIntegerDotProduct && p13.integerDotProduct4x8BitPackedSignedAccelerated;
-    int has_subg_ctrl = has_13 && f13.subgroupSizeControl && f13.computeFullSubgroups
-                     && (p13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT)
-                     && p13.minSubgroupSize <= 32u && p13.maxSubgroupSize >= 32u;
-    int has_subg_shuffle = (p11.subgroupSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0
-                        && (p11.subgroupSupportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT) != 0
-                        && p11.subgroupSize >= 8u;
-    int has_coop_f16 = 0;
-    int has_coop_i8  = 0;
+    out->has_fp16 = f12.shaderFloat16 && f11.storageBuffer16BitAccess;
+    out->has_dot  = out->has_13 && f13.shaderIntegerDotProduct
+                 && p13.integerDotProduct4x8BitPackedSignedAccelerated;
+    out->has_subg_ctrl = out->has_13 && f13.subgroupSizeControl && f13.computeFullSubgroups
+                      && (p13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT)
+                      && p13.minSubgroupSize <= 32u && p13.maxSubgroupSize >= 32u;
+    out->has_subg_shuffle = (p11.subgroupSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0
+                         && (p11.subgroupSupportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT) != 0
+                         && p11.subgroupSize >= 8u;
+    out->subg_size = p11.subgroupSize ? p11.subgroupSize : 32u;
+
     /* Cooperative matrix shaders compile to the Vulkan memory model, so both
      * FP16 and INT8 WMMA paths require vulkanMemoryModel (and INT8 also needs
      * shaderInt8). */
@@ -1171,18 +1187,18 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
                     for (uint32_t k = 0; k < nc; k++) {
                         if (cm[k].scope == VK_SCOPE_SUBGROUP_KHR && cm[k].saturatingAccumulation == 0
                             && cm[k].MSize == 16 && cm[k].NSize == 16 && cm[k].KSize == 16
-                            && (p11.subgroupSize == 32u || has_subg_ctrl)) {
+                            && (p11.subgroupSize == 32u || out->has_subg_ctrl)) {
                             if (cm[k].AType == VK_COMPONENT_TYPE_FLOAT16_KHR
                                 && cm[k].BType == VK_COMPONENT_TYPE_FLOAT16_KHR
                                 && cm[k].CType == VK_COMPONENT_TYPE_FLOAT32_KHR
                                 && cm[k].ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR)
-                                has_coop_f16 = 1;
+                                out->has_coop_f16 = 1;
                             if (f12.shaderInt8
                                 && cm[k].AType == VK_COMPONENT_TYPE_SINT8_KHR
                                 && cm[k].BType == VK_COMPONENT_TYPE_SINT8_KHR
                                 && cm[k].CType == VK_COMPONENT_TYPE_SINT32_KHR
                                 && cm[k].ResultType == VK_COMPONENT_TYPE_SINT32_KHR)
-                                has_coop_i8 = 1;
+                                out->has_coop_i8 = 1;
                         }
                     }
                 }
@@ -1191,7 +1207,14 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
         }
     }
 
-    if (!has_dot && !has_fp16)
+    if (out->has_dot || out->has_fp16)
+        out->viable = 1;
+}
+
+static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
+    pk_vk_phys_caps cap;
+    query_phys_caps(c, phys, &cap);
+    if (!cap.viable)
         return -1;
 
     /* The device is created with the features the shaders use and no
@@ -1199,31 +1222,31 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
      * integer dot product (gemm_q8_t2), the subgroup size the cooperative
      * matrices need, the matrices themselves, shaderInt8 (gemm_q8_t2_wmma),
      * and the memory model their shaders compile to. */
-    int has_coop_any = has_coop_f16 || has_coop_i8;
+    int has_coop_any = cap.has_coop_f16 || cap.has_coop_i8;
     VkPhysicalDeviceCooperativeMatrixFeaturesKHR ecm = {0};
     ecm.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
     ecm.cooperativeMatrix = has_coop_any ? VK_TRUE : VK_FALSE;
     VkPhysicalDeviceVulkan13Features e13 = {0};
     e13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     e13.pNext = has_coop_any ? (void *)&ecm : NULL;
-    e13.shaderIntegerDotProduct = has_dot ? VK_TRUE : VK_FALSE;
-    e13.subgroupSizeControl = has_subg_ctrl ? VK_TRUE : VK_FALSE;
-    e13.computeFullSubgroups = has_subg_ctrl ? VK_TRUE : VK_FALSE;
+    e13.shaderIntegerDotProduct = cap.has_dot ? VK_TRUE : VK_FALSE;
+    e13.subgroupSizeControl = cap.has_subg_ctrl ? VK_TRUE : VK_FALSE;
+    e13.computeFullSubgroups = cap.has_subg_ctrl ? VK_TRUE : VK_FALSE;
     VkPhysicalDeviceVulkan12Features e12 = {0};
     e12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    e12.pNext = has_13 ? (void *)&e13 : NULL;
-    e12.shaderFloat16 = has_fp16 ? VK_TRUE : VK_FALSE;
-    e12.shaderInt8 = has_coop_i8 ? VK_TRUE : VK_FALSE;
+    e12.pNext = cap.has_13 ? (void *)&e13 : NULL;
+    e12.shaderFloat16 = cap.has_fp16 ? VK_TRUE : VK_FALSE;
+    e12.shaderInt8 = cap.has_coop_i8 ? VK_TRUE : VK_FALSE;
     e12.vulkanMemoryModel = has_coop_any ? VK_TRUE : VK_FALSE;
     VkPhysicalDeviceVulkan11Features e11 = {0};
     e11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
     e11.pNext = &e12;
-    e11.storageBuffer16BitAccess = has_fp16 ? VK_TRUE : VK_FALSE;
+    e11.storageBuffer16BitAccess = cap.has_fp16 ? VK_TRUE : VK_FALSE;
 
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qci = {0};
     qci.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-    qci.queueFamilyIndex = qfam;
+    qci.queueFamilyIndex = cap.qfam;
     qci.queueCount = 1;
     qci.pQueuePriorities = &prio;
 
@@ -1249,39 +1272,39 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
         return -1;
     }
 
-    c->vkGetDeviceQueue(c->dev, qfam, 0, &c->queue);
+    c->vkGetDeviceQueue(c->dev, cap.qfam, 0, &c->queue);
     c->q_lock = pk_lock_new();
     if (!c->q_lock) {
         destroy_device_only(c);
         return -1;
     }
-    c->qfam = qfam;
-    c->api_version = p10.apiVersion;
-    c->dev_type = p10.deviceType;
-    c->device_id = p10.deviceID;
-    c->vendor_id = p10.vendorID;
-    c->subg_size = p11.subgroupSize ? p11.subgroupSize : 32u;
-    c->max_ssbo_range = p10.maxStorageBufferRange;
-    c->vram_bytes = vram;
-    c->dev_heap_idx = mp.memoryTypes[dev_mt].heapIndex;
-    c->is_unified = is_unified;
-    c->has_mem_budget = has_mem_budget;
-    c->dev_mem_type = dev_mt;
-    c->dev_mem_flags = mp.memoryTypes[dev_mt].propertyFlags;
-    c->host_mem_type = host_mt;
-    c->host_mem_flags = mp.memoryTypes[host_mt].propertyFlags;
-    c->small_uma_mb = detect_small_uma_mb(&mp, p10.deviceType, dev_mt);
-    c->has_dot4x8 = has_dot;
-    c->has_fp16 = has_fp16;
-    c->has_coop_f16 = has_coop_f16;
-    c->has_coop_i8 = has_coop_i8;
-    c->has_subg_ctrl = has_subg_ctrl;
-    c->has_subg_shuffle = has_subg_shuffle;
+    c->qfam = cap.qfam;
+    c->api_version = cap.p10.apiVersion;
+    c->dev_type = cap.p10.deviceType;
+    c->device_id = cap.p10.deviceID;
+    c->vendor_id = cap.p10.vendorID;
+    c->subg_size = cap.subg_size;
+    c->max_ssbo_range = cap.p10.maxStorageBufferRange;
+    c->vram_bytes = cap.vram;
+    c->dev_heap_idx = cap.mp.memoryTypes[cap.dev_mt].heapIndex;
+    c->is_unified = cap.is_unified;
+    c->has_mem_budget = cap.has_mem_budget;
+    c->dev_mem_type = cap.dev_mt;
+    c->dev_mem_flags = cap.mp.memoryTypes[cap.dev_mt].propertyFlags;
+    c->host_mem_type = cap.host_mt;
+    c->host_mem_flags = cap.mp.memoryTypes[cap.host_mt].propertyFlags;
+    c->small_uma_mb = cap.small_uma_mb;
+    c->has_dot4x8 = cap.has_dot;
+    c->has_fp16 = cap.has_fp16;
+    c->has_coop_f16 = cap.has_coop_f16;
+    c->has_coop_i8 = cap.has_coop_i8;
+    c->has_subg_ctrl = cap.has_subg_ctrl;
+    c->has_subg_shuffle = cap.has_subg_shuffle;
 
     VkCommandPoolCreateInfo cpci = {0};
     cpci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     cpci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-    cpci.queueFamilyIndex = qfam;
+    cpci.queueFamilyIndex = cap.qfam;
     if (c->vkCreateCommandPool(c->dev, &cpci, NULL, &c->xfer_pool) != VK_SUCCESS) {
         destroy_device_only(c);
         return -1;
@@ -1664,15 +1687,16 @@ static int env_want_tier(void) {
 static int env_want_dev(void) { return pk_env_int("PIQUITO_GPU_DEV", -1); }
 
 /* Unified-memory GPUs measured offline and verified against their host CPU in
- * gpu/CLIMB.md. On unified memory, package TDP sharing and overlapping GEMM
- * ratios make a runtime ratio threshold unreliable across runs (Strix Halo
- * 1.6-2.7x wins diarizer at 1.39x and loses Parakeet at 0.87x; under 200% CPU
- * load its iGPU throttles to ~1.05x). Verified devices run only the 64x64x64
- * mathematical correctness sanity check on their verified tier (~2 ms, skipping
- * both secondary tier probes and the CPU race) so the same machine always picks
- * the same tier, batch size, and backend regardless of transient load. Unlisted
- * unified GPUs auto-adopt the diarizer at >= 1.50x and keep Parakeet on CPU
- * (pk_asr_set_gpu(a, 2), piquito-c's --gpu, to put it there). */
+ * gpu/CLIMB.md. Table entries skip the startup timing race (~2 ms sanity check
+ * only) so known fast APUs and known slow iGPUs always get a deterministic
+ * verdict regardless of transient load.
+ *
+ * Unlisted unified GPUs are NOT locked out: any modern iGPU with Vulkan 1.4+,
+ * >= 1 GB dedicated UMA, and either hardware matrix cores (T1 coop_f16 or
+ * exact T2 WMMA at >= 1.50x CPU) or exact scalar dot4x8 (at >= 2.80x CPU)
+ * auto-adopts both diarizer and ASR on its own. Older Tier-3-only iGPUs and
+ * known slow chips (Xe Graphics, Adreno X1/X2) still short-circuit in
+ * pk_vk_asr_never() with zero timing overhead. */
 typedef struct {
     uint32_t    vendor_id;
     const char *name_sub;
@@ -1684,26 +1708,44 @@ typedef struct {
 } pk_vk_unified_dev;
 
 static const pk_vk_unified_dev k_unified_devs[] = {
-    { 0x10deu, "GB10",    PK_VK_U_DIAR | PK_VK_U_ASR, PK_VK_TIER_1_W8A16,     0u, 14000.0,
+    { 0x10deu, "GB10",    PK_VK_U_DIAR | PK_VK_U_ASR,                      PK_VK_TIER_1_W8A16,     0u, 14000.0,
       "gpu/CLIMB.md: DGX Spark GB10 (T1; diar 2.35x; ASR 1.12x 1m, 2.81x 87m)" },
-    { 0x10deu, "N1X",     PK_VK_U_DIAR | PK_VK_U_ASR, PK_VK_TIER_1_W8A16,     0u, 14800.0,
+    { 0x10deu, "N1X",     PK_VK_U_DIAR | PK_VK_U_ASR,                      PK_VK_TIER_1_W8A16,     0u, 14800.0,
       "gpu/CLIMB.md: RTX Spark N1X (T1; diar 2.87x; ASR 3.23x 1m)" },
-    { 0x1002u, "GFX1151", PK_VK_U_DIAR | PK_VK_U_ASR, PK_VK_TIER_2_Q8_DOT4X8, 0u, 19500.0,
+    { 0x1002u, "GFX1151", PK_VK_U_DIAR | PK_VK_U_ASR | PK_VK_U_NEED_WMMA,  PK_VK_TIER_2_Q8_DOT4X8, 0u, 19500.0,
       "gpu/CLIMB.md: Strix Halo GFX1151 (T2 WMMA; Parakeet 1.9x, Cohere 2B 2.2x, Qwen 2.2-2.5x)" },
-    { 0x1002u, "880M",    PK_VK_U_DIAR | PK_VK_U_ASR, PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 3600.0,
+    { 0x1002u, "880M",    PK_VK_U_DIAR | PK_VK_U_ASR | PK_VK_U_NEED_WMMA,  PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 3600.0,
       "gpu/CLIMB.md: Radeon 880M Win11 (T2 WMMA, Vk 1.4+, >=1 GB UMA; Parakeet 1.8-2.3x, Qwen 1.6-2.3x)" },
-    { 0x1002u, "780M",    PK_VK_U_DIAR | PK_VK_U_ASR, PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 2800.0,
+    { 0x1002u, "780M",    PK_VK_U_DIAR | PK_VK_U_ASR | PK_VK_U_NEED_WMMA,  PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 2800.0,
       "gpu/CLIMB.md: Radeon 780M Win11 (T2 WMMA, Vk 1.4+, >=1 GB UMA; Parakeet 2.1x, Cohere 2.0x, Qwen 1.6-2.7x)" },
-    { 0x1002u, "RENOIR",  PK_VK_U_DIAR,               PK_VK_TIER_3_W8A16,     0u,   840.0,
+    { 0x1002u, "680M",    PK_VK_U_DIAR | PK_VK_U_ASR,                      PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 2150.0,
+      "gpu/CLIMB.md: Radeon 680M RDNA 2 (T2 dot4x8 exact, Vk 1.4+, >=1 GB UMA; Parakeet 2.5x, Cohere 2.2x, Qwen 1.8-2.8x)" },
+    { 0x1002u, "RENOIR",  PK_VK_U_DIAR,                                    PK_VK_TIER_3_W8A16,     0u,   840.0,
       "gpu/CLIMB.md: Vega 8 RENOIR (T3; diar 1.29x; ASR CPU)" },
     /* Listed to stay on the CPU. Its timing sits either side of the 1.50x an
      * unlisted GPU needs (0.67 to 1.5x in 20 probes on a 12900HK, 1.3 to 2.4x
      * in 12 on an 1185G7), so the same laptop's diarizer ran on the GPU in
      * some runs and the CPU in others, for 1.06 to 1.08x when it did. --gpu
      * still takes it, on this tier. */
-    { 0x8086u, "Xe Graphics", 0,                      PK_VK_TIER_2_Q8_DOT4X8, 0u,  1500.0,
+    { 0x8086u, "Xe Graphics", 0,                                           PK_VK_TIER_2_Q8_DOT4X8, 0u,  1500.0,
       "gpu/CLIMB.md: Iris Xe (T2; diar 1.06-1.08x and ASR on the CPU, 2026-12-12)" },
+    /* Snapdragon X1/X2 Adreno: inexact T2, 0.13x probe vs Oryon CPU, 2.5 s TDR;
+     * listed so pk_vk_asr_never() skips the ~0.5 s startup probe. --gpu still works. */
+    { 0x5143u, "X1-",     0,                                               PK_VK_TIER_2_Q8_DOT4X8, 0u,   251.0,
+      "gpu/CLIMB.md: Adreno X1-85 (T2 inexact, 0.12x probe; stays on CPU, 2026-12-03)" },
+    { 0x5143u, "X2-",     0,                                               PK_VK_TIER_2_Q8_DOT4X8, 0u,   386.0,
+      "gpu/CLIMB.md: Adreno X2-85 (T2 inexact, 0.13x probe, 2.5 s TDR; stays on CPU, 2026-12-03)" },
 };
+
+static const char *gate_fail_hint(int gate_fail) {
+    if (gate_fail == 3)
+        return "update graphics driver (Vulkan 1.4+) and UEFI UMA (4 GB+) for auto GPU";
+    if (gate_fail == 1)
+        return "update graphics driver (Vulkan 1.4+) for auto GPU";
+    if (gate_fail == 2)
+        return "raise UEFI UMA to 4 GB+ for auto GPU";
+    return NULL;
+}
 
 static const pk_vk_unified_dev *find_unified_dev(uint32_t vendor_id, const char *device_name) {
     for (size_t i = 0; i < sizeof k_unified_devs / sizeof k_unified_devs[0]; i++) {
@@ -1839,6 +1881,7 @@ static void run_probe_locked(void) {
     int      best_uflags = 0;
     int      best_verified = 0;
     int      best_gate_fail = 0; /* bit0: old Vulkan API (< min_api), bit1: small UMA */
+    uint32_t best_api = 0;
     uint32_t best_small_uma = 0;
     char     best_name[128] = "";
     char     best_drv[64]   = "";
@@ -1917,10 +1960,10 @@ static void run_probe_locked(void) {
             best_exact = pick_ex;
             best_wmma = pick_wmma;
             best_unified = g_ctx.is_unified;
-            best_uflags = g_ctx.is_unified ? (ud ? ud->flags : 0) : (PK_VK_U_DIAR | PK_VK_U_ASR);
+            best_uflags = g_ctx.is_unified ? (ud && pick_ver ? ud->flags : 0) : (PK_VK_U_DIAR | PK_VK_U_ASR);
             best_gate_fail = 0;
-            if (g_ctx.is_unified && ud) {
-                if (ud->pref_tier == PK_VK_TIER_2_Q8_DOT4X8 && !pick_wmma)
+            if (g_ctx.is_unified && ud && pick_ver) {
+                if ((ud->flags & PK_VK_U_NEED_WMMA) && !pick_wmma)
                     best_uflags &= ~PK_VK_U_ASR;
                 if (ud->min_api && p10.apiVersion < ud->min_api)
                     best_gate_fail |= 1;
@@ -1930,6 +1973,7 @@ static void run_probe_locked(void) {
                     best_uflags = 0;
             }
             best_verified = pick_ver;
+            best_api = p10.apiVersion;
             best_small_uma = g_ctx.small_uma_mb;
             snprintf(best_name, sizeof best_name, "%.127s", p10.deviceName);
             snprintf(best_drv, sizeof best_drv, "Vulkan %u.%u.%u (%s)",
@@ -1978,6 +2022,25 @@ static void run_probe_locked(void) {
     info->exact    = best_exact;
 
     double ratio = cpu_gmac > 0.0 ? best_gmac / cpu_gmac : 0.0;
+    if (best_unified && !best_verified) {
+        int has_mat = (best_tier == PK_VK_TIER_1_W8A16)
+                   || (best_tier == PK_VK_TIER_2_Q8_DOT4X8 && best_wmma && best_exact);
+        int has_sc  = (best_tier == PK_VK_TIER_2_Q8_DOT4X8 && !best_wmma && best_exact);
+        int gf = 0;
+        if (has_mat || has_sc) {
+            if (best_api < VK_MAKE_API_VERSION(0, 1, 4, 0)) gf |= 1;
+            if (best_small_uma > 0) gf |= 2;
+        }
+        best_gate_fail = gf;
+        if (ratio >= PK_VK_ADOPT_RATIO_UNIFIED_DIAR)
+            best_uflags |= PK_VK_U_DIAR;
+        if (!gf) {
+            if (has_mat && ratio >= PK_VK_ADOPT_RATIO_UNIFIED_ASR_MAT)
+                best_uflags |= PK_VK_U_DIAR | PK_VK_U_ASR;
+            else if (has_sc && ratio >= PK_VK_ADOPT_RATIO_UNIFIED_ASR_SCALAR)
+                best_uflags |= PK_VK_U_DIAR | PK_VK_U_ASR;
+        }
+    }
     double adopt_floor = !best_unified ? PK_VK_ADOPT_RATIO_DISCRETE : PK_VK_ADOPT_RATIO_UNIFIED_DIAR;
     int adopt = (best_verified && best_uflags != 0) || ratio >= adopt_floor || want_tier != 0;
     if (adopt && (g_ctx.dev || open_physical_device(&g_ctx, pds[best_idx]) == 0)) {
@@ -2009,18 +2072,14 @@ static void run_probe_locked(void) {
         destroy_device_only(&g_ctx);
         g_ctx.unified_flags = 0;
         info->status = PK_GPU_REJECTED;
+        const char *hint = gate_fail_hint(best_gate_fail);
         if (best_verified) {        /* listed for neither the diarizer nor Parakeet: no timing was run */
-            if (best_gate_fail == 3)
-                snprintf(info->reason, sizeof info->reason,
-                         "update graphics driver (Vulkan 1.4+) and UEFI UMA (4 GB+) for auto GPU");
-            else if (best_gate_fail == 1)
-                snprintf(info->reason, sizeof info->reason,
-                         "update graphics driver (Vulkan 1.4+) for auto GPU");
-            else if (best_gate_fail == 2)
-                snprintf(info->reason, sizeof info->reason,
-                         "raise UEFI UMA to 4 GB+ for auto GPU");
-            else
-                snprintf(info->reason, sizeof info->reason, "measured no faster than the CPU");
+            snprintf(info->reason, sizeof info->reason, "%s",
+                     hint ? hint : "measured no faster than the CPU");
+        } else if (hint) {
+            snprintf(info->reason, sizeof info->reason,
+                     "GPU %.0f vs CPU %.0f GMAC/s (%.2fx < %.2fx; %s)",
+                     best_gmac, cpu_gmac, ratio, adopt_floor, hint);
         } else {
             snprintf(info->reason, sizeof info->reason,
                      "GPU %.0f vs CPU %.0f GMAC/s (%.2fx < %.2fx)",
@@ -2031,14 +2090,11 @@ static void run_probe_locked(void) {
 
 /* Whether the list of GPUs alone says a transcriber left to choose stays
  * on the CPU: 1, with the reason in *out, where every GPU here shares the
- * CPU's memory and none is in k_unified_devs for Parakeet. pk_vk_asr_open
- * keeps Parakeet off such a GPU whatever a timing says, so it asks this
- * before the probe times anything: the timing was 0.10 s of test.wav's
- * 0.98 s on an Iris Xe laptop and 0.5 s of a run on an X2 Elite, for an
- * answer that could not change; the loader and the instance, which this
- * still opens, are 0.02 s and 0.17 s of those (gpu/CLIMB.md, 2026-12-03).
- * 0 where the probe has run already, a tier is pinned, or a GPU here
- * could take it. */
+ * CPU's memory and cannot pass the ASR auto-adoption gates (table entry with
+ * no PK_VK_U_ASR, legacy Tier-3-only iGPU without dot4x8/coop_f16, or a
+ * modern iGPU blocked by Vulkan < 1.4 or <= 512 MB UEFI UMA). Unlisted modern
+ * unified GPUs (Vulkan 1.4+, >= 1 GB UMA, dot4x8 or coop_f16) return 0 so
+ * run_probe_locked() times them against the CPU. */
 int pk_vk_asr_never(pk_gpu_info *out) {
     vk_lock();
     if (!g_probed) list_devices_locked();
@@ -2047,7 +2103,7 @@ int pk_vk_asr_never(pk_gpu_info *out) {
         const int want_dev = env_want_dev();
         VkPhysicalDeviceProperties first;
         memset(&first, 0, sizeof first);
-        int n = 0, gate_fail = 0;
+        int n = 0, gate_fail = 0, first_kind = 0;
         never = 1;
         for (uint32_t i = 0; i < g_nd && never; i++) {
             if (want_dev >= 0 && (int)i != want_dev) continue;
@@ -2059,17 +2115,43 @@ int pk_vk_asr_never(pk_gpu_info *out) {
             g_ctx.vkGetPhysicalDeviceMemoryProperties(g_pds[i], &mp);
             uint32_t dev_mt, host_mt;
             int unified = mem_types(&mp, p10.deviceType, &dev_mt, &host_mt);
-            const pk_vk_unified_dev *ud = find_unified_dev(p10.vendorID, p10.deviceName);
-            int gf = 0;
-            if (unified && ud && ud->min_api) {
-                if (p10.apiVersion < ud->min_api) gf |= 1;
-                if (detect_small_uma_mb(&mp, p10.deviceType, dev_mt) > 0) gf |= 2;
-            }
-            if (!unified || (ud && (ud->flags & PK_VK_U_ASR) && !gf))
+            if (!unified) {
                 never = 0;
-            else if (!n++) {
+                break;
+            }
+            const pk_vk_unified_dev *ud = find_unified_dev(p10.vendorID, p10.deviceName);
+            int gf = 0, kind = 0; /* 0: listed no-ASR, 1: listed diar-only, 2: legacy T3-only */
+            if (ud) {
+                if (ud->min_api) {
+                    if (p10.apiVersion < ud->min_api) gf |= 1;
+                    if (detect_small_uma_mb(&mp, p10.deviceType, dev_mt) > 0) gf |= 2;
+                }
+                if ((ud->flags & PK_VK_U_ASR) && !gf) {
+                    never = 0;
+                    break;
+                }
+                if (!gf && (ud->flags & PK_VK_U_DIAR))
+                    kind = 1;
+            } else {
+                pk_vk_phys_caps cap;
+                query_phys_caps(&g_ctx, g_pds[i], &cap);
+                if (!cap.viable)
+                    continue;
+                if (cap.has_dot || cap.has_coop_f16) {
+                    if (p10.apiVersion < VK_MAKE_API_VERSION(0, 1, 4, 0)) gf |= 1;
+                    if (cap.small_uma_mb > 0) gf |= 2;
+                    if (!gf) {
+                        never = 0;
+                        break;
+                    }
+                } else {
+                    kind = 2;
+                }
+            }
+            if (!n++) {
                 first = p10;
                 gate_fail = gf;
+                first_kind = kind;
             }
         }
         if (!n) never = 0;
@@ -2081,17 +2163,15 @@ int pk_vk_asr_never(pk_gpu_info *out) {
             snprintf(out->driver, sizeof out->driver, "Vulkan %u.%u.%u (unified)",
                      VK_API_VERSION_MAJOR(first.apiVersion), VK_API_VERSION_MINOR(first.apiVersion),
                      VK_API_VERSION_PATCH(first.apiVersion));
-            if (gate_fail == 3)
-                snprintf(out->reason, sizeof out->reason,
-                         "update graphics driver (Vulkan 1.4+) and UEFI UMA (4 GB+) for auto GPU");
-            else if (gate_fail == 1)
-                snprintf(out->reason, sizeof out->reason,
-                         "update graphics driver (Vulkan 1.4+) for auto GPU");
-            else if (gate_fail == 2)
-                snprintf(out->reason, sizeof out->reason,
-                         "raise UEFI UMA to 4 GB+ for auto GPU");
+            const char *hint = gate_fail_hint(gate_fail);
+            if (hint)
+                snprintf(out->reason, sizeof out->reason, "%s", hint);
+            else if (first_kind == 1)
+                snprintf(out->reason, sizeof out->reason, "verified unified GPU; diarizer auto, ASR CPU");
+            else if (first_kind == 2)
+                snprintf(out->reason, sizeof out->reason, "unified GPU lacks int8 dot/matrix compute");
             else
-                snprintf(out->reason, sizeof out->reason, "unified GPU not in verified ASR table");
+                snprintf(out->reason, sizeof out->reason, "measured no faster than the CPU");
         }
     }
     vk_unlock();
