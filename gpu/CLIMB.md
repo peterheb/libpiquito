@@ -2540,3 +2540,40 @@ Panther Lake, plus fixed a pre-existing SLM WAR race in `dec_kv_store.comp`.
   - macOS: `python3 gpu/gen_spv.py --check` OK (`35 shaders, 996324 bytes,
 glslang 11:16.7.0`), `./scripts/fmt.sh --check` OK (`57 files already formatted`),
     clean C11 build.
+
+## 2026-12-16 — qwen-batch rebased onto 1.0 (a note)
+
+The qwen-batch records above, 2026-12-08 to 12-16, and docs/QWEN.md's
+tables name the branch's commits as they were before it was rebased onto
+main at 20538e5 (libpiquito 1.0.0 and the rename). The same commits on
+main, old then new: 82485a3 dfdb0f5, 67a07b4 cc4f8d9, bcd8529 32333df,
+7cd1455 12bdb03, af2204c 4087924, 7bf2763 05dee64, f496f87 b5812b0,
+f519873 72d0ee0, 1f4b543 20cf1d6, 2420c79 5ef5900, 34d17bb 47b3781,
+d8a0fdd 4a290fb, 5a9f4fc 069aa24, 46f604b 7dd532a, c460433 a15356e,
+4a0a778 ca16449, b2561ed 58d09e5, fc91b9d 4f3fec7, 41a5821 372e333,
+a5e35ae 3911349, 387a7c4 79308db, cb514d3 17209ad, 9889936 2127a97. The
+rebase gives them libpiquito's names, and Qwen's u32 tensors type 4,
+since 1.0's Cohere files have bfloat16 at 3.
+
+The rebased tip against main, on the same boards the same day, Alice
+chapter 1 (10 min), `piquito-c bench`, ABBA:
+
+- The CPU's `--json` for v2, Ultra, Cohere nano and 2B, on test.wav and
+  the chapter, is main's bytes on the i9-12900HK (storage1) and the GB10.
+- GB10, CUDA by default: Ultra 0.478 and 0.490 s against main's 0.480 and
+  0.493; nano 0.760 and 0.770 against 0.848 and 0.839; 2B 1.738 and 1.718
+  against 1.863 and 1.844 (gemm_q8_mma.cu's changes). The transcripts are
+  main's. cucheck 200/200, vkcheck 167, `make check-c FORCED_GPU=1`, and
+  `gen_ptx.py --check` with the header's clang 18.1.3.
+- Arc Pro B50 (xeb50, i9-10850K), Vulkan XMX by default: Ultra 1.056 and
+  1.056 s against main's 1.768 and 1.776; nano 1.645 and 1.622 against
+  1.935 and 1.930; 2B 3.132 and 3.086 against 5.777 and 5.811. Against
+  the CPU, 0 of 114, 0 of 135 and 3 of 118 lines differ, the same lines
+  run to run. vkcheck 168, check-c.
+- Iris Xe (storage1), the CPU by default: `make check-c FORCED_GPU=1`,
+  vkcheck 135; the CPU's times main's within the run-to-run spread (Ultra
+  on test.wav 0.742 to 0.776 s in both).
+- M4 Pro: check-c, check-qwen (the tiny files written again with u32 at
+  4), check-sanitize, check-tsan.
+- Qwen3-ASR 0.6B with its aligner on the GB10, its files' merges retyped
+  to 4: CUDA's transcript of test.wav is the CPU's.

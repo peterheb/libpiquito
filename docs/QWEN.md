@@ -22,6 +22,10 @@ tools/piquito-tools qwen models/src/Qwen3-ForcedAligner-0.6B silero_vad.onnx mod
 make check-qwen        # the tiny models: numerics, corrupt files, piquito-c end to end; ASan, UBSan
 ```
 
+A file converted before the merge into 1.0 keeps its merges at tensor
+type 3, which 1.0's files give bfloat16, and is refused ("tensor
+tok.merges: type 3"): convert it again, and the merges are type 4.
+
 A transcript takes the aligner unasked: `qwen3-fa-0.6b.pkf` beside the model,
 or in `models/`, or the file `--align` names. Its words' times are what a
 transcript's words, captions and speakers are built from, as Parakeet's
@@ -88,11 +92,11 @@ set it against):
 tests/data/test.wav (60 s), 1.7B, and the document the same bytes on the
 three boards:
 
-| board                  | piquito-c with the aligner, the files' load in it           | `piquito-c bench --no-align` |
-| ---------------------- | ---------------------------------------------------------- | --------------------------- |
-| 9950X, 16 threads      | 6.2 s                                                      | 5.25 s                      |
-| 12900HK, its 6 P cores | 11.4 s                                                     | 9.23 s                      |
-| Pi 5, 4 threads        | 44.7 s (83.5 the first time, the files read from the card) | 36.7 s                      |
+| board                  | piquito-c with the aligner, the files' load in it          | `piquito-c bench --no-align` |
+| ---------------------- | ---------------------------------------------------------- | ---------------------------- |
+| 9950X, 16 threads      | 6.2 s                                                      | 5.25 s                       |
+| 12900HK, its 6 P cores | 11.4 s                                                     | 9.23 s                       |
+| Pi 5, 4 threads        | 44.7 s (83.5 the first time, the files read from the card) | 36.7 s                       |
 
 The Pi 5's 4 GB hold the two files, 2.9 GB, with nothing else running.
 
@@ -102,11 +106,11 @@ Mandarin recording, the aligner's times in them, and passes `make
 check-c` and `make check-qwen`. The 60 s recording, 0.6B, the same day:
 
 | board                           | piquito-c with the aligner, the files' load in it | `piquito-c bench --no-align` |
-| ------------------------------- | ------------------------------------------------ | --------------------------- |
-| 9950X, 16 threads               | 3.05 s                                           | 2.19 s                      |
-| 12900HK, its 6 P cores          | 5.8 s                                            | 3.71 s                      |
-| M4 Pro, its 8 performance cores | 2.19 to 2.30 s (3.78 s the first, cold)          | 1.24 s                      |
-| Pi 5, 4 threads                 | 22.7 s                                           | 14.6 s                      |
+| ------------------------------- | ------------------------------------------------- | ---------------------------- |
+| 9950X, 16 threads               | 3.05 s                                            | 2.19 s                       |
+| 12900HK, its 6 P cores          | 5.8 s                                             | 3.71 s                       |
+| M4 Pro, its 8 performance cores | 2.19 to 2.30 s (3.78 s the first, cold)           | 1.24 s                       |
+| Pi 5, 4 threads                 | 22.7 s                                            | 14.6 s                       |
 
 The 12900HK and the M4 Pro (neon-sme) write the same document, the
 M4 Pro's with the aligner's times too (2026-12-08, four runs, the
