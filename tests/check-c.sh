@@ -110,6 +110,21 @@ fi
   && ./piquito-c -m $TINY_COHERE tests/data/test.wav tests/data/test.wav > /dev/null \
   && echo "piquito-c: the tiny Cohere model's words and times are ref's" \
   || { echo "piquito-c: FAIL - the tiny Cohere model's differ from tests/data/test.tiny-cohere.json"; exit 1; }
+# On the CPU a chunk takes the slot of one handed over (core/cohere.c,
+# co_run_chunks_cpu). Eight-second chunks of test.wav, more than the slots:
+# through five slots on two lanes, two slots on one thread and three on one
+# lane, each the document of a chunk at a time; and down a pipe, where the
+# batch grows as chunks are handed over, through five slots on two lanes and
+# three on one, each the pipe's document of a chunk at a time.
+one=$(PIQUITO_COHERE_BATCH=1 ./piquito-c --cpu -m $TINY_COHERE --max-chunk 8 --json tests/data/test.wav | doc)
+piped=$(PIQUITO_COHERE_BATCH=1 ./piquito-c --cpu -m $TINY_COHERE --max-chunk 8 --json - < tests/data/test.wav | doc)
+[ "$(PIQUITO_COHERE_BATCH=5 PIQUITO_COHERE_LANES=2 ./piquito-c --cpu -t 12 -m $TINY_COHERE --max-chunk 8 --json tests/data/test.wav | doc)" = "$one" ] \
+  && [ "$(PIQUITO_COHERE_BATCH=2 ./piquito-c --cpu -t 1 -m $TINY_COHERE --max-chunk 8 --json tests/data/test.wav | doc)" = "$one" ] \
+  && [ "$(PIQUITO_COHERE_BATCH=3 PIQUITO_COHERE_LANES=1 ./piquito-c --cpu -t 4 -m $TINY_COHERE --max-chunk 8 --json tests/data/test.wav | doc)" = "$one" ] \
+  && [ "$(PIQUITO_COHERE_BATCH=5 PIQUITO_COHERE_LANES=2 ./piquito-c --cpu -t 12 -m $TINY_COHERE --max-chunk 8 --json - < tests/data/test.wav | doc)" = "$piped" ] \
+  && [ "$(PIQUITO_COHERE_BATCH=3 PIQUITO_COHERE_LANES=1 ./piquito-c --cpu -t 4 -m $TINY_COHERE --max-chunk 8 --json - < tests/data/test.wav | doc)" = "$piped" ] \
+  && echo "piquito-c: the tiny Cohere model's chunks, taking freed slots, are a chunk at a time's" \
+  || { echo "piquito-c: FAIL - the tiny Cohere model's chunks differ through fewer slots than chunks"; exit 1; }
 f=models/cohere-transcribe-2.0-nano.pkf
 if [ ! -f $f ]; then echo "test.wav: no $f - skipped"
 else

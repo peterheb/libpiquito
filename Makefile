@@ -520,12 +520,17 @@ check-tsan:
 	cat tests/data/test.wav | TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan -t 8 --max-chunk 4 -m $(MODEL) - > /dev/null
 	cat tests/data/test.wav | TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan -t 6 --max-chunk 12 -m $(MODEL) - > /dev/null
 	@# Cohere's default including the small decoder width trial on
-	@# hybrid CPUs, then three unequal chunks on three lanes and a
-	@# longer queue than there are lanes, with a partial last wave
+	@# hybrid CPUs, then three unequal chunks on three lanes, a longer
+	@# queue than there are lanes, and chunks taking freed slots in
+	@# groups on two lanes, from a file and down a pipe
 	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -m $(TINY_COHERE) tests/data/test.wav > /dev/null
 	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 -m $(TINY_COHERE) tests/data/test.wav > /dev/null
 	PIQUITO_COHERE_BATCH=6 TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 \
 	  -m $(TINY_COHERE) tests/data/test.wav > /dev/null
+	PIQUITO_COHERE_BATCH=5 PIQUITO_COHERE_LANES=2 TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 \
+	  --max-chunk 8 -m $(TINY_COHERE) tests/data/test.wav > /dev/null
+	cat tests/data/test.wav | PIQUITO_COHERE_BATCH=5 PIQUITO_COHERE_LANES=2 TSAN_OPTIONS=halt_on_error=1 \
+	  ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 -m $(TINY_COHERE) - > /dev/null
 	@# the diarizer's passes, on the tiny models: with a transcript, down a
 	@# pipe beside two lanes, and alone, on six threads and on the default,
 	@# where a chip of two kinds of core takes its steps on every core and on

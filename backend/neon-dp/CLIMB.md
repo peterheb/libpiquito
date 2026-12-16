@@ -6377,3 +6377,174 @@ core/piquito.h, its archive libpiquito.a, its converter
 tools/piquito-tools, and every environment variable's prefix `PIQUITO_`
 (PKTITO_KERNELS is PIQUITO_KERNELS). The records above keep the names they
 were written under.
+
+## 2026-12-16 — Cohere on the CPU: chunks join the batch as slots free (hypothesis)
+
+On the CPU, `co_run_chunks_batch` takes chunks in waves of B (16 for nano,
+8 for 2B). It encodes every chunk of a wave, decodes them in lockstep until
+the last one ends, and only then aligns and hands over all of them.
+`co_run_source` feeds it groups of 1, 2, 4, 8 and then B chunks.
+
+On the S24 (nano, CPU, Earnest act 1 in the app) the live list changed only
+at 4.7, 7.5, 13.2, 24.4, 35.5 and 45.0 s. That is about seven minutes of
+audio per step. The Neural Engine, QNN and GPU paths already admit a chunk
+as soon as its encoder is done and hand chunks over in order as they end.
+
+**The change.** The CPU path does the same:
+
+- A slot freed by a handed-over chunk takes the next chunk. Its encoder
+  runs on the pool between decoder steps.
+- Chunks are aligned and handed over in order, each as soon as it and
+  every chunk before it have ended.
+- Where the wave path uses encoder lanes (L of them, at 12 cores or more),
+  chunks are admitted L at a time once L slots are free, so lanes keep
+  their gain. GB10's 20 threads encoded in 2.910 s at one lane and 1.658 s
+  at four (2026-12-09, D5 above).
+- A recording still being read (`co_run_source`) ramps the batch as the
+  groups do now, so its first chunk comes out alone and early. The target
+  doubles with each chunk handed over, up to B.
+
+**Bits.** The lockstep decoder gives the same bits at B=1, 8 and 16
+(2026-12-09 above), so which chunks share a step cannot change a token.
+cocheck and `make check-c` should pass unchanged, and JSON documents from
+before and after should match byte for byte.
+
+**Speed.** Each chunk is still encoded once on the same widths. The decoder
+batch stays near B instead of draining to the wave's longest chunk, so a
+recording should take the same time or less. A wave's last chunks no longer
+leave the cores idle while one long chunk finishes.
+
+**Flow.** On the S24 the chunks should come about one every 0.7 s, instead
+of 16 every 11 s.
+
+**Measure.** `piquito-c bench` on ch01 and test.wav, nano and 2B, CPU,
+before and after. Boards: S24, Pi 5, 9950X, M4 Pro and GB10. On the
+S24, also the times at which a piped chapter's lines come out.
+
+## 2026-12-16 — Cohere on the CPU: chunks join the batch as slots free (result)
+
+Kept, as `co_run_chunks_cpu` in core/cohere.c. The bits are the same and the
+time is the same within the spread on every board. The flow changed in two
+places from the hypothesis.
+
+**With lanes, a group takes every free slot.** Admitting L chunks as soon as
+L slots were free was slower than the waves. GB10's nano took 2.507 s
+against 2.446 s (+2.5%, its encoder +6%), storage1's 6.391 against 6.171
+(+3.6%) and the M4 Pro's 2.028 against 1.989 (+2%). With one chunk to a lane,
+every lane waits for the slowest one. GB10 with nano on ch01, four rounds
+each, by when a group joins and how many chunks it takes:
+
+| A group joins at | It takes      | Time (s) |
+| ---------------- | ------------- | -------- |
+| waves (main)     | 16            | 2.462    |
+| 8 free slots     | all free ones | 2.464    |
+| 16 free slots    | all free ones | 2.475    |
+| 4 free slots     | all free ones | 2.481    |
+| 4 free slots     | 4             | 2.498    |
+
+So with lanes, a group waits until twice as many slots as lanes are free,
+then takes them all. Without lanes, a chunk joins at each decoder step.
+
+**A recording still being read grows the batch by one.** It gains a slot for
+each chunk handed over. Doubling, as the hypothesis had it, left a gap on
+the S24 with nano and ch01 fed at 100x: 1.2, 2.4, 2.4, 6.4, then 11.0 s.
+One at a time gave 1.1, 2.3, 2.3, 4.8, 5.8 (three chunks), 9.2, 9.8, and
+its longest gap was 3.4 to 3.9 s.
+
+**Bits.** On the M4 Pro, JSON documents before and after match byte for
+byte: nano and 2B on test.wav and ch01, and nano down a pipe fed at 100x.
+check-c gains a check with the tiny Cohere model: through fewer slots than
+chunks, on lanes and off, from a file and down a pipe, the document is the
+same as one chunk at a time. check-tsan runs it on two lanes, from a file
+and down a pipe. `make check-c` passed on the M4 Pro and on storage1 (the
+12900HK), and `make check-tsan` passed on the M4 Pro.
+
+**Speed.** `piquito-c bench --cpu`, main (ddca376) against the change, run
+in alternation. Each figure is a mean in seconds over the runs shown. ch01
+is Alice's first chapter (640 s); test.wav is 60 s.
+
+| Board             | Compiler       | Model and file | main   | change | Runs |
+| ----------------- | -------------- | -------------- | ------ | ------ | ---- |
+| M4 Pro (4 lanes)  | Apple clang 21 | nano, ch01     | 2.008  | 2.009  | 8    |
+|                   |                | 2B, ch01       | 7.426  | 7.439  | 8    |
+|                   |                | nano, test     | 0.201  | 0.201  | 8    |
+|                   |                | 2B, test       | 0.742  | 0.745  | 8    |
+| GB10 (4 lanes)    | gcc 13.3       | nano, ch01     | 2.460  | 2.429  | 8    |
+|                   |                | 2B, ch01       | 8.774  | 8.776  | 7, 8 |
+|                   |                | nano, test     | 0.283  | 0.283  | 8    |
+|                   |                | 2B, test       | 0.872  | 0.873  | 8    |
+|                   | clang 18.1     | nano, ch01     | 2.424  | 2.431  | 6    |
+|                   |                | 2B, ch01       | 8.689  | 8.703  | 6    |
+|                   |                | nano, test     | 0.292  | 0.293  | 6    |
+| 12900HK (4 lanes) | gcc 15.2       | nano, ch01     | 6.072  | 6.071  | 8    |
+|                   |                | 2B, ch01       | 25.331 | 25.447 | 8    |
+|                   |                | nano, test     | 0.648  | 0.656  | 8    |
+|                   |                | 2B, test       | 2.481  | 2.448  | 8    |
+| Pi 5 (1 lane)     | gcc 14.2       | nano, ch01     | 29.616 | 29.346 | 4    |
+|                   |                | nano, test     | 3.020  | 3.016  | 4    |
+|                   |                | 2B, test       | 11.756 | 11.785 | 4    |
+|                   | clang 19.1     | nano, ch01     | 29.024 | 28.805 | 4    |
+|                   |                | nano, test     | 2.954  | 2.969  | 4    |
+| S24 (1 lane)      | NDK clang 21   | nano, ch01     | 12.09  | 12.10  | 8    |
+
+These ran on the Cohere files converted on 2026-12-09, with the float32
+CTC head; the boards' copies are from 2026-12-11. Rebased onto main
+d34db33 and run with the catalog's files (bfloat16 CTC head), the documents
+again match byte for byte (nano and 2B on ch01 and test.wav, and nano down a
+pipe), and `make check-c` passes on the M4 Pro, Cohere nano's golden
+included. There the M4 Pro took 2.016 s on main and 2.011 s with the change
+for nano on ch01, and 7.373 and 7.394 s for 2B (eight runs each). GB10 under
+gcc, with its older files, took 2.456 and 2.453 s, and 8.778 and 8.816 s
+(six runs each).
+
+GB10's 2B on ch01 under gcc drops one run of main's, which took 12.444 s;
+the board's vLLM worker shares it. With that run, main's mean is 9.233 s.
+The S24's runs rested 40 s between them, in ABBA order, on AC power, with
+the battery at 33 to 40 °C. The 9950X was not measured.
+
+**Flow.** The S24 with nano, on the CPU, with the time each chunk was
+handed over. This comes from a copy of the CLI that logs the time in its
+chunk callback.
+
+- Down a pipe fed at 100x (ch01, 25 chunks), main gave 1.3, 2.7 (two
+  chunks), 5.2 (four), 10.1 to 10.3 (eight) and 15.1 to 15.2 (ten). The
+  change gave 1.2, 2.7, 2.8, 5.0, 6.0 to 6.1 (three), 9.5, 10.1, 11.9,
+  12.6, 13.9 (four) and 14.4 to 14.6 (ten). The app's live list on this
+  phone had grown the way main's does (the hypothesis above).
+- From a file, a 40-minute recording (chapters 1 to 3, 2,440 s, 86
+  chunks), one run each. Main's lines came at 19 moments. The longest wait
+  between them was 10.35 s, and one in ten waits was 10.2 s or more. The
+  change's came at 39 moments, with the longest wait 7.30 s and one in ten
+  2.55 s or more. The first came at 8.7 s on main and 8.8 s with the
+  change, and the last at 53.6 s and 54.4 s.
+- In the app (main's at b33b45e, with the change vendored), the S24
+  transcribed Earnest act 1 again with nano: 45:08 of mp3, read as it is
+  decoded. In a screen recording of each, the live list changed 35 times
+  instead of 14. Its longest still stretch was 4.0 s instead of 9.75 s,
+  and both finished about 60 s after the tap.
+- From a file, ch01 (23 chunks). Main handed over 16 chunks between 8.1
+  and 8.3 s, and seven at 11.9 to 12.0 s. The change handed over four at
+  8.0 to 8.2 s, the next twelve spread from 10.1 to 11.9 s, and seven at
+  11.8 to 12.4 s. On a recording this short, chunks 5 to 16 come out up to
+  3.5 s later than on main.
+
+**Rejected:**
+
+- _Spacing chunks without lanes._ Here a chunk would join only after a
+  chunk's share of the decoder steps, its tokens over B (averaged over the
+  chunks handed over), so that chunks also end apart. On ch01 from a file,
+  the S24 handed over 8.1 (four), 8.7 (five), 9.3 (two), 9.8 (four), 10.4,
+  then 12.0 to 12.3 (seven). On the 40-minute recording, the last chunk
+  came at 57.4 s against 54.4 s. The longest wait fell to 7.02 s and one
+  in ten to 2.33 s. Three seconds of the total was too much to pay for
+  that.
+- _Growing the batch by one from a file too._ On the S24 with ch01, the
+  first chunk came at 0.9 to 1.0 s instead of 8.0 to 8.2 s. The last came
+  at 12.7 to 13.0 s instead of 12.1 to 12.4 s, about 5% more (two runs
+  each). A file keeps the full batch from its first step: `piquito-c bench`
+  measures that path, and the app's growing recordings already ramp.
+
+**Not tried yet:** encoding ahead into spare slots (B + S) on boards with
+lanes. That would keep the decoder batch full while the lanes encode a
+large, evenly split group. It needs about 14 MB of slot per chunk for nano
+and 26 MB for 2B.
