@@ -2061,3 +2061,139 @@ Nano `0.99 s (646x)` / 2B `2.02 s (318x)` — zero regression.)
   ASan+UBSan (`cucheck`, single-wave, multi-wave, mid-wave stall, `lostcheck`)
   passed with zero errors; on Apple M4 Pro, `make check-qwen`, `tests/kcheck`,
   and `./scripts/fmt.sh --check` passed cleanly.
+
+## Strix Halo (`gfx1151`) Vulkan WMMA + Qwen3-ASR & Cohere Decoder (2026-12-16)
+
+Target machine: **AMD Ryzen AI Max+ 395 (`evo1`, Strix Halo / Radeon 8060S,
+`gfx1151`)** — 40 RDNA 3.5 CUs (up to 2.9 GHz boost, ~2.13 GHz sustained under
+full-CU WMMA TDP -> `29.7 TMAC/s` peak / `~21.8 TMAC/s` sustained INT8 WMMA),
+124 GiB unified LPDDR5X (`~242 GB/s` measured DRAM, 32 MB MALL), 16-core /
+32-thread Zen 5 (`avx512-vnni`), Ubuntu 24.04, Mesa RADV `Vulkan 1.4.318
+(unified)`, `gcc 13.3.0`. Zero Vulkan/ROCm build or link dependencies
+(`dlopen("libvulkan.so.1")` + 30 precompiled SPIR-V shaders in
+`gpu/shaders_spv.h`, `757,576` bytes, `Glslang Version: 11:16.7.0`).
+
+### Root causes & optimizations implemented
+
+1. **RADV unified-memory WC readback fix & bit-exact INT8 WMMA GEMM
+   (`gpu/vk_device.c`, `gpu/shaders/gemm_q8_t2_wmma.comp`):**
+   - On RADV unified memory, `host_mt` previously resolved to an uncached
+     write-combined heap (`HOST_VISIBLE | HOST_COHERENT` without `HOST_CACHED`),
+     making every CPU readback crawl at ~100 MB/s. Preferring `HOST_CACHED` for
+     `host_mt` eliminated the readback stall.
+   - Added `VK_KHR_cooperative_matrix` (`16x16x16` `int8 -> int32`) GEMM
+     (`gemm_q8_t2_wmma.comp`, bit-exact to CPU `ref`, `flags & 32u` `aq_pad128`
+     fast path) gated on hardware capability + mathematical exactness probe
+     (`pick_wmma`). Hits **`19.79 TMAC/s`** sustained (`16.2–17.7 TMAC/s` in
+     real Cohere 2B encoder GEMMs) — a **~6x** jump over scalar `dotPacked4x8`
+     Tier 2 (`~3.3 TMAC/s`), with 0 spills and 0 scratch.
+   - Also fixed `b_ape_d` scale-buffer sizing in `gpu/vk_parakeet.c` for
+     `aq_pad128` (`(ape_elems / 32u) + 16u`).
+2. **Full Vulkan Qwen3-ASR + ForcedAligner backend (`gpu/vk_qwen.c`) &
+   thread-safe Vulkan Cohere batched decoder (`gpu/vk_cohere.c`):**
+   - Ported the entire Qwen3-ASR pipeline (audio encoder, prefill, batched
+     decode with `qb=32` INT8 self-KV cache + dynamic Split-K, and
+     ForcedAligner) and Cohere batched decoder to Vulkan compute shaders
+     (`dec_q8_gemm/qkv/pair.comp`, `dec_embed.comp`, `dec_kv_store.comp`,
+     `dec_attn_q8.comp`, `dec_attn_reduce.comp`, `dec_util.comp`,
+     `qw_enc_ops.comp`, `qw_enc_attn.comp`, `qw_prefill_attn.comp`), all
+     protected by `q_lock` for safe concurrent GPU encoder + GPU decoder
+     execution.
+   - 256-thread LDS-reusing decode GEMMs (`dec_q8_gemm/qkv/pair.comp`) sustain
+     **`212–220 GB/s`** (`88–91%` of `242 GB/s` DRAM ceiling; up to `385 GB/s`
+     on MALL-resident weights).
+3. **Qwen prefill FP16 WMMA FlashAttention, zero-barrier decode attention &
+   split argmax:**
+   - Replaced `dec_attn_q8.comp` with a zero-barrier-loop subgroup-shuffle
+     kernel (`1.42–1.65x` faster, 84 VGPRs, 0 spills), gated on
+     `VK_SUBGROUP_FEATURE_SHUFFLE_BIT` (`c->has_subg_shuffle` via
+     `VkPhysicalDeviceVulkan11Properties` in `gpu/vk_min.h`). (Tested and
+     rejected `G=2` GQA decode attention: only `0.3–0.6 us` faster at `T=12`
+     since MALL caches shared KV, at higher register pressure.)
+   - Added `qw_prefill_attn_wmma.comp` (reverse-Y causal `BQ=32xBK=32` FP16
+     WMMA FlashAttention with fused `PK_Q8` output, clamped FP16 inputs, and
+     spec-valid `stride=16` `sS` broadcast; 0 spills).
+   - Added 16-way split argmax (`dec_util.comp` modes `3`/`4`) with identical
+     lowest-index tie-breaking for Qwen's 151,936-token vocab.
+4. **FP16 WMMA FlashAttention for Cohere & Parakeet encoders:**
+   - Pre-climb profiling showed non-WMMA attention took `28.1%` of Parakeet
+     Ultra (`1,083 us/layer`), `20.8%` of Cohere Nano (`503 us/layer`), and
+     `15.4%` of Cohere 2B (`775 us/layer`), while `cohere_swiglu` on 2B
+     (`238 us`) already sat at LPDDR5X bandwidth (`52 MB / 242 GB/s = 215 us`).
+   - Added `cohere_attn_wmma.comp` (`BQ=64xBK=32`, 128 threads, specialization
+     constant `DK = 96 | 160` via `pipe_create_spec()`, register-resident `Q`,
+     fused `PK_Q8` output eliminating `quant_cast`): **`2.57x`** on Nano
+     (`532 -> 212 us`, `max_f32_err = 0.00016`) and **`2.74x`** on 2B
+     (`813 -> 302 us`), 0 spills.
+   - Added `rel_attn_wmma.comp` (`BQ=64xBK=32`, 128 threads, `dk=128`) for
+     Parakeet's Transformer-XL relative self-attention using `(Q+bu)*K^T +
+(Q+bu)*P^T + (bv-bu)*P^T` with a 10-slice per-subgroup FP16 ring buffer in
+     unified `sQP[]` (single 32-row `P` load per `j0`, branchless select,
+     bank-conflict-free LDS strides `KVS=136`, `NEW_S=36`, `RING_S=20`, fused
+     `PK_Q8` output): **`2.28x`** (`1,192 -> 522.8 us`, `max_f32_err =
+0.00026`), 0 spills.
+5. **Auto-adoption (`gpu/vk_device.c`):**
+   - Promoted `GFX1151` in `k_unified_devs[]` from `PK_VK_U_DIAR` to
+     `PK_VK_U_DIAR | PK_VK_U_ASR` (`ref_gmac = 19500.0`), with a defensive
+     guard clearing `PK_VK_U_ASR` if a driver lacks verified WMMA (`!pick_wmma`).
+
+### Thermally-paced final benchmarks on `evo1` (2026-12-16)
+
+Long recording — `ch01.wav` (640.5 s = 10.7 min, cold CLI one-shot `-v` wall
+time including Vulkan init & weight upload, default auto GPU vs `--cpu` 16t
+Zen 5 AVX-512 VNNI):
+
+| Model                         | CPU (16t AVX-512 VNNI) | **Vulkan Auto (`GFX1151`)** |    vs CPU | GPU stages / notes                                               |
+| ----------------------------- | ---------------------: | --------------------------: | --------: | ---------------------------------------------------------------- |
+| **Parakeet Ultra**            |        1.92 s (333.5x) |         **1.03 s (623.2x)** | **1.86x** | Exact string match vs CPU (`0/2080`, `0.000%` WER)               |
+| **Parakeet v2**               |        1.88 s (340.6x) |         **1.01 s (635.8x)** | **1.86x** | `0/2085` (`0.000%` WER, 1 comma diff)                            |
+| **Cohere Nano**               |        1.52 s (421.1x) |         **1.06 s (605.7x)** | **1.43x** | 0 real word diffs (6 punct-only)                                 |
+| **Cohere 2B**                 |        5.89 s (108.7x) |         **2.72 s (235.2x)** | **2.17x** | `0/2067` (`0.000%` WER, 2 punct diffs)                           |
+| **Qwen3-ASR 0.6B --no-align** |         7.32 s (87.5x) |         **3.05 s (210.1x)** | **2.40x** | `enc 0.436, prefill 0.664, tok 1.574 (0.58 ms/tok)`              |
+| **Qwen3-ASR 0.6B + FA**       |        12.19 s (52.5x) |         **4.93 s (129.8x)** | **2.47x** | `enc 0.448, prefill 0.685, tok 1.598 (0.59 ms/tok), align 1.635` |
+| **Qwen3-ASR 1.7B --no-align** |        13.22 s (48.5x) |         **6.01 s (106.6x)** | **2.20x** | `enc 0.638, prefill 1.522, tok 3.100 (1.15 ms/tok)`              |
+| **Qwen3-ASR 1.7B + FA**       |        18.18 s (35.2x) |          **7.96 s (80.5x)** | **2.28x** | `enc 0.682, prefill 1.584, tok 3.056 (1.13 ms/tok), align 1.682` |
+
+Warm steady-state — `tests/data/test.wav` (60.0 s) & `tests/data/conv2.wav`
+(60.0 s, `piquito-c bench`, best of 5 / best of 3 for Cohere):
+
+| Model                         |    CPU (`bench`) | **Vulkan Auto (`bench`)** |    vs CPU |
+| ----------------------------- | ---------------: | ------------------------: | --------: |
+| **Parakeet Ultra**            | 0.160 s (376.0x) |      **0.093 s (644.9x)** | **1.72x** |
+| **Parakeet v2**               | 0.163 s (369.1x) |      **0.093 s (645.8x)** | **1.75x** |
+| **Cohere Nano**               | 0.172 s (348.4x) |      **0.129 s (465.6x)** | **1.33x** |
+| **Cohere 2B**                 | 0.546 s (109.9x) |      **0.342 s (175.6x)** | **1.60x** |
+| **Qwen3-ASR 0.6B --no-align** |  0.803 s (74.7x) |      **0.424 s (141.7x)** | **1.89x** |
+| **Qwen3-ASR 0.6B + FA**       |  1.183 s (50.7x) |      **0.578 s (103.7x)** | **2.05x** |
+| **Qwen3-ASR 1.7B --no-align** |  1.894 s (31.7x) |       **0.986 s (60.9x)** | **1.92x** |
+| **Qwen3-ASR 1.7B + FA**       |  2.300 s (26.1x) |       **1.144 s (52.4x)** | **2.01x** |
+| **Nemotron 3 Diarization**    | 0.083 s (722.9x) |      **0.072 s (838.3x)** | **1.15x** |
+
+(Note on cold 60 s CLI `-v` runs: for the 2+ GB models, cold weight upload
+adds ~0.35–0.75 s once per process — amortized on long recordings or warm
+library/server sessions. Compared to the pre-WMMA Strix Halo Vulkan baseline on
+Parakeet v2 [`0.87x` CPU], Parakeet Ultra/v2 jumped **>2x** to `1.72–1.86x`
+faster than 16-core Zen 5 AVX-512 VNNI.)
+
+### Verification & parity (2026-12-16)
+
+- **SPIR-V & shader stats:** `python3 gpu/gen_spv.py --check` passed (30
+  shaders, 757,576 bytes); `RADV_DEBUG=shaderstats` verified **0 scratch bytes**
+  and **0 spilled VGPRs/SGPRs** across all 30 shaders.
+- **Unit & cross-vendor checks:** `tests/vkcheck` passed **157/157** on both
+  AMD Strix Halo (`RADV GFX1151`) and NVIDIA GB10 (`Blackwell Vulkan 1.4.312`);
+  `sh tests/check-c.sh` passed 100% on `evo1` (including 10/10 default GPU
+  determinism, 3/3 `--gpu`, 15-point `PKTITO_GPU_STALL`, `lostcheck` on
+  Parakeet v2 & Cohere Nano, `PKTITO_GPU_CHECK=1`, pipe parity) and on Apple
+  Silicon macOS (`CUDA=0 VULKAN=0`).
+- **Qwen, Cohere 2B, Parakeet Ultra & Diarizer checks on `evo1`:** 3/3
+  byte-identical `--json` determinism, exact file-vs-pipe parity, `--cpu` vs
+  `PKTITO_GPU=0` bit-exactness, `tests/gpucheck`, `tests/holdcheck --gpu`
+  (diarizer turn edges within `0.05 s`), `tests/lostcheck` on Qwen 0.6B, and
+  12-point `PKTITO_GPU_STALL` on Qwen 0.6B all passed.
+- **Sanitizers (with `-DPK_VULKAN` active on `evo1`):** ASan+UBSan (`vkcheck` +
+  Parakeet Ultra + Cohere Nano + Qwen 0.6B+FA + Nemotron Diarizer) passed with
+  **0 errors**; TSan across all 4 models (including concurrent GPU encoder +
+  decoder threads; suppressing only uninstrumented `libvulkan_radeon.so`
+  internal disk-cache worker) passed with **0 races**. `./scripts/fmt.sh
+--check` passed cleanly.

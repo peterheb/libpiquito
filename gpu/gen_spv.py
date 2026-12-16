@@ -24,9 +24,16 @@ import tempfile
 # like older OEM Intel Iris Xe can load FP16/FP32 shaders; dot4x8 / coop_matrix
 # require vulkan1.3).
 VULKAN13_SHADERS = {
+    "cohere_attn_wmma",
+    "dec_q8_gemm",
+    "dec_q8_pair",
+    "dec_q8_qkv",
     "gemm_q8_t2",
+    "gemm_q8_t2_wmma",
     "gemm_q8_t2_xe",
     "gemm_w8a16_t1",
+    "qw_prefill_attn_wmma",
+    "rel_attn_wmma",
 }
 
 

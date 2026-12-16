@@ -688,7 +688,7 @@ pk_vk_diar *pk_vk_diar_open(const pk_model *m, int mode, pk_gpu_info *info_out) 
         if (!c->pinned_tier && tier != PK_VK_TIER_2_Q8_DOT4X8 && c->has_dot4x8
             && we + headroom <= cap_vram) {
             tier = PK_VK_TIER_2_Q8_DOT4X8;
-            snprintf(gi.tier, sizeof gi.tier, "%s", c->exact_t2 ? "tier2-q8 (dot4x8, exact)" : "tier2-q8 (dot4x8)");
+            snprintf(gi.tier, sizeof gi.tier, "%s", pk_vk_t2_label(c));
             gi.exact = c->exact_t2;
         } else {
             if (info_out) {
@@ -714,7 +714,7 @@ pk_vk_diar *pk_vk_diar_open(const pk_model *m, int mode, pk_gpu_info *info_out) 
     vk_diar_model *dm = get_diar_model(c, m, tier);
     if (!dm && !c->pinned_tier && tier != PK_VK_TIER_2_Q8_DOT4X8 && c->has_dot4x8) {
         tier = PK_VK_TIER_2_Q8_DOT4X8;
-        snprintf(gi.tier, sizeof gi.tier, "%s", c->exact_t2 ? "tier2-q8 (dot4x8, exact)" : "tier2-q8 (dot4x8)");
+        snprintf(gi.tier, sizeof gi.tier, "%s", pk_vk_t2_label(c));
         gi.exact = c->exact_t2;
         if (pk_vk_ensure_model_pipes(c, PK_VK_PIPES_DIAR, tier) == 0)
             dm = get_diar_model(c, m, tier);
@@ -905,7 +905,7 @@ int pk_vk_diar_step(pk_vk_diar *g, const float *in, uint32_t T, float *prob_out)
     pk_vk_barrier_compute(c, cmd);
     cmd_diarop(c, cmd, g->ds_sig, U * T, S, S16, 1u, U * T * S);
 
-    if (!g->b_v.mapped) {
+    if (!pk_vk_buf_readable(c, &g->b_v)) {
         pk_vk_barrier_compute_to_xfer(c, cmd);
         VkBufferCopy reg = { 0, 0, out_bytes };
         c->vkCmdCopyBuffer(cmd, g->b_v.buf, g->b_out.buf, 1, &reg);
@@ -926,7 +926,7 @@ int pk_vk_diar_step(pk_vk_diar *g, const float *in, uint32_t T, float *prob_out)
         fprintf(stderr, "vk diar T=%u (tier %d): %.2f ms\n", T, tier, (pk_os_now() - t0) * 1000.0);
     }
 
-    pk_vk_buf *rd = g->b_v.mapped ? &g->b_v : &g->b_out;
+    pk_vk_buf *rd = pk_vk_buf_readable(c, &g->b_v) ? &g->b_v : &g->b_out;
     if (!rd->coherent && c->vkInvalidateMappedMemoryRanges) {
         VkMappedMemoryRange r = { VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, NULL, rd->mem, 0, VK_WHOLE_SIZE };
         c->vkInvalidateMappedMemoryRanges(c->dev, 1, &r);

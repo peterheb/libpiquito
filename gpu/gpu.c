@@ -614,6 +614,9 @@ int pk_gpu_cohere_has_decoder(const pk_gpu_cohere *g) {
 #ifdef PK_CUDA
     if (g->be == PK_GPU_BE_CUDA) return pk_cu_cohere_has_decoder((const pk_cu_cohere *)g->impl);
 #endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN) return pk_vk_cohere_has_decoder((const pk_vk_cohere *)g->impl);
+#endif
     return 0;
 }
 
@@ -626,6 +629,10 @@ int pk_gpu_cohere_decode_setup(pk_gpu_cohere *g, uint32_t n_slots, uint32_t max_
         pk_cu_leave();
         return r;
     }
+#endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN)
+        return pk_vk_cohere_decode_setup((pk_vk_cohere *)g->impl, n_slots, max_A);
 #endif
     (void)n_slots; (void)max_A;
     return -1;
@@ -644,6 +651,10 @@ int pk_gpu_cohere_decode_admit(pk_gpu_cohere *g, uint32_t slot,
         return r;
     }
 #endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN)
+        return pk_vk_cohere_decode_admit((pk_vk_cohere *)g->impl, slot, enc_x, A, prompt, P, first_tok_out);
+#endif
     (void)slot; (void)enc_x; (void)A; (void)prompt; (void)P; (void)first_tok_out;
     return -1;
 }
@@ -660,6 +671,10 @@ int pk_gpu_cohere_decode_step(pk_gpu_cohere *g, uint32_t n_run,
         return r;
     }
 #endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN)
+        return pk_vk_cohere_decode_step((pk_vk_cohere *)g->impl, n_run, slots, in_toks, pos, out_toks);
+#endif
     (void)n_run; (void)slots; (void)in_toks; (void)pos; (void)out_toks;
     return -1;
 }
@@ -675,12 +690,14 @@ pk_gpu_qwen *pk_gpu_qwen_open(const pk_model *m, int mode, pk_gpu_info *info_out
         }
         return NULL;
     }
-#ifdef PK_CUDA
+#if defined(PK_CUDA) || defined(PK_VULKAN)
     if (env_off(info_out))
         return NULL;
     pk_gpu_qwen *g = malloc(sizeof *g);
     if (!g)
         return NULL;
+#endif
+#ifdef PK_CUDA
     pk_gpu_info ci;
     memset(&ci, 0, sizeof ci);
     pk_cu_enter();
@@ -691,16 +708,25 @@ pk_gpu_qwen *pk_gpu_qwen_open(const pk_model *m, int mode, pk_gpu_info *info_out
         if (info_out) *info_out = ci;
         return g;
     }
-    if (info_out) *info_out = ci;
-    free(g);
-#elif defined(PK_VULKAN)
-    if (env_off(info_out))
-        return NULL;
-    (void)m;
-    if (info_out) {
-        info_out->status = PK_GPU_REJECTED;
-        snprintf(info_out->reason, sizeof info_out->reason, "Qwen GPU decoder requires CUDA");
+#endif
+#ifdef PK_VULKAN
+    pk_gpu_info vi;
+    memset(&vi, 0, sizeof vi);
+    if ((g->impl = pk_vk_qwen_open(m, mode, &vi))) {
+        g->be = PK_GPU_BE_VULKAN;
+        if (info_out) *info_out = vi;
+        return g;
     }
+#endif
+#if defined(PK_CUDA) && defined(PK_VULKAN)
+    tell(info_out, &ci, &vi);
+#elif defined(PK_CUDA)
+    if (info_out) *info_out = ci;
+#elif defined(PK_VULKAN)
+    if (info_out) *info_out = vi;
+#endif
+#if defined(PK_CUDA) || defined(PK_VULKAN)
+    free(g);
 #else
     (void)m;
     if (info_out) {
@@ -720,6 +746,9 @@ void pk_gpu_qwen_free(pk_gpu_qwen *g) {
         pk_cu_leave();
     }
 #endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN) pk_vk_qwen_free((pk_vk_qwen *)g->impl);
+#endif
     free(g);
 }
 
@@ -731,6 +760,9 @@ int pk_gpu_qwen_info(const pk_gpu_qwen *g, pk_gpu_info *out) {
 #ifdef PK_CUDA
     if (g->be == PK_GPU_BE_CUDA) return pk_cu_qwen_info((const pk_cu_qwen *)g->impl, out);
 #endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN) return pk_vk_qwen_info((const pk_vk_qwen *)g->impl, out);
+#endif
     return 0;
 }
 
@@ -738,6 +770,9 @@ int pk_gpu_qwen_has_encoder(const pk_gpu_qwen *g) {
     if (!g) return 0;
 #ifdef PK_CUDA
     if (g->be == PK_GPU_BE_CUDA) return pk_cu_qwen_has_encoder((const pk_cu_qwen *)g->impl);
+#endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN) return pk_vk_qwen_has_encoder((const pk_vk_qwen *)g->impl);
 #endif
     return 0;
 }
@@ -751,6 +786,10 @@ int pk_gpu_qwen_decode_setup(pk_gpu_qwen *g, uint32_t n_slots, uint32_t max_toke
         pk_cu_leave();
         return r;
     }
+#endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN)
+        return pk_vk_qwen_decode_setup((pk_vk_qwen *)g->impl, n_slots, max_tokens);
 #endif
     (void)n_slots; (void)max_tokens;
     return -1;
@@ -768,6 +807,10 @@ int pk_gpu_qwen_prefill(pk_gpu_qwen *g, uint32_t slot,
         pk_cu_leave();
         return r;
     }
+#endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN)
+        return pk_vk_qwen_prefill((pk_vk_qwen *)g->impl, slot, prompt, P, audio, A, first_tok_out);
 #endif
     (void)slot; (void)prompt; (void)P; (void)audio; (void)A; (void)first_tok_out;
     return -1;
@@ -787,6 +830,11 @@ int pk_gpu_qwen_encode_prefill(pk_gpu_qwen *g, uint32_t slot,
         return r;
     }
 #endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN)
+        return pk_vk_qwen_encode_prefill((pk_vk_qwen *)g->impl, slot, mel, T, C,
+                                         prompt, P, first_tok_out, enc_sec_out);
+#endif
     (void)slot; (void)mel; (void)T; (void)C; (void)prompt; (void)P;
     (void)first_tok_out; (void)enc_sec_out;
     return -1;
@@ -803,6 +851,10 @@ int pk_gpu_qwen_decode_step(pk_gpu_qwen *g, uint32_t n_run,
         pk_cu_leave();
         return r;
     }
+#endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN)
+        return pk_vk_qwen_decode_step((pk_vk_qwen *)g->impl, n_run, slots, in_toks, pos, out_toks);
 #endif
     (void)n_run; (void)slots; (void)in_toks; (void)pos; (void)out_toks;
     return -1;
@@ -822,6 +874,10 @@ int pk_gpu_qwen_align_pass(pk_gpu_qwen *g,
         return r;
     }
 #endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN)
+        return pk_vk_qwen_align_pass((pk_vk_qwen *)g->impl, prompt, P, audio, A, ts_pos, n_ts, pred_out);
+#endif
     (void)prompt; (void)P; (void)audio; (void)A; (void)ts_pos; (void)n_ts; (void)pred_out;
     return -1;
 }
@@ -840,6 +896,11 @@ int pk_gpu_qwen_encode_align(pk_gpu_qwen *g,
         pk_cu_leave();
         return r;
     }
+#endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN)
+        return pk_vk_qwen_encode_align((pk_vk_qwen *)g->impl, mel, T, C,
+                                       prompt, P, ts_pos, n_ts, pred_out, enc_sec_out);
 #endif
     (void)mel; (void)T; (void)C; (void)prompt; (void)P;
     (void)ts_pos; (void)n_ts; (void)pred_out; (void)enc_sec_out;

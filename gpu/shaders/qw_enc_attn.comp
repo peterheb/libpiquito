@@ -1,0 +1,220 @@
+#version 450
+
+/* Windowed bidirectional FlashAttention (BQ=32 x BK=32, HD == 64) for Qwen3 audio encoder.
+ * Reads packed QKV[A][3*D] (Q at +0, K at +D, V at +2*D) and writes fused
+ * PK_Q8 qb=32 output directly into (Au, Ad) (2 blocks of 32 dims per head).
+ *
+ * 256 threads (16x16), 8.3 KiB shared memory.
+ * Window w covers frames [w*W, min((w+1)*W, A)).
+ * Dispatch: (H, (W + 31) / 32, (A + W - 1) / W), Block: (16, 16, 1).
+ */
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer BufQKV { float QKV[]; };
+layout(set = 0, binding = 1)           buffer BufAu  { uint  Au[];  };
+layout(set = 0, binding = 2)           buffer BufAd  { float Ad[];  };
+
+layout(push_constant) uniform PC {
+    uint  A;
+    uint  D;
+    uint  W;
+    float scale;
+};
+
+shared float sTile[16][65]; /* K[16][32] transposed, V[16][64] row-major, or epilogue scratch */
+shared float sS[32][33];    /* Q[32][16], then scores/probs [32][32], then block amax */
+
+float exact_div127(float amax) {
+    uint u   = floatBitsToUint(amax);
+    uint exp = (u >> 23u) & 0xFFu;
+    if (exp <= 7u) return amax / 127.0;
+    uint sig = (u & 0x7FFFFFu) | 0x800000u;
+    uint num = sig << 7u;
+    uint q   = num / 127u;
+    uint rem = num - q * 127u;
+    uint out_exp;
+    bool rup;
+    if (q >= 0x1000000u) {
+        uint rem2 = rem + (q & 1u) * 127u;
+        q >>= 1u;
+        out_exp = exp - 6u;
+        rup = (rem2 > 127u) || (rem2 == 127u && (q & 1u) != 0u);
+    } else {
+        out_exp = exp - 7u;
+        rup = (rem >= 64u);
+    }
+    if (rup) {
+        q += 1u;
+        if (q == 0x1000000u) { q = 0x800000u; out_exp += 1u; }
+    }
+    return uintBitsToFloat((out_exp << 23u) | (q & 0x7FFFFFu));
+}
+
+void quant_store_row(uint row, uint w_end, uint h, uint H, uint lx, uint ly, vec4 ov, float l_run) {
+    bool valid = (row < w_end);
+    float inv = (valid && l_run > 0.0) ? (1.0 / l_run) : 0.0;
+    ov *= inv;
+
+    float m0 = (isnan(ov.x) || isinf(ov.x) || isnan(ov.y) || isinf(ov.y)) ? -1.0 : max(abs(ov.x), abs(ov.y));
+    float m1 = (isnan(ov.z) || isinf(ov.z) || isnan(ov.w) || isinf(ov.w)) ? -1.0 : max(abs(ov.z), abs(ov.w));
+    sTile[ly][lx +  0u] = m0;
+    sTile[ly][lx + 16u] = m1;
+    barrier();
+
+    if (lx < 2u) {
+        uint bbase = lx * 16u;
+        float am = 0.0;
+        bool bad = false;
+        for (uint k = 0u; k < 16u; k++) {
+            float v = sTile[ly][bbase + k];
+            if (v < 0.0) bad = true;
+            else am = max(am, v);
+        }
+        sS[ly][lx] = bad ? -1.0 : am;
+    }
+    barrier();
+
+    float min_amax = uintBitsToFloat(0x03000000u);
+    float am0 = sS[ly][0u], am1 = sS[ly][1u];
+    int q0 = 0, q1 = 0, q2 = 0, q3 = 0;
+    if (am0 >= min_amax) {
+        precise float id0 = 127.0 / am0;
+        q0 = clamp(int(roundEven(ov.x * id0)), -127, 127);
+        q1 = clamp(int(roundEven(ov.y * id0)), -127, 127);
+    }
+    if (am1 >= min_amax) {
+        precise float id1 = 127.0 / am1;
+        q2 = clamp(int(roundEven(ov.z * id1)), -127, 127);
+        q3 = clamp(int(roundEven(ov.w * id1)), -127, 127);
+    }
+
+    sTile[ly][lx +  0u] = uintBitsToFloat(uint(q0) & 0xFFu);
+    sTile[ly][lx + 16u] = uintBitsToFloat(uint(q1) & 0xFFu);
+    sTile[ly][lx + 32u] = uintBitsToFloat(uint(q2) & 0xFFu);
+    sTile[ly][lx + 48u] = uintBitsToFloat(uint(q3) & 0xFFu);
+    barrier();
+
+    if (valid) {
+        if (lx < 2u) {
+            float am = sS[ly][lx];
+            Ad[(row * H + h) * 2u + lx] = (am >= min_amax) ? exact_div127(am) : 0.0;
+        }
+        uint i0 = lx * 4u;
+        Au[(row * H + h) * 16u + lx] = floatBitsToUint(sTile[ly][i0 + 0u])
+                                     | (floatBitsToUint(sTile[ly][i0 + 1u]) << 8u)
+                                     | (floatBitsToUint(sTile[ly][i0 + 2u]) << 16u)
+                                     | (floatBitsToUint(sTile[ly][i0 + 3u]) << 24u);
+    }
+    barrier();
+}
+
+void main() {
+    uint lx      = gl_LocalInvocationID.x;
+    uint ly      = gl_LocalInvocationID.y;
+    uint h       = gl_WorkGroupID.x;
+    uint i0      = gl_WorkGroupID.y * 32u;
+    uint w_start = gl_WorkGroupID.z * W;
+    uint w_end   = min(A, w_start + W);
+    if (w_start + i0 >= w_end) return;
+
+    uint H    = D >> 6u;
+    uint S_in = 3u * D;
+    uint ho   = h * 64u;
+
+    uint row0 = w_start + i0 + ly;
+    uint row1 = w_start + i0 + ly + 16u;
+    uint qi0  = min(row0, w_end - 1u);
+    uint qi1  = min(row1, w_end - 1u);
+
+    float m_run0 = -3.402823466e+38, l_run0 = 0.0;
+    float m_run1 = -3.402823466e+38, l_run1 = 0.0;
+    vec4 o0 = vec4(0.0), o1 = vec4(0.0);
+
+    for (uint j0 = w_start; j0 < w_end; j0 += 32u) {
+        uint nk = min(32u, w_end - j0);
+        float s00 = 0.0, s01 = 0.0;
+        float s10 = 0.0, s11 = 0.0;
+
+        uint jj0 = min(j0 + ly,       w_end - 1u);
+        uint jj1 = min(j0 + ly + 16u, w_end - 1u);
+
+        for (uint kd = 0u; kd < 64u; kd += 16u) {
+            sS[ly      ][lx] = QKV[qi0 * S_in + ho + kd + lx];
+            sS[ly + 16u][lx] = QKV[qi1 * S_in + ho + kd + lx];
+            sTile[lx][ly      ] = QKV[jj0 * S_in + D + ho + kd + lx];
+            sTile[lx][ly + 16u] = QKV[jj1 * S_in + D + ho + kd + lx];
+            barrier();
+
+            for (uint d = 0u; d < 16u; d++) {
+                float q0 = sS[ly      ][d];
+                float q1 = sS[ly + 16u][d];
+                float k0 = sTile[d][lx      ];
+                float k1 = sTile[d][lx + 16u];
+                s00 = fma(q0, k0, s00); s01 = fma(q0, k1, s01);
+                s10 = fma(q1, k0, s10); s11 = fma(q1, k1, s11);
+            }
+            barrier();
+        }
+
+        bool v0 = (lx < nk), v1 = (lx + 16u < nk);
+        s00 = v0 ? s00 * scale : -3.402823466e+38;
+        s01 = v1 ? s01 * scale : -3.402823466e+38;
+        s10 = v0 ? s10 * scale : -3.402823466e+38;
+        s11 = v1 ? s11 * scale : -3.402823466e+38;
+
+        sS[ly      ][lx      ] = s00; sS[ly      ][lx + 16u] = s01;
+        sS[ly + 16u][lx      ] = s10; sS[ly + 16u][lx + 16u] = s11;
+        barrier();
+
+        float mt0 = -3.402823466e+38, mt1 = -3.402823466e+38;
+        for (uint k = 0u; k < nk; k++) {
+            mt0 = max(mt0, sS[ly      ][k]);
+            mt1 = max(mt1, sS[ly + 16u][k]);
+        }
+        float mn0 = max(m_run0, mt0);
+        float mn1 = max(m_run1, mt1);
+        float a0 = (j0 > w_start) ? exp(m_run0 - mn0) : 0.0;
+        float a1 = (j0 > w_start) ? exp(m_run1 - mn1) : 0.0;
+
+        float p00 = v0 ? exp(s00 - mn0) : 0.0;
+        float p01 = v1 ? exp(s01 - mn0) : 0.0;
+        float p10 = v0 ? exp(s10 - mn1) : 0.0;
+        float p11 = v1 ? exp(s11 - mn1) : 0.0;
+        barrier();
+
+        sS[ly      ][lx      ] = p00; sS[ly      ][lx + 16u] = p01;
+        sS[ly + 16u][lx      ] = p10; sS[ly + 16u][lx + 16u] = p11;
+        barrier();
+
+        float lt0 = 0.0, lt1 = 0.0;
+        o0 *= a0;
+        o1 *= a1;
+
+        for (uint kc = 0u; kc < nk; kc += 16u) {
+            uint nkc = min(16u, nk - kc);
+            uint jv  = min(j0 + kc + ly, w_end - 1u);
+            uint vb  = jv * S_in + 2u * D + ho;
+            sTile[ly][lx +  0u] = QKV[vb + lx +  0u];
+            sTile[ly][lx + 16u] = QKV[vb + lx + 16u];
+            sTile[ly][lx + 32u] = QKV[vb + lx + 32u];
+            sTile[ly][lx + 48u] = QKV[vb + lx + 48u];
+            barrier();
+
+            for (uint k = 0u; k < nkc; k++) {
+                float w0 = sS[ly      ][kc + k];
+                float w1 = sS[ly + 16u][kc + k];
+                lt0 += w0; lt1 += w1;
+                vec4 va = vec4(sTile[k][lx +  0u], sTile[k][lx + 16u],
+                               sTile[k][lx + 32u], sTile[k][lx + 48u]);
+                o0 = fma(vec4(w0), va, o0);
+                o1 = fma(vec4(w1), va, o1);
+            }
+            barrier();
+        }
+        l_run0 = l_run0 * a0 + lt0; m_run0 = mn0;
+        l_run1 = l_run1 * a1 + lt1; m_run1 = mn1;
+    }
+
+    quant_store_row(row0, w_end, h, H, lx, ly, o0, l_run0);
+    quant_store_row(row1, w_end, h, H, lx, ly, o1, l_run1);
+}

@@ -210,7 +210,7 @@ IS_ANDROID := $(findstring android,$(shell $(CC) -dumpmachine 2>/dev/null))
 IS_64BIT := $(filter aarch64 arm64 x86_64 amd64,$(UNAME_M))
 VULKAN ?= $(if $(or $(filter Darwin,$(UNAME_S)),$(IS_ANDROID),$(if $(IS_64BIT),,32)),0,1)
 ifeq ($(VULKAN),1)
-  LIB_OBJ += gpu/vk_device.o gpu/vk_parakeet.o gpu/vk_diar.o gpu/vk_cohere.o
+  LIB_OBJ += gpu/vk_device.o gpu/vk_parakeet.o gpu/vk_diar.o gpu/vk_cohere.o gpu/vk_qwen.o
   CFLAGS  += -DPK_VULKAN
   ifeq ($(filter MINGW% MSYS% UCRT% CLANG% Darwin,$(UNAME_S)),)
     LDLIBS += -ldl

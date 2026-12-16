@@ -157,7 +157,8 @@ enum {
     VK_ACCESS_HOST_WRITE_BIT                                 = 0x00004000u,
     VK_PIPELINE_SHADER_STAGE_CREATE_ALLOW_VARYING_SUBGROUP_SIZE_BIT = 0x00000001u,
     VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT      = 0x00000002u,
-    VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT        = 0x00000001u
+    VK_SUBGROUP_FEATURE_SHUFFLE_BIT                                 = 0x00000010u,
+    VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT               = 0x00000001u
 };
 
 /* Core structs */
@@ -219,7 +220,9 @@ typedef struct {
     void    *pNext;
     uint8_t  pad0[48];
     uint32_t subgroupSize;
-    uint8_t  pad1[44];
+    VkFlags  subgroupSupportedStages;
+    VkFlags  subgroupSupportedOperations;
+    uint8_t  pad1[36];
 } VkPhysicalDeviceVulkan11Properties;
 
 typedef struct {
