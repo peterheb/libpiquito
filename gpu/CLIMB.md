@@ -2274,3 +2274,18 @@ driver + tighter thin-and-light TDP keep its 880M ~1.5x slower than `lenny`'s
   (**`251.6x`**, **`2.25x` CPU**), `Cohere Nano` `ch01.wav` `3.50 -> 2.77 s`
   (**`231.6x`**, **`1.29x` CPU**), `Cohere 2B` `ch01.wav` `12.82 -> 10.95 s`
   (**`58.5x`**, **`1.33x` CPU**).
+- **Qwen3-ASR 0.6B / 1.7B + ForcedAligner 0.6B on `vivobook` (Radeon 880M,
+  4 GB UMA, Adrenalin 26.11.2 `1.4.359`):** all combinations including
+  **1.7B + FA simultaneously** fit in the 3,840 MB `DEVICE_LOCAL` UMA heap and
+  achieved **EXACT MATCH (0 line diffs vs CPU)** on `test.wav`:
+  - `test.wav` (60 s warm `bench`): `0.6B --no-align` `1.613 -> 1.021 s`
+    (**`58.8x`**, **`1.58x` CPU**); `0.6B + FA` `2.404 -> 1.423 s`
+    (**`42.2x`**, **`1.69x` CPU**); `1.7B --no-align` `3.837 -> 2.383 s`
+    (**`25.2x`**, **`1.61x` CPU**); `1.7B + FA` `4.623 -> 2.761 s`
+    (**`21.7x`**, **`1.67x` CPU**).
+  - `ch01.wav` (640.5 s cold `-v`): `0.6B --no-align` `15.58 -> 7.55 s`
+    (**`84.8x`**, **`2.06x` CPU**, `1.37 ms/tok`); `0.6B + FA`
+    `26.34 -> 12.13 s` (**`52.8x`**, **`2.17x` CPU**); `1.7B --no-align`
+    `29.51 -> 13.50 s` (**`47.5x`**, **`2.19x` CPU**, `2.65 ms/tok`);
+    `1.7B + FA` `42.38 -> 18.48 s` (**`34.7x`**, **`2.29x` CPU**, align
+    `11.28 -> 4.55 s`).
