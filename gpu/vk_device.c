@@ -996,6 +996,8 @@ static int mem_types(const VkPhysicalDeviceMemoryProperties *mp, uint32_t device
                 max_heap = mp->memoryHeaps[i].size;
         }
         uint64_t min_dev = max_heap / 2u;
+        if (min_dev > ((uint64_t)1024u << 20))
+            min_dev = (uint64_t)1024u << 20; /* skip 256-512 MB BAR/UMA, keep >=1 GB UMA */
         host_mt = find_mem_type_heap(mp, ~0u,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
             | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0, min_dev);

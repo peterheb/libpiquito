@@ -2249,3 +2249,15 @@ declined under auto-adoption for now because their `4096x1024` probe ratios sit
 at `0.9–1.3x < 1.50x`, and `vivobook`'s 256 MB BIOS UMA + older `1.3.302` OEM
 driver + tighter thin-and-light TDP keep its 880M ~1.5x slower than `lenny`'s
 780M despite faster LPDDR5X-7500.)
+
+- **UEFI UMA A/B experiment on `vivobook` (256 MB -> 4 GB UMA, `vk_device.c`
+  BAR floor capped at 1 GiB so 3,840 MB `DEVICE_LOCAL` `mt[0]` is chosen over
+  14.1 GB GART `mt[1]`):** raising UEFI UMA from 256 MB to 4 GB improved every
+  GPU workload by **+5–20%** (`Parakeet v2` `test.wav` `0.380 -> 0.317 s`,
+  `189.3x` / `1.29x` CPU; `Cohere 2B` `test.wav` `1.571 -> 1.327 s`, flipping
+  faster than CPU `1.373 s` with decode dropping `2.08 -> 1.37 ms/tok`;
+  `Parakeet Ultra` `ch01.wav` `3.85 -> 3.67 s`, `174.4x` / `1.57x` CPU;
+  `Cohere 2B` `ch01.wav` `14.87 -> 12.82 s`, `50.0x` / `1.20x` CPU). Short
+  45 ms GEMM probe matched `lenny` (`2,139` vs `2,137 GMAC/s`), isolating the
+  remaining ~1.4x sustained gap on `vivobook` to its older `1.3.302` OEM driver
+  and thinner chassis TDP envelope rather than UMA alone.
