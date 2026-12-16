@@ -2309,3 +2309,13 @@ driver + tighter thin-and-light TDP keep its 880M ~1.5x slower than `lenny`'s
     beats `lenny`'s DDR5-5600 on bandwidth-bound `1.7B` decode (`7.15` vs
     `7.97 s` tokens -> `13.50` vs `14.33 s` total, `18.48` vs `18.92 s` with
     FA).
+- **Gated auto-adoption for `780M` / `880M` (`gpu/vk_device.c`):** added
+  `"780M"` (`ref_gmac = 2800`) and `"880M"` (`ref_gmac = 3600`) to
+  `k_unified_devs[]` (`PK_VK_U_DIAR | PK_VK_U_ASR`, `PK_VK_TIER_2_Q8_DOT4X8`),
+  strictly gated on verified WMMA (`pick_wmma`), Vulkan `1.4+` (`min_api`), and
+  `>= 1 GB` UMA (`!small_uma_mb`) — falling back cleanly to CPU with an
+  actionable driver/UMA hint when any gate fails. Verified on both `lenny`
+  (780M) and `vivobook` (880M): `vkcheck` 157/157, `gpucheck` (auto +
+  `PKTITO_GPU=0`), `lostcheck` (Parakeet v2 + Cohere Nano), 3/3 byte-identical
+  default auto-GPU `--json` (0 line diffs vs CPU, identical JSON hashes across
+  both laptops: `3DEE53E40B2C` Parakeet v2, `9D974584120B` Cohere Nano).

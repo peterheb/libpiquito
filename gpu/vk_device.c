@@ -1056,6 +1056,27 @@ static int mem_types(const VkPhysicalDeviceMemoryProperties *mp, uint32_t device
     return is_unified;
 }
 
+static uint32_t detect_small_uma_mb(const VkPhysicalDeviceMemoryProperties *mp,
+                                    uint32_t device_type, uint32_t dev_mt) {
+    if (device_type != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU || dev_mt == UINT32_MAX)
+        return 0u;
+    if (mp->memoryTypes[dev_mt].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+        return 0u;
+    uint64_t dev_local_max = 0, shared_max = 0;
+    for (uint32_t i = 0; i < mp->memoryHeapCount; i++) {
+        if (mp->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+            if (mp->memoryHeaps[i].size > dev_local_max)
+                dev_local_max = mp->memoryHeaps[i].size;
+        } else if (mp->memoryHeaps[i].size > shared_max) {
+            shared_max = mp->memoryHeaps[i].size;
+        }
+    }
+    if (dev_local_max > 0 && dev_local_max <= ((uint64_t)512u << 20)
+        && shared_max >= ((uint64_t)4096u << 20))
+        return (uint32_t)(dev_local_max >> 20);
+    return 0u;
+}
+
 static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
     VkPhysicalDeviceProperties p10;
     memset(&p10, 0, sizeof p10);
@@ -1249,22 +1270,7 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
     c->dev_mem_flags = mp.memoryTypes[dev_mt].propertyFlags;
     c->host_mem_type = host_mt;
     c->host_mem_flags = mp.memoryTypes[host_mt].propertyFlags;
-    c->small_uma_mb = 0;
-    if (p10.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
-        && !(c->dev_mem_flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
-        uint64_t dev_local_max = 0, shared_max = 0;
-        for (uint32_t i = 0; i < mp.memoryHeapCount; i++) {
-            if (mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
-                if (mp.memoryHeaps[i].size > dev_local_max)
-                    dev_local_max = mp.memoryHeaps[i].size;
-            } else if (mp.memoryHeaps[i].size > shared_max) {
-                shared_max = mp.memoryHeaps[i].size;
-            }
-        }
-        if (dev_local_max > 0 && dev_local_max <= ((uint64_t)512u << 20)
-            && shared_max >= ((uint64_t)4096u << 20))
-            c->small_uma_mb = (uint32_t)(dev_local_max >> 20);
-    }
+    c->small_uma_mb = detect_small_uma_mb(&mp, p10.deviceType, dev_mt);
     c->has_dot4x8 = has_dot;
     c->has_fp16 = has_fp16;
     c->has_coop_f16 = has_coop_f16;
@@ -1672,25 +1678,30 @@ typedef struct {
     const char *name_sub;
     int         flags;
     int         pref_tier;
+    uint32_t    min_api;    /* 0 = any; else minimum Vulkan API (and >=1 GB UMA) for auto-adoption */
     double      ref_gmac;
     const char *climb_ref;
 } pk_vk_unified_dev;
 
 static const pk_vk_unified_dev k_unified_devs[] = {
-    { 0x10deu, "GB10",    PK_VK_U_DIAR | PK_VK_U_ASR, PK_VK_TIER_1_W8A16,    14000.0,
+    { 0x10deu, "GB10",    PK_VK_U_DIAR | PK_VK_U_ASR, PK_VK_TIER_1_W8A16,     0u, 14000.0,
       "gpu/CLIMB.md: DGX Spark GB10 (T1; diar 2.35x; ASR 1.12x 1m, 2.81x 87m)" },
-    { 0x10deu, "N1X",     PK_VK_U_DIAR | PK_VK_U_ASR, PK_VK_TIER_1_W8A16,    14800.0,
+    { 0x10deu, "N1X",     PK_VK_U_DIAR | PK_VK_U_ASR, PK_VK_TIER_1_W8A16,     0u, 14800.0,
       "gpu/CLIMB.md: RTX Spark N1X (T1; diar 2.87x; ASR 3.23x 1m)" },
-    { 0x1002u, "GFX1151", PK_VK_U_DIAR | PK_VK_U_ASR, PK_VK_TIER_2_Q8_DOT4X8, 19500.0,
-      "gpu/CLIMB.md: Strix Halo GFX1151 (T2 WMMA; Parakeet 2.3x, Cohere 2B 2.9x, Qwen 2.5-2.7x)" },
-    { 0x1002u, "RENOIR",  PK_VK_U_DIAR,               PK_VK_TIER_3_W8A16,      840.0,
+    { 0x1002u, "GFX1151", PK_VK_U_DIAR | PK_VK_U_ASR, PK_VK_TIER_2_Q8_DOT4X8, 0u, 19500.0,
+      "gpu/CLIMB.md: Strix Halo GFX1151 (T2 WMMA; Parakeet 1.9x, Cohere 2B 2.2x, Qwen 2.2-2.5x)" },
+    { 0x1002u, "880M",    PK_VK_U_DIAR | PK_VK_U_ASR, PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 3600.0,
+      "gpu/CLIMB.md: Radeon 880M Win11 (T2 WMMA, Vk 1.4+, >=1 GB UMA; Parakeet 1.8-2.3x, Qwen 1.6-2.3x)" },
+    { 0x1002u, "780M",    PK_VK_U_DIAR | PK_VK_U_ASR, PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 2800.0,
+      "gpu/CLIMB.md: Radeon 780M Win11 (T2 WMMA, Vk 1.4+, >=1 GB UMA; Parakeet 2.1x, Cohere 2.0x, Qwen 1.6-2.7x)" },
+    { 0x1002u, "RENOIR",  PK_VK_U_DIAR,               PK_VK_TIER_3_W8A16,     0u,   840.0,
       "gpu/CLIMB.md: Vega 8 RENOIR (T3; diar 1.29x; ASR CPU)" },
     /* Listed to stay on the CPU. Its timing sits either side of the 1.50x an
      * unlisted GPU needs (0.67 to 1.5x in 20 probes on a 12900HK, 1.3 to 2.4x
      * in 12 on an 1185G7), so the same laptop's diarizer ran on the GPU in
      * some runs and the CPU in others, for 1.06 to 1.08x when it did. --gpu
      * still takes it, on this tier. */
-    { 0x8086u, "Xe Graphics", 0,                      PK_VK_TIER_2_Q8_DOT4X8, 1500.0,
+    { 0x8086u, "Xe Graphics", 0,                      PK_VK_TIER_2_Q8_DOT4X8, 0u,  1500.0,
       "gpu/CLIMB.md: Iris Xe (T2; diar 1.06-1.08x and ASR on the CPU, 2026-12-12)" },
 };
 
@@ -1827,6 +1838,7 @@ static void run_probe_locked(void) {
     int      best_unified = 0;
     int      best_uflags = 0;
     int      best_verified = 0;
+    int      best_gate_fail = 0; /* bit0: old Vulkan API (< min_api), bit1: small UMA */
     uint32_t best_small_uma = 0;
     char     best_name[128] = "";
     char     best_drv[64]   = "";
@@ -1906,8 +1918,17 @@ static void run_probe_locked(void) {
             best_wmma = pick_wmma;
             best_unified = g_ctx.is_unified;
             best_uflags = g_ctx.is_unified ? (ud ? ud->flags : 0) : (PK_VK_U_DIAR | PK_VK_U_ASR);
-            if (g_ctx.is_unified && ud && ud->pref_tier == PK_VK_TIER_2_Q8_DOT4X8 && !pick_wmma)
-                best_uflags &= ~PK_VK_U_ASR;
+            best_gate_fail = 0;
+            if (g_ctx.is_unified && ud) {
+                if (ud->pref_tier == PK_VK_TIER_2_Q8_DOT4X8 && !pick_wmma)
+                    best_uflags &= ~PK_VK_U_ASR;
+                if (ud->min_api && p10.apiVersion < ud->min_api)
+                    best_gate_fail |= 1;
+                if (ud->min_api && g_ctx.small_uma_mb > 0)
+                    best_gate_fail |= 2;
+                if (best_gate_fail)
+                    best_uflags = 0;
+            }
             best_verified = pick_ver;
             best_small_uma = g_ctx.small_uma_mb;
             snprintf(best_name, sizeof best_name, "%.127s", p10.deviceName);
@@ -1988,12 +2009,23 @@ static void run_probe_locked(void) {
         destroy_device_only(&g_ctx);
         g_ctx.unified_flags = 0;
         info->status = PK_GPU_REJECTED;
-        if (best_verified)          /* listed for neither the diarizer nor Parakeet: no timing was run */
-            snprintf(info->reason, sizeof info->reason, "measured no faster than the CPU");
-        else
+        if (best_verified) {        /* listed for neither the diarizer nor Parakeet: no timing was run */
+            if (best_gate_fail == 3)
+                snprintf(info->reason, sizeof info->reason,
+                         "update graphics driver (Vulkan 1.4+) and UEFI UMA (4 GB+) for auto GPU");
+            else if (best_gate_fail == 1)
+                snprintf(info->reason, sizeof info->reason,
+                         "update graphics driver (Vulkan 1.4+) for auto GPU");
+            else if (best_gate_fail == 2)
+                snprintf(info->reason, sizeof info->reason,
+                         "raise UEFI UMA to 4 GB+ for auto GPU");
+            else
+                snprintf(info->reason, sizeof info->reason, "measured no faster than the CPU");
+        } else {
             snprintf(info->reason, sizeof info->reason,
                      "GPU %.0f vs CPU %.0f GMAC/s (%.2fx < %.2fx)",
                      best_gmac, cpu_gmac, ratio, adopt_floor);
+        }
     }
 }
 
@@ -2015,7 +2047,7 @@ int pk_vk_asr_never(pk_gpu_info *out) {
         const int want_dev = env_want_dev();
         VkPhysicalDeviceProperties first;
         memset(&first, 0, sizeof first);
-        int n = 0;
+        int n = 0, gate_fail = 0;
         never = 1;
         for (uint32_t i = 0; i < g_nd && never; i++) {
             if (want_dev >= 0 && (int)i != want_dev) continue;
@@ -2026,11 +2058,19 @@ int pk_vk_asr_never(pk_gpu_info *out) {
             g_ctx.vkGetPhysicalDeviceProperties(g_pds[i], &p10);
             g_ctx.vkGetPhysicalDeviceMemoryProperties(g_pds[i], &mp);
             uint32_t dev_mt, host_mt;
+            int unified = mem_types(&mp, p10.deviceType, &dev_mt, &host_mt);
             const pk_vk_unified_dev *ud = find_unified_dev(p10.vendorID, p10.deviceName);
-            if (!mem_types(&mp, p10.deviceType, &dev_mt, &host_mt) || (ud && (ud->flags & PK_VK_U_ASR)))
+            int gf = 0;
+            if (unified && ud && ud->min_api) {
+                if (p10.apiVersion < ud->min_api) gf |= 1;
+                if (detect_small_uma_mb(&mp, p10.deviceType, dev_mt) > 0) gf |= 2;
+            }
+            if (!unified || (ud && (ud->flags & PK_VK_U_ASR) && !gf))
                 never = 0;
-            else if (!n++)
+            else if (!n++) {
                 first = p10;
+                gate_fail = gf;
+            }
         }
         if (!n) never = 0;
         if (never && out) {
@@ -2041,7 +2081,17 @@ int pk_vk_asr_never(pk_gpu_info *out) {
             snprintf(out->driver, sizeof out->driver, "Vulkan %u.%u.%u (unified)",
                      VK_API_VERSION_MAJOR(first.apiVersion), VK_API_VERSION_MINOR(first.apiVersion),
                      VK_API_VERSION_PATCH(first.apiVersion));
-            snprintf(out->reason, sizeof out->reason, "unified GPU not in verified ASR table");
+            if (gate_fail == 3)
+                snprintf(out->reason, sizeof out->reason,
+                         "update graphics driver (Vulkan 1.4+) and UEFI UMA (4 GB+) for auto GPU");
+            else if (gate_fail == 1)
+                snprintf(out->reason, sizeof out->reason,
+                         "update graphics driver (Vulkan 1.4+) for auto GPU");
+            else if (gate_fail == 2)
+                snprintf(out->reason, sizeof out->reason,
+                         "raise UEFI UMA to 4 GB+ for auto GPU");
+            else
+                snprintf(out->reason, sizeof out->reason, "unified GPU not in verified ASR table");
         }
     }
     vk_unlock();
