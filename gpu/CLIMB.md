@@ -2197,3 +2197,55 @@ faster than 16-core Zen 5 AVX-512 VNNI.)
   decoder threads; suppressing only uninstrumented `libvulkan_radeon.so`
   internal disk-cache worker) passed with **0 races**. `./scripts/fmt.sh
 --check` passed cleanly.
+
+### Windows AMDVLK portability fixes & Radeon 780M / 880M benchmarks (2026-12-16)
+
+Testing native Windows UCRT64 builds (`GCC 16.2.0`) on two 12-CU RDNA 3/3.5
+laptops uncovered two real Windows AMD Vulkan (`AMDVLK` / `LLPC`) bugs that
+Linux RADV and NVIDIA Blackwell tolerated:
+
+1. **16-byte aligned `coopMatLoad` LDS strides (`VUID-RuntimeSpirv-OpCooperativeMatrixLoadKHR-08986`):**
+   - `AMDVLK` lowers `coopMatLoad` from LDS to 16-byte-aligned `ds_read_b128`
+     and silently truncates misaligned offsets, causing `gemm_q8_t2_wmma`
+     (`stride = 9` uint32 = 36 B -> 3,840/4,096 diffs, matching only rows/cols
+     mod 4) and all three FP16 WMMA attention shaders (`sP` `stride = 36` f16 =
+     72 B) to corrupt outputs.
+   - Aligned `shW`/`shA_edge` stride `9u -> 12u` (48 B) in
+     `gemm_q8_t2_wmma.comp` and `sP` stride `36u -> 40u` (80 B) in
+     `qw_prefill_attn_wmma.comp`, `cohere_attn_wmma.comp`, and
+     `rel_attn_wmma.comp` (`757,560` B total SPIR-V, still 0 scratch / 0 spills
+     on RADV; `Parakeet Ultra` on `evo1` nudged `0.093 -> 0.090 s`, `668.4x`).
+   - Result: `vkcheck.exe` went from 19 WMMA failures to **157/157 ok** on both
+     Windows 11 AMD drivers (`Radeon 780M` Vulkan `1.4.349` and `Radeon 880M`
+     Vulkan `1.3.302`).
+2. **Large-heap `mem_types()` selection on Windows WDDM iGPUs (`gpu/vk_device.c`):**
+   - Windows AMD iGPUs expose `mt[2]` (`DEVICE_LOCAL | HOST_VISIBLE |
+HOST_COHERENT`) as only a **256 MB BAR aperture**, while exposing 16–32 GB
+     in `mt[0]` (`DEVICE_LOCAL`, `lenny` 32.4 GB UMA) or `mt[1]`/`mt[3]`
+     (shared WDDM GART, `vivobook` 15.9 GB with 256 MB BIOS UMA). Requiring
+     `dev_mt`'s heap to be `>= max_heap / 2` avoids the 256 MB trap and prefers
+     non-snooped WC GART (`mt[1]`) over CPU-cached snooped GART (`mt[3]`) when
+     BIOS UMA is tiny (+10–14% on `vivobook`).
+
+Windows 11 benchmarks (`PKTITO_GPU_TIER=2 --gpu` with bit-exact INT8 WMMA +
+FP16 WMMA FlashAttention vs `--cpu`, both laptops on AC, Balanced power plan):
+
+| Host (GPU / Driver / RAM)                                                                                 | Model & Clip                             | CPU (`avx512-vnni`) | **Vulkan T2 WMMA (`--gpu`)** |    vs CPU |
+| --------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ------------------: | ---------------------------: | --------: |
+| **`lenny`** (8c Zen 4 8840HS / **Radeon 780M** 12 CU, `1.4.349`, 64 GB DDR5-5600, 32 GB UMA)              | Parakeet v2 `test.wav` (60 s `bench`)    |    0.464 s (129.2x) |         **0.219 s (274.5x)** | **2.12x** |
+|                                                                                                           | Cohere Nano `test.wav` (60 s `bench`)    |    0.448 s (134.0x) |         **0.312 s (192.5x)** | **1.44x** |
+|                                                                                                           | Parakeet v2 `ch01.wav` (640.5 s `-v`)    |     5.67 s (113.0x) |          **2.69 s (238.1x)** | **2.11x** |
+|                                                                                                           | Cohere Nano `ch01.wav` (640.5 s `-v`)    |     5.00 s (128.2x) |          **2.57 s (248.8x)** | **1.95x** |
+| **`vivobook`** (10c Zen 5/5c AI 9 365 / **Radeon 880M** 12 CU, `1.3.302`, 32 GB LPDDR5X-7500, 256 MB UMA) | Parakeet v2 `test.wav` (60 s `bench`)    |    0.404 s (148.5x) |         **0.334 s (179.5x)** | **1.21x** |
+|                                                                                                           | Cohere Nano `test.wav` (60 s `bench`)    |    0.381 s (157.5x) |             0.453 s (132.4x) |     0.84x |
+|                                                                                                           | Cohere 2B `test.wav` (60 s `bench`)      |     1.390 s (43.2x) |              1.505 s (39.9x) |     0.92x |
+|                                                                                                           | Parakeet Ultra `ch01.wav` (640.5 s `-v`) |     5.00 s (128.0x) |          **3.93 s (162.8x)** | **1.27x** |
+|                                                                                                           | Cohere Nano `ch01.wav` (640.5 s `-v`)    |     3.72 s (172.0x) |              3.73 s (171.5x) |     1.00x |
+|                                                                                                           | Cohere 2B `ch01.wav` (640.5 s `-v`)      |     15.39 s (41.6x) |          **13.66 s (46.9x)** | **1.13x** |
+
+(Before WMMA, `CLIMB.md` measured `vivobook` 880M at `0.542 s` on `test.wav`
+Parakeet -> now **`0.334 s`**, **1.62x** faster. Both 780M and 880M stay
+declined under auto-adoption for now because their `4096x1024` probe ratios sit
+at `0.9–1.3x < 1.50x`, and `vivobook`'s 256 MB BIOS UMA + older `1.3.302` OEM
+driver + tighter thin-and-light TDP keep its 880M ~1.5x slower than `lenny`'s
+780M despite faster LPDDR5X-7500.)

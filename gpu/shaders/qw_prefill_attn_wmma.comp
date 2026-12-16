@@ -29,7 +29,7 @@ layout(push_constant) uniform PC {
 
 shared float16_t sKV[32u * 136u];
 shared float     sS[2u * 16u * 32u];
-shared float16_t sP[2u * 16u * 36u];
+shared float16_t sP[2u * 16u * 40u];
 
 #define STORE_F16VEC4(ROW, COL4, V4) do { \
     vec4 _cv = clamp((V4), vec4(-65504.0), vec4(65504.0)); \
@@ -166,7 +166,7 @@ void main() {
     float l_cur = 0.0;
 
     uint sg_s_base = sg * 512u;
-    uint sg_p_base = sg * 576u;
+    uint sg_p_base = sg * 640u;
 
     uint j_limit  = min(T, i0 + 32u);
     uint sg_j_lim = min(T, q_row0 + 16u);
@@ -208,7 +208,7 @@ void main() {
             float alpha = (m_cur > -1e37) ? exp(m_cur - m_new) : 0.0;
 
             float lh = 0.0;
-            uint pb = sg_p_base + r_loc * 36u + half_id * 16u;
+            uint pb = sg_p_base + r_loc * 40u + half_id * 16u;
             for (uint k = 0u; k < 16u; k++) {
                 float p = (sc[k] > -1e37) ? exp(sc[k] - m_new) : 0.0;
                 lh += p;
@@ -244,8 +244,8 @@ void main() {
 
         if (sg_active) {
             coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA> p0, p1;
-            coopMatLoad(p0, sP, sg_p_base +  0u, 36u, gl_CooperativeMatrixLayoutRowMajor);
-            coopMatLoad(p1, sP, sg_p_base + 16u, 36u, gl_CooperativeMatrixLayoutRowMajor);
+            coopMatLoad(p0, sP, sg_p_base +  0u, 40u, gl_CooperativeMatrixLayoutRowMajor);
+            coopMatLoad(p1, sP, sg_p_base + 16u, 40u, gl_CooperativeMatrixLayoutRowMajor);
             PV_QUAD(o0, o1, o2, o3,  0u);
             PV_QUAD(o4, o5, o6, o7, 64u);
         }

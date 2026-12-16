@@ -205,15 +205,27 @@ static int load_device_procs(pk_vk_ctx *c) {
 
 /* ----------------------------------------------------- buffer & pipeline --- */
 
-static uint32_t find_mem_type(const VkPhysicalDeviceMemoryProperties *mp, uint32_t bits,
-                              VkFlags req, VkFlags forbid) {
+static uint32_t find_mem_type_heap(const VkPhysicalDeviceMemoryProperties *mp, uint32_t bits,
+                                   VkFlags req, VkFlags forbid, uint64_t min_heap) {
+    uint32_t best = UINT32_MAX;
+    uint64_t best_sz = 0;
     for (uint32_t i = 0; i < mp->memoryTypeCount; i++) {
         if (!(bits & (1u << i))) continue;
         VkFlags fl = mp->memoryTypes[i].propertyFlags;
-        if ((fl & req) == req && (fl & forbid) == 0)
-            return i;
+        if ((fl & req) != req || (fl & forbid) != 0) continue;
+        uint64_t sz = mp->memoryHeaps[mp->memoryTypes[i].heapIndex].size;
+        if (sz < min_heap) continue;
+        if (best == UINT32_MAX || sz > best_sz) {
+            best = i;
+            best_sz = sz;
+        }
     }
-    return UINT32_MAX;
+    return best;
+}
+
+static uint32_t find_mem_type(const VkPhysicalDeviceMemoryProperties *mp, uint32_t bits,
+                              VkFlags req, VkFlags forbid) {
+    return find_mem_type_heap(mp, bits, req, forbid, 0);
 }
 
 int pk_vk_buf_alloc(pk_vk_ctx *c, pk_vk_buf *b, VkDeviceSize size, VkFlags usage, int host_visible) {
@@ -975,24 +987,48 @@ static int mem_types(const VkPhysicalDeviceMemoryProperties *mp, uint32_t device
     uint32_t dev_mt = UINT32_MAX, host_mt = UINT32_MAX;
     int is_unified = 0;
     if (device_type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
-        dev_mt = find_mem_type(mp, ~0u,
+        /* Avoid trapping on small 256 MB BAR / UMA apertures exposed by Windows
+         * AMD WDDM drivers (e.g., Radeon 780M/880M) when a multi-GB unified
+         * heap is available beside them. */
+        uint64_t max_heap = 0;
+        for (uint32_t i = 0; i < mp->memoryHeapCount; i++) {
+            if (mp->memoryHeaps[i].size > max_heap)
+                max_heap = mp->memoryHeaps[i].size;
+        }
+        uint64_t min_dev = max_heap / 2u;
+        host_mt = find_mem_type_heap(mp, ~0u,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+            | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0, min_dev);
+        if (host_mt == UINT32_MAX)
+            host_mt = find_mem_type_heap(mp, ~0u,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+                | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0, 0);
+        if (host_mt == UINT32_MAX)
+            host_mt = find_mem_type_heap(mp, ~0u,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0, 0);
+
+        dev_mt = find_mem_type_heap(mp, ~0u,
             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
-            | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0);
+            | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0, min_dev);
         if (dev_mt != UINT32_MAX) {
             host_mt = dev_mt;
             is_unified = 1;
         } else {
-            /* Unified APUs whose DEVICE_LOCAL|HOST_VISIBLE heap is write-combined
-             * (Linux AMD RADV: Strix Halo, Vega 8): keep dev_mt for GPU weights
-             * and scratch, and use a HOST_CACHED type for host readback buffers so
-             * CPU reads do not stall at ~0.2 GB/s over uncached WC mappings. */
-            dev_mt = find_mem_type(mp, ~0u,
+            /* Unified APUs whose large DEVICE_LOCAL|HOST_VISIBLE heap is
+             * write-combined (Linux AMD RADV: Strix Halo, Vega 8): keep dev_mt
+             * for GPU buffers and host_mt (HOST_CACHED) for fast CPU readback. */
+            dev_mt = find_mem_type_heap(mp, ~0u,
                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
-                | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
+                | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0, min_dev);
+            if (dev_mt == UINT32_MAX)
+                dev_mt = find_mem_type_heap(mp, ~0u, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, min_dev);
+            if (dev_mt == UINT32_MAX)
+                dev_mt = find_mem_type_heap(mp, ~0u,
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                    VK_MEMORY_PROPERTY_HOST_CACHED_BIT, min_dev);
+            if (dev_mt == UINT32_MAX)
+                dev_mt = host_mt;
             if (dev_mt != UINT32_MAX) {
-                host_mt = find_mem_type(mp, ~0u,
-                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-                    | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0);
                 if (host_mt == UINT32_MAX)
                     host_mt = dev_mt;
                 is_unified = 1;
@@ -1046,16 +1082,11 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
     VkPhysicalDeviceMemoryProperties mp;
     memset(&mp, 0, sizeof mp);
     c->vkGetPhysicalDeviceMemoryProperties(phys, &mp);
-    uint64_t vram = 0;
-    for (uint32_t i = 0; i < mp.memoryHeapCount; i++) {
-        if ((mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && mp.memoryHeaps[i].size > vram)
-            vram = mp.memoryHeaps[i].size;
-    }
-    if (vram < PK_VK_MIN_VRAM) return -1;
-
     uint32_t dev_mt, host_mt;
     int is_unified = mem_types(&mp, p10.deviceType, &dev_mt, &host_mt);
     if (dev_mt == UINT32_MAX || host_mt == UINT32_MAX) return -1;
+    uint64_t vram = mp.memoryHeaps[mp.memoryTypes[dev_mt].heapIndex].size;
+    if (vram < PK_VK_MIN_VRAM) return -1;
 
     /* What Vulkan 1.3 adds may be used only where the device and the
      * instance both have it: an instance the loader would create at 1.2

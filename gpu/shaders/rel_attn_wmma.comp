@@ -44,8 +44,8 @@ const uint KVS      = 136u;
 const uint RING_S   = 20u;            /* 16 + 4 f16 padding -> zero bank conflicts */
 const uint RING_SL  = 16u * RING_S;   /* 320 f16 per ring slice */
 const uint NEW_OFF  = 10u * RING_SL;  /* 3200 */
-const uint NEW_S    = 36u;            /* 32 + 4 f16 padding -> zero bank conflicts */
-const uint NEW_SG   = 16u * NEW_S;    /* 576 f16 per subgroup */
+const uint NEW_S    = 40u;            /* 32 + 8 f16 padding -> 16B aligned & zero bank conflicts */
+const uint NEW_SG   = 16u * NEW_S;    /* 640 f16 per subgroup */
 
 shared float16_t sKV[32u * KVS];
 shared float     sS[4u * 16u * 32u];
