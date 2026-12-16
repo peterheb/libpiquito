@@ -57,6 +57,8 @@ shared uint  s_q[128];
  * into 4 qb=32 blocks: 32 packed uints at dst_q[cbase + 0..31] and 4 float
  * scales at dst_s[sbase + 0..3]. Uses s_red[64] and s_q[128]. */
 void quant_128_k(float a, float b, uint tid, uint cbase, uint sbase) {
+    /* Wait for all subgroups to finish reading s_red[0] from RMSNorm before reusing s_red[]. */
+    barrier();
     float min_amax = uintBitsToFloat(0x03000000u);
     /* First half: 0..63 (block 0: tid 0..31, block 1: tid 32..63) */
     bool bad_a = isnan(a) || isinf(a);

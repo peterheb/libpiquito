@@ -207,6 +207,8 @@ static void test_gemm(vk_runner *r) {
         { 128, 256,  19,  0, 1 | 16 },    /* bias + gelu */
         { 512, 1024, 37,  0, 2 },         /* residual add only */
         { 144,  32,  41, 16, 3 },         /* one block, partial Xe row and frame tiles */
+        { 128,  96,  64,  0, 0 },         /* exact 1-WG interior tile (XMX fast epilogue) */
+        { 144,  64, 144, 16, 3 },         /* interior + edge tiles (WMMA & XMX fast+general) */
         { 64,  4096, 17,  0, 1 },         /* long K=4096 (FP16 chunked accum test!) */
     };
     const size_t nc = sizeof cases / sizeof cases[0];
@@ -276,6 +278,28 @@ static void test_gemm(vk_runner *r) {
                 check_exact(name, ogot, oref, (size_t)T * os * 4);
             else
                 check_t2_near(name, ogot, oref, (size_t)T * os);
+
+            if (c->pipes.gemm_t2_wmma.pipe) {
+                pk_vk_buf_upload(c, &bo, o0, (size_t)T * os * 4, 0);
+                run_one(r, &c->pipes.gemm_t2_wmma, 5, bufs, &pc, (R + 127u) / 128u, (T + 127u) / 128u, 1);
+                pk_vk_buf_download(c, ogot, &bo, (size_t)T * os * 4, 0);
+                snprintf(name, sizeof name, "gemm_q8_t2_wmma R=%u K=%u T=%u os=%u f=%u", R, K, T, os, flags);
+                if ((flags & 28u) != 0u)
+                    check_close(name, ogot, oref, (size_t)T * os, 1e-4f, 1e-4f);
+                else
+                    check_exact(name, ogot, oref, (size_t)T * os * 4);
+            }
+
+            if (c->pipes.gemm_t2_xmx.pipe) {
+                pk_vk_buf_upload(c, &bo, o0, (size_t)T * os * 4, 0);
+                run_one(r, &c->pipes.gemm_t2_xmx, 5, bufs, &pc, (R + 127u) / 128u, (T + 127u) / 128u, 1);
+                pk_vk_buf_download(c, ogot, &bo, (size_t)T * os * 4, 0);
+                snprintf(name, sizeof name, "gemm_q8_t2_xmx R=%u K=%u T=%u os=%u f=%u", R, K, T, os, flags);
+                if ((flags & 28u) != 0u)
+                    check_close(name, ogot, oref, (size_t)T * os, 1e-4f, 1e-4f);
+                else
+                    check_exact(name, ogot, oref, (size_t)T * os * 4);
+            }
 
             pk_vk_buf_free(c, &bw); pk_vk_buf_free(c, &bf); pk_vk_buf_free(c, &baq);
             pk_vk_buf_free(c, &bad); pk_vk_buf_free(c, &bo);
@@ -858,6 +882,7 @@ static void test_rel_attn(vk_runner *r) {
         { 17, 8, 128 },
         { 45, 8, 128 },
         { 33, 8, 128 }, /* one key in the last tile */
+        { 73, 8, 128 }, /* multi-tile query + key window shift */
     };
     for (size_t ci = 0; ci < sizeof cases / sizeof cases[0]; ci++) {
         uint32_t T = cases[ci].T, H = cases[ci].H, dk = cases[ci].dk, D = H * dk, R = 2 * T - 1;
@@ -920,13 +945,14 @@ static void test_rel_attn(vk_runner *r) {
             pk_vk_buf_alloc(c, &bad, (size_t)T * (D / 32u) * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
             VkBuffer wbufs[8] = { bq.buf, bk.buf, bv.buf, bp.buf, bbuv.buf, bo.buf, bau.buf, bad.buf };
             pk_vk_pc_relattn_wmma wpc = { T, D, H, dk, 0, D, scale, T, 0, 0, 0, 0u };
-            run_one(r, &c->pipes.rel_attn_wmma, 8, wbufs, &wpc, H, (T + 63u) / 64u, 1);
+            const uint32_t bq = c->pipes.rel_attn_bq ? c->pipes.rel_attn_bq : 64u;
+            run_one(r, &c->pipes.rel_attn_wmma, 8, wbufs, &wpc, H, (T + bq - 1u) / bq, 1);
             pk_vk_buf_download(c, ogot, &bo, (size_t)T * D * 4, 0);
             snprintf(name, sizeof name, "rel_attn_wmma f32 T=%u H=%u", T, H);
             check_close(name, ogot, oref, (size_t)T * D, 2e-3f, 2e-3f);
 
             wpc.flags = 1u;
-            run_one(r, &c->pipes.rel_attn_wmma, 8, wbufs, &wpc, H, (T + 63u) / 64u, 1);
+            run_one(r, &c->pipes.rel_attn_wmma, 8, wbufs, &wpc, H, (T + bq - 1u) / bq, 1);
             int8_t *qu = xmalloc((size_t)T * D);
             float  *qd = xmalloc((size_t)T * (D / 32u) * 4u);
             pk_vk_buf_download(c, qu, &bau, (size_t)T * D, 0);
@@ -1009,12 +1035,13 @@ static void test_rel_attn(vk_runner *r) {
             pk_vk_buf_alloc(c, &bad, tot * (D / 32u) * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
             VkBuffer wbufs[8] = { bq.buf, bk.buf, bv.buf, bp.buf, bbuv.buf, bo.buf, bau.buf, bad.buf };
             pk_vk_pc_relattn_wmma wpc = { Ts_max, D, H, dk, 0, D, scale, Ts[0], Ts[1], Ts[2], Ts[3], 0u };
-            run_one(r, &c->pipes.rel_attn_wmma, 8, wbufs, &wpc, H, (Ts_max + 63u) / 64u, B);
+            const uint32_t bq = c->pipes.rel_attn_bq ? c->pipes.rel_attn_bq : 64u;
+            run_one(r, &c->pipes.rel_attn_wmma, 8, wbufs, &wpc, H, (Ts_max + bq - 1u) / bq, B);
             pk_vk_buf_download(c, ogot, &bo, tot * D * 4, 0);
             check_close("rel_attn_wmma f32 batch B=3", ogot, oref, tot * D, 2e-3f, 2e-3f);
 
             wpc.flags = 1u;
-            run_one(r, &c->pipes.rel_attn_wmma, 8, wbufs, &wpc, H, (Ts_max + 63u) / 64u, B);
+            run_one(r, &c->pipes.rel_attn_wmma, 8, wbufs, &wpc, H, (Ts_max + bq - 1u) / bq, B);
             int8_t *qu = xmalloc(tot * D);
             float  *qd = xmalloc(tot * (D / 32u) * 4u);
             pk_vk_buf_download(c, qu, &bau, tot * D, 0);
@@ -1455,6 +1482,63 @@ static void test_qwen_dec_ops(vk_runner *r) {
         free(qu); free(qd); free(Qf); free(Kf); free(Vf); free(oref); free(ogot); free(sc);
         pk_vk_buf_free(c, &bq); pk_vk_buf_free(c, &bk); pk_vk_buf_free(c, &bv);
         pk_vk_buf_free(c, &bau); pk_vk_buf_free(c, &bad);
+    }
+
+    if (c->pipes.qw_enc_attn.pipe) {
+        const uint32_t A = 137u, H = 4u, HD = 64u, D = H * HD, W = 100u;
+        const float scale = 1.0f / sqrtf((float)HD);
+        float *QKV = xmalloc((size_t)A * 3u * D * 4u);
+        float *oref = xmalloc((size_t)A * D * 4u), *ogot = xmalloc((size_t)A * D * 4u);
+        float *sc = xmalloc((size_t)W * 4u);
+        for (size_t i = 0; i < (size_t)A * 3u * D; i++) QKV[i] = frand(1.0f);
+        for (uint32_t ws = 0; ws < A; ws += W) {
+            uint32_t we = (ws + W < A) ? (ws + W) : A;
+            uint32_t wn = we - ws;
+            for (uint32_t h = 0; h < H; h++) {
+                for (uint32_t i = 0; i < wn; i++) {
+                    for (uint32_t j = 0; j < wn; j++) {
+                        double s = 0.0;
+                        for (uint32_t d = 0; d < HD; d++)
+                            s += (double)QKV[(size_t)(ws + i) * 3u * D + h * HD + d]
+                               * QKV[(size_t)(ws + j) * 3u * D + D + h * HD + d];
+                        sc[j] = (float)s;
+                    }
+                    kr->softmax(sc, wn, scale);
+                    for (uint32_t d = 0; d < HD; d++) {
+                        double acc = 0.0;
+                        for (uint32_t j = 0; j < wn; j++)
+                            acc += (double)sc[j] * QKV[(size_t)(ws + j) * 3u * D + 2u * D + h * HD + d];
+                        oref[(size_t)(ws + i) * D + h * HD + d] = (float)acc;
+                    }
+                }
+            }
+        }
+        pk_vk_buf bqkv, bau, bad;
+        pk_vk_buf_alloc(c, &bqkv, (size_t)A * 3u * D * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bau,  (size_t)A * D, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bad,  (size_t)A * (D / 32u) * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_upload(c, &bqkv, QKV, (size_t)A * 3u * D * 4u, 0);
+        VkBuffer bufs[3] = { bqkv.buf, bau.buf, bad.buf };
+        pk_vk_pc_qw_enc_attn pc = { A, D, W, scale };
+        int8_t *qu = xmalloc((size_t)A * D);
+        float  *qd = xmalloc((size_t)A * (D / 32u) * 4u);
+
+        run_one(r, &c->pipes.qw_enc_attn, 3, bufs, &pc, H, (W + 31u) / 32u, (A + W - 1u) / W);
+        pk_vk_buf_download(c, qu, &bau, (size_t)A * D, 0);
+        pk_vk_buf_download(c, qd, &bad, (size_t)A * (D / 32u) * 4u, 0);
+        for (size_t i = 0; i < (size_t)A * D; i++) ogot[i] = (float)qu[i] * qd[i / 32u];
+        check_close("qw_enc_attn A=137 W=100", ogot, oref, (size_t)A * D, 2e-2f, 2e-2f);
+
+        if (c->pipes.qw_enc_attn_xmx.pipe) {
+            run_one(r, &c->pipes.qw_enc_attn_xmx, 3, bufs, &pc, H, (W + 31u) / 32u, (A + W - 1u) / W);
+            pk_vk_buf_download(c, qu, &bau, (size_t)A * D, 0);
+            pk_vk_buf_download(c, qd, &bad, (size_t)A * (D / 32u) * 4u, 0);
+            for (size_t i = 0; i < (size_t)A * D; i++) ogot[i] = (float)qu[i] * qd[i / 32u];
+            check_close("qw_enc_attn_xmx A=137 W=100", ogot, oref, (size_t)A * D, 2e-2f, 2e-2f);
+        }
+
+        free(qu); free(qd); free(QKV); free(oref); free(ogot); free(sc);
+        pk_vk_buf_free(c, &bqkv); pk_vk_buf_free(c, &bau); pk_vk_buf_free(c, &bad);
     }
 
     if (c->pipes.dec_util.pipe) {

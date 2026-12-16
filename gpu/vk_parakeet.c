@@ -1054,7 +1054,8 @@ int pk_vk_asr_encode_batch(pk_vk_asr *g, uint32_t B, const float *const *feats,
                 c->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ap->pipe);
                 c->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ap->pl, 0, 1, &g->ds_relattn_wmma, 0, NULL);
                 c->vkCmdPushConstants(cmd, ap->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
-                c->vkCmdDispatch(cmd, H, (T3_max + 63u) / 64u, B);
+                const uint32_t bq = c->pipes.rel_attn_bq ? c->pipes.rel_attn_bq : 64u;
+                c->vkCmdDispatch(cmd, H, (T3_max + bq - 1u) / bq, B);
                 pk_vk_barrier_compute(c, cmd);
                 if (!q8_out) {
                     cmd_qcast(c, cmd, g->ds_qcast_o, Ttot, D, q_mode, 0u);

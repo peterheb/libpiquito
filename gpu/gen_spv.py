@@ -25,15 +25,20 @@ import tempfile
 # require vulkan1.3).
 VULKAN13_SHADERS = {
     "cohere_attn_wmma",
+    "cohere_attn_xmx",
     "dec_q8_gemm",
     "dec_q8_pair",
     "dec_q8_qkv",
     "gemm_q8_t2",
     "gemm_q8_t2_wmma",
     "gemm_q8_t2_xe",
+    "gemm_q8_t2_xmx",
     "gemm_w8a16_t1",
+    "qw_enc_attn_xmx",
     "qw_prefill_attn_wmma",
+    "qw_prefill_attn_xmx",
     "rel_attn_wmma",
+    "rel_attn_xmx",
 }
 
 

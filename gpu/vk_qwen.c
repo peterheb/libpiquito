@@ -766,7 +766,9 @@ static int ensure_enc_ws(pk_vk_qwen *g, uint32_t C, uint32_t A) {
     g->ds_enc_qcast_s3  = alloc_ds(c, g->enc_dp, c->pipes.quant_cast.dsl);
     g->ds_enc_qcast_qkv = alloc_ds(c, g->enc_dp, c->pipes.quant_cast.dsl);
     g->ds_enc_qcast_ex  = alloc_ds(c, g->enc_dp, c->pipes.quant_cast.dsl);
-    g->ds_enc_attn      = alloc_ds(c, g->enc_dp, c->pipes.qw_enc_attn.dsl);
+    const pk_vk_pipe *enc_attn_p = c->pipes.qw_enc_attn_xmx.pipe
+                                 ? &c->pipes.qw_enc_attn_xmx : &c->pipes.qw_enc_attn;
+    g->ds_enc_attn      = alloc_ds(c, g->enc_dp, enc_attn_p->dsl);
     g->ds_enc_gemm_out_ex = alloc_ds(c, g->enc_dp, c->pipes.gemm_t2.dsl);
     g->ds_enc_gemm_proj2  = alloc_ds(c, g->enc_dp, c->pipes.gemm_t2.dsl);
     if (!g->ds_enc_conv0 || !g->ds_enc_im2col1 || !g->ds_enc_im2col2 || !g->ds_enc_addpos
@@ -1602,7 +1604,8 @@ static int run_audio_encoder(pk_vk_qwen *g, const float *mel, uint32_t T, uint32
         cmd_gemm_big(c, cmd, g->ds_enc_gemm_qkv[L->qkv.buf_idx], &L->qkv, A, L->qkv_b, 1u);
         pk_vk_barrier_compute(c, cmd);
         {
-            const pk_vk_pipe *p = &c->pipes.qw_enc_attn;
+            const pk_vk_pipe *p = c->pipes.qw_enc_attn_xmx.pipe
+                                ? &c->pipes.qw_enc_attn_xmx : &c->pipes.qw_enc_attn;
             pk_vk_pc_qw_enc_attn pc = { A, D, W, scale };
             c->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipe);
             c->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p->pl, 0, 1, &g->ds_enc_attn, 0, NULL);

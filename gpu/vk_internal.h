@@ -102,6 +102,7 @@ typedef struct {
     pk_vk_pipe gemm_t1;
     pk_vk_pipe gemm_t2;
     pk_vk_pipe gemm_t2_wmma;
+    pk_vk_pipe gemm_t2_xmx;
     pk_vk_pipe gemm_t3;
     pk_vk_pipe layernorm;
     pk_vk_pipe quant_cast;
@@ -110,6 +111,7 @@ typedef struct {
     pk_vk_pipe pos_emb;
     pk_vk_pipe rel_attn;
     pk_vk_pipe rel_attn_wmma;
+    uint32_t   rel_attn_bq;     /* 64 for WMMA, 32 for Intel XMX */
     pk_vk_pipe rope_attn;
     pk_vk_pipe diar_ops;
     pk_vk_pipe cohere_swiglu;
@@ -129,6 +131,7 @@ typedef struct {
     pk_vk_pipe qw_prefill_attn_wmma;
     pk_vk_pipe qw_enc_ops;
     pk_vk_pipe qw_enc_attn;
+    pk_vk_pipe qw_enc_attn_xmx;
 } pk_vk_pipes;
 
 typedef struct {
@@ -225,11 +228,14 @@ typedef struct {
     int              has_fp16;
     int              has_coop_f16;
     int              has_coop_i8;
+    int              has_xmx_f16;    /* Intel XMX 8x16x16 f16->f32 (SIMD16) */
+    int              has_xmx_i8;     /* Intel XMX 8x16x32 s8->s32 (SIMD16) */
     int              has_subg_ctrl;
+    int              has_subg_ctrl_16;
     int              has_subg_shuffle;
     int              tier;       /* selected PK_VK_TIER_* */
     int              exact_t2;   /* 1 if Tier 2 verified 0 bit-diffs vs ref */
-    int              use_t2_wmma;/* 1 if Tier 2 uses bit-exact INT8 WMMA for large tiles */
+    int              use_t2_wmma;/* 1: 16x16x16 INT8 WMMA, 2: 8x16x32 Intel INT8 XMX */
 
     /* Reusable transfer staging command resources (protected by q_lock) */
     VkCommandPool    xfer_pool;
@@ -248,7 +254,9 @@ typedef struct {
 
 /* Probe & singleton device access */
 static inline const char *pk_vk_t2_label(const pk_vk_ctx *c) {
-    if (c->use_t2_wmma)
+    if (c->use_t2_wmma == 2)
+        return c->exact_t2 ? "tier2-q8 (xmx, exact)" : "tier2-q8 (xmx)";
+    if (c->use_t2_wmma == 1)
         return c->exact_t2 ? "tier2-q8 (wmma, exact)" : "tier2-q8 (wmma)";
     return c->exact_t2 ? "tier2-q8 (dot4x8, exact)" : "tier2-q8 (dot4x8)";
 }

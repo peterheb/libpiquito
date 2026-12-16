@@ -491,7 +491,8 @@ static int pipe_create_spec(pk_vk_ctx *c, pk_vk_pipe *p, const uint32_t *spv, si
         cpci.stage.pSpecializationInfo = ext_spec;
     else if (p->xe.rows)
         cpci.stage.pSpecializationInfo = &spec;
-    if (req_subg && c->has_subg_ctrl) {
+    int subg_ok = (req_subg == 16u) ? c->has_subg_ctrl_16 : c->has_subg_ctrl;
+    if (req_subg && subg_ok) {
         cpci.stage.pNext = &rss;
         cpci.stage.flags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
     }
@@ -692,9 +693,18 @@ int pk_vk_submit_done(pk_vk_ctx *c, VkCommandBuffer cmd, VkFence fen) {
 
 void pk_vk_cmd_gemm(pk_vk_ctx *c, VkCommandBuffer cmd, const pk_vk_pipe *gp,
                     VkDescriptorSet ds, const pk_vk_pc_gemm *pc) {
-    if (gp == &c->pipes.gemm_t2 && c->use_t2_wmma && c->pipes.gemm_t2_wmma.pipe
+    if (gp == &c->pipes.gemm_t2 && c->use_t2_wmma == 1 && c->pipes.gemm_t2_wmma.pipe
         && pc->T >= 64u && pc->R >= 128u && (pc->w_off & 3u) == 0u) {
         const pk_vk_pipe *wp = &c->pipes.gemm_t2_wmma;
+        c->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wp->pipe);
+        c->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wp->pl, 0, 1, &ds, 0, NULL);
+        c->vkCmdPushConstants(cmd, wp->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof *pc, pc);
+        c->vkCmdDispatch(cmd, (pc->R + 127u) / 128u, (pc->T + 127u) / 128u, 1u);
+        return;
+    }
+    if (gp == &c->pipes.gemm_t2 && c->use_t2_wmma == 2 && c->pipes.gemm_t2_xmx.pipe
+        && pc->T >= 64u && pc->R >= 128u && (pc->w_off & 3u) == 0u) {
+        const pk_vk_pipe *wp = &c->pipes.gemm_t2_xmx;
         c->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wp->pipe);
         c->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wp->pl, 0, 1, &ds, 0, NULL);
         c->vkCmdPushConstants(cmd, wp->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof *pc, pc);
@@ -762,6 +772,7 @@ static void free_pipes_locked(pk_vk_ctx *c) {
     pk_vk_pipe_free(c, &c->pipes.gemm_t1);
     pk_vk_pipe_free(c, &c->pipes.gemm_t2);
     pk_vk_pipe_free(c, &c->pipes.gemm_t2_wmma);
+    pk_vk_pipe_free(c, &c->pipes.gemm_t2_xmx);
     pk_vk_pipe_free(c, &c->pipes.gemm_t3);
     pk_vk_pipe_free(c, &c->pipes.layernorm);
     pk_vk_pipe_free(c, &c->pipes.quant_cast);
@@ -789,6 +800,8 @@ static void free_pipes_locked(pk_vk_ctx *c) {
     pk_vk_pipe_free(c, &c->pipes.qw_prefill_attn_wmma);
     pk_vk_pipe_free(c, &c->pipes.qw_enc_ops);
     pk_vk_pipe_free(c, &c->pipes.qw_enc_attn);
+    pk_vk_pipe_free(c, &c->pipes.qw_enc_attn_xmx);
+    c->pipes.rel_attn_bq = 0u;
     c->pipes.ready = 0;
 }
 
@@ -812,10 +825,16 @@ int pk_vk_ensure_model_pipes(pk_vk_ctx *c, int which, int tier) {
                               5, sizeof(pk_vk_pc_gemm), 0) != 0)
             ok = 0;
     }
-    if ((all_gemm || (tier == PK_VK_TIER_2_Q8_DOT4X8 && c->use_t2_wmma))
+    if ((all_gemm || (tier == PK_VK_TIER_2_Q8_DOT4X8 && c->use_t2_wmma == 1))
         && c->has_coop_i8 && !c->pipes.gemm_t2_wmma.pipe) {
         if (pk_vk_pipe_create(c, &c->pipes.gemm_t2_wmma, pk_spv_gemm_q8_t2_wmma, sizeof pk_spv_gemm_q8_t2_wmma,
                               5, sizeof(pk_vk_pc_gemm), 32u) != 0)
+            ok = 0;
+    }
+    if ((all_gemm || (tier == PK_VK_TIER_2_Q8_DOT4X8 && c->use_t2_wmma == 2))
+        && c->has_xmx_i8 && !c->pipes.gemm_t2_xmx.pipe) {
+        if (pk_vk_pipe_create(c, &c->pipes.gemm_t2_xmx, pk_spv_gemm_q8_t2_xmx, sizeof pk_spv_gemm_q8_t2_xmx,
+                              5, sizeof(pk_vk_pc_gemm), 16u) != 0)
             ok = 0;
     }
     if ((all_gemm || tier == PK_VK_TIER_3_W8A16) && c->has_fp16 && !c->pipes.gemm_t3.pipe) {
@@ -847,9 +866,17 @@ int pk_vk_ensure_model_pipes(pk_vk_ctx *c, int which, int tier) {
         if (ok && c->has_coop_f16 && c->has_fp16 && c->has_subg_shuffle
             && (c->subg_size == 32u || c->has_subg_ctrl) && !c->pipes.rel_attn_wmma.pipe) {
             /* Optional FP16 WMMA relative attention (dk == 128); falls back to rel_attn. */
-            (void)pk_vk_pipe_create(c, &c->pipes.rel_attn_wmma,
-                                    pk_spv_rel_attn_wmma, sizeof pk_spv_rel_attn_wmma,
-                                    8, sizeof(pk_vk_pc_relattn_wmma), 32u);
+            if (pk_vk_pipe_create(c, &c->pipes.rel_attn_wmma,
+                                  pk_spv_rel_attn_wmma, sizeof pk_spv_rel_attn_wmma,
+                                  8, sizeof(pk_vk_pc_relattn_wmma), 32u) == 0)
+                c->pipes.rel_attn_bq = 64u;
+        } else if (ok && c->has_xmx_f16 && c->has_fp16 && c->has_subg_shuffle
+                   && (c->subg_size == 16u || c->has_subg_ctrl_16) && !c->pipes.rel_attn_wmma.pipe) {
+            /* Optional Intel XMX FP16 relative attention (dk == 128, BQ=32). */
+            if (pk_vk_pipe_create(c, &c->pipes.rel_attn_wmma,
+                                  pk_spv_rel_attn_xmx, sizeof pk_spv_rel_attn_xmx,
+                                  8, sizeof(pk_vk_pc_relattn_wmma), 16u) == 0)
+                c->pipes.rel_attn_bq = 32u;
         }
     }
     if (which & PK_VK_PIPES_DIAR) {
@@ -870,22 +897,25 @@ int pk_vk_ensure_model_pipes(pk_vk_ctx *c, int which, int tier) {
         if (ok && !c->pipes.cohere_attn.pipe
             && pk_vk_pipe_create(c, &c->pipes.cohere_attn, pk_spv_cohere_attn, sizeof pk_spv_cohere_attn,
                                  4, sizeof(pk_vk_pc_co_attn), 0) != 0) ok = 0;
-        if (ok && c->has_coop_f16 && c->has_fp16 && c->has_subg_shuffle
-            && (c->subg_size == 32u || c->has_subg_ctrl)) {
+        if (ok && c->has_fp16 && c->has_subg_shuffle
+            && ((c->has_coop_f16 && (c->subg_size == 32u || c->has_subg_ctrl))
+                || (c->has_xmx_f16 && (c->subg_size == 16u || c->has_subg_ctrl_16)))) {
+            const int use_xmx = !c->has_coop_f16;
+            const uint32_t *cspv = use_xmx ? pk_spv_cohere_attn_xmx : pk_spv_cohere_attn_wmma;
+            const size_t csz = use_xmx ? sizeof pk_spv_cohere_attn_xmx : sizeof pk_spv_cohere_attn_wmma;
+            const uint32_t req_sg = use_xmx ? 16u : 32u;
             const VkSpecializationMapEntry ent = { 0, 0, sizeof(uint32_t) };
             if (!c->pipes.cohere_attn_wmma96.pipe) {
                 uint32_t dk96 = 96u;
                 const VkSpecializationInfo sp = { 1, &ent, sizeof dk96, &dk96 };
-                (void)pipe_create_spec(c, &c->pipes.cohere_attn_wmma96,
-                                       pk_spv_cohere_attn_wmma, sizeof pk_spv_cohere_attn_wmma,
-                                       6, sizeof(pk_vk_pc_co_attn_wmma), 32u, &sp);
+                (void)pipe_create_spec(c, &c->pipes.cohere_attn_wmma96, cspv, csz,
+                                       6, sizeof(pk_vk_pc_co_attn_wmma), req_sg, &sp);
             }
             if (!c->pipes.cohere_attn_wmma160.pipe) {
                 uint32_t dk160 = 160u;
                 const VkSpecializationInfo sp = { 1, &ent, sizeof dk160, &dk160 };
-                (void)pipe_create_spec(c, &c->pipes.cohere_attn_wmma160,
-                                       pk_spv_cohere_attn_wmma, sizeof pk_spv_cohere_attn_wmma,
-                                       6, sizeof(pk_vk_pc_co_attn_wmma), 32u, &sp);
+                (void)pipe_create_spec(c, &c->pipes.cohere_attn_wmma160, cspv, csz,
+                                       6, sizeof(pk_vk_pc_co_attn_wmma), req_sg, &sp);
             }
         }
     }
@@ -928,6 +958,12 @@ int pk_vk_ensure_model_pipes(pk_vk_ctx *c, int which, int tier) {
             (void)pk_vk_pipe_create(c, &c->pipes.qw_prefill_attn_wmma,
                                     pk_spv_qw_prefill_attn_wmma, sizeof pk_spv_qw_prefill_attn_wmma,
                                     5, sizeof(pk_vk_pc_pf_attn), 32u);
+        } else if (ok && c->has_xmx_f16 && c->has_fp16 && (c->subg_size == 16u || c->has_subg_ctrl_16)
+                   && !c->pipes.qw_prefill_attn_wmma.pipe) {
+            /* Optional Intel XMX FP16 FlashAttention; falls back to scalar qw_prefill_attn. */
+            (void)pk_vk_pipe_create(c, &c->pipes.qw_prefill_attn_wmma,
+                                    pk_spv_qw_prefill_attn_xmx, sizeof pk_spv_qw_prefill_attn_xmx,
+                                    5, sizeof(pk_vk_pc_pf_attn), 16u);
         }
         if (ok && !c->pipes.qw_enc_ops.pipe
             && pk_vk_pipe_create(c, &c->pipes.qw_enc_ops, pk_spv_qw_enc_ops, sizeof pk_spv_qw_enc_ops,
@@ -935,6 +971,12 @@ int pk_vk_ensure_model_pipes(pk_vk_ctx *c, int which, int tier) {
         if (ok && !c->pipes.qw_enc_attn.pipe
             && pk_vk_pipe_create(c, &c->pipes.qw_enc_attn, pk_spv_qw_enc_attn, sizeof pk_spv_qw_enc_attn,
                                  3, sizeof(pk_vk_pc_qw_enc_attn), 0) != 0) ok = 0;
+        if (ok && c->has_xmx_f16 && c->has_fp16 && (c->subg_size == 16u || c->has_subg_ctrl_16)
+            && !c->pipes.qw_enc_attn_xmx.pipe) {
+            (void)pk_vk_pipe_create(c, &c->pipes.qw_enc_attn_xmx,
+                                    pk_spv_qw_enc_attn_xmx, sizeof pk_spv_qw_enc_attn_xmx,
+                                    3, sizeof(pk_vk_pc_qw_enc_attn), 16u);
+        }
     }
     if (ok && which == PK_VK_PIPES_ALL) c->pipes.ready = 1;
     vk_unlock();
@@ -1089,9 +1131,12 @@ typedef struct {
     int      has_fp16;
     int      has_dot;
     int      has_subg_ctrl;
+    int      has_subg_ctrl_16;
     int      has_subg_shuffle;
     int      has_coop_f16;
     int      has_coop_i8;
+    int      has_xmx_f16;
+    int      has_xmx_i8;
 } pk_vk_phys_caps;
 
 /* Query physical-device queues, memory heaps, and compute capabilities without
@@ -1167,6 +1212,9 @@ static void query_phys_caps(pk_vk_ctx *c, VkPhysicalDevice phys, pk_vk_phys_caps
     out->has_subg_ctrl = out->has_13 && f13.subgroupSizeControl && f13.computeFullSubgroups
                       && (p13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT)
                       && p13.minSubgroupSize <= 32u && p13.maxSubgroupSize >= 32u;
+    out->has_subg_ctrl_16 = out->has_13 && f13.subgroupSizeControl && f13.computeFullSubgroups
+                         && (p13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT)
+                         && p13.minSubgroupSize <= 16u && p13.maxSubgroupSize >= 16u;
     out->has_subg_shuffle = (p11.subgroupSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0
                          && (p11.subgroupSupportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT) != 0
                          && p11.subgroupSize >= 8u;
@@ -1175,7 +1223,7 @@ static void query_phys_caps(pk_vk_ctx *c, VkPhysicalDevice phys, pk_vk_phys_caps
     /* Cooperative matrix shaders compile to the Vulkan memory model, so both
      * FP16 and INT8 WMMA paths require vulkanMemoryModel (and INT8 also needs
      * shaderInt8). */
-    if (has_coop_ext && fcm.cooperativeMatrix && f12.vulkanMemoryModel
+    if (out->has_13 && has_coop_ext && fcm.cooperativeMatrix && f12.vulkanMemoryModel
         && c->vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR) {
         uint32_t nc = 0;
         if (c->vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(phys, &nc, NULL) == VK_SUCCESS && nc > 0 && nc <= 256) {
@@ -1199,6 +1247,22 @@ static void query_phys_caps(pk_vk_ctx *c, VkPhysicalDevice phys, pk_vk_phys_caps
                                 && cm[k].CType == VK_COMPONENT_TYPE_SINT32_KHR
                                 && cm[k].ResultType == VK_COMPONENT_TYPE_SINT32_KHR)
                                 out->has_coop_i8 = 1;
+                        }
+                        if (cm[k].scope == VK_SCOPE_SUBGROUP_KHR && cm[k].saturatingAccumulation == 0
+                            && (p11.subgroupSize == 16u || out->has_subg_ctrl_16)) {
+                            if (cm[k].MSize == 8 && cm[k].NSize == 16 && cm[k].KSize == 16
+                                && cm[k].AType == VK_COMPONENT_TYPE_FLOAT16_KHR
+                                && cm[k].BType == VK_COMPONENT_TYPE_FLOAT16_KHR
+                                && cm[k].CType == VK_COMPONENT_TYPE_FLOAT32_KHR
+                                && cm[k].ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR)
+                                out->has_xmx_f16 = 1;
+                            if (f12.shaderInt8
+                                && cm[k].MSize == 8 && cm[k].NSize == 16 && cm[k].KSize == 32
+                                && cm[k].AType == VK_COMPONENT_TYPE_SINT8_KHR
+                                && cm[k].BType == VK_COMPONENT_TYPE_SINT8_KHR
+                                && cm[k].CType == VK_COMPONENT_TYPE_SINT32_KHR
+                                && cm[k].ResultType == VK_COMPONENT_TYPE_SINT32_KHR)
+                                out->has_xmx_i8 = 1;
                         }
                     }
                 }
@@ -1228,7 +1292,8 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
      * filled above name everything it has, and handing those back turned all
      * of it on (ray queries, descriptor indexing, the rest): legal, and a
      * larger surface than this program has any use for. */
-    int has_coop_any = cap.has_coop_f16 || cap.has_coop_i8;
+    int has_coop_any = cap.has_coop_f16 || cap.has_coop_i8 || cap.has_xmx_f16 || cap.has_xmx_i8;
+    int has_subg_any = cap.has_subg_ctrl || cap.has_subg_ctrl_16;
     VkPhysicalDeviceCooperativeMatrixFeaturesKHR ecm = {0};
     ecm.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
     ecm.cooperativeMatrix = has_coop_any ? VK_TRUE : VK_FALSE;
@@ -1236,13 +1301,13 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
     e13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     e13.pNext = has_coop_any ? (void *)&ecm : NULL;
     e13.shaderIntegerDotProduct = cap.has_dot ? VK_TRUE : VK_FALSE;
-    e13.subgroupSizeControl = cap.has_subg_ctrl ? VK_TRUE : VK_FALSE;
-    e13.computeFullSubgroups = cap.has_subg_ctrl ? VK_TRUE : VK_FALSE;
+    e13.subgroupSizeControl = has_subg_any ? VK_TRUE : VK_FALSE;
+    e13.computeFullSubgroups = has_subg_any ? VK_TRUE : VK_FALSE;
     VkPhysicalDeviceVulkan12Features e12 = {0};
     e12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
     e12.pNext = cap.has_13 ? (void *)&e13 : NULL;
     e12.shaderFloat16 = cap.has_fp16 ? VK_TRUE : VK_FALSE;
-    e12.shaderInt8 = cap.has_coop_i8 ? VK_TRUE : VK_FALSE;
+    e12.shaderInt8 = (cap.has_coop_i8 || cap.has_xmx_i8) ? VK_TRUE : VK_FALSE;
     e12.vulkanMemoryModel = has_coop_any ? VK_TRUE : VK_FALSE;
     VkPhysicalDeviceVulkan11Features e11 = {0};
     e11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
@@ -1304,7 +1369,10 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
     c->has_fp16 = cap.has_fp16;
     c->has_coop_f16 = cap.has_coop_f16;
     c->has_coop_i8 = cap.has_coop_i8;
+    c->has_xmx_f16 = cap.has_xmx_f16;
+    c->has_xmx_i8 = cap.has_xmx_i8;
     c->has_subg_ctrl = cap.has_subg_ctrl;
+    c->has_subg_ctrl_16 = cap.has_subg_ctrl_16;
     c->has_subg_shuffle = cap.has_subg_shuffle;
 
     VkCommandPoolCreateInfo cpci = {0};
@@ -1392,10 +1460,14 @@ static double probe_tier(pk_vk_ctx *c, int tier, int t2_wmma, int *exact_out, in
         spv = pk_spv_gemm_w8a16_t1; spv_sz = sizeof pk_spv_gemm_w8a16_t1;
         nb = 4; req_subg = 32u;
     } else if (tier == PK_VK_TIER_2_Q8_DOT4X8) {
-        if (t2_wmma) {
+        if (t2_wmma == 1) {
             if (!c->has_coop_i8) return 0.0;
             spv = pk_spv_gemm_q8_t2_wmma; spv_sz = sizeof pk_spv_gemm_q8_t2_wmma;
             nb = 5; req_subg = 32u;
+        } else if (t2_wmma == 2) {
+            if (!c->has_xmx_i8) return 0.0;
+            spv = pk_spv_gemm_q8_t2_xmx; spv_sz = sizeof pk_spv_gemm_q8_t2_xmx;
+            nb = 5; req_subg = 16u;
         } else {
             if (!c->has_dot4x8) return 0.0;
             spv = pk_spv_gemm_q8_t2; spv_sz = sizeof pk_spv_gemm_q8_t2;
@@ -1651,7 +1723,9 @@ static double probe_tier(pk_vk_ctx *c, int tier, int t2_wmma, int *exact_out, in
 static const char *tier_label(int tier, int exact_t2, int use_t2_wmma) {
     if (tier == PK_VK_TIER_1_W8A16) return "tier1-w8a16 (coop_matrix)";
     if (tier == PK_VK_TIER_2_Q8_DOT4X8) {
-        if (use_t2_wmma)
+        if (use_t2_wmma == 2)
+            return exact_t2 ? "tier2-q8 (xmx, exact)" : "tier2-q8 (xmx)";
+        if (use_t2_wmma == 1)
             return exact_t2 ? "tier2-q8 (wmma, exact)" : "tier2-q8 (wmma)";
         return exact_t2 ? "tier2-q8 (dot4x8, exact)" : "tier2-q8 (dot4x8)";
     }
@@ -1920,6 +1994,12 @@ static void run_probe_locked(void) {
                         pick_wmma = 1;
                         pick_ex = ex && ex_w;
                     }
+                } else if (ud->pref_tier == PK_VK_TIER_2_Q8_DOT4X8 && g_ctx.has_xmx_i8) {
+                    int ex_w = 0;
+                    if (probe_tier(&g_ctx, PK_VK_TIER_2_Q8_DOT4X8, 2, &ex_w, 1) > 0.0 && ex_w) {
+                        pick_wmma = 2;
+                        pick_ex = ex && ex_w;
+                    }
                 }
                 pick_ver = 1;
             }
@@ -1940,6 +2020,15 @@ static void run_probe_locked(void) {
                         g2 = g2w;
                         ex2 = ex2 && ex2w;
                         use_w = 1;
+                    }
+                }
+                if (g_ctx.has_xmx_i8) {
+                    int ex2x = 0;
+                    double g2x = probe_tier(&g_ctx, PK_VK_TIER_2_Q8_DOT4X8, 2, &ex2x, 0);
+                    if (g2x > g2 && ex2x) {
+                        g2 = g2x;
+                        ex2 = ex2 && ex2x;
+                        use_w = 2;
                     }
                 }
             }
@@ -2143,7 +2232,7 @@ int pk_vk_asr_never(pk_gpu_info *out) {
                 query_phys_caps(&g_ctx, g_pds[i], &cap);
                 if (!cap.viable)
                     continue;
-                if (cap.has_dot || cap.has_coop_f16) {
+                if (cap.has_dot || cap.has_coop_f16 || cap.has_coop_i8 || cap.has_xmx_i8) {
                     if (p10.apiVersion < VK_MAKE_API_VERSION(0, 1, 4, 0)) gf |= 1;
                     if (cap.small_uma_mb > 0) gf |= 2;
                     if (!gf) {

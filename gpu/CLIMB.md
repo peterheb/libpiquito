@@ -2444,3 +2444,99 @@ than an Intel shader defect:
     Cohere Nano `ch01.wav` `24.39 s (26.3x)` vs CPU `33.83 s (18.9x)`
     (`1.39x`), **`0` diff lines vs CPU**. Tightened `best_gate_fail` hint so
     low-ratio scalar iGPUs (`< 2.80x`) don't print a Vulkan 1.4 upgrade hint.
+
+### Intel XMX (`VK_KHR_cooperative_matrix`) shaders on Arc Pro B50 (2026-12-16)
+
+Added native Intel XMX (`8×16×32` INT8 and `8×16×16` FP16 at `subgroupSize=16`)
+Vulkan cooperative-matrix shaders targeting Intel Battlemage (`Arc B50`/`B580`/`B60`),
+Alchemist (`Arc A`-series), Lunar Lake (`130V`/`140V`), Arrow Lake-H (`140T`), and
+Panther Lake, plus fixed a pre-existing SLM WAR race in `dec_kv_store.comp`.
+
+- **Hardware (xeb50):** Intel Arc Pro B50 Graphics (Battlemage G21,
+  PCI `8086:e212`, 16 Xe2 cores, 128 XMX engines, 16 GB GDDR6 @ 224 GB/s,
+  70 W power cap, `1900 MHz` loaded GT clock), Ubuntu 26.04.1, kernel
+  `7.0.0-48-generic`, Mesa `26.2.4` ANV, Vulkan `1.4.354`. Host CPU: 10-thread
+  x86-64 AVX2 (`755 GMAC/s` CPU probe).
+- **Hard silicon ceiling for bit-exact `PK_Q8` (`qb=32`, `fma`):** 128 SIMD16
+  XVEs @ 1.90 GHz must convert `i32 -> f32` and `fma` every 32 K-steps for bit
+  exactness vs `backend/ref`, capping bit-exact throughput at ~`41.5 TMAC/s`
+  under the 70 W envelope (even though raw XMX `dpas` peak is higher).
+- **XMX INT8 GEMM (`gpu/shaders/gemm_q8_t2_xmx.comp`, `4096×1024 T=256`, 0 bit-diffs):**
+  - Scalar `dot4x8` baseline (`cb514d3`): `5,500 GMAC/s` (`7.3x` CPU).
+  - v1 (`128t`, 8 accum, 71:112 spills:fills): `5,760 GMAC/s`.
+  - v2 (`256t`, 4 accum, `0:0` spills, 2 barriers): `14,044 GMAC/s`.
+  - Exp A (double-buffered SLM, 1 barrier): `19,253 GMAC/s`.
+  - Exp B (`K_STEP=64`, `shW` stride `8u`, abandoned): `19,500 GMAC/s`.
+  - Exp C2 (`128×128`, `512t`, `2×2`, abandoned): `18,280 GMAC/s`;
+    Exp C5 (`64×128`, `128t`, `2×4`, abandoned): `17,160 GMAC/s`.
+  - Exp C3 (`128×128`, `256t` = 16 SIMD16 subgroups `8×2` -> `2×4` tiles of
+    `8×16`/sg, `gl_SubgroupID` keeping `shD` subgroup-uniform so ANV emits 1
+    scalar `load.slm.d32x16t` into 1 GRF instead of 16-wide vector loads into
+    16 GRFs): `23,551 GMAC/s`.
+  - Exp C4 (+ pipelined `bm` SLM loads hidden behind `fma`): `28,935 GMAC/s`.
+  - **Final C4c (+ staggered prefetch `W4` over cols 0..1 and `Aq4+Ad` over
+    cols 2..3 + dual back-to-back `dpas.8x8`, `0:0 spills:fills`):**
+    **`31,285–31,596 GMAC/s`** (**`41.3–42.0x` CPU**, **`5.74x`** over scalar
+    `dot4x8`, ~76% of the ~41.5 TMAC/s bit-exact XVE ceiling).
+- **2-Subgroup Split-D XMX FP16 FlashAttention (`0:0 spills:fills`, zero `sO` SLM reloads):**
+  Initial single-subgroup drafts spilled `41:233` to `289:599` on 128-GRF Xe2;
+  spilling `o_hi` to SLM (`sO_hi`) cut spills but hurt occupancy and lost to
+  scalar on Parakeet/Qwen. Splitting `DK` across 2 SIMD16 subgroups (`sg_d = 0, 1`)
+  keeps every FP32 `o` accumulator 100% in registers (`<= 40 GRFs`), halves
+  per-subgroup `Q·K^T` and `P·V` work, and achieves `0:0 spills:fills` across
+  all 32 compiled shader stages on Mesa `26.2.4` ANV:
+  - `gpu/shaders/rel_attn_xmx.comp` (`BQ=32 × BK=32`, `dk=128`, `128t`, `30.7 KB` SLM = 32 waves/core, 2-tile `[sPrev, sNew]` relative window with precomputed `sDv = bv - bu`).
+  - `gpu/shaders/cohere_attn_xmx.comp` (`BQ=64 × BK=32`, spec `DK=96/160`, `256t`, `41.2/53.5 KB` SLM = 48/32 waves/core, shared middle `qb=32` block assembly in epilogue).
+  - `gpu/shaders/qw_prefill_attn_xmx.comp` (`BQ=32 × BK=32`, `HD=128`, `128t`, `28.0 KB` SLM = 32 waves/core, reverse-Y causal scheduling).
+  - `gpu/shaders/qw_enc_attn_xmx.comp` (`BQ=32 × BK=32`, `HD=64`, `128t`, `19.8 KB` SLM = 48 waves/core, windowed bidirectional encoder attention).
+- **Runtime & tests (`gpu/vk_device.c`, `gpu/vk_internal.h`, `gpu/vk_parakeet.c`,
+  `gpu/vk_qwen.c`, `tests/vkcheck.c`):** XMX detection gated on Vulkan 1.3 +
+  `shaderInt8` + `subgroupSizeControl` (`minSubgroupSize <= 16 <= maxSubgroupSize`)
+  - `computeFullSubgroups` + `vulkanMemoryModel` (`use_t2_wmma == 2`,
+    `"tier2-q8 (xmx, exact)"`); `requiredSubgroupSize = 16` pipeline creation;
+    `vkcheck` expanded to `168` checks on XMX (`178` on RDNA 3.5 WMMA, `135` on
+    non-XMX Iris Xe) covering `gemm_t2_xmx`, all XMX attention shaders, and
+    `qw_enc_attn` / `qw_enc_attn_xmx`.
+- **Pre-existing bug fixed (`gpu/shaders/dec_kv_store.comp`):** `--json`
+  determinism testing on `xeb50` caught occasional `SKS` scale corruption on
+  Cohere and Qwen (invisible on AMD Wave64 where `local_size_x = 64` is a single
+  wave, exposed on Intel Xe2 SIMD16 = 4 independent subgroups/WG). Root cause:
+  `quant_128_k()` immediately overwrote `s_red[tid]` without a `barrier()` after
+  all threads read `s_red[0]` from RMSNorm, letting subgroup 0 clobber `s_red[0]`
+  before subgroups 1–3 read it. Adding `barrier();` at the entry of `quant_128_k()`
+  made all **28/28** `--json` runs on `wonderland_ch_01.wav` across all 5 models
+  byte-identical.
+- **Arc Pro B50 final warm wall times (best of 2) & parity vs CPU (`PKTITO_GPU=0`):**
+
+| Model & Clip                                    | CPU (10t AVX2) | Scalar `dot4x8` (`cb514d3`) | **XMX (`tier2-q8 (xmx, exact)`)** | vs Scalar | vs CPU | CPU Parity (`diff`) |
+| ----------------------------------------------- | -------------: | --------------------------: | --------------------------------: | --------: | -----: | ------------------: |
+| **Parakeet Ultra** `test.wav` (60 s)            |   0.89 s (68x) |                           — |                 **0.53 s (114x)** |         — |  1.68x |         `1/8` comma |
+| **Parakeet Ultra** `ch01.wav` (640.5 s)         |  10.03 s (64x) |               2.23 s (287x) |                 **1.89 s (338x)** |      +18% |  5.31x | **`0/114` (exact)** |
+| **Cohere Nano** `test.wav` (60 s)               |   0.72 s (84x) |                           — |                 **0.48 s (125x)** |         — |  1.50x |   **`0/9` (exact)** |
+| **Cohere Nano** `ch01.wav` (640.5 s)            |   6.45 s (99x) |               2.05 s (312x) |                 **1.82 s (352x)** |      +13% |  3.54x | **`0/135` (exact)** |
+| **Cohere 2B** `test.wav` (60 s)                 |   2.76 s (22x) |                           — |                  **1.36 s (44x)** |         — |  2.03x |   **`0/8` (exact)** |
+| **Cohere 2B** `ch01.wav` (640.5 s)              |  29.70 s (22x) |                6.57 s (98x) |                 **4.00 s (160x)** |  **+64%** |  7.43x |         `5/118` pnc |
+| **Qwen 0.6B `--no-align`** `test.wav` (60 s)    |   2.82 s (21x) |                           — |                  **1.09 s (55x)** |         — |  2.59x |   **`0/9` (exact)** |
+| **Qwen 0.6B `--no-align`** `ch01.wav` (640.5 s) |  25.73 s (25x) |               4.88 s (131x) |                 **4.25 s (151x)** |      +15% |  6.05x |      `21/941` words |
+| **Qwen 0.6B `+ FA`** `test.wav` (60 s)          |   4.38 s (14x) |                           — |                  **2.04 s (29x)** |         — |  2.15x |   **`0/8` (exact)** |
+| **Qwen 0.6B `+ FA`** `ch01.wav` (640.5 s)       |  46.51 s (14x) |                8.88 s (72x) |                  **6.94 s (92x)** |  **+28%** |  6.70x |        `22/132` pnc |
+
+- **Stage / batch highlights on `ch01.wav` (B50 XMX):** Parakeet `B=4` batch
+  `150–166 ms`; Cohere Nano `B=4` `85–100 ms`; Cohere 2B `B=4` `272–296 ms`
+  (down from `818–860 ms` scalar = `2.95x` faster); Qwen 0.6B+FA stages:
+  `enc 0.663 s` (`7.9x` vs CPU `5.22 s`), `prefill 0.668 s` (`10.5x` vs CPU
+  `7.00 s`), `tokens 2.144 s` (`0.80 ms/tok`, `6.2x` vs CPU `13.23 s`),
+  `align 1.864 s` (`2.13x` vs scalar `3.98 s`, `11.2x` vs CPU `20.85 s`).
+- **Qualification & regression checks:**
+  - `xeb50` (Arc Pro B50): `vkcheck` **168/168 ok** (`0:0 spills:fills` across
+    all 32 compiled stages), `gpucheck` ok (auto + `PKTITO_GPU=0`), `lostcheck`
+    ok (Parakeet Ultra, Cohere Nano, Qwen 0.6B), `28/28` byte-identical `--json`
+    determinism across all 5 models on `ch01.wav`.
+  - `evo1` (AMD Strix Halo Radeon 8060S, RDNA 3.5 WMMA): `vkcheck` **178/178 ok**,
+    `gpucheck` ok (`verified unified GPU`, `tier2-q8 (wmma, exact)`), `3/3`
+    byte-identical Cohere 2B `--json` on `ch01.wav`.
+  - `storage1` (Intel Iris Xe 96 EU ADL GT2, non-XMX): `vkcheck` **135/135 ok**,
+    `gpucheck` ok (`rejected` auto, `active` forced on `tier2-q8 (dot4x8, exact)`).
+  - macOS: `python3 gpu/gen_spv.py --check` OK (`35 shaders, 996324 bytes,
+glslang 11:16.7.0`), `./scripts/fmt.sh --check` OK (`57 files already formatted`),
+    clean C11 build.
