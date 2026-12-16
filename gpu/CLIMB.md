@@ -2427,3 +2427,20 @@ than an Intel shader defect:
     Cohere 2B `ch01.wav` `3.96 s (161.9x)` (`5` diff lines / 118).
 - **Restored `open_physical_device()` feature comment (`gpu/vk_device.c`):**
   restored the validation-layer explanation citing `gpu/CLIMB.md, 2026-12-12`.
+- **Signed Windows verification on App-Control Intel boxes (`Core 3 304` Xe3 &
+  `nucboxg5` N97 UHD 24 EU, signed via Azure Trusted Signing):**
+  - **`desktop-9bulfme` (Core 3 304, Intel Xe3 2 Xe-cores, Vulkan `1.4.356`):**
+    `vkcheck` **129/129 ok**, `gpucheck` ok (auto + `PKTITO_GPU=0`, stays on
+    CPU at `276 vs 695 GMAC/s = 0.40x < 1.50x`). Forced `--gpu`: Parakeet v2
+    `test.wav` `2.282 s` vs CPU `1.212 s`; Cohere Nano `test.wav` `1.497 s`
+    (down from `1.729 s` pre-fix, CPU `0.956 s`); Cohere Nano `ch01.wav`
+    `15.71 s` (down from `17.80 s` pre-fix, CPU `9.60 s`), **`0` diff lines vs
+    CPU**.
+  - **`nucboxg5` (Intel N97 4 E-cores, UHD 24 EU, Vulkan `1.3.224`):**
+    `vkcheck` **129/129 ok**, `gpucheck` ok (auto + `PKTITO_GPU=0`, stays on
+    CPU at `185 vs 144 GMAC/s = 1.28x < 1.50x`). Forced `--gpu`: Parakeet v2
+    `test.wav` `3.499 s (17.2x)` vs CPU `4.170 s (14.4x)` (`1.19x`); Cohere
+    Nano `test.wav` `2.351 s (25.5x)` vs CPU `3.099 s (19.4x)` (`1.32x`);
+    Cohere Nano `ch01.wav` `24.39 s (26.3x)` vs CPU `33.83 s (18.9x)`
+    (`1.39x`), **`0` diff lines vs CPU**. Tightened `best_gate_fail` hint so
+    low-ratio scalar iGPUs (`< 2.80x`) don't print a Vulkan 1.4 upgrade hint.

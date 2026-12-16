@@ -2037,7 +2037,7 @@ static void run_probe_locked(void) {
             if (best_api < VK_MAKE_API_VERSION(0, 1, 4, 0)) gf |= 1;
             if (best_small_uma > 0) gf |= 2;
         }
-        best_gate_fail = gf;
+        best_gate_fail = (has_mat || ratio >= PK_VK_ADOPT_RATIO_UNIFIED_ASR_SCALAR) ? gf : 0;
         if (ratio >= PK_VK_ADOPT_RATIO_UNIFIED_DIAR)
             best_uflags |= PK_VK_U_DIAR;
         if (!gf) {
