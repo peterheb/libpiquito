@@ -15,7 +15,8 @@ the S24	android	36.0	57,75,8,1,0	qnn-sm8650	qnn-sm8650	qnn-sm8650	qnn-sm8650	qnn
 the S25	android	36.0	69,79,8,1,0	qnn-sm8750	qnn-sm8750	qnn-sm8750	qnn-sm8750	qnn-sm8750
 the S26	android	36.0	87,81,8,1,0	qnn-sm8850	qnn-sm8850	qnn-sm8850	qnn-sm8850	qnn-sm8850
 an SM8845, which takes the S26's graph and never the X2's	android	36.0	97,81,8,1,0	qnn-sm8850	qnn-sm8850	qnn-sm8850	qnn-sm8850	qnn-sm8850
-the Googlebook (X1E80100)	android	37.0	60,73,8,1,1	qnn-x1e80100	qnn-x1e80100	qnn-x1e80100	qnn-x1e80100	cpu
+an S23 (SM8550), which takes the X Elite's graph	android	36.0	43,73,8,1,0	qnn-x1e80100	qnn-x1e80100	qnn-x1e80100	qnn-x1e80100	qnn-x1e80100
+the Googlebook (X1E80100)	android	37.0	60,73,8,1,1	qnn-x1e80100	qnn-x1e80100	qnn-x1e80100	qnn-x1e80100	qnn-x1e80100
 an Android phone with no NPU	android	34.0	-	cpu	cpu	cpu	cpu	cpu
 snappy (X1E, its QNN naming no SoC)	windows	0.0	2147483647,73,8,1,1	qnn-x1e80100	qnn-x1e80100	qnn-x1e80100	qnn-x1e80100	qnn-x1e80100
 an X2 Elite	windows	0.0	2147483647,81,8,1,1	qnn-sc8480xp	qnn-sc8480xp	qnn-sc8480xp	qnn-sc8480xp	qnn-sc8480xp

@@ -10,9 +10,9 @@
 # (3.58), Greek (2.14), Polish (1.80) and Arabic (1.58), where it runs
 # fast: a Mac (Core ML), an iPhone or iPad reporting 7 GiB or more (the
 # 16e and the M1 iPad; a 6 GB iPhone reports 5), a phone whose QNN runs it
-# (the S24, S25, S26), a Snapdragon X, a computer with 8 cores or more or
-# a GPU; nano on a Pi, a four-core laptop, a phone without the 2B's NPU
-# edition. Parakeet Ultra, the size of v3 and lower in each language both
+# (the S24, S25, S26, and the X Elite's graph on an S23 or the
+# Googlebook), a Snapdragon X, a computer with 8 cores or more or a GPU;
+# nano on a Pi, a four-core laptop, a phone without the 2B's NPU edition. Parakeet Ultra, the size of v3 and lower in each language both
 # have a rate for, for the languages only Parakeet lists, and for English
 # with one of them. Hindi: no model lists it. Both test suites read this
 # file.
@@ -60,7 +60,8 @@ zh	ios	26.4	-	6	-	5	cohere-transcribe-2.0-nano	-	-
 zh	android	36.0	57,75,8,1,0	8	-	-	cohere-transcribe-2.0	zh	-
 zh	android	36.0	69,79,8,1,0	8	-	-	cohere-transcribe-2.0	zh	-
 zh	android	36.0	87,81,8,1,0	8	-	-	cohere-transcribe-2.0	zh	-
-zh	android	37.0	60,73,8,1,1	12	-	-	cohere-transcribe-2.0-nano	-	-
+zh	android	37.0	60,73,8,1,1	12	-	-	cohere-transcribe-2.0	zh	-
+zh	android	36.0	43,73,8,1,0	8	-	-	cohere-transcribe-2.0	zh	-
 zh	android	34.0	-	8	-	-	cohere-transcribe-2.0-nano	-	-
 zh	windows	0.0	2147483647,73,8,1,1	12	-	-	cohere-transcribe-2.0	zh	-
 zh	windows	0.0	2147483647,81,8,1,1	12	-	-	cohere-transcribe-2.0	zh	-
