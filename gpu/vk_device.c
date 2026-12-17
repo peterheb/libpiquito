@@ -15,6 +15,7 @@
 #include "os.h"
 #include "pool.h"
 #include "shaders_spv.h"
+#include "vmath.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -399,17 +400,17 @@ int pk_vk_buf_download(pk_vk_ctx *c, void *dst, pk_vk_buf *src, VkDeviceSize siz
     return rc;
 }
 
-/* The two Iris Xe drivers want different shapes. The 2 x 8 tile on
- * Windows can lose to the ordinary shader (gpu/CLIMB.md, 2026-12-11).
- * Use it only on the device and OS where it won. */
+/* Intel Gen12 Iris Xe drivers prefer different register tiles: 1 x 10 on
+ * Windows and 2 x 8 on Linux Mesa ANV (2 x 8 regresses on Windows;
+ * gpu/CLIMB.md, 2026-12-11). Apply by OS across unified Iris Xe parts
+ * (Tiger/Alder/Raptor Lake) so other Iris Xe PCI IDs do not fall back to the
+ * slower 64 x 64 tile. */
 static pk_vk_tile xe_tile(const pk_vk_ctx *c) {
-    if (c->is_unified && c->vendor_id == 0x8086u) {
+    if (c->is_iris_xe) {
 #ifdef _WIN32
-        if (c->device_id == 0x9a49u) /* Tiger Lake */
-            return (pk_vk_tile){ 1, 10 };
+        return (pk_vk_tile){ 1, 10 };
 #elif defined(__linux__)
-        if (c->device_id == 0x46a6u) /* Alder Lake */
-            return (pk_vk_tile){ 2, 8 };
+        return (pk_vk_tile){ 2, 8 };
 #endif
     }
     return (pk_vk_tile){ 0, 0 };
@@ -1359,6 +1360,8 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
     c->vram_bytes = cap.vram;
     c->dev_heap_idx = cap.mp.memoryTypes[cap.dev_mt].heapIndex;
     c->is_unified = cap.is_unified;
+    c->is_iris_xe = cap.is_unified && cap.p10.vendorID == 0x8086u && !cap.has_xmx_i8
+                 && strstr(cap.p10.deviceName, "Xe Graphics") != NULL;
     c->has_mem_budget = cap.has_mem_budget;
     c->dev_mem_type = cap.dev_mt;
     c->dev_mem_flags = cap.mp.memoryTypes[cap.dev_mt].propertyFlags;
@@ -1620,7 +1623,7 @@ static double probe_tier(pk_vk_ctx *c, int tier, int t2_wmma, int *exact_out, in
                                 for (uint32_t k = b * 32u; k < (b + 1u) * 32u; k++)
                                     s += (int32_t)hw[(p * sK4 + k / 4u) * 64u + l * 4u + (k % 4u)]
                                        * (int32_t)haq[t * sK + k];
-                                acc = fmaf((float)s, had[t * 2u + b], acc);
+                                acc = pk_fmaf((float)s, had[t * 2u + b], acc);
                             }
                             refv = acc * hws[r];
                         } else {
@@ -1775,8 +1778,8 @@ static int env_want_dev(void) { return pk_env_int("PIQUITO_GPU_DEV", -1); }
  * >= 1 GB dedicated UMA, and either hardware matrix cores (T1 coop_f16 or
  * exact T2 WMMA at >= 1.50x CPU) or exact scalar dot4x8 (at >= 2.80x CPU)
  * auto-adopts both diarizer and ASR on its own. Older Tier-3-only iGPUs and
- * known slow chips (Xe Graphics, Adreno X1/X2) still short-circuit in
- * pk_vk_asr_never() with zero timing overhead. */
+ * known slow chips (Adreno X1/X2) still short-circuit in pk_vk_asr_never()
+ * with zero timing overhead. */
 typedef struct {
     uint32_t    vendor_id;
     const char *name_sub;
@@ -1802,13 +1805,14 @@ static const pk_vk_unified_dev k_unified_devs[] = {
       "gpu/CLIMB.md: Radeon 680M RDNA 2 (T2 dot4x8 exact, Vk 1.4+, >=1 GB UMA; Parakeet 2.5x, Cohere 2.2x, Qwen 1.8-2.8x)" },
     { 0x1002u, "RENOIR",  PK_VK_U_DIAR,                                    PK_VK_TIER_3_W8A16,     0u,   840.0,
       "gpu/CLIMB.md: Vega 8 RENOIR (T3; diar 1.29x; ASR CPU)" },
-    /* Listed to stay on the CPU. Its timing sits either side of the 1.50x an
-     * unlisted GPU needs (0.67 to 1.5x in 20 probes on a 12900HK, 1.3 to 2.4x
-     * in 12 on an 1185G7), so the same laptop's diarizer ran on the GPU in
-     * some runs and the CPU in others, for 1.06 to 1.08x when it did. --gpu
-     * still takes it, on this tier. */
-    { 0x8086u, "Xe Graphics", 0,                                           PK_VK_TIER_2_Q8_DOT4X8, 0u,  1500.0,
-      "gpu/CLIMB.md: Iris Xe (T2; diar 1.06-1.08x and ASR on the CPU, 2026-12-12)" },
+    /* Intel Iris Xe (Tiger/Alder/Raptor Lake, 80-96 EU): although Vulkan
+     * startup time does not pay off for very short files, most files are long
+     * enough where it matters (1.4-2.3x transcription speedup), so it was
+     * decided to default to the GPU when Vulkan 1.4+ and >=1 GB UMA are
+     * present. Table-listed so the choice stays deterministic rather than
+     * flipping across the timed probe threshold (diarizer also gains 1.06-1.09x). */
+    { 0x8086u, "Xe Graphics", PK_VK_U_DIAR | PK_VK_U_ASR,                  PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 1500.0,
+      "gpu/CLIMB.md: Iris Xe (T2 dot4x8 exact, Vk 1.4+, >=1 GB UMA; ASR 1.4-2.3x, diar 1.06-1.09x)" },
     /* Snapdragon X1/X2 Adreno: inexact T2, 0.13x probe vs Oryon CPU, 2.5 s TDR;
      * listed so pk_vk_asr_never() skips the ~0.5 s startup probe. --gpu still works. */
     { 0x5143u, "X1-",     0,                                               PK_VK_TIER_2_Q8_DOT4X8, 0u,   251.0,
