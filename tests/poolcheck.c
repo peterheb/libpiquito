@@ -53,6 +53,7 @@ static int run(pk_pool *p, int n, int width, int tag) {
 typedef struct {
     pk_lock *lock;
     int count;
+    int ping, pong;
 } side;
 
 static void borrowed(void *arg) {
@@ -62,9 +63,21 @@ static void borrowed(void *arg) {
     pk_lock_give(s->lock);
 }
 
+static void handoff(void *arg) {
+    side *s = arg;
+    pk_lock_take(s->lock);
+    for (int i = 1; i <= 32; i++) {
+        while (s->ping < i)
+            pk_lock_wait(s->lock);
+        s->pong = i;
+        pk_lock_wake(s->lock);
+    }
+    pk_lock_give(s->lock);
+}
+
 static int check(int threads) {
     pk_pool *p = pk_pool_new(threads);
-    side s = { pk_lock_new(), 0 };
+    side s = { pk_lock_new(), 0, 0, 0 };
     if (!p || !s.lock) {
         pk_pool_free(p);
         pk_lock_free(s.lock);
@@ -109,6 +122,20 @@ static int check(int threads) {
         pk_pool_set_active(p, n);
     }
 #endif
+    if (!rc && n > 1) {
+        pk_pool_aside(p, handoff, &s);
+        pk_lock_take(s.lock);
+        for (int i = 1; i <= 32; i++) {
+            s.ping = i;
+            pk_lock_wake(s.lock);
+            while (s.pong < i)
+                pk_lock_wait(s.lock);
+        }
+        pk_lock_give(s.lock);
+        pk_pool_join(p);
+        if (s.pong != 32)
+            rc = -1;
+    }
     if (!rc)
         rc = run(p, 65537, n, tag);   /* more items than fit in 16 bits */
     pk_lock_free(s.lock);

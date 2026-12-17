@@ -291,9 +291,11 @@ void pk_cohere_free(pk_cohere *c) {
     co_qnn_slots_free(c->qnn_slots);
     co_free(c->qnn_x);
 #endif
+    if (c->enc_bg)
+        pk_pool_free(c->enc_bg);
     if (c->lane_drive)
         pk_pool_free(c->lane_drive);
-    for (int j = 1; j < CO_LANES_MAX; j++)
+    for (int j = 1; j <= CO_LANES_MAX; j++)
         pk_cohere_free(c->lanes[j]);
     if (c->pool)
         pk_pool_free(c->pool);
@@ -846,7 +848,6 @@ static int co_batch_size(const pk_cohere *c, size_t n) {
     return b;
 }
 
-#if defined(PK_ANE) || defined(PK_QNN)
 static int co_next_seg(const pk_seg *segs, size_t n, const co_seg_src *src, pk_pool *vad_pool,
                        size_t idx, pk_seg *out) {
     if (src)
@@ -856,7 +857,6 @@ static int co_next_seg(const pk_seg *segs, size_t n, const co_seg_src *src, pk_p
     *out = segs[idx];
     return 1;
 }
-#endif
 
 #ifdef PK_ANE
 /* One chunk's asynchronous Neural Engine encode in co_run_chunks_ane. */
@@ -2095,7 +2095,7 @@ static int co_admit(pk_cohere *c, const pk_audio *x, const pk_seg *grp, int ng, 
  * over, up to B, so its first chunk comes out alone and early, as the
  * groups of 1, 2, 4 and 8 chunks before it did. */
 static int co_run_chunks_cpu(pk_cohere *c, const pk_audio *x, const pk_seg *segs, size_t n,
-                             const co_seg_src *src, pk_pool *vad_pool, size_t max_pcm,
+                             const co_seg_src *src, pk_pool *vad_pool, size_t max_pcm, size_t first,
                              const pk_cohere_opts *o, int B, co_chunk_done_fn fn, void *arg) {
     uint32_t prompt[CO_PROMPT];
     if (make_prompt(c->m, o, prompt) < 0)
@@ -2132,8 +2132,16 @@ static int co_run_chunks_cpu(pk_cohere *c, const pk_audio *x, const pk_seg *segs
      * (backend/neon-dp/CLIMB.md, 2026-12-16). */
     const int least = G > 1 ? 2 * G : 1;
     const pk_coherew *w = c->w;
-    size_t taken = 0, handed = 0;       /* chunks admitted, and handed over */
-    int eof = !src && n == 0, target = src ? 1 : B, lanes = 0, rc = 0;
+    /* On single-lane CPUs (1-4 cores, where splitting a dedicated decoder core
+     * loses both encoder throughput and batched decode DRAM reuse), stagger
+     * admissions across the oldest decoding chunk's remaining tokens for long
+     * or streaming runs so chunks arrive steadily instead of in waves. */
+    const int stagger = (G == 1 && (src || n > 4));
+    const int cap_b = stagger && B > 8 ? 8 : B;
+    size_t taken = first, handed = first;   /* chunks admitted, and handed over */
+    size_t tok_sum = 0, tok_cnt = 0;
+    int gap_steps = 0;
+    int eof = !src && first >= n, target = (stagger || src) ? 1 : B, lanes = 0, rc = 0;
     /* A small batch can be over before the decoder's own race of its two
      * widths (CO_DEC_RACE_MIN streams). After the lanes, try the fast cores
      * first. On a GB10 a 2B batch fell from eight streams to five after one
@@ -2150,8 +2158,24 @@ static int co_run_chunks_cpu(pk_cohere *c, const pk_audio *x, const pk_seg *segs
         if (eof && !busy)
             break;
         /* 1. Take the next chunks into free slots. */
-        const int room = (target < B ? target : B) - busy;
-        if (!eof && room > 0 && (room >= least || !decoding)) {
+        const int room = (target < cap_b ? target : cap_b) - busy;
+        int can_admit = !eof && room > 0 && (room >= least || !decoding);
+        if (can_admit && stagger && decoding > 0) {
+            const size_t est = tok_cnt ? (tok_sum / tok_cnt) : 128;
+            size_t oldest_idx = SIZE_MAX, oldest_pos = 0;
+            for (int k = 0; k < B; k++)
+                if (slots[k].state == 1 && slots[k].chunk_idx < oldest_idx) {
+                    oldest_idx = slots[k].chunk_idx;
+                    oldest_pos = slots[k].n_ids;
+                }
+            const int rem = oldest_idx != SIZE_MAX && est > oldest_pos ? (int)(est - oldest_pos) : 16;
+            int stride = rem / (room + 1);
+            if (stride < 8)
+                stride = 8;
+            if (gap_steps < stride)
+                can_admit = 0;
+        }
+        if (can_admit) {
             const int want = G > 1 ? room : 1;
             pk_seg grp[CO_BATCH_MAX];
             co_slot *dst[CO_BATCH_MAX];
@@ -2191,6 +2215,7 @@ static int co_run_chunks_cpu(pk_cohere *c, const pk_audio *x, const pk_seg *segs
                 for (int j = 0; j < ng; j++)
                     dst[j]->state = dst[j]->active ? 1 : 2;
                 taken += (size_t)ng;
+                gap_steps = 0;
             }
             if (!src && taken == n)
                 eof = 1;
@@ -2217,9 +2242,13 @@ static int co_run_chunks_cpu(pk_cohere *c, const pk_audio *x, const pk_seg *segs
             }
             if (trial.step)
                 co_try_width(c, &trial, c->times.tokens - tokens, c->times.generate - start);
+            gap_steps++;
             for (uint32_t k = 0; k < nact; k++)
-                if (!act[k]->active)
+                if (!act[k]->active) {
                     act[k]->state = 2;
+                    tok_sum += act[k]->n_ids;
+                    tok_cnt++;
+                }
         }
         /* 3. Align and hand over the chunks that have ended, in order. */
         for (;;) {
@@ -2246,7 +2275,7 @@ static int co_run_chunks_cpu(pk_cohere *c, const pk_audio *x, const pk_seg *segs
             rc = fn(arg, handed, s->seg, s->ids, (long)s->n_ids, toks, words, nw);
             s->state = 0;
             handed++;
-            if (target < B)
+            if (target < cap_b)
                 target++;
             if (rc)
                 break;
@@ -2261,6 +2290,508 @@ static int co_run_chunks_cpu(pk_cohere *c, const pk_audio *x, const pk_seg *segs
     if (io_lock)
         pk_lock_free(io_lock);
     free(pcm_all);
+    return rc;
+}
+
+/* Overlapped CPU pipeline: enc_L background encoder lanes (using c->lanes[1..enc_L])
+ * continuously encode chunks into a shared S_total = B + enc_L slot pool while the
+ * calling thread runs continuous batched decoding + alignment on dec_th threads
+ * (c->pool). Chunks enter decode individually as soon as each encoder finishes and
+ * emit immediately in order upon EOS, eliminating multi-chunk encode stalls and
+ * hybrid-lane straggler barriers. Bit-exact to ref and B=1. */
+typedef struct {
+    pk_cohere *c;
+    const pk_audio *x;
+    const pk_seg *segs;
+    size_t n;
+    const co_seg_src *src;
+    co_slot *slots;
+    int S_total, enc_L;
+    const uint32_t *prompt;
+    size_t longest;
+    pk_lock *lock;       /* protects slot states, stop, failed, enc_eof, enc_done */
+    pk_lock *seg_lock;   /* serializes co_next_seg and taken */
+    pk_lock *io_lock;    /* serializes pk_audio_read across encoder lanes */
+    size_t taken;
+    int stop, failed, enc_eof, enc_done;
+    double enc_wall;
+    double mel_t[CO_LANES_MAX], enc_t[CO_LANES_MAX], cross_t[CO_LANES_MAX], pre_t[CO_LANES_MAX];
+} co_cpu_pipe;
+
+static void co_pipe_enc_item(void *arg, int it, int th) {
+    (void)th;
+    co_cpu_pipe *p = arg;
+    pk_cohere *lane = p->c->lanes[it + 1];
+    size_t pcm_cap = p->longest ? p->longest : 1;
+    float *pcm = malloc(pcm_cap * sizeof *pcm);
+    if (!pcm) {
+        pk_lock_take(p->lock);
+        p->failed = 1;
+        pk_lock_wake(p->lock);
+        pk_lock_give(p->lock);
+        return;
+    }
+    for (;;) {
+        /* 1. Claim a FREE slot (state == 0). */
+        pk_lock_take(p->lock);
+        int si = -1;
+        for (;;) {
+            if (p->stop || p->failed || p->enc_eof) {
+                si = -1;
+                break;
+            }
+            for (int k = 0; k < p->S_total; k++)
+                if (p->slots[k].state == 0) {
+                    si = k;
+                    break;
+                }
+            if (si >= 0) {
+                p->slots[si].state = 3; /* ENCODING */
+                break;
+            }
+            pk_lock_wait(p->lock);
+        }
+        pk_lock_give(p->lock);
+        if (si < 0)
+            break;
+
+        /* 2. Fetch the next segment in chunk order. */
+        pk_seg seg = { 0, 0 };
+        size_t idx = 0;
+        int got = 0;
+        pk_lock_take(p->seg_lock);
+        pk_lock_take(p->lock);
+        const int bail = p->stop || p->failed || p->enc_eof;
+        pk_lock_give(p->lock);
+        if (!bail) {
+            idx = p->taken;
+            got = co_next_seg(p->segs, p->n, p->src, lane->pool, idx, &seg);
+            if (got > 0)
+                p->taken++;
+        }
+        pk_lock_give(p->seg_lock);
+
+        if (bail || got <= 0) {
+            pk_lock_take(p->lock);
+            p->slots[si].state = 0;
+            if (got < 0)
+                p->failed = 1;
+            else if (!bail && got == 0)
+                p->enc_eof = 1;
+            pk_lock_wake(p->lock);
+            pk_lock_give(p->lock);
+            break;
+        }
+        if (!p->src && idx + 1 == p->n) {
+            pk_lock_take(p->lock);
+            p->enc_eof = 1;
+            pk_lock_wake(p->lock);
+            pk_lock_give(p->lock);
+        }
+
+        /* 3. Encode, cross-project, and prefill into p->slots[si]. */
+        const size_t cn = (size_t)(seg.end - seg.start);
+        if (cn > pcm_cap) {
+            float *np = malloc(cn * sizeof *np);
+            if (!np) {
+                pk_lock_take(p->lock);
+                p->slots[si].state = 0;
+                p->failed = 1;
+                pk_lock_wake(p->lock);
+                pk_lock_give(p->lock);
+                break;
+            }
+            free(pcm);
+            pcm = np;
+            pcm_cap = cn;
+        }
+        const int erc = co_encode_one_slot(lane, p->x, p->io_lock, seg, idx, &p->slots[si],
+                                           p->prompt, pcm, &p->mel_t[it], &p->enc_t[it],
+                                           &p->cross_t[it], &p->pre_t[it], NULL);
+        pk_lock_take(p->lock);
+        if (erc) {
+            p->slots[si].state = 0;
+            p->failed = 1;
+        } else {
+            p->slots[si].state = 4; /* READY for decoder */
+        }
+        pk_lock_wake(p->lock);
+        pk_lock_give(p->lock);
+        if (erc)
+            break;
+    }
+    free(pcm);
+}
+
+static void co_pipe_enc_master(void *arg) {
+    co_cpu_pipe *p = arg;
+    const double t0 = pk_os_now();
+    pk_pool_set_active(p->c->lane_drive, p->enc_L);
+    pk_pool_run(p->c->lane_drive, co_pipe_enc_item, p, p->enc_L);
+    p->enc_wall = pk_os_now() - t0;
+    pk_lock_take(p->lock);
+    p->enc_done = 1;
+    pk_lock_wake(p->lock);
+    pk_lock_give(p->lock);
+}
+
+static int co_pipe_lanes_ready(pk_cohere *c, int enc_L, const int *share) {
+    if (!c->enc_bg && !(c->enc_bg = pk_pool_new(2)))
+        return 0;
+    if (pk_pool_threads(c->enc_bg) < 2)
+        return 0;
+    if (!c->lane_drive && !(c->lane_drive = pk_pool_new(CO_LANES_MAX)))
+        return 0;
+    const int min_cap = (c->nth + 1) / 2;
+    for (int j = 1; j <= enc_L; j++) {
+        const int want = share[j - 1] > 0 ? share[j - 1] : 1;
+        const int alloc = want > min_cap ? want : min_cap;
+        if (!c->lanes[j] || c->lanes[j]->nth < alloc) {
+            pk_cohere *nl = pk_cohere_new(c->m, alloc);
+            if (!nl)
+                return 0;
+            nl->gpu_mode = PK_GPU_MODE_OFF;
+            nl->gpu_tried = 1;
+            pk_cohere_free(c->lanes[j]);
+            c->lanes[j] = nl;
+        }
+        pk_cohere *ln = c->lanes[j];
+        ln->wide = want;
+        ln->dec_wide = want;
+        ln->tune_hybrid = 0;
+        pk_pool_set_active(ln->pool, want);
+    }
+    return 1;
+}
+
+/* The widths a run of lanes narrows for its decoder, as they were before it */
+typedef struct {
+    int wide, dec_wide, fast_nth, tok_wide, tune_hybrid;
+} co_widths;
+
+static co_widths co_widths_of(const pk_cohere *c) {
+    return (co_widths){ c->wide, c->dec_wide, c->fast_nth, c->tok_wide, c->tune_hybrid };
+}
+
+static void co_widths_back(pk_cohere *c, const co_widths *k) {
+    c->wide = k->wide;
+    c->dec_wide = k->dec_wide;
+    c->fast_nth = k->fast_nth;
+    c->tok_wide = k->tok_wide;
+    c->tune_hybrid = k->tune_hybrid;
+    pk_pool_set_active(c->pool, k->wide ? k->wide : c->nth);
+}
+
+static int co_run_chunks_cpu_pipe(pk_cohere *c, const pk_audio *x, const pk_seg *segs, size_t n,
+                                  const co_seg_src *src, pk_pool *vad_pool, size_t max_pcm,
+                                  const pk_cohere_opts *o, int B, co_chunk_done_fn fn, void *arg) {
+    uint32_t prompt[CO_PROMPT];
+    if (make_prompt(c->m, o, prompt) < 0)
+        return -2;
+    /* Split c->nth into dec_th threads for continuous decoding + alignment and
+     * enc_th = c->nth - dec_th threads across enc_L persistent encoder lanes.
+     * Smaller encoders (nano-class: decoder + align ~20-25% of compute) need a
+     * wider decoder slice once total cores reach 12+ so decode never falls
+     * behind the encoder; larger encoders (2B-class: ~10% decode) saturate on
+     * 1 decoder thread up to 19 cores. */
+    const size_t enc_work = (size_t)c->m->n_layers * c->m->d_model * c->m->d_model;
+    int dec_th;
+    if (enc_work < 40000000u)
+        dec_th = c->nth >= 30 ? 4 : (c->nth >= 20 ? 3 : (c->nth >= 12 ? 2 : 1));
+    else
+        dec_th = c->nth >= 32 ? 4 : (c->nth >= 20 ? 2 : 1);
+    if (dec_th >= c->nth)
+        dec_th = c->nth - 1;
+    if (dec_th < 1)
+        dec_th = 1;
+    const int enc_th = c->nth - dec_th;
+    /* Few lanes, since the chunk the reader waits for can be no sooner than
+     * its own lane: at 20 threads four lanes left pauses twice as long as two
+     * on a GB10 (Cohere 2B, 1.5 and 0.7 s) and ended no more than 7% sooner.
+     * At 8 threads one lane is as fast as two on a Ryzen 7 7735HS and 9%
+     * faster on two A76 and six A55, and its pauses are shorter on both
+     * (backend/neon-dp/CLIMB.md, 2026-12-17). */
+    int enc_L = pk_env_int("PIQUITO_COHERE_LANES", 0);
+    if (enc_L <= 0) {
+        if (enc_th >= 24)
+            enc_L = CO_LANES_MAX;
+        else if (enc_th >= 8)
+            enc_L = 2;
+        else
+            enc_L = 1;
+    }
+    if (enc_L > CO_LANES_MAX)
+        enc_L = CO_LANES_MAX;
+    if (enc_L > enc_th)
+        enc_L = enc_th;
+    if (!src && n > 1 && (size_t)enc_L > n - 1)
+        enc_L = (int)(n - 1);
+    if (enc_L < 1)
+        enc_L = 1;
+
+    size_t longest = src && max_pcm ? max_pcm : 1;
+    for (size_t i = 0; !src && i < n; i++) {
+        const size_t cn = (size_t)(segs[i].end - segs[i].start);
+        if (cn > longest)
+            longest = cn;
+    }
+    const int S_total = B + enc_L;
+    co_slot *slots = co_ensure_slots(c, S_total);
+    if (!slots)
+        return -1;
+
+    const co_widths was = co_widths_of(c);
+    const pk_coherew *w = c->w;
+    size_t taken0 = 0, handed = 0;
+    int enc_eof0 = 0, enc_done0 = 0, rc = 0;
+
+    /* Prime chunk 0 on c's full width before allocating or launching the
+     * background encoder lanes: keeps Windows PK_WIN_PAGES warming on the
+     * calling thread, cuts file-mode TTFC 3-4x, and in growing mode (src !=
+     * NULL) decodes and emits chunk 0 immediately at full width so first text
+     * arrives as early as single-chunk execution without background contention. */
+    pk_seg seg0 = { 0, 0 };
+    const int got0 = co_next_seg(segs, n, src, vad_pool ? vad_pool : c->pool, 0, &seg0);
+    if (got0 < 0) {
+        rc = got0;
+    } else if (got0 == 0) {
+        enc_eof0 = 1;
+        enc_done0 = 1;
+    } else {
+        const size_t cn0 = (size_t)(seg0.end - seg0.start);
+        float *pcm0 = malloc((cn0 ? cn0 : 1) * sizeof *pcm0);
+        if (!pcm0) {
+            rc = -1;
+        } else {
+            const int prime_w = was.wide ? was.wide : c->nth;
+            c->tune_hybrid = 0;
+            c->wide = prime_w;
+            pk_pool_set_active(c->pool, prime_w);
+            double tm0 = 0, te0 = 0, tc0 = 0, tp0 = 0;
+            if (co_encode_one_slot(c, x, NULL, seg0, 0, &slots[0], prompt, pcm0,
+                                   &tm0, &te0, &tc0, &tp0, c)) {
+                rc = -1;
+            } else {
+                c->times.mel += tm0;
+                c->times.encoder += te0;
+                c->times.cross += tc0;
+                slots[0].state = slots[0].active ? 1 : 2;
+                taken0 = 1;
+                if (!src && n == 1) {
+                    enc_eof0 = 1;
+                    enc_done0 = 1;
+                }
+            }
+            free(pcm0);
+        }
+    }
+
+    if (!rc && src && taken0 == 1) {
+        co_slot *s0 = &slots[0];
+        while (s0->state == 1 && !rc) {
+            if (co_slots_step(c, &s0, 1, w->max_tokens - CO_PROMPT))
+                rc = -1;
+            else if (!s0->active)
+                s0->state = 2;
+        }
+        if (!rc && s0->state == 2) {
+            const int align_w = was.wide ? was.wide : c->nth;
+            c->wide = align_w;
+            pk_pool_set_active(c->pool, align_w);
+            const pk_ftok *toks;
+            const pk_cohere_word *words;
+            const long nw = co_align_slot(c, s0, o, &toks, &words);
+            if (nw < 0)
+                rc = -1;
+            else
+                rc = fn(arg, 0, s0->seg, s0->ids, (long)s0->n_ids, toks, words, nw);
+            s0->state = 0;
+            handed = 1;
+        }
+    }
+
+    if (rc || (enc_done0 && handed == taken0)) {
+        co_widths_back(c, &was);
+        return rc;
+    }
+
+    int share[CO_LANES_MAX];
+    for (int j = 0; j < enc_L; j++)
+        share[j] = enc_th / enc_L + (j < enc_th % enc_L);
+    pk_lock *lock = pk_lock_new();
+    pk_lock *seg_lock = pk_lock_new();
+    pk_lock *io_lock = enc_L > 1 ? pk_lock_new() : NULL;
+    /* No memory for the lanes: the rest as co_run_chunks_cpu does it, with
+     * the lanes it can have or none, from the first chunk fn has not had */
+    if (!lock || !seg_lock || (enc_L > 1 && !io_lock)
+        || (!enc_done0 && !co_pipe_lanes_ready(c, enc_L, share))) {
+        pk_lock_free(lock), pk_lock_free(seg_lock), pk_lock_free(io_lock);
+        co_widths_back(c, &was);
+        return co_run_chunks_cpu(c, x, segs, n, src, vad_pool, max_pcm, handed, o, B, fn, arg);
+    }
+
+    co_cpu_pipe p = {
+        .c = c, .x = x, .segs = segs, .n = n, .src = src,
+        .slots = slots, .S_total = S_total, .enc_L = enc_L,
+        .prompt = prompt, .longest = longest,
+        .lock = lock, .seg_lock = seg_lock, .io_lock = io_lock,
+        .taken = taken0, .enc_eof = enc_eof0, .enc_done = enc_done0,
+    };
+
+    int spawned = 0;
+    if (!rc && !p.enc_done) {
+        c->tune_hybrid = 0;
+        c->wide = dec_th;
+        c->dec_wide = dec_th;
+        c->fast_nth = dec_th;
+        c->tok_wide = dec_th;
+        pk_pool_set_active(c->pool, dec_th);
+        pk_pool_aside(c->enc_bg, co_pipe_enc_master, &p);
+        spawned = 1;
+    }
+
+    int enc_finished = p.enc_done;
+
+    while (!rc) {
+        co_slot *act[CO_BATCH_MAX];
+        uint32_t nact = 0;
+        int can_emit = 0;
+
+        /* All reads and writes of slots[k].state happen under p.lock so
+         * encoder lanes and the decoder thread never race on slot state. */
+        pk_lock_take(p.lock);
+        for (;;) {
+            int n_dec = 0;
+            can_emit = 0;
+            for (int k = 0; k < S_total; k++) {
+                if (slots[k].state == 4)
+                    slots[k].state = slots[k].active ? 1 : 2;
+                if (slots[k].state == 1)
+                    n_dec++;
+                if (slots[k].state == 2 && slots[k].chunk_idx == handed)
+                    can_emit = 1;
+            }
+            if (p.failed) {
+                rc = -1;
+                break;
+            }
+            if (n_dec > 0 || can_emit || p.enc_done) {
+                if (n_dec <= B) {
+                    for (int k = 0; k < S_total; k++)
+                        if (slots[k].state == 1)
+                            act[nact++] = &slots[k];
+                } else {
+                    int picked[CO_BATCH_MAX + CO_LANES_MAX] = { 0 };
+                    for (int t = 0; t < B; t++) {
+                        int best = -1;
+                        for (int k = 0; k < S_total; k++)
+                            if (slots[k].state == 1 && !picked[k]
+                                && (best < 0 || slots[k].chunk_idx < slots[best].chunk_idx))
+                                best = k;
+                        if (best < 0)
+                            break;
+                        picked[best] = 1;
+                        act[nact++] = &slots[best];
+                    }
+                }
+                break;
+            }
+            pk_lock_wait(p.lock);
+        }
+        enc_finished = p.enc_done;
+        pk_lock_give(p.lock);
+        if (rc)
+            break;
+
+        if (!nact && !can_emit && enc_finished)
+            break;
+
+        if (enc_finished) {
+            const int tail_w = was.dec_wide ? was.dec_wide : (was.fast_nth ? was.fast_nth : was.wide);
+            if (c->wide != tail_w) {
+                c->wide = tail_w;
+                c->dec_wide = tail_w;
+                c->fast_nth = tail_w;
+                c->tok_wide = tail_w;
+                pk_pool_set_active(c->pool, tail_w);
+            }
+        }
+
+        if (nact > 0) {
+            if (co_slots_step(c, act, nact, w->max_tokens - CO_PROMPT)) {
+                rc = -1;
+                break;
+            }
+            int any_done = 0;
+            for (uint32_t k = 0; k < nact; k++)
+                if (!act[k]->active)
+                    any_done = 1;
+            if (any_done) {
+                pk_lock_take(p.lock);
+                for (uint32_t k = 0; k < nact; k++)
+                    if (!act[k]->active)
+                        act[k]->state = 2;
+                pk_lock_give(p.lock);
+            }
+        }
+
+        for (;;) {
+            int f = -1;
+            pk_lock_take(p.lock);
+            for (int k = 0; k < S_total; k++)
+                if (slots[k].state == 2 && slots[k].chunk_idx == handed) {
+                    f = k;
+                    break;
+                }
+            pk_lock_give(p.lock);
+            if (f < 0)
+                break;
+            co_slot *s = &slots[f];
+            const pk_ftok *toks;
+            const pk_cohere_word *words;
+            const long nw = co_align_slot(c, s, o, &toks, &words);
+            if (nw < 0) {
+                rc = -1;
+                break;
+            }
+            rc = fn(arg, handed, s->seg, s->ids, (long)s->n_ids, toks, words, nw);
+            handed++;
+            pk_lock_take(p.lock);
+            s->state = 0;
+            pk_lock_wake(p.lock);
+            pk_lock_give(p.lock);
+            if (rc)
+                break;
+        }
+    }
+
+    if (spawned) {
+        pk_lock_take(p.lock);
+        p.stop = 1;
+        pk_lock_wake(p.lock);
+        pk_lock_give(p.lock);
+        pk_pool_join(c->enc_bg);
+    }
+
+    double sm = 0, se = 0, sc = 0, sp = 0;
+    for (int j = 0; j < enc_L; j++) {
+        sm += p.mel_t[j];
+        se += p.enc_t[j];
+        sc += p.cross_t[j];
+        sp += p.pre_t[j];
+    }
+    const double tot = sm + se + sc + sp;
+    const double scale = tot > 0.0 ? p.enc_wall / tot : 0.0;
+    c->times.mel += sm * scale;
+    c->times.encoder += se * scale;
+    c->times.cross += sc * scale;
+    c->times.prefill += sp * scale;
+
+    co_widths_back(c, &was);
+
+    pk_lock_free(io_lock);
+    pk_lock_free(seg_lock);
+    pk_lock_free(lock);
     return rc;
 }
 
@@ -2597,8 +3128,11 @@ int co_run_chunks(pk_cohere *c, const pk_audio *x, const pk_seg *segs, size_t n,
 #endif
     if (n > 1 && pk_cohere_ensure_gpu(c) && !pk_env_on("PIQUITO_GPU_CHECK"))
         return co_run_chunks_gpu(c, x, segs, n, o, B, fn, arg);
-    if (n > 1 && B > 1)
-        return co_run_chunks_cpu(c, x, segs, n, NULL, NULL, 0, o, B, fn, arg);
+    if (n > 1 && B > 1) {
+        if (c->nth >= 5 && n > 4 && !(c->gpu && pk_env_on("PIQUITO_GPU_CHECK")))
+            return co_run_chunks_cpu_pipe(c, x, segs, n, NULL, NULL, 0, o, B, fn, arg);
+        return co_run_chunks_cpu(c, x, segs, n, NULL, NULL, 0, 0, o, B, fn, arg);
+    }
     size_t longest = 1;
     for (size_t i = 0; i < n; i++) {
         const size_t cn = (size_t)(segs[i].end - segs[i].start);
@@ -2661,8 +3195,11 @@ int co_run_source(pk_cohere *c, const pk_audio *x, const co_seg_src *src, pk_poo
     /* The CPU's continuous batch (co_run_chunks_cpu). The GPU, and one chunk
      * at a time, take growing groups of 1, 2, 4, 8, ..., B chunks, so the
      * first chunk comes out at once while later chunks decode in batches. */
-    if (B > 1 && !(pk_cohere_ensure_gpu(c) && !pk_env_on("PIQUITO_GPU_CHECK")))
-        return co_run_chunks_cpu(c, x, NULL, 0, src, vad_pool, longest, o, B, fn, arg);
+    if (B > 1 && !(pk_cohere_ensure_gpu(c) && !pk_env_on("PIQUITO_GPU_CHECK"))) {
+        if (c->nth >= 5 && !(c->gpu && pk_env_on("PIQUITO_GPU_CHECK")))
+            return co_run_chunks_cpu_pipe(c, x, NULL, 0, src, vad_pool, longest, o, B, fn, arg);
+        return co_run_chunks_cpu(c, x, NULL, 0, src, vad_pool, longest, 0, o, B, fn, arg);
+    }
     pk_seg group[CO_BATCH_MAX];
     co_src_cb_ctx ctx = { fn, arg, 0 };
     for (size_t want = 1;; want = want < (size_t)B ? 2 * want : (size_t)B) {
