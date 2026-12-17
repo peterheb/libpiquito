@@ -2901,6 +2901,10 @@ static const char *const needs[] = { "asimddp", "sve", "i8mm", "svei8mm", NULL }
 const pk_kernels pk_kernels_neon_sve = {
     .id = "neon-sve",
     .name = "neon-sve (NEON, SVE and I8MM: SMMLA int8, fp32)",
+    /* timed against neon-dp, as neon-i8mm is: its SMMLA loop lost to SDOT
+     * on the S24's A520, and Android's SVE cores are unmeasured
+     * (backend/neon-dp/CLIMB.md, 2026-12-16) */
+    .competes = 1,
 #elif defined(PK_NEON_I8MM)
 /* I8MM without SVE, where its product measures the faster on the fastest
  * cores (backend/kernels.c): the S24's big cores, the S25's and the first

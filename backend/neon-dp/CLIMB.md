@@ -6548,3 +6548,25 @@ chunk callback.
 lanes. That would keep the decoder batch full while the lanes encode a
 large, evenly split group. It needs about 14 MB of slot per chunk for nano
 and 26 MB for 2B.
+
+## 2026-12-16 — neon-sve competes
+
+**Hypothesis.** neon-sve is taken without timing wherever the CPU reports
+sve, i8mm and svei8mm (its `needs`), on cores it was never measured on:
+Android's with SVE and I8MM (the Dimensity 8300's A715 and A510 above, a
+Tensor's, an Exynos's), and Neoverse N2. Its loop is neon-i8mm's SMMLA,
+which lost to SDOT on the S24's A520 (2026-11-07). With `.competes` set,
+the probe times it, neon-i8mm and neon-dp-a76 against neon-dp on the
+fastest cores, as it already times them where SVE is missing, and a core
+where SMMLA loses keeps SDOT. Every backend gives ref's bits, so only the
+speed and the probe's start-up time can move. Expected: the GB10's X925s
+still pick neon-sve (15 to 16% over neon-dp at ten cores, 2026-11-02), the
+probe adds its few milliseconds once per process, and nothing else
+changes.
+
+**Measured** on the GB10 (Linux, ten X925s and ten A725s), `piquito-c info`
+five times: neon-sve 0.714 to 0.716, neon-i8mm 0.772 to 0.774, neon-dp-a76
+0.982 to 0.983 of neon-dp's time on 10 cores at once, timed in 6.8 to 7.8
+ms; neon-sve picked 5/5. Kept: the GB10 runs what it ran, for 7 ms once a
+process, and a core where SMMLA loses now keeps SDOT. Still unmeasured: an
+Android core with SVE.
