@@ -215,6 +215,7 @@ typedef struct {
     uint64_t         vram_bytes;
     uint32_t         dev_heap_idx;
     int              is_unified;
+    int              is_iris_xe; /* unified Intel Gen12 Iris Xe ("Xe Graphics", non-XMX) */
     int              unified_flags;
     int              has_mem_budget;
     int              pinned_tier;

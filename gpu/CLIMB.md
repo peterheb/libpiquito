@@ -2577,3 +2577,57 @@ chapter 1 (10 min), `piquito-c bench`, ABBA:
   4), check-sanitize, check-tsan.
 - Qwen3-ASR 0.6B with its aligner on the GB10, its files' merges retyped
   to 4: CUDA's transcript of test.wav is the CPU's.
+
+## 2026-12-16 — Intel Iris Xe auto-adoption, generalized Xe tiles, and `pk_fmaf` probe fix
+
+Enabled default Vulkan GPU adoption for Intel Iris Xe (`"Xe Graphics"`,
+`PK_VK_U_DIAR | PK_VK_U_ASR`) behind the `Vulkan 1.4+` and `>= 1 GB` UMA gates,
+generalized `xe_tile()` across unified Gen12 Iris Xe parts (`1 x 10` on Windows,
+`2 x 8` on Linux Mesa ANV, guarded by `!has_xmx_i8`) instead of limiting it to
+PCI IDs `0x9a49` / `0x46a6`, and switched `probe_tier()` in `gpu/vk_device.c`
+from `fmaf()` to `pk_fmaf()` (matching `gpu/cu_device.c`) so MSVCRT MinGW-w64
+builds report `exact_t2 = 1` instead of losing exactness to double-rounded libm
+`fmaf()`.
+
+Although Vulkan startup time does not pay off for very short files, most files
+are long enough where the 1.4–2.3× speedup matters, so it was decided to default
+to the GPU on Vulkan 1.4+ Iris Xe drivers. Table-listing keeps the choice
+deterministic rather than jittering across the timed probe threshold (the
+diarizer also gains 1.06–1.09×).
+
+### Verification (`piquito-c bench`, auto default vs `--cpu`, 3× `--json` determinism)
+
+| Machine / Driver                                      | Clip / Model               | CPU Time |  **Auto-GPU Time** |   Speedup | 3× Stable | CPU Text Distance                        |
+| ----------------------------------------------------- | -------------------------- | -------: | -----------------: | --------: | --------- | ---------------------------------------- |
+| **i9-12900HK** (Iris Xe ADL `0x46a6`, Mesa `1.4.354`) | `ch01.wav` Ultra           |  8.361 s | **5.554 s (115×)** | **1.51×** | 3/3 exact | 0 / 114 lines                            |
+|                                                       | `ch01.wav` Cohere nano     |  5.903 s | **4.102 s (156×)** | **1.44×** | 3/3 exact | 1 / 135 lines                            |
+|                                                       | `ch01.wav` Cohere 2B       | 25.517 s | **14.853 s (43×)** | **1.72×** | 3/3 exact | 0 word diffs (2 punctuation marks / 118) |
+|                                                       | `ch01.wav` Diarizer (`-v`) |   3.99 s |  **3.67 s (174×)** | **1.09×** | —         | `check-c` 3/3 within 0.05 s              |
+| **i7-1185G7** (Iris Xe TGL `0x9a49`, Win11 `1.4.323`) | `test.wav` Ultra           |  0.903 s | **0.581 s (103×)** | **1.55×** | 3/3 exact | 0 / 8 lines                              |
+|                                                       | `test.wav` Cohere nano     |  0.692 s | **0.435 s (138×)** | **1.59×** | 3/3 exact | 0 / 9 lines                              |
+|                                                       | `test.wav` Cohere 2B       |  2.797 s |  **1.451 s (41×)** | **1.93×** | 3/3 exact | 0 / 8 lines                              |
+|                                                       | `ch01.wav` Ultra           | 10.727 s |  **6.513 s (98×)** | **1.65×** | 3/3 exact | 0 word diffs (2 punctuation marks / 114) |
+|                                                       | `ch01.wav` Cohere nano     |  7.961 s | **4.114 s (156×)** | **1.94×** | 3/3 exact | 0 / 135 lines                            |
+|                                                       | `ch01.wav` Cohere 2B       | 34.149 s | **14.621 s (44×)** | **2.34×** | 3/3 exact | 0 word diffs (2 punctuation marks / 118) |
+
+- **i9-12900HK (Linux, Mesa `1.4.354`):** `vkcheck` **135/135 ok**, `gpucheck`
+  ok (auto `active (asr 1, diar 1)` + `PIQUITO_GPU=0`), `lostcheck` ok, full
+  `make VULKAN=1 CUDA=1 check-c` passed (including default auto-GPU 10/10,
+  Cohere nano 3/3, diarizer 3/3, GPU `holdcheck` 9/9).
+- **i7-1185G7 (Windows 11, Intel `32.0.101.7085`, Vulkan `1.4.323`):** `vkcheck`
+  **135/135 ok**, `gpucheck` ok (auto `active (asr 1, diar 1)` +
+  `PIQUITO_GPU=0`), `lostcheck` ok, reports `tier2-q8 (dot4x8, exact)` even on
+  MinGW-w64 MSVCRT builds.
+- **Regression matrix (no unintended adoption / no XMX regression):**
+  - **i7-12800H + RTX 3060 Laptop (Windows 11, old Intel `30.0.101.1298` Vulkan
+    `1.2.201`):** default picks RTX 3060 CUDA (`9.7×`), Vulkan auto picks RTX
+    3060 (`2.8×`), pinned to old Iris Xe (`PIQUITO_GPU_CUDA=0 PIQUITO_GPU_DEV=1`)
+    cleanly stays on CPU (`0.22× < 1.50×`, `gpucheck` ok).
+  - **Intel Arc Pro B50 (Linux, Mesa `1.4.354` XMX):** `vkcheck` **168/168 ok**,
+    `gpucheck` ok (`tier2-q8 (xmx, exact)`, `42.0×`).
+  - **Intel N97 UHD 24 EU (Windows 11, `1.3.224`, signed):** stays on CPU
+    (`1.30× < 1.50×`, `gpucheck` ok).
+  - **Intel Core 3 304 Xe3 2 Xe-cores (Windows 11, `1.4.356`, signed):** stays
+    on CPU (`0.48× < 1.50×`, `gpucheck` ok).
+  - **macOS M4 Pro:** `python3 gpu/gen_spv.py --check`, `./scripts/fmt.sh --check`,
+    `make check-c`, and `make check-qwen` all pass.
