@@ -53,6 +53,8 @@ struct pk_lock {
 pk_lock *pk_lock_new(void) { return calloc(1, sizeof(pk_lock)); }
 void pk_lock_take(pk_lock *l) { (void)l; }
 void pk_lock_give(pk_lock *l) { (void)l; }
+void pk_lock_wait(pk_lock *l) { (void)l; }
+void pk_lock_wake(pk_lock *l) { (void)l; }
 void pk_lock_free(pk_lock *l) { free(l); }
 
 #else
@@ -314,11 +316,19 @@ void pk_pool_join(pk_pool *p) {
 
 struct pk_lock {
     pthread_mutex_t mu;
+    pthread_cond_t  cv;
 };
 
 pk_lock *pk_lock_new(void) {
     pk_lock *l = malloc(sizeof *l);
-    if (l && pthread_mutex_init(&l->mu, NULL)) {
+    if (!l)
+        return NULL;
+    if (pthread_mutex_init(&l->mu, NULL)) {
+        free(l);
+        return NULL;
+    }
+    if (pthread_cond_init(&l->cv, NULL)) {
+        pthread_mutex_destroy(&l->mu);
         free(l);
         return NULL;
     }
@@ -327,10 +337,13 @@ pk_lock *pk_lock_new(void) {
 
 void pk_lock_take(pk_lock *l) { pthread_mutex_lock(&l->mu); }
 void pk_lock_give(pk_lock *l) { pthread_mutex_unlock(&l->mu); }
+void pk_lock_wait(pk_lock *l) { pthread_cond_wait(&l->cv, &l->mu); }
+void pk_lock_wake(pk_lock *l) { pthread_cond_broadcast(&l->cv); }
 
 void pk_lock_free(pk_lock *l) {
     if (!l)
         return;
+    pthread_cond_destroy(&l->cv);
     pthread_mutex_destroy(&l->mu);
     free(l);
 }

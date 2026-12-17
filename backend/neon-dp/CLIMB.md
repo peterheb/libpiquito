@@ -6570,3 +6570,83 @@ five times: neon-sve 0.714 to 0.716, neon-i8mm 0.772 to 0.774, neon-dp-a76
 ms; neon-sve picked 5/5. Kept: the GB10 runs what it ran, for 7 ms once a
 process, and a core where SMMLA loses now keeps SDOT. Still unmeasured: an
 Android core with SVE.
+
+## 2026-12-17 — Cohere on the CPU: encoding beside the decoder
+
+**Hypothesis.** `co_run_chunks_cpu` (2026-12-16, above) still encodes and
+decodes by turns. With lanes it admits a group of chunks at once, so they
+are decoded together, end together and come out together: 1.0.1's 2B on the
+i9-12900HK handed over eight chunks at 8.9 s, eight at 18.0 s and so on,
+about four minutes of transcript each time and nothing between. Encoder
+lanes that never stop, feeding a decoder that never stops, should hand
+chunks over as they are ready, in order, for the same total: the cores do
+the same work. Bits cannot move, since a chunk's do not depend on which
+chunks it is decoded with.
+
+**Built.** `co_run_chunks_cpu_pipe`, from five threads up: one to four
+threads decode and align (`dec_th`), the rest encode in one, two or four
+lanes, and a chunk joins the batch when its own lane is done. The first
+chunk is encoded on every thread, and of a recording still being read it is
+decoded on every thread and handed over too before the lanes start. Up to four threads,
+`co_run_chunks_cpu` in one lane, with a batch of eight at most that grows by
+one, and a chunk let in only after a share of the oldest one's remaining
+tokens (tokens, not time, so that a run repeats).
+
+**Measured.** Alice, 10 or 20 minutes (armlet: 5), 1.0.1, the change, the
+change, 1.0.1; the mean of two. `growing` is a recording transcribed as it
+is read, as the app does it. The longest wait is between two hand-overs.
+
+| Board, model, growing       | Total           | First text    | Longest wait |
+| --------------------------- | --------------- | ------------- | ------------ |
+| Pi 5, nano                  | 30.1 → 30.3 s   | 2.1 → 2.1 s   | 8.0 → 3.1 s  |
+| Surface Pro 8, nano         | 7.06 → 7.10 s   | 0.52 → 0.50 s | 1.9 → 0.7 s  |
+| Core 3 304, nano            | 9.92 → 10.10 s  | 0.70 → 0.73 s | 2.7 → 2.1 s  |
+| Ryzen 7 7735HS, nano        | 7.07 → 7.05 s   | 0.49 → 0.49 s | 1.9 → 1.0 s  |
+| Snapdragon 7c (2 + 6), nano | 22.3 → 18.7 s   | 2.8 → 2.5 s   | 7.7 → 7.6 s  |
+| Galaxy S24 Ultra, nano      | 11.40 → 11.68 s | 0.67 → 0.69 s | 3.1 → 0.9 s  |
+| M4 (4P + 6E), nano          | 5.87 → 5.33 s   | 0.30 → 0.29 s | 1.1 → 0.6 s  |
+| i9-12900HK, nano            | 11.93 → 11.75 s | 0.48 → 0.46 s | 2.8 → 1.2 s  |
+| i9-12900HK, 2B              | 25.2 → 23.2 s   | 1.5 → 1.5 s   | 9.0 → 4.7 s  |
+| GB10, nano                  | 4.84 → 4.68 s   | 0.26 → 0.26 s | 1.1 → 0.4 s  |
+| GB10, 2B                    | 16.6 → 16.5 s   | 0.70 → 0.68 s | 3.0 → 1.2 s  |
+
+The 7735HS's and the 7c's are with `PIQUITO_COHERE_LANES=1`, the default at
+their eight threads since (below). From a file, with two lanes on those two,
+the first text comes 2.4 to 8.3 times sooner. The longest wait is shorter on
+every board but the 7c, where 1.0.1 hands over nothing for 18.2 s and then
+everything, and the change starts at 7.6 s and waits up to 6.1 s. The totals
+from a file are 9 to 10% more on the Pi 5, the Surface and the 7c, 6% on the
+Core 3 304, 2 to 5% on the 7735HS and the GB10, and from 5% less to 1% more
+on the M4 and the 12900HK. The S24's, with one lane, is 6% more, its first
+text at 1.1 s instead of 7.9 s.
+
+Kept. Twice this month a steadier flow was turned down for 5% of a total
+(2026-12-16, above: spacing chunks without lanes, and growing the batch from
+a file too). It is taken here because a reader sees the wait and not the
+total: text every second or two against a page every nine.
+
+**Lanes.** Two, not four, from eight encoder threads to 23. Before this
+change to the count, from a file: on the GB10 the 2B took 15.6 s with four lanes, waiting 1.5
+s at most, and 16.7 s with two, waiting 0.7 s. On the 12900HK nano took 11.0
+to 11.4 s with four and 11.7 to 12.1 s with two, with waits of 1.2 to 1.5 and
+0.8 to 1.0 s. One lane is steadier still and costs too much there: nano 13.6
+s growing, against 11.7. At eight threads one lane is the default: on the 7735HS
+7.05 s either way, waiting 1.0 s against 1.3 to 1.5 s, and on the 7c 18.7 s
+against 20.5 s, waiting 7.6 s against 8.9 s. The S24 gives up 1% for waits
+of 0.9 s against 1.2 s. 24 encoder threads and up, four lanes: not measured.
+
+**Rejected:**
+
+- _The pipeline on four threads._ Nano growing took 33.4 s on the Pi 5
+  against 29.5 s for 1.0.1, 36.9 s against 32.1 s on an Intel N97, and 12.6 s
+  against 11.2 s on the 7735HS held to four threads. At five threads the
+  7735HS lost 4% and at six nothing. The idle core is not the reason: on the Pi 5
+  an encoder on all four threads beside the decoder took 33.7 s from a file, and on
+  three 33.8 s.
+- _Starting the lanes before the first chunk is decoded._ The first text of a
+  growing recording came at 2.0 s instead of 0.7 s on the Core 3 304, and at
+  7.1 s instead of 2.9 s on the 7c.
+
+Checked against 1.0.1's transcript, words, times and all: 196 runs on the M4
+Pro, 20 s to 20 minutes of audio at 1 to 12 threads, the default batch and a
+batch of two.
