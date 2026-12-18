@@ -22,7 +22,17 @@ import shutil
 import subprocess
 
 BUNDLES = [
-    ("sm80", "sm_80", ["enc_ops.cu", "enc_attn.cu", "cohere_dec.cu", "gemm_q8_mma.cu"]),
+    (
+        "sm80",
+        "sm_80",
+        [
+            "enc_ops.cu",
+            "enc_attn.cu",
+            "cohere_dec.cu",
+            "gigaam_ops.cu",
+            "gemm_q8_mma.cu",
+        ],
+    ),
 ]
 
 

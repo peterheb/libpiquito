@@ -13,6 +13,7 @@
 typedef struct pk_gpu_asr    pk_gpu_asr;
 typedef struct pk_gpu_diar   pk_gpu_diar;
 typedef struct pk_gpu_cohere pk_gpu_cohere;
+typedef struct pk_gpu_gigaam pk_gpu_gigaam;
 
 /* Machine-level probe (lazy, cached once per process). */
 void pk_gpu_probe(pk_gpu_info *out);
@@ -86,5 +87,20 @@ int            pk_gpu_cohere_decode_admit(pk_gpu_cohere *g, uint32_t slot,
 int            pk_gpu_cohere_decode_step(pk_gpu_cohere *g, uint32_t n_run,
                                          const uint32_t *slots, const uint32_t *in_toks,
                                          const uint32_t *pos, uint32_t *out_toks);
+
+/* GigaAM Multilingual v2 Zapformer encoder on GPU (frontend + stacks + fusion). */
+#define PK_GPU_GIGAAM_MAX_BATCH 4
+
+pk_gpu_gigaam *pk_gpu_gigaam_open(const pk_model *m, int mode, pk_gpu_info *info_out);
+void           pk_gpu_gigaam_free(pk_gpu_gigaam *g);
+int            pk_gpu_gigaam_info(const pk_gpu_gigaam *g, pk_gpu_info *out);
+/* feat[T0][n_mels] -> x_out[T2][d_model]. Returns T2 on success, 0 on fallback. */
+uint32_t       pk_gpu_gigaam_encode(pk_gpu_gigaam *g, const float *feat, uint32_t T0,
+                                    uint32_t lang_slot, float *x_out);
+/* Batched Zapformer encoder over B (1..4) chunks with language slot `lang_slot`.
+ * Returns 0 on success (filling T2_outs[0..B-1]), -1 on fallback. */
+int            pk_gpu_gigaam_encode_batch(pk_gpu_gigaam *g, uint32_t B, const float *const *feats,
+                                          const uint32_t *T0s, uint32_t lang_slot,
+                                          float *const *x_outs, uint32_t *T2_outs);
 
 #endif /* PK_GPU_H */

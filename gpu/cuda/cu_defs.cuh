@@ -227,6 +227,16 @@ static __device__ inline float cu_act(float x, u32 flags) {
     return (flags & 28u) ? cu_act_noinline(x, flags) : x;
 }
 
+static __device__ inline float cu_swish_r(float x) {
+    float u = sub_rn(mul_rn(0.683202862739563f, x), 0.31602001190185547f);
+    return add_rn(sub_rn(mul_rn(u, cu_sigmoidf(u)), mul_rn(0.012898006476461887f, x)), 0.133248575988922f);
+}
+
+static __device__ inline float cu_swish_l(float x) {
+    float u = sub_rn(mul_rn(0.639521598815918f, x), 2.087040662765503f);
+    return add_rn(sub_rn(mul_rn(u, cu_sigmoidf(u)), mul_rn(0.021007252857089043f, x)), 0.2303316444158554f);
+}
+
 static __device__ inline float cu_act_mode(float x, u32 act) {
     if (act == 1u) return x > 0.0f ? x : 0.0f;
     if (act == 2u) return mul_rn(x, cu_sigmoidf(x));
@@ -234,6 +244,8 @@ static __device__ inline float cu_act_mode(float x, u32 act) {
         float e = cu_erff(mul_rn(x, 0x1.6a09e6p-1f));
         return mul_rn(mul_rn(x, 0.5f), add_rn(1.0f, e));
     }
+    if (act == 4u) return cu_swish_r(x);
+    if (act == 5u) return cu_swish_l(x);
     return x;
 }
 

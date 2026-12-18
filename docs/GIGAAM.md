@@ -1,6 +1,7 @@
 # GigaAM Multilingual v2 on Piquito's engine
 
-An evaluation and working CPU implementation, on the branch `gigaam`:
+An evaluation and working CPU + GPU (CUDA and Vulkan) implementation, on the
+branch `gigaam`:
 `ai-sage/GigaAM-Multilingual-v2` (MIT license, revision `rnnt` / commit
 `c9d7aee4afe99fcc50064ac3ebab35d7db6fbc36`, 776.5M parameters, 21 languages)
 converted to a `.pkf` and run through `piquito-c` (`pk_asr`, multi-chunk
@@ -38,9 +39,10 @@ lower RAM):
   hallucinations on silence/noise, bit-exact determinism across all CPU backends
   and thread counts, native 40 ms word timestamps, and a tiny 3.83 MB RNN-T
   decoder (2.1–7.0% of CPU runtime) that scales cleanly with multi-chunk CPU
-  lanes (`126.5x RT` default / `140.1x RT` `--fast` on M4 Pro) and batched GPU /
-  pipelined NPU encoders without needing Cohere/Qwen-style continuous-batching
-  decoding.
+  lanes (`126.5x RT` default / `140.1x RT` `--fast` on M4 Pro) and batched GPU
+  encoders (CUDA and Vulkan implemented and verified, up to `716.5x RT` on GB10
+  CUDA and `184.9x RT` on Arc Pro B50 Vulkan) without needing Cohere/Qwen-style
+  continuous-batching decoding.
 - **Trade-offs and gaps**: No Ukrainian (`uk`, which Parakeet Ultra retains);
   `791.9 MB` file and `~971 MB` peak RSS (rules out 1 GB boards like Pi 3B+);
   ~1.8x slower than Parakeet Ultra on CPU (~2x encoder MACs/s); drops clauses on
@@ -331,6 +333,69 @@ throughput cleanly from `27.2x RT` (1t) -> `64.2x RT` (4t, 1 lane) -> `109.1x RT
 | `int8 --fast -t 1` | 7.6 ms |    52.5 ms |          574.7 ms |          557.3 ms |          489.8 ms |  11.4 ms |       **40.7 ms** |      **2.3%** |
 | `int8 --fast -t 4` | 2.3 ms |    19.0 ms |          232.3 ms |          233.5 ms |          197.1 ms |   4.6 ms |       **40.4 ms** |      **5.5%** |
 
+### GPU acceleration (CUDA and Vulkan)
+
+`gpu/cu_gigaam.c` and `gpu/vk_gigaam.c` accelerate the entire 3-stack Zapformer
+encoder (frontend, Stacks 0–2, language FiLM, and LateFusion) while keeping the
+3.83 MB RNN-T decoder on CPU:
+
+- **Kernel reuse**: All 227 encoder int8 linear projections reuse Piquito's
+  existing GEMM kernels unchanged (CUDA `gemm_q8_mma` Tensor Core MMA; Vulkan
+  Tier 1 `coop_matrix` FP16, Tier 2 `dot4x8` exact int8, and Tier 3 `f16vec2`
+  FP16) and existing `RMSNorm` (`layernorm` mode `4|1`/`4|2`). Only five
+  GigaAM-specific Vulkan compute shaders (`gigaam_fe_conv.comp`,
+  `gigaam_qkv_rope.comp`, `gigaam_attn.comp`, `gigaam_conv.comp`,
+  `gigaam_post.comp`), six matching CUDA kernels (`gpu/cuda/gigaam_ops.cu`), and
+  `SwishR`/`SwishL` activation modes (`quant_cast.comp`, `cu_defs.cuh`) were
+  added.
+- **Overlapped chunk batching**: `gpu_chunks_gigaam` in `core/asr.c` batches up
+  to `B <= 4` speech chunks per GPU encoder pass while running CPU RNN-T
+  decoding across the previous batch in parallel. CUDA caches CUDA Graphs per
+  `(B, T_pad, lang_slot)`; Vulkan splits command submissions across layers
+  (`PK_VK_PART_S = 0.1`) and automatically falls back from Tier 1 to Tier 2
+  under VRAM pressure.
+- **Parity and verification** (2026-12-18):
+  - Kernel unit suites pass on every tested GPU: `tests/cucheck` **186/186**
+    (DGX Spark GB10), `tests/vkcheck` **165/165** (GB10, `T1=1 T2=1 T3=1`), and
+    **156/156** (Intel Arc Pro B50 and Intel Iris Xe, `T1=0 T2=1 T3=1`).
+  - On `tests/data/tiny-gigaam.pkf` (float32 weights, including odd frame counts
+    through `ds = 2` Stack 1), `PIQUITO_GPU_CHECK=1` matches CPU to
+    `mean cosine 1.000000`, `max |diff| 1.192e-07`.
+  - On `gigaam-multilingual-v2.pkf` (`tests/data/test.wav`, 60 s, 3 chunks),
+    `PIQUITO_GPU_CHECK=1` yields `mean cosine 0.99960–0.99970` (CUDA),
+    `0.99974–0.99984` (Vulkan T1 and T3), and `0.99963–0.99971` (Vulkan T2 on
+    GB10, Arc Pro B50, and Iris Xe), with 0 non-finite values and word-for-word
+    identical transcripts. On 20 Russian FLEURS clips (`--language ru`, GB10),
+    Vulkan T2 matches CPU **20/20** exact, and CUDA / Vulkan T1 match **18/20**
+    exact (one em-dash punctuation difference, and GPU correcting `Хонцзю` ->
+    `Хонсю`).
+  - `tests/gpucheck` auto-adopts GB10 CUDA and Arc Pro B50 Vulkan (`5,643 vs
+761 GMAC/s`, `7.4x`) while rejecting integrated Iris Xe in `auto` mode
+    (runs cleanly when forced with `--gpu`). All three machines pass 3/3
+    byte-identical `--json` stability runs and `tests/lostcheck` (4 synthetic
+    device losses -> 3 reopens -> fallback to Vulkan or CPU).
+
+Measured on quiet machines via `piquito-c bench` (best of 5,
+`gigaam-multilingual-v2.pkf`, 2026-12-18):
+
+| Machine & backend                                | `test.wav` (60 s, 3 chunks) | Speedup vs CPU | `long300` (287.6 s, 11 chunks) | Speedup vs CPU |
+| ------------------------------------------------ | --------------------------: | -------------: | -----------------------------: | -------------: |
+| **DGX Spark GB10** — CPU (20t NEON-SVE/I8MM)     |         0.526 s (114.1x RT) |          1.00x |            2.231 s (128.9x RT) |          1.00x |
+| DGX Spark GB10 — Vulkan T2 (`dot4x8` exact)      |         0.195 s (306.9x RT) |          2.69x |            0.784 s (366.9x RT) |          2.85x |
+| DGX Spark GB10 — Vulkan T1 (`coop_matrix` FP16)  |         0.166 s (362.4x RT) |          3.18x |            0.642 s (448.1x RT) |          3.48x |
+| DGX Spark GB10 — CUDA `B=1`                      |         0.111 s (541.9x RT) |          4.75x |            0.540 s (532.5x RT) |          4.13x |
+| **DGX Spark GB10 — CUDA default (`B<=4`+Graph)** |     **0.104 s (576.6x RT)** |      **5.05x** |        **0.401 s (716.5x RT)** |      **5.56x** |
+| **Intel Arc Pro B50 16 GB** — CPU (10t AVX2)     |          2.651 s (22.6x RT) |          1.00x |            12.623 s (22.8x RT) |          1.00x |
+| Intel Arc Pro B50 — Vulkan T2 `B=1`              |                           — |              — |            1.986 s (144.8x RT) |          6.36x |
+| **Intel Arc Pro B50 — Vulkan T2 (`B<=4`, auto)** |     **0.396 s (151.5x RT)** |      **6.70x** |        **1.555 s (184.9x RT)** |      **8.12x** |
+| **Intel Iris Xe 96 EU** — CPU (14t AVX2-VNNI)    |          2.318 s (25.9x RT) |          1.00x |                              — |              — |
+| **Intel Iris Xe 96 EU — Vulkan T2 (`--gpu`)**    |      **0.929 s (64.6x RT)** |      **2.49x** |                              — |              — |
+
+On `long300`, every GB10 and Arc Pro B50 run above emitted the exact same
+2,243 tokens as CPU. Batching (`B <= 4` + overlapped CPU decoding) adds +35%
+throughput over `B = 1` on GB10 CUDA (`532.5x` -> `716.5x RT`) and +28% on
+Arc Pro B50 Vulkan (`144.8x` -> `184.9x RT`).
+
 ### Why GigaAM does NOT need continuous-batching decoding (and how accelerators fit)
 
 The stage table makes the architectural contrast with Cohere Transcribe 2 and
@@ -356,10 +421,11 @@ rather than Cohere's continuous-batching decoder:
    headroom exists in fusing `SwishR` + int8 quantization into `ff1`/`ff2`
    tiles, fusing `RMSNorm` + quantize, and vectorizing `conv_module` global-mean
    gating.
-2. **GPU (CUDA / Vulkan)**: `core/asr.c`'s `gpu_chunks` design — **batched GPU
-   encoder (`B = 2..8` chunks per GPU pass) asynchronously overlapped with
-   parallel CPU RNN-T decoding of the previous batch** — matches GigaAM cleanly
-   with zero decoder bottleneck and no KV-cache memory growth.
+2. **GPU (CUDA / Vulkan, working now)**: `gpu_chunks_gigaam` in `core/asr.c`
+   batches up to `B = 4` chunks per GPU encoder pass (`gpu/cu_gigaam.c`,
+   `gpu/vk_gigaam.c`) asynchronously overlapped with parallel CPU RNN-T decoding
+   of the previous batch — reaching `716.5x RT` on GB10 CUDA and `184.9x RT` on
+   Arc Pro B50 Vulkan with zero decoder bottleneck and no KV-cache memory growth.
 3. **NPU (Apple ANE / Qualcomm QNN)**: Static-shape pipelined encoder on NPU
    overlapped with CPU RNN-T decoding, passing the `[1, 128]` language vector
    as a small second input (or baking the `auto` embedding into a single-input
@@ -394,9 +460,9 @@ rather than Cohere's continuous-batching decoder:
    enabling a level-ungated 4 s retry floor (like Cohere's `CO_RETRY_SPEECH_S`)
    and/or `chunk_s = 20.0` for GigaAM on multi-speaker CIS/Russian recordings so
    quiet speakers following louder speakers in the same window are never lost.
-4. **GPU and NPU encoders**: Add `gpu/vk_gigaam.c`, `gpu/cu_gigaam.c`, and
-   `tools/ane/` / `npu/qnn.c` support for platform parity with Parakeet and
-   Cohere.
+4. **NPU encoders**: Add `tools/ane/` / `npu/qnn.c` support for Apple ANE and
+   Qualcomm QNN parity with Parakeet and Cohere (CUDA `gpu/cu_gigaam.c` and
+   Vulkan `gpu/vk_gigaam.c` are complete).
 5. **Catalog (`models.json`, `core/editions.h`)**: Place `gigaam-multilingual-v2`
    as the recommended recognizer for `ru`, `ro`, and the 11 CIS languages on
    devices with >= 2 GB RAM (`~971 MB` peak RSS), keeping Parakeet Ultra for

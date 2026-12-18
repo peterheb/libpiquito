@@ -209,7 +209,7 @@ IS_ANDROID := $(findstring android,$(shell $(CC) -dumpmachine 2>/dev/null))
 IS_64BIT := $(filter aarch64 arm64 x86_64 amd64,$(UNAME_M))
 VULKAN ?= $(if $(or $(filter Darwin,$(UNAME_S)),$(IS_ANDROID),$(if $(IS_64BIT),,32)),0,1)
 ifeq ($(VULKAN),1)
-  LIB_OBJ += gpu/vk_device.o gpu/vk_parakeet.o gpu/vk_diar.o gpu/vk_cohere.o
+  LIB_OBJ += gpu/vk_device.o gpu/vk_parakeet.o gpu/vk_diar.o gpu/vk_cohere.o gpu/vk_gigaam.o
   CFLAGS  += -DPK_VULKAN
   ifeq ($(filter MINGW% MSYS% UCRT% CLANG% Darwin,$(UNAME_S)),)
     LDLIBS += -ldl
@@ -223,7 +223,7 @@ endif
 # of System32's nvcuda.dll.
 CUDA ?= $(if $(or $(filter Darwin,$(UNAME_S)),$(IS_ANDROID),$(if $(IS_64BIT),,32)),0,1)
 ifeq ($(CUDA),1)
-  LIB_OBJ += gpu/cu_device.o gpu/cu_parakeet.o gpu/cu_diar.o gpu/cu_cohere.o
+  LIB_OBJ += gpu/cu_device.o gpu/cu_parakeet.o gpu/cu_diar.o gpu/cu_cohere.o gpu/cu_gigaam.o
   CFLAGS  += -DPK_CUDA
   ifeq ($(filter MINGW% MSYS% UCRT% CLANG% Darwin,$(UNAME_S)),)
     ifneq ($(VULKAN),1)

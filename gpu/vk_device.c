@@ -739,6 +739,11 @@ static void free_pipes_locked(pk_vk_ctx *c) {
     pk_vk_pipe_free(c, &c->pipes.cohere_swiglu);
     pk_vk_pipe_free(c, &c->pipes.cohere_qknorm_rope);
     pk_vk_pipe_free(c, &c->pipes.cohere_attn);
+    pk_vk_pipe_free(c, &c->pipes.gigaam_fe_conv);
+    pk_vk_pipe_free(c, &c->pipes.gigaam_qkv_rope);
+    pk_vk_pipe_free(c, &c->pipes.gigaam_attn);
+    pk_vk_pipe_free(c, &c->pipes.gigaam_conv);
+    pk_vk_pipe_free(c, &c->pipes.gigaam_post);
     c->pipes.ready = 0;
 }
 
@@ -807,6 +812,23 @@ int pk_vk_ensure_model_pipes(pk_vk_ctx *c, int which, int tier) {
         if (ok && !c->pipes.cohere_attn.pipe
             && pk_vk_pipe_create(c, &c->pipes.cohere_attn, pk_spv_cohere_attn, sizeof pk_spv_cohere_attn,
                                  4, sizeof(pk_vk_pc_co_attn), 0) != 0) ok = 0;
+    }
+    if (which & PK_VK_PIPES_GIGAAM) {
+        if (ok && !c->pipes.gigaam_fe_conv.pipe
+            && pk_vk_pipe_create(c, &c->pipes.gigaam_fe_conv, pk_spv_gigaam_fe_conv, sizeof pk_spv_gigaam_fe_conv,
+                                 3, sizeof(pk_vk_pc_ga_fe), 0) != 0) ok = 0;
+        if (ok && !c->pipes.gigaam_qkv_rope.pipe
+            && pk_vk_pipe_create(c, &c->pipes.gigaam_qkv_rope, pk_spv_gigaam_qkv_rope, sizeof pk_spv_gigaam_qkv_rope,
+                                 4, sizeof(pk_vk_pc_ga_qkv), 0) != 0) ok = 0;
+        if (ok && !c->pipes.gigaam_attn.pipe
+            && pk_vk_pipe_create(c, &c->pipes.gigaam_attn, pk_spv_gigaam_attn, sizeof pk_spv_gigaam_attn,
+                                 3, sizeof(pk_vk_pc_ga_attn), 0) != 0) ok = 0;
+        if (ok && !c->pipes.gigaam_conv.pipe
+            && pk_vk_pipe_create(c, &c->pipes.gigaam_conv, pk_spv_gigaam_conv, sizeof pk_spv_gigaam_conv,
+                                 5, sizeof(pk_vk_pc_ga_conv), 0) != 0) ok = 0;
+        if (ok && !c->pipes.gigaam_post.pipe
+            && pk_vk_pipe_create(c, &c->pipes.gigaam_post, pk_spv_gigaam_post, sizeof pk_spv_gigaam_post,
+                                 6, sizeof(pk_vk_pc_ga_post), 0) != 0) ok = 0;
     }
     if (ok && which == PK_VK_PIPES_ALL) c->pipes.ready = 1;
     vk_unlock();
@@ -1920,4 +1942,5 @@ void pk_vk_model_release(const pk_model *m) {
     pk_vk_parakeet_release(m);
     pk_vk_diar_release(m);
     pk_vk_cohere_release(m);
+    pk_vk_gigaam_release(m);
 }

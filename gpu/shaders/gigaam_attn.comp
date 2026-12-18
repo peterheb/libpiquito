@@ -1,0 +1,201 @@
+#version 450
+
+/* GigaAM Multilingual v2 batched gated FlashAttention (BQ=32 x BK=32).
+ *
+ * Reads pre-rotated Q (QK + 0, stride 2*D) and K (QK + D, stride 2*D),
+ * pre-gated V (VG + 0, stride 3*D), and gate_out (VG + 2*D, stride 3*D).
+ * Multiplies normalized output by sigmoid(gate_out) before writing Out[B*T_stride][D].
+ *
+ * Supports head dims dk <= 128 (multiple of 16: tiny dk=16, GigaAM v2 dk=64)
+ * and uneven multi-chunk batches B <= 4 via T0..T3.
+ *
+ * Dispatch: (H, (T_stride + 31) / 32, B).
+ */
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer BufQK  { float QK[];  };
+layout(set = 0, binding = 1) readonly  buffer BufVG  { float VG[];  };
+layout(set = 0, binding = 2) writeonly buffer BufOut { float Out[]; };
+
+layout(push_constant) uniform PC {
+    uint  T_stride;
+    uint  D;
+    uint  H;
+    uint  dk;
+    float scale;
+    uint  T0, T1, T2, T3;
+};
+
+shared float sTile[16][129]; /* K[16][32] transposed or V[16][dk <= 128] row-major */
+shared float sS[32][33];     /* Q tile, then scores and probabilities */
+
+void main() {
+    uint lx     = gl_LocalInvocationID.x; /* 0..15 */
+    uint ly     = gl_LocalInvocationID.y; /* 0..15 */
+    uint h      = gl_WorkGroupID.x;
+    uint i0     = gl_WorkGroupID.y * 32u;
+    uint bi     = gl_WorkGroupID.z;
+    uint T      = (bi == 0u) ? T0 : (bi == 1u) ? T1 : (bi == 2u) ? T2 : T3;
+    uint base_t = bi * T_stride;
+    uint nd     = dk >> 4u; /* 1..8 */
+    uint ho     = h * dk;
+    uint S_qk   = 2u * D;
+    uint S_vg   = 3u * D;
+
+    /* Workgroup-uniform early zero-fill for padding query tiles past slot's real T */
+    if (i0 >= T) {
+        if (i0 + ly < T_stride) {
+            uint oo = (base_t + i0 + ly) * D + ho;
+            for (uint u = 0u; u < nd; u++) Out[oo + lx + u * 16u] = 0.0;
+        }
+        if (i0 + ly + 16u < T_stride) {
+            uint oo = (base_t + i0 + ly + 16u) * D + ho;
+            for (uint u = 0u; u < nd; u++) Out[oo + lx + u * 16u] = 0.0;
+        }
+        return;
+    }
+
+    float m_run0 = -3.402823466e38, l_run0 = 0.0;
+    float m_run1 = -3.402823466e38, l_run1 = 0.0;
+    vec4 o0a = vec4(0.0), o0b = vec4(0.0);
+    vec4 o1a = vec4(0.0), o1b = vec4(0.0);
+
+    uint qi0 = base_t + min(i0 + ly,       T - 1u);
+    uint qi1 = base_t + min(i0 + ly + 16u, T - 1u);
+
+    for (uint j0 = 0u; j0 < T; j0 += 32u) {
+        uint nk = min(32u, T - j0);
+        float s00 = 0.0, s01 = 0.0;
+        float s10 = 0.0, s11 = 0.0;
+
+        uint jj0 = base_t + min(j0 + ly,       T - 1u);
+        uint jj1 = base_t + min(j0 + ly + 16u, T - 1u);
+
+        for (uint kd = 0u; kd < dk; kd += 16u) {
+            sS[ly      ][lx]    = QK[qi0 * S_qk + ho + kd + lx];
+            sS[ly + 16u][lx]    = QK[qi1 * S_qk + ho + kd + lx];
+            sTile[lx][ly      ] = QK[jj0 * S_qk + D + ho + kd + lx];
+            sTile[lx][ly + 16u] = QK[jj1 * S_qk + D + ho + kd + lx];
+            barrier();
+
+            for (uint d = 0u; d < 16u; d++) {
+                float q0 = sS[ly      ][d];
+                float q1 = sS[ly + 16u][d];
+                float k0 = sTile[d][lx      ];
+                float k1 = sTile[d][lx + 16u];
+                s00 = fma(q0, k0, s00); s01 = fma(q0, k1, s01);
+                s10 = fma(q1, k0, s10); s11 = fma(q1, k1, s11);
+            }
+            barrier();
+        }
+
+        bool v0 = (lx < nk), v1 = (lx + 16u < nk);
+        s00 = v0 ? s00 * scale : -3.402823466e38;
+        s01 = v1 ? s01 * scale : -3.402823466e38;
+        s10 = v0 ? s10 * scale : -3.402823466e38;
+        s11 = v1 ? s11 * scale : -3.402823466e38;
+
+        sS[ly      ][lx      ] = s00; sS[ly      ][lx + 16u] = s01;
+        sS[ly + 16u][lx      ] = s10; sS[ly + 16u][lx + 16u] = s11;
+        barrier();
+
+        float mt0 = -3.402823466e38, mt1 = -3.402823466e38;
+        for (uint k = 0u; k < nk; k++) {
+            mt0 = max(mt0, sS[ly      ][k]);
+            mt1 = max(mt1, sS[ly + 16u][k]);
+        }
+        float mn0 = max(m_run0, mt0);
+        float mn1 = max(m_run1, mt1);
+        float a0 = (j0 > 0u) ? exp(m_run0 - mn0) : 0.0;
+        float a1 = (j0 > 0u) ? exp(m_run1 - mn1) : 0.0;
+
+        float p00 = v0 ? exp(s00 - mn0) : 0.0;
+        float p01 = v1 ? exp(s01 - mn0) : 0.0;
+        float p10 = v0 ? exp(s10 - mn1) : 0.0;
+        float p11 = v1 ? exp(s11 - mn1) : 0.0;
+        barrier();
+
+        sS[ly      ][lx      ] = p00; sS[ly      ][lx + 16u] = p01;
+        sS[ly + 16u][lx      ] = p10; sS[ly + 16u][lx + 16u] = p11;
+        barrier();
+
+        float lt0 = 0.0, lt1 = 0.0;
+        o0a *= a0; o0b *= a0;
+        o1a *= a1; o1b *= a1;
+
+        for (uint kc = 0u; kc < nk; kc += 16u) {
+            uint nkc = min(16u, nk - kc);
+            uint jv  = base_t + min(j0 + kc + ly, T - 1u);
+            for (uint u = 0u; u < nd; u++) {
+                uint d = lx + u * 16u;
+                sTile[ly][d] = VG[jv * S_vg + ho + d];
+            }
+            barrier();
+
+            if (dk == 64u) {
+                for (uint k = 0u; k < nkc; k++) {
+                    float w0 = sS[ly      ][kc + k];
+                    float w1 = sS[ly + 16u][kc + k];
+                    lt0 += w0; lt1 += w1;
+                    vec4 va = vec4(sTile[k][lx +  0u], sTile[k][lx + 16u],
+                                   sTile[k][lx + 32u], sTile[k][lx + 48u]);
+                    o0a = fma(vec4(w0), va, o0a);
+                    o1a = fma(vec4(w1), va, o1a);
+                }
+            } else {
+                for (uint k = 0u; k < nkc; k++) {
+                    float w0 = sS[ly      ][kc + k];
+                    float w1 = sS[ly + 16u][kc + k];
+                    lt0 += w0; lt1 += w1;
+                    float v_0 = sTile[k][lx];
+                    o0a.x = fma(w0, v_0, o0a.x); o1a.x = fma(w1, v_0, o1a.x);
+                    if (nd > 1u) { float v_1 = sTile[k][lx +  16u]; o0a.y = fma(w0, v_1, o0a.y); o1a.y = fma(w1, v_1, o1a.y); }
+                    if (nd > 2u) { float v_2 = sTile[k][lx +  32u]; o0a.z = fma(w0, v_2, o0a.z); o1a.z = fma(w1, v_2, o1a.z); }
+                    if (nd > 3u) { float v_3 = sTile[k][lx +  48u]; o0a.w = fma(w0, v_3, o0a.w); o1a.w = fma(w1, v_3, o1a.w); }
+                    if (nd > 4u) { float v_4 = sTile[k][lx +  64u]; o0b.x = fma(w0, v_4, o0b.x); o1b.x = fma(w1, v_4, o1b.x); }
+                    if (nd > 5u) { float v_5 = sTile[k][lx +  80u]; o0b.y = fma(w0, v_5, o0b.y); o1b.y = fma(w1, v_5, o1b.y); }
+                    if (nd > 6u) { float v_6 = sTile[k][lx +  96u]; o0b.z = fma(w0, v_6, o0b.z); o1b.z = fma(w1, v_6, o1b.z); }
+                    if (nd > 7u) { float v_7 = sTile[k][lx + 112u]; o0b.w = fma(w0, v_7, o0b.w); o1b.w = fma(w1, v_7, o1b.w); }
+                }
+            }
+            barrier();
+        }
+        l_run0 = l_run0 * a0 + lt0; m_run0 = mn0;
+        l_run1 = l_run1 * a1 + lt1; m_run1 = mn1;
+    }
+
+    if (i0 + ly < T) {
+        float inv0 = 1.0 / l_run0;
+        uint row = base_t + i0 + ly;
+        uint oo  = row * D + ho;
+        uint go  = row * S_vg + 2u * D + ho;
+        Out[oo + lx] = (o0a.x * inv0) / (1.0 + exp(-VG[go + lx]));
+        if (nd > 1u) Out[oo + lx +  16u] = (o0a.y * inv0) / (1.0 + exp(-VG[go + lx +  16u]));
+        if (nd > 2u) Out[oo + lx +  32u] = (o0a.z * inv0) / (1.0 + exp(-VG[go + lx +  32u]));
+        if (nd > 3u) Out[oo + lx +  48u] = (o0a.w * inv0) / (1.0 + exp(-VG[go + lx +  48u]));
+        if (nd > 4u) Out[oo + lx +  64u] = (o0b.x * inv0) / (1.0 + exp(-VG[go + lx +  64u]));
+        if (nd > 5u) Out[oo + lx +  80u] = (o0b.y * inv0) / (1.0 + exp(-VG[go + lx +  80u]));
+        if (nd > 6u) Out[oo + lx +  96u] = (o0b.z * inv0) / (1.0 + exp(-VG[go + lx +  96u]));
+        if (nd > 7u) Out[oo + lx + 112u] = (o0b.w * inv0) / (1.0 + exp(-VG[go + lx + 112u]));
+    } else if (i0 + ly < T_stride) {
+        uint oo = (base_t + i0 + ly) * D + ho;
+        for (uint u = 0u; u < nd; u++) Out[oo + lx + u * 16u] = 0.0;
+    }
+    if (i0 + ly + 16u < T) {
+        float inv1 = 1.0 / l_run1;
+        uint row = base_t + i0 + ly + 16u;
+        uint oo  = row * D + ho;
+        uint go  = row * S_vg + 2u * D + ho;
+        Out[oo + lx] = (o1a.x * inv1) / (1.0 + exp(-VG[go + lx]));
+        if (nd > 1u) Out[oo + lx +  16u] = (o1a.y * inv1) / (1.0 + exp(-VG[go + lx +  16u]));
+        if (nd > 2u) Out[oo + lx +  32u] = (o1a.z * inv1) / (1.0 + exp(-VG[go + lx +  32u]));
+        if (nd > 3u) Out[oo + lx +  48u] = (o1a.w * inv1) / (1.0 + exp(-VG[go + lx +  48u]));
+        if (nd > 4u) Out[oo + lx +  64u] = (o1b.x * inv1) / (1.0 + exp(-VG[go + lx +  64u]));
+        if (nd > 5u) Out[oo + lx +  80u] = (o1b.y * inv1) / (1.0 + exp(-VG[go + lx +  80u]));
+        if (nd > 6u) Out[oo + lx +  96u] = (o1b.z * inv1) / (1.0 + exp(-VG[go + lx +  96u]));
+        if (nd > 7u) Out[oo + lx + 112u] = (o1b.w * inv1) / (1.0 + exp(-VG[go + lx + 112u]));
+    } else if (i0 + ly + 16u < T_stride) {
+        uint oo = (base_t + i0 + ly + 16u) * D + ho;
+        for (uint u = 0u; u < nd; u++) Out[oo + lx + u * 16u] = 0.0;
+    }
+}

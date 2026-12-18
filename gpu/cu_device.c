@@ -223,6 +223,7 @@ static int load_modules(pk_cu_ctx *c) {
         K(dec_gemm_q8_mma), K(dec_gemm_q8_qkv_mma), K(dec_gemm_q8_pair_mma),
         K(dec_self_kv_store), K(dec_self_attn), K(dec_cross_kv_pack), K(dec_cross_attn_q8),
         K(dec_argmax),
+        K(ga_fe_conv), K(ga_rope_table), K(ga_qkv_rope), K(ga_attn), K(ga_conv), K(ga_post),
 #undef K
     };
     for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
@@ -1054,4 +1055,5 @@ void pk_cu_model_release(const pk_model *m) {
     pk_cu_parakeet_release(m);
     pk_cu_diar_release(m);
     pk_cu_cohere_release(m);
+    pk_cu_gigaam_release(m);
 }

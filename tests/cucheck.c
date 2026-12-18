@@ -1307,6 +1307,431 @@ static void test_cohere_dec(pk_cu_ctx *c) {
     }
 }
 
+/* ---------------------------------------------------------- GigaAM ops --- */
+
+static float ga_swish_r(float x) {
+    float u = 0.683202862739563f * x - 0.31602001190185547f;
+    return u * pk_sigmoidf(u) - 0.012898006476461887f * x + 0.133248575988922f;
+}
+
+static float ga_swish_l(float x) {
+    float u = 0.639521598815918f * x - 2.087040662765503f;
+    return u * pk_sigmoidf(u) - 0.021007252857089043f * x + 0.2303316444158554f;
+}
+
+static void test_gigaam_ops(pk_cu_ctx *c) {
+    /* 1. quant_q8 with act=4 (SwishR) and act=5 (SwishL) */
+    for (uint32_t act = 4u; act <= 5u; act++) {
+        uint32_t T = 17, N = 128, nb = N / 32u;
+        float  *in   = xmalloc((size_t)T * N * sizeof(float));
+        float  *tmp  = xmalloc((size_t)T * N * sizeof(float));
+        int8_t *qref = xmalloc((size_t)T * N);
+        float  *dref = xmalloc((size_t)T * nb * sizeof(float));
+        int8_t *qgot = xmalloc((size_t)T * N);
+        float  *dgot = xmalloc((size_t)T * nb * sizeof(float));
+        for (size_t i = 0; i < (size_t)T * N; i++) {
+            in[i] = frand(4.0f);
+            tmp[i] = (act == 4u) ? ga_swish_r(in[i]) : ga_swish_l(in[i]);
+        }
+        pk_act a = { qref, dref, N, 32u, T };
+        kr->quantize(&a, tmp, N);
+
+        pk_cu_buf bx, bu, bd;
+        pk_cu_buf_alloc(c, &bx, (size_t)T * N * sizeof(float));
+        pk_cu_buf_alloc(c, &bu, (size_t)T * N);
+        pk_cu_buf_alloc(c, &bd, (size_t)T * nb * sizeof(float));
+        pk_cu_upload(c, bx.ptr, in, (size_t)T * N * sizeof(float));
+        void *p[6] = { &bx.ptr, &bu.ptr, &bd.ptr, &T, &N, &act };
+        c->cuLaunchKernel(c->fn.quant_q8, (T * nb + 31u) / 32u, 1, 1, 256, 1, 1, 0, c->xfer_stream, p, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, qgot, bu.ptr, (size_t)T * N);
+        pk_cu_download(c, dgot, bd.ptr, (size_t)T * nb * sizeof(float));
+        char lbl[48];
+        snprintf(lbl, sizeof lbl, "quant_q8 act=%u q", act);
+        check_exact(lbl, qgot, qref, (size_t)T * N);
+        snprintf(lbl, sizeof lbl, "quant_q8 act=%u d", act);
+        check_exact(lbl, dgot, dref, (size_t)T * nb * sizeof(float));
+        pk_cu_buf_free(c, &bx); pk_cu_buf_free(c, &bu); pk_cu_buf_free(c, &bd);
+        free(in); free(tmp); free(qref); free(dref); free(qgot); free(dgot);
+    }
+
+    /* 2. ga_fe_conv modes 0, 1, 2 */
+    for (uint32_t mode = 0u; mode <= 2u; mode++) {
+        uint32_t Ti = 11, Fi = 16;
+        uint32_t To = (mode == 1u) ? (Ti + 1u) / 2u : Ti;
+        uint32_t Fo = (mode == 1u) ? (Fi - 3u) / 2u + 1u : Fi;
+        uint32_t Cin = (mode == 0u) ? 1u : (mode == 1u ? 16u : 32u);
+        uint32_t Cout = (mode == 0u) ? 16u : 32u;
+        uint32_t w_sz = (mode == 1u) ? Cout * 9u * Cin : Cout * 9u;
+        float *in  = xmalloc((size_t)Ti * Fi * Cin * sizeof(float));
+        float *par = xmalloc((size_t)(w_sz + Cout) * sizeof(float));
+        float *ref = xmalloc((size_t)To * Fo * Cout * sizeof(float));
+        float *got = xmalloc((size_t)To * Fo * Cout * sizeof(float));
+        for (size_t i = 0; i < (size_t)Ti * Fi * Cin; i++) in[i] = frand(1.5f);
+        for (size_t i = 0; i < (size_t)(w_sz + Cout); i++) par[i] = frand(0.5f);
+        for (uint32_t t = 0; t < To; t++) {
+            for (uint32_t f = 0; f < Fo; f++) {
+                for (uint32_t ch = 0; ch < Cout; ch++) {
+                    float acc = 0.0f;
+                    if (mode == 1u) {
+                        for (uint32_t dt = 0; dt < 3; dt++) {
+                            int ti = (int)(2 * t) + (int)dt - 1;
+                            if (ti < 0 || (uint32_t)ti >= Ti) continue;
+                            for (uint32_t df = 0; df < 3; df++) {
+                                uint32_t fi = 2 * f + df;
+                                for (uint32_t ci = 0; ci < Cin; ci++)
+                                    acc = pk_fmaf(par[(ch * 9u + dt * 3u + df) * Cin + ci],
+                                                  in[((size_t)ti * Fi + fi) * Cin + ci], acc);
+                            }
+                        }
+                    } else {
+                        uint32_t lane = (mode == 2u) ? ch : 0u;
+                        for (uint32_t dt = 0; dt < 3; dt++) {
+                            int ti = (int)t + (int)dt - 2;
+                            if (ti < 0 || (uint32_t)ti >= Ti) continue;
+                            for (uint32_t df = 0; df < 3; df++) {
+                                int fi = (int)f + (int)df - 1;
+                                if (fi < 0 || (uint32_t)fi >= Fi) continue;
+                                acc = pk_fmaf(par[ch * 9u + dt * 3u + df],
+                                              in[((size_t)ti * Fi + (uint32_t)fi) * Cin + lane], acc);
+                            }
+                        }
+                    }
+                    float v = acc + par[w_sz + ch];
+                    ref[((size_t)t * Fo + f) * Cout + ch] = (mode == 2u) ? v : ga_swish_r(v);
+                }
+            }
+        }
+        pk_cu_buf bi, bp, bo;
+        pk_cu_buf_alloc(c, &bi, (size_t)Ti * Fi * Cin * sizeof(float));
+        pk_cu_buf_alloc(c, &bp, (size_t)(w_sz + Cout) * sizeof(float));
+        pk_cu_buf_alloc(c, &bo, (size_t)To * Fo * Cout * sizeof(float));
+        pk_cu_upload(c, bi.ptr, in, (size_t)Ti * Fi * Cin * sizeof(float));
+        pk_cu_upload(c, bp.ptr, par, (size_t)(w_sz + Cout) * sizeof(float));
+        uint32_t wo = 0u, bo_ = w_sz;
+        void *p[12] = { &bi.ptr, &bp.ptr, &bo.ptr, &Ti, &Fi, &To, &Fo, &Cin, &Cout, &wo, &bo_, &mode };
+        c->cuLaunchKernel(c->fn.ga_fe_conv, (Cout + 63u) / 64u, Fo, (To + 3u) / 4u,
+                          64, 1, 1, 0, c->xfer_stream, p, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, got, bo.ptr, (size_t)To * Fo * Cout * sizeof(float));
+        char lbl[48];
+        snprintf(lbl, sizeof lbl, "ga_fe_conv mode=%u", mode);
+        check_close(lbl, got, ref, (size_t)To * Fo * Cout, 2e-6f, 2e-6f);
+        pk_cu_buf_free(c, &bi); pk_cu_buf_free(c, &bp); pk_cu_buf_free(c, &bo);
+        free(in); free(par); free(ref); free(got);
+    }
+
+    /* 3. ga_rope_table + ga_qkv_rope + ga_attn (dk=16 FP32 and dk=64 B=3 FP32 + fused Q8) */
+    {
+        const struct { uint32_t B, Ts[4], stride, H, dk; } cases[2] = {
+            { 1, { 19, 0, 0, 0 }, 32, 4, 16 },
+            { 3, { 37, 19, 7, 0 }, 40, 4, 64 }
+        };
+        for (int ci = 0; ci < 2; ci++) {
+            uint32_t B = cases[ci].B, stride = cases[ci].stride, H = cases[ci].H, dk = cases[ci].dk;
+            uint32_t D = H * dk, hd = dk / 2u, nb = D / 32u;
+            size_t tot = (size_t)B * stride;
+            float scale = 1.0f / sqrtf((float)dk);
+            float *rope = xmalloc(hd * sizeof(float));
+            float *cr   = xmalloc((size_t)stride * hd * sizeof(float));
+            float *sr   = xmalloc((size_t)stride * hd * sizeof(float));
+            float *qk   = xmalloc(tot * 2u * D * sizeof(float));
+            float *vg   = xmalloc(tot * 3u * D * sizeof(float));
+            float *qkr  = xmalloc(tot * 2u * D * sizeof(float));
+            float *vgr  = xmalloc(tot * 3u * D * sizeof(float));
+            float *oref = calloc(tot * D, sizeof(float));
+            float *ogot = xmalloc(tot * D * sizeof(float));
+            float *sc   = xmalloc(stride * sizeof(float));
+            for (uint32_t d = 0; d < hd; d++) rope[d] = powf(10000.0f, -2.0f * (float)d / (float)dk);
+            for (uint32_t t = 0; t < stride; t++)
+                for (uint32_t d = 0; d < hd; d++)
+                    pk_sincosf((float)t * rope[d], &sr[t * hd + d], &cr[t * hd + d]);
+            for (size_t i = 0; i < tot * 2u * D; i++) qk[i] = frand(1.0f);
+            for (size_t i = 0; i < tot * 3u * D; i++) vg[i] = frand(1.0f);
+            memcpy(qkr, qk, tot * 2u * D * sizeof(float));
+            memcpy(vgr, vg, tot * 3u * D * sizeof(float));
+
+            for (uint32_t b = 0; b < B; b++) {
+                uint32_t T = cases[ci].Ts[b];
+                for (uint32_t t = 0; t < stride; t++) {
+                    size_t row = (size_t)b * stride + t;
+                    if (t >= T) {
+                        memset(qkr + row * 2u * D, 0, 2u * D * sizeof(float));
+                        memset(vgr + row * 3u * D, 0, D * sizeof(float));
+                        continue;
+                    }
+                    for (uint32_t h = 0; h < H; h++) {
+                        for (uint32_t d = 0; d < hd; d++) {
+                            float cv = cr[t * hd + d], sv = sr[t * hd + d];
+                            size_t qo = row * 2u * D + h * dk + 2u * d, ko = qo + D;
+                            float q0 = qkr[qo], q1 = qkr[qo + 1];
+                            qkr[qo] = q0 * cv - q1 * sv; qkr[qo + 1] = q0 * sv + q1 * cv;
+                            float k0 = qkr[ko], k1 = qkr[ko + 1];
+                            qkr[ko] = k0 * cv - k1 * sv; qkr[ko + 1] = k0 * sv + k1 * cv;
+                        }
+                        for (uint32_t d = 0; d < dk; d++) {
+                            size_t vo = row * 3u * D + h * dk + d;
+                            vgr[vo] *= pk_sigmoidf(vgr[vo + D]);
+                        }
+                    }
+                }
+                for (uint32_t h = 0; h < H; h++) {
+                    uint32_t ho = h * dk;
+                    for (uint32_t i = 0; i < T; i++) {
+                        size_t ri = (size_t)b * stride + i;
+                        for (uint32_t j = 0; j < T; j++) {
+                            size_t rj = (size_t)b * stride + j;
+                            double acc = 0.0;
+                            for (uint32_t d = 0; d < dk; d++)
+                                acc += (double)qkr[ri * 2u * D + ho + d] * qkr[rj * 2u * D + D + ho + d];
+                            sc[j] = (float)acc;
+                        }
+                        kr->softmax(sc, T, scale);
+                        for (uint32_t d = 0; d < dk; d++) {
+                            double acc = 0.0;
+                            for (uint32_t j = 0; j < T; j++)
+                                acc += (double)sc[j] * vgr[((size_t)b * stride + j) * 3u * D + ho + d];
+                            oref[ri * D + ho + d] = (float)acc * pk_sigmoidf(vgr[ri * 3u * D + 2u * D + ho + d]);
+                        }
+                    }
+                }
+            }
+
+            pk_cu_buf br, bc, bs, bqk, bvg, bo, bau, bad, bl;
+            pk_cu_buf_alloc(c, &br,  hd * sizeof(float));
+            pk_cu_buf_alloc(c, &bc,  (size_t)stride * hd * sizeof(float));
+            pk_cu_buf_alloc(c, &bs,  (size_t)stride * hd * sizeof(float));
+            pk_cu_buf_alloc(c, &bqk, tot * 2u * D * sizeof(float));
+            pk_cu_buf_alloc(c, &bvg, tot * 3u * D * sizeof(float));
+            pk_cu_buf_alloc(c, &bo,  tot * D * sizeof(float));
+            pk_cu_buf_alloc(c, &bau, tot * D);
+            pk_cu_buf_alloc(c, &bad, tot * nb * sizeof(float));
+            pk_cu_buf_alloc(c, &bl,  4u * sizeof(uint32_t));
+            pk_cu_upload(c, br.ptr,  rope, hd * sizeof(float));
+            pk_cu_upload(c, bqk.ptr, qk, tot * 2u * D * sizeof(float));
+            pk_cu_upload(c, bvg.ptr, vg, tot * 3u * D * sizeof(float));
+            pk_cu_upload(c, bl.ptr,  cases[ci].Ts, 4u * sizeof(uint32_t));
+
+            uint32_t ro = 0;
+            void *p0[6] = { &br.ptr, &bc.ptr, &bs.ptr, &stride, &hd, &ro };
+            c->cuLaunchKernel(c->fn.ga_rope_table, (stride * hd + 255u) / 256u, 1, 1, 256, 1, 1, 0, c->xfer_stream, p0, NULL);
+            void *p1[9] = { &bqk.ptr, &bvg.ptr, &bc.ptr, &bs.ptr, &stride, &D, &H, &dk, &bl.ptr };
+            c->cuLaunchKernel(c->fn.ga_qkv_rope, H, (stride + 3u) / 4u, B, 256, 1, 1, 0, c->xfer_stream, p1, NULL);
+            CUdeviceptr z0 = 0;
+            void *p2[11] = { &bqk.ptr, &bvg.ptr, &bo.ptr, &z0, &z0, &stride, &D, &H, &dk, &scale, &bl.ptr };
+            c->cuLaunchKernel(c->fn.ga_attn, H, (stride + 31u) / 32u, B, 128, 1, 1, 0, c->xfer_stream, p2, NULL);
+            pk_cu_stream_sync(c, c->xfer_stream);
+            pk_cu_download(c, ogot, bo.ptr, tot * D * sizeof(float));
+            char lbl[64];
+            snprintf(lbl, sizeof lbl, "ga_qkv_rope+ga_attn f32 B=%u dk=%u", B, dk);
+            check_close(lbl, ogot, oref, tot * D, 2e-5f, 2e-5f);
+
+            if ((dk & 31u) == 0u) {
+                void *p3[11] = { &bqk.ptr, &bvg.ptr, &bo.ptr, &bau.ptr, &bad.ptr, &stride, &D, &H, &dk, &scale, &bl.ptr };
+                c->cuLaunchKernel(c->fn.ga_attn, H, (stride + 31u) / 32u, B, 128, 1, 1, 0, c->xfer_stream, p3, NULL);
+                pk_cu_stream_sync(c, c->xfer_stream);
+                int8_t *gq = xmalloc(tot * D);
+                float  *gd = xmalloc(tot * nb * sizeof(float));
+                pk_cu_download(c, gq, bau.ptr, tot * D);
+                pk_cu_download(c, gd, bad.ptr, tot * nb * sizeof(float));
+                for (size_t t = 0; t < tot; t++)
+                    for (uint32_t d = 0; d < D; d++)
+                        ogot[t * D + d] = (float)gq[t * D + d] * gd[t * nb + d / 32u];
+                snprintf(lbl, sizeof lbl, "ga_attn fused q8 B=%u dk=%u", B, dk);
+                check_close(lbl, ogot, oref, tot * D, 2e-2f, 2e-2f);
+                free(gq); free(gd);
+            }
+            pk_cu_buf_free(c, &br); pk_cu_buf_free(c, &bc); pk_cu_buf_free(c, &bs);
+            pk_cu_buf_free(c, &bqk); pk_cu_buf_free(c, &bvg); pk_cu_buf_free(c, &bo);
+            pk_cu_buf_free(c, &bau); pk_cu_buf_free(c, &bad); pk_cu_buf_free(c, &bl);
+            free(rope); free(cr); free(sr); free(qk); free(vg); free(qkr); free(vgr);
+            free(oref); free(ogot); free(sc);
+        }
+    }
+
+    /* 4. ga_conv (B=3 uneven, K=3 and K=5, FP32 + fused Q8) */
+    for (uint32_t K = 3u; K <= 5u; K += 2u) {
+        uint32_t B = 3, Ts[4] = { 37, 19, 7, 0 }, stride = 40, D = 64, nb = D / 32u, rad = K / 2u;
+        size_t tot = (size_t)B * stride;
+        float *in   = xmalloc(tot * 2u * D * sizeof(float));
+        float *par  = xmalloc((size_t)D * (K + 2u) * sizeof(float));
+        float *oref = calloc(tot * D, sizeof(float));
+        float *ogot = xmalloc(tot * D * sizeof(float));
+        for (size_t i = 0; i < tot * 2u * D; i++) in[i] = frand(2.0f);
+        for (size_t i = 0; i < (size_t)D * (K + 2u); i++) par[i] = frand(0.5f);
+        for (uint32_t b = 0; b < B; b++) {
+            uint32_t Tv = Ts[b];
+            for (uint32_t ch = 0; ch < D; ch++) {
+                float sum = 0.0f;
+                for (uint32_t t = 0; t < Tv; t++) sum += in[((size_t)b * stride + t) * 2u * D + ch];
+                float wm = (sum / (float)Tv) * par[D * (K + 1u) + ch];
+                float db = par[D * K + ch];
+                for (uint32_t t = 0; t < Tv; t++) {
+                    float acc = 0.0f;
+                    for (uint32_t j = 0; j < K; j++) {
+                        int tf = (int)t + (int)j - (int)rad;
+                        if (tf >= 0 && (uint32_t)tf < Tv)
+                            acc = pk_fmaf(par[ch * K + j], in[((size_t)b * stride + (uint32_t)tf) * 2u * D + ch], acc);
+                    }
+                    float gate = in[((size_t)b * stride + t) * 2u * D + D + ch];
+                    oref[((size_t)b * stride + t) * D + ch] = ga_swish_r((acc + db + wm) * pk_sigmoidf(gate));
+                }
+            }
+        }
+        pk_cu_buf bi, bp, bof, bou, bod, bl;
+        pk_cu_buf_alloc(c, &bi,  tot * 2u * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bp,  (size_t)D * (K + 2u) * sizeof(float));
+        pk_cu_buf_alloc(c, &bof, tot * D * sizeof(float));
+        pk_cu_buf_alloc(c, &bou, tot * D);
+        pk_cu_buf_alloc(c, &bod, tot * nb * sizeof(float));
+        pk_cu_buf_alloc(c, &bl,  4u * sizeof(uint32_t));
+        pk_cu_upload(c, bi.ptr, in, tot * 2u * D * sizeof(float));
+        pk_cu_upload(c, bp.ptr, par, (size_t)D * (K + 2u) * sizeof(float));
+        pk_cu_upload(c, bl.ptr, Ts, 4u * sizeof(uint32_t));
+        uint32_t dwo = 0, dwbo = D * K, wmo = D * (K + 1u), md0 = 0, md1 = 1;
+        void *p0[13] = { &bi.ptr, &bp.ptr, &bof.ptr, &bou.ptr, &bod.ptr,
+                         &stride, &D, &K, &dwo, &dwbo, &wmo, &md0, &bl.ptr };
+        c->cuLaunchKernel(c->fn.ga_conv, D / 32u, B, 1, 256, 1, 1, 0, c->xfer_stream, p0, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, ogot, bof.ptr, tot * D * sizeof(float));
+        char lbl[48];
+        snprintf(lbl, sizeof lbl, "ga_conv f32 B=3 K=%u", K);
+        check_close(lbl, ogot, oref, tot * D, 1e-5f, 1e-5f);
+
+        void *p1[13] = { &bi.ptr, &bp.ptr, &bof.ptr, &bou.ptr, &bod.ptr,
+                         &stride, &D, &K, &dwo, &dwbo, &wmo, &md1, &bl.ptr };
+        c->cuLaunchKernel(c->fn.ga_conv, D / 32u, B, 1, 256, 1, 1, 0, c->xfer_stream, p1, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        int8_t *gq = xmalloc(tot * D);
+        float  *gd = xmalloc(tot * nb * sizeof(float));
+        pk_cu_download(c, gq, bou.ptr, tot * D);
+        pk_cu_download(c, gd, bod.ptr, tot * nb * sizeof(float));
+        for (size_t t = 0; t < tot; t++)
+            for (uint32_t d = 0; d < D; d++)
+                ogot[t * D + d] = (float)gq[t * D + d] * gd[t * nb + d / 32u];
+        snprintf(lbl, sizeof lbl, "ga_conv q8 B=3 K=%u", K);
+        check_close(lbl, ogot, oref, tot * D, 2e-2f, 2e-2f);
+        free(gq); free(gd);
+        pk_cu_buf_free(c, &bi); pk_cu_buf_free(c, &bp); pk_cu_buf_free(c, &bof);
+        pk_cu_buf_free(c, &bou); pk_cu_buf_free(c, &bod); pk_cu_buf_free(c, &bl);
+        free(in); free(par); free(oref); free(ogot);
+    }
+
+    /* 5. ga_post modes 0, 1 (D=64, 1024, 1280 with FiLM + fused Q8), 2 (out norm), 3 (tail zero) */
+    {
+        const uint32_t Ds[3] = { 64, 1024, 1280 };
+        for (int di = 0; di < 3; di++) {
+            uint32_t T = 9, D = Ds[di], nb = D / 32u;
+            float *x = xmalloc((size_t)T * D * sizeof(float));
+            float *b = xmalloc((size_t)T * D * sizeof(float));
+            float *l = xmalloc((size_t)T * D * sizeof(float));
+            float *par = xmalloc((size_t)3u * D * sizeof(float));
+            float *xr = xmalloc((size_t)T * D * sizeof(float));
+            float *br = xmalloc((size_t)T * D * sizeof(float));
+            float *xg = xmalloc((size_t)T * D * sizeof(float));
+            float *bg = xmalloc((size_t)T * D * sizeof(float));
+            for (size_t i = 0; i < (size_t)T * D; i++) { x[i] = frand(2.0f); b[i] = frand(2.0f); l[i] = frand(2.0f); }
+            for (size_t i = 0; i < (size_t)3u * D; i++) par[i] = frand(0.5f) + (i < D ? 1.0f : 0.0f);
+
+            pk_cu_buf bx, bb, bl, bp, bu, bd, blen;
+            pk_cu_buf_alloc(c, &bx, (size_t)T * D * sizeof(float));
+            pk_cu_buf_alloc(c, &bb, (size_t)T * D * sizeof(float));
+            pk_cu_buf_alloc(c, &bl, (size_t)T * D * sizeof(float));
+            pk_cu_buf_alloc(c, &bp, (size_t)3u * D * sizeof(float));
+            pk_cu_buf_alloc(c, &bu, (size_t)T * D);
+            pk_cu_buf_alloc(c, &bd, (size_t)T * nb * sizeof(float));
+            pk_cu_buf_alloc(c, &blen, 4u * sizeof(uint32_t));
+            pk_cu_upload(c, bp.ptr, par, (size_t)3u * D * sizeof(float));
+
+            float eps = 1e-5f, rs = 0.35f;
+            for (uint32_t t = 0; t < T; t++) {
+                float ss = 0.0f;
+                for (uint32_t d = 0; d < D; d++) {
+                    float v = l[t * D + d] + 0.25f * (x[t * D + d] - l[t * D + d]);
+                    xr[t * D + d] = v;
+                    ss += v * v;
+                }
+                float inv = 1.0f / sqrtf(ss / (float)D + eps);
+                for (uint32_t d = 0; d < D; d++) {
+                    float v = xr[t * D + d] * inv * par[d];
+                    v = v * (1.0f + par[D + d]) + par[2u * D + d];
+                    xr[t * D + d] = v;
+                    br[t * D + d] = b[t * D + d] + rs * v;
+                }
+            }
+            pk_cu_upload(c, bx.ptr, x, (size_t)T * D * sizeof(float));
+            pk_cu_upload(c, bb.ptr, b, (size_t)T * D * sizeof(float));
+            pk_cu_upload(c, bl.ptr, l, (size_t)T * D * sizeof(float));
+            uint32_t no = 0, fo = D, md = 1u, qo = 1u;
+            void *p[15] = { &bx.ptr, &bb.ptr, &bl.ptr, &bp.ptr, &bu.ptr, &bd.ptr,
+                            &T, &D, &no, &fo, &eps, &rs, &md, &qo, &blen.ptr };
+            c->cuLaunchKernel(c->fn.ga_post, T, 1, 1, 256, 1, 1, 0, c->xfer_stream, p, NULL);
+            pk_cu_stream_sync(c, c->xfer_stream);
+            pk_cu_download(c, xg, bx.ptr, (size_t)T * D * sizeof(float));
+            pk_cu_download(c, bg, bb.ptr, (size_t)T * D * sizeof(float));
+            char lbl[48];
+            snprintf(lbl, sizeof lbl, "ga_post mode=1 film X D=%u", D);
+            check_close(lbl, xg, xr, (size_t)T * D, 1e-5f, 1e-5f);
+            snprintf(lbl, sizeof lbl, "ga_post mode=1 film B D=%u", D);
+            check_close(lbl, bg, br, (size_t)T * D, 1e-5f, 1e-5f);
+            int8_t *gq = xmalloc((size_t)T * D);
+            float  *gd = xmalloc((size_t)T * nb * sizeof(float));
+            pk_cu_download(c, gq, bu.ptr, (size_t)T * D);
+            pk_cu_download(c, gd, bd.ptr, (size_t)T * nb * sizeof(float));
+            for (uint32_t t = 0; t < T; t++)
+                for (uint32_t d = 0; d < D; d++)
+                    xg[t * D + d] = (float)gq[t * D + d] * gd[t * nb + d / 32u];
+            snprintf(lbl, sizeof lbl, "ga_post mode=1 q8 D=%u", D);
+            check_close(lbl, xg, xr, (size_t)T * D, 2e-2f, 2e-2f);
+            free(gq); free(gd);
+
+            if (D == 1024u) {
+                float sc0 = 1.7f, eps2 = 1e-10f;
+                for (uint32_t t = 0; t < T; t++) {
+                    float ss = 0.0f;
+                    for (uint32_t d = 0; d < D; d++) ss += x[t * D + d] * x[t * D + d];
+                    float s = sc0 / sqrtf(ss / (float)D + eps2);
+                    for (uint32_t d = 0; d < D; d++) xr[t * D + d] = x[t * D + d] * s;
+                }
+                pk_cu_upload(c, bx.ptr, x, (size_t)T * D * sizeof(float));
+                uint32_t no2 = 0, fo2 = 0xffffffffu, md2 = 2u, qo2 = 0u;
+                void *p2[15] = { &bx.ptr, &bb.ptr, &bl.ptr, &bp.ptr, &bu.ptr, &bd.ptr,
+                                 &T, &D, &no2, &fo2, &sc0, &eps2, &md2, &qo2, &blen.ptr };
+                c->cuLaunchKernel(c->fn.ga_post, T, 1, 1, 256, 1, 1, 0, c->xfer_stream, p2, NULL);
+                pk_cu_stream_sync(c, c->xfer_stream);
+                pk_cu_download(c, xg, bx.ptr, (size_t)T * D * sizeof(float));
+                check_close("ga_post mode=2 outnorm D=1024", xg, xr, (size_t)T * D, 1e-5f, 1e-5f);
+            }
+
+            pk_cu_buf_free(c, &bx); pk_cu_buf_free(c, &bb); pk_cu_buf_free(c, &bl);
+            pk_cu_buf_free(c, &bp); pk_cu_buf_free(c, &bu); pk_cu_buf_free(c, &bd); pk_cu_buf_free(c, &blen);
+            free(x); free(b); free(l); free(par); free(xr); free(br); free(xg); free(bg);
+        }
+
+        uint32_t B = 3, stride = 32, D = 64, Ts[4] = { 17, 9, 3, 0 };
+        size_t tot = (size_t)B * stride;
+        float *x = xmalloc(tot * D * sizeof(float)), *xr = xmalloc(tot * D * sizeof(float)), *xg = xmalloc(tot * D * sizeof(float));
+        for (size_t i = 0; i < tot * D; i++) x[i] = xr[i] = frand(2.0f) + 1.0f;
+        for (uint32_t b = 0; b < B; b++)
+            memset(xr + ((size_t)b * stride + Ts[b]) * D, 0, (size_t)(stride - Ts[b]) * D * sizeof(float));
+        pk_cu_buf bx, blen;
+        pk_cu_buf_alloc(c, &bx, tot * D * sizeof(float));
+        pk_cu_buf_alloc(c, &blen, 4u * sizeof(uint32_t));
+        pk_cu_upload(c, bx.ptr, x, tot * D * sizeof(float));
+        pk_cu_upload(c, blen.ptr, Ts, 4u * sizeof(uint32_t));
+        uint32_t z = 0, nf = 0xffffffffu, md = 3u;
+        float zf = 0.0f;
+        CUdeviceptr zp = 0;
+        void *p[15] = { &bx.ptr, &zp, &zp, &zp, &zp, &zp, &stride, &D, &z, &nf, &zf, &zf, &md, &z, &blen.ptr };
+        c->cuLaunchKernel(c->fn.ga_post, stride, B, 1, 256, 1, 1, 0, c->xfer_stream, p, NULL);
+        pk_cu_stream_sync(c, c->xfer_stream);
+        pk_cu_download(c, xg, bx.ptr, tot * D * sizeof(float));
+        check_exact("ga_post mode=3 tail zero", xg, xr, tot * D * sizeof(float));
+        pk_cu_buf_free(c, &bx); pk_cu_buf_free(c, &blen);
+        free(x); free(xr); free(xg);
+    }
+}
+
 static void check_that(const char *what, int ok) {
     g_cases++;
     if (!ok) {
@@ -1384,6 +1809,7 @@ int main(void) {
     test_layernorm(c);
     test_conv_pos_diar(c);
     test_cohere_dec(c);
+    test_gigaam_ops(c);
     test_caller_context(c);
 
     if (g_fail) {

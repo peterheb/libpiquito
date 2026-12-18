@@ -367,7 +367,16 @@ void pk_gigaam_set_wide(pk_gigaam *g, int wide) {
 void pk_gigaam_set_tune(pk_gigaam *g, int tune) { g->tune = tune; }
 int pk_gigaam_get_wide(const pk_gigaam *g) { return g->wide; }
 int pk_gigaam_get_tune(const pk_gigaam *g) { return g->tune; }
+uint32_t pk_gigaam_get_lang_slot(const pk_gigaam *g) { return g->lang_slot; }
 void pk_gigaam_times_get(const pk_gigaam *g, pk_gigaam_times *out) { *out = g->times; }
+size_t pk_gigaam_mel_frames(const pk_model *m, size_t n) {
+    return n < m->win_length ? 0 : (n - m->win_length) / m->hop + 1;
+}
+uint32_t pk_gigaam_enc_frames(uint32_t T0) {
+    const uint32_t t1 = (T0 + 1u) / 2u;
+    return (t1 + 1u) / 2u;
+}
+const float *pk_gigaam_feat_ptr(const pk_gigaam *g) { return g->feat; }
 
 /* ----------------------------------------------------- matrix helpers --- */
 
@@ -472,7 +481,7 @@ static void ga_product_add(pk_gigaam *g, float *dst, float *tmp, size_t os, cons
 
 /* ------------------------------------------------------------- features --- */
 
-typedef struct { pk_gigaam *g; const float *x; uint32_t T0; } mel_job;
+typedef struct { pk_gigaam *g; const float *x; float *dst; uint32_t T0; } mel_job;
 
 static void mel_item(void *arg, int i, int th) {
     (void)th;
@@ -484,7 +493,7 @@ static void mel_item(void *arg, int i, int th) {
     float pwr[161];
     for (uint32_t t = t0; t < t1; t++) {
         stft320_power(&j->g->fft, j->x + (size_t)t * m->hop, m->window, pwr);
-        float *out = j->g->feat + (size_t)t * M;
+        float *out = j->dst + (size_t)t * M;
         for (uint32_t b = 0; b < M; b++) {
             const uint32_t lo = m->mel_lo[b], n = m->mel_n[b];
             const float *fb = m->mel_fb + (size_t)b * bins + lo;
@@ -500,15 +509,21 @@ static void mel_item(void *arg, int i, int th) {
     }
 }
 
-static long ga_mel(pk_gigaam *g, const float *x, size_t n) {
+long pk_gigaam_mel(pk_gigaam *g, const float *x, size_t n, float *out) {
     const pk_model *m = g->m;
-    if (n < m->win_length)
+    const size_t T0s = pk_gigaam_mel_frames(m, n);
+    if (T0s == 0)
         return 0;
-    const uint32_t T0 = (uint32_t)((n - m->win_length) / m->hop + 1);
-    if (ga_grow((void **)&g->feat, &g->feat_cap, (size_t)T0 * m->n_mels * sizeof(float)))
-        return -1;
-    mel_job j = { g, x, T0 };
+    const uint32_t T0 = (uint32_t)T0s;
+    if (!out) {
+        if (ga_grow((void **)&g->feat, &g->feat_cap, (size_t)T0 * m->n_mels * sizeof(float)))
+            return -1;
+        out = g->feat;
+    }
+    const double t0 = pk_os_now();
+    mel_job j = { g, x, out, T0 };
     pk_pool_run(g->pool, mel_item, &j, (int)((T0 + 15) / 16));
+    g->times.mel += pk_os_now() - t0;
     return (long)T0;
 }
 
@@ -627,7 +642,7 @@ static void ga_swish(pk_gigaam *g, float *x, size_t n, int left) {
     pk_pool_run(g->pool, swish_item, &j, (int)((n + 4095) / 4096));
 }
 
-static long ga_frontend(pk_gigaam *g, uint32_t T0) {
+static long ga_frontend(pk_gigaam *g, const float *feat, uint32_t T0) {
     const pk_model *m = g->m;
     const pk_gigaamw *w = g->w;
     if (!T0)
@@ -647,7 +662,7 @@ static long ga_frontend(pk_gigaam *g, uint32_t T0) {
         || ga_grow((void **)&g->f4, &g->f4_cap, (size_t)T2 * F3 * 3 * C3 * sizeof(float)))
         return -1;
 
-    fe_job j1 = { g, g->feat, g->f1, T0, F0, T0, F0, 1, C1, w->fe_c1_w, w->fe_c1_b, 1 };
+    fe_job j1 = { g, feat, g->f1, T0, F0, T0, F0, 1, C1, w->fe_c1_w, w->fe_c1_b, 1 };
     pk_pool_run(g->pool, fe_conv1_item, &j1, (int)((T0 + 7) / 8));
 
     fe_job j2 = { g, g->f1, g->f2, T0, F0, T1, F2, C1, C2, w->fe_c2_w, w->fe_c2_b, 2 };
@@ -1150,47 +1165,53 @@ static int dec_emit(pk_gigaam *g, uint32_t k, uint32_t t) {
     return 0;
 }
 
-static int ga_encode_and_proj(pk_gigaam *g, const float *x, size_t n, uint32_t *out_T) {
-    const pk_model *m = g->m;
-    const pk_gigaamw *w = g->w;
-    *out_T = 0;
-    const double t0 = pk_os_now();
-    const long T0 = ga_mel(g, x, n);
-    g->times.mel += pk_os_now() - t0;
-    if (T0 <= 0)
-        return (int)T0;
+long pk_gigaam_encode_cpu(pk_gigaam *g, const float *feat, uint32_t T0, float *x_out) {
+    if (!T0)
+        return 0;
     const double t1 = pk_os_now();
-    const long T2 = ga_frontend(g, (uint32_t)T0);
+    const long T2 = ga_frontend(g, feat, T0);
     g->times.frontend += pk_os_now() - t1;
     if (T2 <= 0)
-        return (int)T2;
+        return T2;
     if (ga_encode(g, (uint32_t)T2))
         return -1;
+    if (x_out)
+        memcpy(x_out, g->x, (size_t)T2 * g->m->d_model * sizeof(float));
+    return T2;
+}
+
+static int ga_proj_enc(pk_gigaam *g, const float *enc, uint32_t T) {
+    const pk_model *m = g->m;
+    const pk_gigaamw *w = g->w;
     const double t2 = pk_os_now();
     const uint32_t J = m->joint_hidden, D = m->d_model;
-    if (ga_grow((void **)&g->fproj, &g->fproj_cap, (size_t)T2 * J * sizeof(float)))
+    if (ga_grow((void **)&g->fproj, &g->fproj_cap, (size_t)T * J * sizeof(float)))
         return -1;
     pk_act act;
-    if (!w->jenc.f && ga_quantize(g, &act, g->x, D, (uint32_t)T2, D))
+    if (!w->jenc.f && ga_quantize(g, &act, enc, D, T, D))
         return -1;
-    ga_product(g, g->fproj, J, &w->jenc, w->jenc_b, &act, g->x, D, (uint32_t)T2);
+    ga_product(g, g->fproj, J, &w->jenc, w->jenc_b, &act, enc, D, T);
     g->times.decoder += pk_os_now() - t2;
-    g->times.frames += (size_t)T2;
+    g->times.frames += (size_t)T;
+    return 0;
+}
+
+static int ga_encode_and_proj(pk_gigaam *g, const float *x, size_t n, uint32_t *out_T) {
+    *out_T = 0;
+    const long T0 = pk_gigaam_mel(g, x, n, NULL);
+    if (T0 <= 0)
+        return (int)T0;
+    const long T2 = pk_gigaam_encode_cpu(g, g->feat, (uint32_t)T0, NULL);
+    if (T2 <= 0)
+        return (int)T2;
+    if (ga_proj_enc(g, g->x, (uint32_t)T2))
+        return -1;
     *out_T = (uint32_t)T2;
     return 0;
 }
 
-long pk_gigaam_run(pk_gigaam *g, const float *x, size_t n, const pk_ftok **toks) {
+static long ga_decode_fproj(pk_gigaam *g, uint32_t T, const pk_ftok **toks) {
     const pk_model *m = g->m;
-    g->ntoks = 0;
-    *toks = g->toks;
-    if (!n)
-        return 0;
-    uint32_t T = 0;
-    if (ga_encode_and_proj(g, x, n, &T) < 0)
-        return -1;
-    if (!T)
-        return 0;
     const double td0 = pk_os_now();
     const uint32_t P = m->pred_hidden, J = m->joint_hidden, blank = m->blank;
     memset(g->dh, 0, (size_t)P * sizeof(float));
@@ -1217,6 +1238,29 @@ long pk_gigaam_run(pk_gigaam *g, const float *x, size_t n, const pk_ftok **toks)
     g->times.tokens += g->ntoks;
     *toks = g->toks;
     return (long)g->ntoks;
+}
+
+long pk_gigaam_decode_enc(pk_gigaam *g, const float *enc, uint32_t T, const pk_ftok **toks) {
+    g->ntoks = 0;
+    *toks = g->toks;
+    if (!T)
+        return 0;
+    if (ga_proj_enc(g, enc, T))
+        return -1;
+    return ga_decode_fproj(g, T, toks);
+}
+
+long pk_gigaam_run(pk_gigaam *g, const float *x, size_t n, const pk_ftok **toks) {
+    g->ntoks = 0;
+    *toks = g->toks;
+    if (!n)
+        return 0;
+    uint32_t T = 0;
+    if (ga_encode_and_proj(g, x, n, &T) < 0)
+        return -1;
+    if (!T)
+        return 0;
+    return ga_decode_fproj(g, T, toks);
 }
 
 static double logp_of(const float *logits, uint32_t n, uint32_t target, uint32_t *argmax) {

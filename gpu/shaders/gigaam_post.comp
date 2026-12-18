@@ -1,0 +1,273 @@
+#version 450
+
+/* GigaAM Multilingual v2 multi-mode Zapformer per-frame vector shader:
+ *   mode 0: Stack init: Bypass = p0 * X; nv = p1 * X; X = nv; Lres = nv; (+ q_out)
+ *   mode 1: Layer post: v = Lres + 0.25 * (X - Lres); v = RMSNorm(v, norm_off, p0=eps);
+ *           if (film_off != 0xffffffffu) v = v * (1 + gm) + be;
+ *           X = Lres = v; Bypass += p1 * v; (+ q_out)
+ *   mode 2: Output scalar RmsNorm: s = p0 / sqrt(mean(X^2) + p1); X *= s; (+ q_out)
+ *   mode 3: Zero padded tail frames [T_bi .. T_stride) in X (Dispatch: (T_stride, B, 1))
+ *
+ * q_out: 0=none, 1=PK_Q8 qb=32 (OutU, OutD), 2=FP16 (OutU via packHalf2x16).
+ * Dispatch (modes 0..2): (T, 1, 1).
+ */
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0)           buffer BufX      { float X[];      };
+layout(set = 0, binding = 1)           buffer BufBypass { float Bypass[]; };
+layout(set = 0, binding = 2)           buffer BufLres   { float Lres[];   };
+layout(set = 0, binding = 3) readonly  buffer BufParams { float Params[]; };
+layout(set = 0, binding = 4) writeonly buffer BufOutU   { uint  OutU[];   };
+layout(set = 0, binding = 5) writeonly buffer BufOutD   { float OutD[];   };
+
+layout(push_constant) uniform PC {
+    uint  T;
+    uint  D;
+    uint  norm_off;
+    uint  film_off;
+    float p0;
+    float p1;
+    uint  mode;
+    uint  q_out;
+    uint  T0, T1, T2, T3;
+};
+
+shared float s_red[256];
+
+float exact_div127(float amax) {
+    uint u   = floatBitsToUint(amax);
+    uint exp = (u >> 23u) & 0xFFu;
+    if (exp <= 7u) return amax / 127.0;
+    uint sig = (u & 0x7FFFFFu) | 0x800000u;
+    uint num = sig << 7u;
+    uint q   = num / 127u;
+    uint rem = num - q * 127u;
+    uint out_exp;
+    bool rup;
+    if (q >= 0x1000000u) {
+        uint rem2 = rem + (q & 1u) * 127u;
+        q >>= 1u;
+        out_exp = exp - 6u;
+        rup = (rem2 > 127u) || (rem2 == 127u && (q & 1u) != 0u);
+    } else {
+        out_exp = exp - 7u;
+        rup = (rem >= 64u);
+    }
+    if (rup) {
+        q += 1u;
+        if (q == 0x1000000u) { q = 0x800000u; out_exp += 1u; }
+    }
+    return uintBitsToFloat((out_exp << 23u) | (q & 0x7FFFFFu));
+}
+
+void emit_q(uint t, uint tid, uint e, float v0, float v1, float v2, float v3) {
+    if (q_out == 0u) return;
+    if (q_out == 2u) {
+        if (e < D) {
+            uint ob = t * (D >> 1u) + (e >> 1u);
+            OutU[ob + 0u] = packHalf2x16(vec2(v0, v1));
+            OutU[ob + 1u] = packHalf2x16(vec2(v2, v3));
+        }
+        return;
+    }
+    float m4 = 0.0;
+    if (e < D) {
+        if (isnan(v0) || isnan(v1) || isnan(v2) || isnan(v3)
+            || isinf(v0) || isinf(v1) || isinf(v2) || isinf(v3))
+            m4 = -1.0;
+        else
+            m4 = max(max(abs(v0), abs(v1)), max(abs(v2), abs(v3)));
+    }
+    s_red[tid] = m4;
+    barrier();
+    if (e < D) {
+        uint blk  = e >> 5u;
+        uint lane = tid & 7u;
+        uint g0   = tid & ~7u;
+        uint nb   = D >> 5u;
+        uint D4   = D >> 2u;
+        float amax = 0.0;
+        bool bad = false;
+        for (uint k = 0u; k < 8u; k++) {
+            float mk = s_red[g0 + k];
+            if (mk < 0.0) bad = true;
+            else amax = max(amax, mk);
+        }
+        float min_amax = uintBitsToFloat(0x03000000u);
+        if (bad || amax < min_amax) {
+            if (lane == 0u) OutD[t * nb + blk] = 0.0;
+            OutU[t * D4 + (e >> 2u)] = 0u;
+        } else {
+            if (lane == 0u) OutD[t * nb + blk] = exact_div127(amax);
+            precise float id = 127.0 / amax;
+            int q0 = clamp(int(roundEven(v0 * id)), -127, 127);
+            int q1 = clamp(int(roundEven(v1 * id)), -127, 127);
+            int q2 = clamp(int(roundEven(v2 * id)), -127, 127);
+            int q3 = clamp(int(roundEven(v3 * id)), -127, 127);
+            OutU[t * D4 + (e >> 2u)] =
+                (uint(q0) & 0xFFu)
+                | ((uint(q1) & 0xFFu) << 8u)
+                | ((uint(q2) & 0xFFu) << 16u)
+                | ((uint(q3) & 0xFFu) << 24u);
+        }
+    }
+    barrier();
+}
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+
+    if (mode == 3u) {
+        uint t  = gl_WorkGroupID.x;
+        uint bi = gl_WorkGroupID.y;
+        uint Tv = (bi == 0u) ? T0 : (bi == 1u) ? T1 : (bi == 2u) ? T2 : T3;
+        if (t < Tv || t >= T) return;
+        uint base = (bi * T + t) * D;
+        for (uint i = tid; i < D; i += 256u) X[base + i] = 0.0;
+        return;
+    }
+
+    uint t = gl_WorkGroupID.x;
+    if (t >= T) return;
+    uint base = t * D;
+
+    if (mode == 0u) {
+        for (uint off = 0u; off < D; off += 1024u) {
+            uint e = off + tid * 4u;
+            float v0 = 0.0, v1 = 0.0, v2 = 0.0, v3 = 0.0;
+            if (e < D) {
+                float x0 = X[base + e + 0u], x1 = X[base + e + 1u];
+                float x2 = X[base + e + 2u], x3 = X[base + e + 3u];
+                Bypass[base + e + 0u] = p0 * x0;
+                Bypass[base + e + 1u] = p0 * x1;
+                Bypass[base + e + 2u] = p0 * x2;
+                Bypass[base + e + 3u] = p0 * x3;
+                v0 = p1 * x0; v1 = p1 * x1; v2 = p1 * x2; v3 = p1 * x3;
+                X[base + e + 0u] = v0; Lres[base + e + 0u] = v0;
+                X[base + e + 1u] = v1; Lres[base + e + 1u] = v1;
+                X[base + e + 2u] = v2; Lres[base + e + 2u] = v2;
+                X[base + e + 3u] = v3; Lres[base + e + 3u] = v3;
+            }
+            emit_q(t, tid, e, v0, v1, v2, v3);
+        }
+        return;
+    }
+
+    if (mode == 2u) {
+        float vsum = 0.0;
+        for (uint i = tid; i < D; i += 256u) {
+            float v = X[base + i];
+            vsum += v * v;
+        }
+        s_red[tid] = vsum;
+        barrier();
+        for (uint s = 128u; s > 0u; s >>= 1u) {
+            if (tid < s) s_red[tid] += s_red[tid + s];
+            barrier();
+        }
+        precise float sc = p0 / sqrt(s_red[0] / float(D) + p1);
+        barrier();
+        for (uint off = 0u; off < D; off += 1024u) {
+            uint e = off + tid * 4u;
+            float v0 = 0.0, v1 = 0.0, v2 = 0.0, v3 = 0.0;
+            if (e < D) {
+                v0 = X[base + e + 0u] * sc;
+                v1 = X[base + e + 1u] * sc;
+                v2 = X[base + e + 2u] * sc;
+                v3 = X[base + e + 3u] * sc;
+                X[base + e + 0u] = v0; X[base + e + 1u] = v1;
+                X[base + e + 2u] = v2; X[base + e + 3u] = v3;
+            }
+            emit_q(t, tid, e, v0, v1, v2, v3);
+        }
+        return;
+    }
+
+    /* mode == 1: 0.25 blend + RMSNorm + optional FiLM + bypass accumulate + lres save + q_out */
+    bool has_film = (film_off != 0xffffffffu);
+    if (D <= 1024u) {
+        uint e = tid * 4u;
+        float v0 = 0.0, v1 = 0.0, v2 = 0.0, v3 = 0.0;
+        if (e < D) {
+            float l0 = Lres[base + e + 0u], l1 = Lres[base + e + 1u];
+            float l2 = Lres[base + e + 2u], l3 = Lres[base + e + 3u];
+            v0 = l0 + 0.25 * (X[base + e + 0u] - l0);
+            v1 = l1 + 0.25 * (X[base + e + 1u] - l1);
+            v2 = l2 + 0.25 * (X[base + e + 2u] - l2);
+            v3 = l3 + 0.25 * (X[base + e + 3u] - l3);
+        }
+        s_red[tid] = (e < D) ? ((v0 * v0 + v1 * v1) + (v2 * v2 + v3 * v3)) : 0.0;
+        barrier();
+        for (uint s = 128u; s > 0u; s >>= 1u) {
+            if (tid < s) s_red[tid] += s_red[tid + s];
+            barrier();
+        }
+        precise float inv = 1.0 / sqrt(s_red[0] / float(D) + p0);
+        barrier();
+        if (e < D) {
+            v0 = v0 * inv * Params[norm_off + e + 0u];
+            v1 = v1 * inv * Params[norm_off + e + 1u];
+            v2 = v2 * inv * Params[norm_off + e + 2u];
+            v3 = v3 * inv * Params[norm_off + e + 3u];
+            if (has_film) {
+                v0 = v0 * (1.0 + Params[film_off + e + 0u]) + Params[film_off + D + e + 0u];
+                v1 = v1 * (1.0 + Params[film_off + e + 1u]) + Params[film_off + D + e + 1u];
+                v2 = v2 * (1.0 + Params[film_off + e + 2u]) + Params[film_off + D + e + 2u];
+                v3 = v3 * (1.0 + Params[film_off + e + 3u]) + Params[film_off + D + e + 3u];
+            }
+            X[base + e + 0u] = v0; Lres[base + e + 0u] = v0;
+            X[base + e + 1u] = v1; Lres[base + e + 1u] = v1;
+            X[base + e + 2u] = v2; Lres[base + e + 2u] = v2;
+            X[base + e + 3u] = v3; Lres[base + e + 3u] = v3;
+            Bypass[base + e + 0u] += p1 * v0;
+            Bypass[base + e + 1u] += p1 * v1;
+            Bypass[base + e + 2u] += p1 * v2;
+            Bypass[base + e + 3u] += p1 * v3;
+        }
+        emit_q(t, tid, e, v0, v1, v2, v3);
+        return;
+    }
+
+    /* General path for D > 1024 (Stack 1 D = 1280) */
+    float vsum = 0.0;
+    for (uint i = tid; i < D; i += 256u) {
+        float l = Lres[base + i];
+        float v = l + 0.25 * (X[base + i] - l);
+        vsum += v * v;
+    }
+    s_red[tid] = vsum;
+    barrier();
+    for (uint s = 128u; s > 0u; s >>= 1u) {
+        if (tid < s) s_red[tid] += s_red[tid + s];
+        barrier();
+    }
+    precise float inv = 1.0 / sqrt(s_red[0] / float(D) + p0);
+    barrier();
+    for (uint off = 0u; off < D; off += 1024u) {
+        uint e = off + tid * 4u;
+        float v0 = 0.0, v1 = 0.0, v2 = 0.0, v3 = 0.0;
+        if (e < D) {
+            float l0 = Lres[base + e + 0u], l1 = Lres[base + e + 1u];
+            float l2 = Lres[base + e + 2u], l3 = Lres[base + e + 3u];
+            v0 = (l0 + 0.25 * (X[base + e + 0u] - l0)) * inv * Params[norm_off + e + 0u];
+            v1 = (l1 + 0.25 * (X[base + e + 1u] - l1)) * inv * Params[norm_off + e + 1u];
+            v2 = (l2 + 0.25 * (X[base + e + 2u] - l2)) * inv * Params[norm_off + e + 2u];
+            v3 = (l3 + 0.25 * (X[base + e + 3u] - l3)) * inv * Params[norm_off + e + 3u];
+            if (has_film) {
+                v0 = v0 * (1.0 + Params[film_off + e + 0u]) + Params[film_off + D + e + 0u];
+                v1 = v1 * (1.0 + Params[film_off + e + 1u]) + Params[film_off + D + e + 1u];
+                v2 = v2 * (1.0 + Params[film_off + e + 2u]) + Params[film_off + D + e + 2u];
+                v3 = v3 * (1.0 + Params[film_off + e + 3u]) + Params[film_off + D + e + 3u];
+            }
+            X[base + e + 0u] = v0; Lres[base + e + 0u] = v0;
+            X[base + e + 1u] = v1; Lres[base + e + 1u] = v1;
+            X[base + e + 2u] = v2; Lres[base + e + 2u] = v2;
+            X[base + e + 3u] = v3; Lres[base + e + 3u] = v3;
+            Bypass[base + e + 0u] += p1 * v0;
+            Bypass[base + e + 1u] += p1 * v1;
+            Bypass[base + e + 2u] += p1 * v2;
+            Bypass[base + e + 3u] += p1 * v3;
+        }
+        emit_q(t, tid, e, v0, v1, v2, v3);
+    }
+}

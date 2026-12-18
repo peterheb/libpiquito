@@ -69,6 +69,14 @@ typedef struct {
     CUfunction dec_cross_kv_pack;
     CUfunction dec_cross_attn_q8;
     CUfunction dec_argmax;
+
+    /* GigaAM Zapformer encoder kernels */
+    CUfunction ga_fe_conv;
+    CUfunction ga_rope_table;
+    CUfunction ga_qkv_rope;
+    CUfunction ga_attn;
+    CUfunction ga_conv;
+    CUfunction ga_post;
 } pk_cu_funcs;
 
 typedef struct pk_cu_ctx {
@@ -181,6 +189,7 @@ void       pk_cu_model_release(const pk_model *m);
 void       pk_cu_parakeet_release(const pk_model *m);
 void       pk_cu_diar_release(const pk_model *m);
 void       pk_cu_cohere_release(const pk_model *m);
+void       pk_cu_gigaam_release(const pk_model *m);
 
 /* Parakeet Conformer encoder */
 typedef struct pk_cu_asr pk_cu_asr;
@@ -221,5 +230,16 @@ int           pk_cu_cohere_decode_admit(pk_cu_cohere *g, uint32_t slot,
 int           pk_cu_cohere_decode_step(pk_cu_cohere *g, uint32_t n_run,
                                        const uint32_t *slots, const uint32_t *in_toks,
                                        const uint32_t *pos, uint32_t *out_toks);
+
+/* GigaAM Multilingual v2 Zapformer encoder */
+typedef struct pk_cu_gigaam pk_cu_gigaam;
+pk_cu_gigaam *pk_cu_gigaam_open(const pk_model *m, int mode, pk_gpu_info *info_out);
+void          pk_cu_gigaam_free(pk_cu_gigaam *g);
+int           pk_cu_gigaam_info(const pk_cu_gigaam *g, pk_gpu_info *out);
+uint32_t      pk_cu_gigaam_encode(pk_cu_gigaam *g, const float *feat, uint32_t T0,
+                                  uint32_t lang_slot, float *x_out);
+int           pk_cu_gigaam_encode_batch(pk_cu_gigaam *g, uint32_t B, const float *const *feats,
+                                        const uint32_t *T0s, uint32_t lang_slot,
+                                        float *const *x_outs, uint32_t *T2_outs);
 
 #endif /* PK_CU_INTERNAL_H */

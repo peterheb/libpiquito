@@ -17,7 +17,7 @@ layout(push_constant) uniform PC {
     uint T;
     uint N;
     uint mode;
-    uint flags; /* 0=none, 1=relu, 2=silu, 3=gelu */
+    uint flags; /* 0=none, 1=relu, 2=silu, 3=gelu, 4=swish_r, 5=swish_l */
 };
 
 shared float s_red[256];
@@ -60,6 +60,14 @@ float apply_act(float x) {
         float e = 1.0 - p * exp(-z * z);
         if (x < 0.0) e = -e;
         return x * 0.5 * (1.0 + e);
+    }
+    if (flags == 4u) {
+        float u = 0.683202862739563 * x - 0.31602001190185547;
+        return u / (1.0 + exp(-u)) - 0.012898006476461887 * x + 0.133248575988922;
+    }
+    if (flags == 5u) {
+        float u = 0.639521598815918 * x - 2.087040662765503;
+        return u / (1.0 + exp(-u)) - 0.021007252857089043 * x + 0.2303316444158554;
     }
     return x;
 }

@@ -127,20 +127,22 @@ struct pk_asr {
     struct pk_qnn *qnn;
     /* Opportunistic GPU encoder (gpu/gpu.h): mode 0=off, 1=auto, 2=force;
      * opened lazily on first encode unless disabled or an NPU is set. */
-    int                gpu_mode;
-    int                gpu_tried;
-    struct pk_gpu_asr *gpu;
-    pk_gpu_info        gpu_info;
+    int                   gpu_mode;
+    int                   gpu_tried;
+    struct pk_gpu_asr    *gpu;
+    struct pk_gpu_gigaam *gpu_ga;
+    pk_gpu_info           gpu_info;
     /* Batched GPU encoder slots (asr.c, gpu_chunks): up to 4 chunks per submit,
      * double-buffered encoder outputs + 4 lightweight decoder workers for
      * overlapped parallel CPU decoding behind the next GPU batch. */
-    float             *gpu_feat[4];
-    float             *gpu_x[2][4];
-    float             *gpu_fproj[4];
-    int8_t            *gpu_aq[4];
-    float             *gpu_ad[4];
-    pk_asr            *gpu_dec[4];
-    size_t             gpu_cap;
+    float                *gpu_feat[4];
+    float                *gpu_x[2][4];
+    float                *gpu_fproj[4];
+    int8_t               *gpu_aq[4];
+    float                *gpu_ad[4];
+    pk_asr               *gpu_dec[4];
+    struct pk_gigaam     *gpu_ga_dec[4];
+    size_t                gpu_cap;
     /* A recording's chunks several at once (core/asr.c, run_lanes): at
      * most `lanes`, lane j > 0 a transcriber of its own on this one's
      * model, made the first time a run needs it, lane 0 this one; `drive`

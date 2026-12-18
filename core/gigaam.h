@@ -28,7 +28,15 @@ void        pk_gigaam_set_tune(pk_gigaam *g, int tune);
 int         pk_gigaam_get_wide(const pk_gigaam *g);
 int         pk_gigaam_get_tune(const pk_gigaam *g);
 int         pk_gigaam_set_language(pk_gigaam *g, const char *lang);
+uint32_t    pk_gigaam_get_lang_slot(const pk_gigaam *g);
 void        pk_gigaam_times_get(const pk_gigaam *g, pk_gigaam_times *out);
+
+size_t       pk_gigaam_mel_frames(const pk_model *m, size_t n);
+uint32_t     pk_gigaam_enc_frames(uint32_t T0);
+long         pk_gigaam_mel(pk_gigaam *g, const float *x, size_t n, float *out);
+const float *pk_gigaam_feat_ptr(const pk_gigaam *g);
+long         pk_gigaam_encode_cpu(pk_gigaam *g, const float *feat, uint32_t T0, float *x_out);
+long         pk_gigaam_decode_enc(pk_gigaam *g, const float *enc, uint32_t T, const pk_ftok **toks);
 
 /* Run GigaAM Multilingual v2 on n 16 kHz samples: 64-bin HTK log-mel
  * features, causal Conv2d+ConvNeXt frontend (4x), 3-stage Zapformer encoder
