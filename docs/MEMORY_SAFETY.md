@@ -47,8 +47,9 @@ pointer into the file. It checks:
 - **the header**: at least 256 bytes and at most 16 GB, which bounds every sum
   below well inside 64 bits; the magic and the version; the declared size
   equal to the real one; the architecture, "parakeet-tdt", "sortformer"
-  (a diarizer's), "redimnet2" (a speaker embedder's) or "cohere-asr" (a
-  Cohere Transcribe 2 model's), and the model's name each NUL-terminated within its field
+  (a diarizer's), "redimnet2" (a speaker embedder's), "cohere-asr" (a
+  Cohere Transcribe 2 model's) or "gigaam-rnnt" (a GigaAM Multilingual RNN-T
+  model's), and the model's name each NUL-terminated within its field
   and NUL-padded after; the reserved bytes zero; 1 to 256 params and 1 to
   4096 tensors.
 - **the layout**: the tables sit end to end in one fixed order - the params at
@@ -70,9 +71,9 @@ pointer into the file. It checks:
 - **the metadata**: whole strings, each terminated inside the table, in key and
   value pairs, no empty key, every string UTF-8; `pktito_min`, where there
   is one, a version of three numbers of three digits at most and no later
-  than the engine's own; and in a "cohere-asr" file `languages`, `license`,
-  `pktito_min` and a `source_sha256` of 64 hex digits, each there and not
-  empty.
+  than the engine's own; and in a "cohere-asr" or "gigaam-rnnt" file `languages`,
+  `license`, `pktito_min` and a `source_sha256` of 64 hex digits, each there and
+  not empty.
 - **each tensor**: its name NUL-terminated within 48 bytes, NUL-padded, no name
   twice; type f32 or q8, or in a "cohere-asr" file i32, a table; one or two dimensions, neither zero, a vector's second
   one; the offset 64-byte aligned, at or past the data's start and inside the
@@ -144,6 +145,15 @@ Byte-valid is not model-valid. The binder then:
   labels than twice the chunk's frames is not aligned at all. A
   transcript's text is UTF-8 whatever the tokens: a run of byte pieces
   that is not well-formed is written as U+FFFD, and a NUL not at all;
+- for a GigaAM Multilingual RNN-T model (`"gigaam-rnnt"`), reads its own params
+  — 16000 Hz, an even `n_fft` of 64 to 4096 with `win_length <= n_fft`, 1 to 4
+  Zapformer stacks whose downsampling factors are powers of two up to 8 and
+  whose widths and feed-forward widths are multiples of 32 with head widths
+  `q_dim` (multiples of 16) dividing each stack's width, odd conv kernels of at
+  most 63 taps, a `film_mask` whose bits stay within the total layer count, and
+  a `n_langs` matching the `languages` metadata — checks its rotary frequencies
+  against `rope_theta`, and derives every frontend, stack, layer, FiLM, fusion,
+  and RNN-T tensor's shape from those params;
 - in a build with ANE=1 or QNN=1, takes the param
   encoder_coreml, u32 1 and nothing else, as a slim file's (`piquito-tools
 slim`), whose encoder is a Core ML model's or the NPU's compiled graph:
@@ -313,7 +323,12 @@ its tokens inside the vocabulary, its text UTF-8 at every cut, and the words
 and times of its own tokens and of tokens it never wrote - every kind of
 piece, ids past the vocabulary, more of them than a chunk holds - inside
 the chunk and in order; a recording's chunks on three threads and on one,
-the same tokens and times.
+the same tokens and times; and on tests/data/tiny-gigaam.pkf, a GigaAM
+Multilingual RNN-T model's: each of its params out of range or out of step
+with the stacks, FiLM mask, language count, or rotary frequencies, every
+tensor dropped or resized, weights whose arithmetic overflows run, hostile
+samples, odd and even subsampled lengths, auto and explicit languages, and
+multi-threaded and `--fast` runs bit-exact with one thread.
 tests/wavcheck.c runs every prefix of a valid WAV, each field of fmt wrong,
 the widest legal frame and maximum 32- and 64-bit declared lengths, every
 layout read from frames here and there against a front to back read, a seek

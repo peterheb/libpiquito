@@ -91,12 +91,29 @@ def main(argv=None):
         "in int8 (all are but align): "
         "sub,ff,att,atto,conv,bridge,self,cross,mlp,head,embed,align",
     )
+    ga = sub.add_parser(
+        "gigaam",
+        help="GigaAM Multilingual v2 repository and silero_vad.onnx -> .pkf (docs/GIGAAM.md)",
+    )
+    ga.add_argument("src", help="the HuggingFace repository's directory")
+    ga.add_argument("vad", help="silero_vad.onnx")
+    ga.add_argument("dst")
+    ga.add_argument(
+        "--f32",
+        default="",
+        metavar="CLASSES",
+        help="classes of matrices kept float32, with 2: in two int8 planes, or with 8: "
+        "in int8: fe,proj,ff,att,atto,conv,fusion,dec,joint,all",
+    )
     t = sub.add_parser("tiny", help="a tiny .pkf with random weights, for the C checks")
     t.add_argument(
         "--diarizer", action="store_true", help="a diarizer's, not a recognizer's"
     )
     t.add_argument(
         "--cohere", action="store_true", help="a Cohere Transcribe 2 model's"
+    )
+    t.add_argument(
+        "--gigaam", action="store_true", help="a GigaAM Multilingual v2 model's"
     )
     t.add_argument(
         "--embedder",
@@ -146,6 +163,10 @@ def main(argv=None):
         from . import cohere
 
         cohere.convert(a.src, a.vad, a.dst, [c for c in a.f32.split(",") if c])
+    elif a.cmd == "gigaam":
+        from . import gigaam
+
+        gigaam.convert(a.src, a.vad, a.dst, [c for c in a.f32.split(",") if c])
     elif a.cmd == "tiny":
         from . import tiny
 
@@ -154,6 +175,8 @@ def main(argv=None):
             if a.diarizer
             else tiny.write_cohere
             if a.cohere
+            else tiny.write_gigaam
+            if a.gigaam
             else tiny.write_embedder
             if a.embedder
             else tiny.write

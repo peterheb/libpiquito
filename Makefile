@@ -152,7 +152,7 @@ INC := -Icore -Ibackend -Inpu -Igpu
 LIB_SRC := core/model.c core/env.c core/os.c core/pool.c core/passes.c core/mel.c core/encoder.c core/diar.c core/speakers.c core/hold.c core/decoder.c \
            core/tokens.c core/asr.c core/transcribe.c core/vad.c core/segment.c core/wav.c core/resample.c core/captions.c core/sentences.c \
            core/language.c core/marks.c core/embed.c core/voices.c gpu/gpu.c \
-           core/cohere.c core/cohere_encoder.c core/cohere_decoder.c core/cohere_align.c
+           core/cohere.c core/cohere_encoder.c core/cohere_decoder.c core/cohere_align.c core/gigaam.c
 BACK_OBJ := $(foreach b,$(BACKENDS) ref,backend/$(b)/kernels.o) backend/kernels.o
 LIB_OBJ := $(LIB_SRC:.c=.o) $(BACK_OBJ)
 HAVE := $(foreach b,$(BACKENDS),-DPK_HAVE_$(subst -,_,$(b)))
@@ -312,7 +312,8 @@ TINY  := tests/data/tiny.pkf
 TINY_DIAR := tests/data/tiny-diar.pkf
 TINY_EMBED := tests/data/tiny-embed.pkf
 TINY_COHERE := tests/data/tiny-cohere.pkf
-TESTS := tests/cocheck tests/kcheck tests/vkcheck tests/cucheck tests/q8check tests/mathcheck tests/pkfcheck tests/wavcheck tests/capcheck tests/langcheck \
+TINY_GIGAAM := tests/data/tiny-gigaam.pkf
+TESTS := tests/cocheck tests/gacheck tests/kcheck tests/vkcheck tests/cucheck tests/q8check tests/mathcheck tests/pkfcheck tests/wavcheck tests/capcheck tests/langcheck \
          tests/chunkcheck tests/pathcheck tests/transcheck tests/growcheck tests/holdcheck tests/gpucheck tests/sentcheck tests/streamcheck \
          tests/editioncheck tests/voicecheck tests/markcheck tests/poolcheck tests/lostcheck
 BENCHES := tests/q8bench tests/gemmbench tests/spinbench
@@ -336,6 +337,8 @@ tests/pkfcheck: tests/pkfcheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/pkfcheck.c $(LIB_OBJ) $(LDLIBS)
 tests/cocheck: tests/cocheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/cocheck.c $(LIB_OBJ) $(LDLIBS)
+tests/gacheck: tests/gacheck.c $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/gacheck.c $(LIB_OBJ) $(LDLIBS)
 tests/chunkcheck: tests/chunkcheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/chunkcheck.c $(LIB_OBJ) $(LDLIBS)
 tests/growcheck: tests/growcheck.c $(LIB_OBJ)
@@ -483,6 +486,7 @@ check-sanitize: $(if $(filter 1,$(ANE)),tests/ane-san.o)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_DIAR)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_EMBED)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_COHERE)
+	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_GIGAAM)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/wavcheck-san tests/wavcheck.tmp
 	# piquito-c down a pipe, transcribed as it is read: a chunk's speech and
 	# words are kept past pk_asr_transcribe's fn there (core/cli.c, keep_late)
@@ -490,6 +494,7 @@ check-sanitize: $(if $(filter 1,$(ANE)),tests/ane-san.o)
 	  core/cli.c core/editions.c core/catalog.c $(LIB_SRC) backend/ref/kernels.c backend/kernels.c $(LDLIBS)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --json -m $(TINY) - < tests/data/test.wav > /dev/null
 	cat tests/data/test.wav | ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --json -m $(TINY) - > /dev/null
+	cat tests/data/test.wav | ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --json -m $(TINY_GIGAAM) - > /dev/null
 
 # The thread pool and every pass split over it, under ThreadSanitizer: a
 # transcription and a stream on six threads, and a transcription in chunks
@@ -520,6 +525,8 @@ check-tsan:
 	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 -m $(TINY_COHERE) tests/data/test.wav > /dev/null
 	PIQUITO_COHERE_BATCH=6 TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 \
 	  -m $(TINY_COHERE) tests/data/test.wav > /dev/null
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 \
+	  -m $(TINY_GIGAAM) tests/data/test.wav > /dev/null
 	@# the diarizer's passes, on the tiny models: with a transcript, down a
 	@# pipe beside two lanes, and alone, on six threads and on the default,
 	@# where a chip of two kinds of core takes its steps on every core and on
@@ -601,6 +608,7 @@ fuzz-corpus: $(FUZZ_DIR)/seeds
 	cp $(TINY) $(FUZZ_CORPUS)/pkf_bytes/tiny.pkf
 	cp $(TINY_DIAR) $(FUZZ_CORPUS)/pkf_bytes/tiny-diar.pkf
 	cp $(TINY_COHERE) $(FUZZ_CORPUS)/pkf_bytes/tiny-cohere.pkf
+	cp $(TINY_GIGAAM) $(FUZZ_CORPUS)/pkf_bytes/tiny-gigaam.pkf
 	$(FUZZ_DIR)/seeds $(FUZZ_CORPUS)
 
 fuzz: $(FUZZ_BINS) fuzz-corpus

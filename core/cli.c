@@ -3129,7 +3129,9 @@ static int bench_embed(const opts *o, const pk_model *em) {
 static int info(pk_model *m) {
     const int emb = pk_embed_dim(m);
     pk_model_info mi;
+    pk_model_caps mc;
     pk_model_describe(m, &mi);
+    pk_model_caps_get(m, &mc);
     printf("model     %s, %.1f MB\n", pk_model_name(m), mi.file_bytes / 1e6);
     if (emb) {
         /* the embedder: the CPU's path alone, on its default threads (pk_embed_new) */
@@ -3149,6 +3151,10 @@ static int info(pk_model *m) {
             printf("decoder   %u Transformer layers of %u, %u heads reading %u of keys, feed-forward %u; "
                    "%u tokens, %u a chunk at most\n", ci.layers, ci.hidden, ci.heads, ci.kv_heads, ci.mlp,
                    mi.vocab, ci.max_tokens);
+        } else if (mc.family && !strcmp(mc.family, "gigaam-rnnt")) {
+            printf("decoder   %u-unit LSTM x %u, joint %u; %u tokens and blank (RNN-T, %g ms frames)\n",
+                   mi.pred_hidden, mi.pred_layers, mi.joint_hidden, mi.vocab,
+                   pk_model_frame_seconds(m) * 1e3);
         } else {
             printf("decoder   %u-unit LSTM x %u, joint %u; %u tokens and blank; durations",
                    mi.pred_hidden, mi.pred_layers, mi.joint_hidden, mi.vocab);

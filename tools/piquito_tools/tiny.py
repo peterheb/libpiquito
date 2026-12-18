@@ -735,3 +735,214 @@ def write_cohere(path):
     }
     vocab = pkf.vocab_blob(cohere.file_pieces(pcs, types), types, "")
     return pkf.write(path, cohere.ARCH, "piquito-tiny-cohere", params, ts, vocab, meta)
+
+
+def _htk_mel_fb(n_mels, n_fft, rate):
+    def hz_to_mel(f):
+        return 2595.0 * np.log10(1.0 + f / 700.0)
+
+    def mel_to_hz(m):
+        return 700.0 * (10.0 ** (m / 2595.0) - 1.0)
+
+    all_freqs = np.linspace(0.0, rate / 2.0, n_fft // 2 + 1)
+    m_pts = np.linspace(hz_to_mel(0.0), hz_to_mel(rate / 2.0), n_mels + 2)
+    f_pts = mel_to_hz(m_pts)
+    f_diff = f_pts[1:] - f_pts[:-1]
+    slopes = f_pts[None, :] - all_freqs[:, None]
+    down = -slopes[:, :-2] / f_diff[:-1]
+    up = slopes[:, 2:] / f_diff[1:]
+    return np.maximum(0.0, np.minimum(down, up)).astype(np.float32)  # [bins, n_mels]
+
+
+def write_gigaam(path):
+    """Tiny deterministic GigaAM Multilingual v2 (`gigaam-rnnt`) .pkf for C checks."""
+    from . import gigaam
+
+    rng = np.random.default_rng(SEED)
+    M, N = 16, 320
+    C1, C2, C3 = 16, 16, 32
+    F3 = ((M - 1) // 2 - 1) // 2  # 3 -> fe_in = 96
+    D, qd, vd = 32, 16, 16
+    ds_list = (1, 2)
+    dims = (32, 64)
+    layers_list = (2, 2)
+    heads_list = (2, 4)
+    ff_mults = (2, 1)
+    kernels = (3, 3)
+    langs = ["en", "ru"]
+    lang_dim = 16
+    fusion_h = 32
+    V, P, J = 32, 32, 32
+    film_layers = [0, 2]
+
+    ck = _Checkpoint()
+
+    def w(name, *shape):
+        fan = int(np.prod(shape[1:])) if len(shape) > 1 else 1
+        scale = 1.0 / np.sqrt(fan) if len(shape) > 1 else 0.1
+        ck.t[name] = _grid(scale * rng.standard_normal(shape)).astype(np.float32)
+
+    def one(name, n):
+        ck.t[name] = _grid(1.0 + 0.1 * rng.standard_normal(n)).astype(np.float32)
+
+    ck.t["model.preprocessor.featurizer.0.mel_scale.fb"] = _htk_mel_fb(M, N, 16000)
+    n = np.arange(N, dtype=np.float64)
+    ck.t["model.preprocessor.featurizer.0.spectrogram.window"] = (
+        0.5 - 0.5 * np.cos(2.0 * np.pi * n / N)
+    ).astype(np.float32)
+
+    fe = "model.encoder.encoder_embed."
+    w(fe + "conv1.weight", C1, 1, 3, 3)
+    w(fe + "conv1.bias", C1)
+    w(fe + "conv2.weight", C2, C1, 3, 3)
+    w(fe + "conv2.bias", C2)
+    w(fe + "conv3.weight", C3, C2, 3, 3)
+    w(fe + "conv3.bias", C3)
+    w(fe + "convnext.depthwise_conv.weight", C3, 1, 3, 3)
+    w(fe + "convnext.depthwise_conv.bias", C3)
+    w(fe + "convnext.pointwise_conv1.weight", 3 * C3, C3, 1, 1)
+    w(fe + "convnext.pointwise_conv1.bias", 3 * C3)
+    w(fe + "convnext.pointwise_conv2.weight", C3, 3 * C3, 1, 1)
+    w(fe + "convnext.pointwise_conv2.bias", C3)
+    w(fe + "out.weight", D, C3 * F3)
+    w(fe + "out.bias", D)
+
+    gidx = 0
+    for s, (ds, Ds, Ls, Hs, fm, Ks) in enumerate(
+        zip(ds_list, dims, layers_list, heads_list, ff_mults, kernels)
+    ):
+        Fs = Ds * fm
+        sp = "model.encoder.encoder.encoders.%d." % s
+        w(sp + "proj.weight", Ds, ds * D)
+        ck.t[sp + "input_scale"] = np.array([1.0], dtype=np.float32)
+        ck.t[sp + "residual_scales"] = _grid(np.array([-1.0] + [1.0 / Ls] * Ls)).astype(
+            np.float32
+        )
+        for l in range(Ls):
+            lp = "%slayers.%d." % (sp, l)
+            for ff in ("feed_forward1", "feed_forward2"):
+                w(lp + ff + ".in_proj.weight", Fs, Ds)
+                w(lp + ff + ".in_proj.bias", Fs)
+                w(lp + ff + ".out_proj.weight", Ds, Fs)
+                w(lp + ff + ".out_proj.bias", Ds)
+            one(lp + "self_attn.in_norm.weight", Ds)
+            w(lp + "self_attn.qk_in_proj.weight", 2 * Ds, Ds)
+            w(lp + "self_attn.qk_in_proj.bias", 2 * Ds)
+            w(lp + "self_attn.vg_in_proj.weight", 3 * Ds, Ds)
+            w(lp + "self_attn.vg_in_proj.bias", 3 * Ds)
+            w(lp + "self_attn.out_proj.weight", Ds, Ds)
+            w(lp + "self_attn.out_proj.bias", Ds)
+            w(lp + "conv_module.in_proj.weight", 2 * Ds, Ds)
+            w(lp + "conv_module.in_proj.bias", 2 * Ds)
+            w(lp + "conv_module.depthwise_conv.weight", Ds, 1, Ks)
+            w(lp + "conv_module.depthwise_conv.bias", Ds)
+            w(lp + "conv_module.weighted_mean.weights", Ds)
+            w(lp + "conv_module.out_proj.weight", Ds, Ds)
+            w(lp + "conv_module.out_proj.bias", Ds)
+            one(lp + "norm.weight", Ds)
+            if gidx in film_layers:
+                fp = "model.encoder.language_film.projections.%d." % gidx
+                w(fp + "weight", 2 * Ds, lang_dim)
+                w(fp + "bias", 2 * Ds)
+            gidx += 1
+
+    ck.t["model.encoder.encoder.out_norm.scale"] = np.array(0.2, dtype=np.float32)
+    ck.t["model.encoder.encoder.out_norm.eps"] = np.array(0.1, dtype=np.float32)
+    w("model.language_embedding.weight", len(langs) + 1, lang_dim)
+    w("model.language_fusion.kernel.0.weight", fusion_h, D + lang_dim)
+    w("model.language_fusion.kernel.0.bias", fusion_h)
+    w("model.language_fusion.kernel.3.weight", D, fusion_h)
+    w("model.language_fusion.kernel.3.bias", D)
+
+    w("model.heads.e2e.decoder.embed.weight", V + 1, P)
+    ck.t["model.heads.e2e.decoder.embed.weight"][V] = 0.0
+    w("model.heads.e2e.decoder.lstm.weight_ih_l0", 4 * P, P)
+    w("model.heads.e2e.decoder.lstm.weight_hh_l0", 4 * P, P)
+    w("model.heads.e2e.decoder.lstm.bias_ih_l0", 4 * P)
+    w("model.heads.e2e.decoder.lstm.bias_hh_l0", 4 * P)
+    w("model.heads.e2e.joint.enc.weight", J, D)
+    w("model.heads.e2e.joint.enc.bias", J)
+    w("model.heads.e2e.joint.pred.weight", J, P)
+    w("model.heads.e2e.joint.pred.bias", J)
+    w("model.heads.e2e.joint.joint_net.1.weight", V + 1, J)
+    w("model.heads.e2e.joint.joint_net.1.bias", V + 1)
+    # Bias blank slightly so random weights emit a handful of words without looping
+    ck.t["model.heads.e2e.joint.joint_net.1.bias"][V] = 0.45
+
+    pieces = (
+        ["<unk>", spm.SPACE]
+        + [spm.SPACE + c for c in "abcdefghij"]
+        + list("klmnopqrstuvwxyz")
+        + ["€", spm.SPACE + "é", spm.SPACE + "\U0001f600", "."]
+    )
+    assert len(pieces) == V
+    types = [spm.UNKNOWN] + [spm.NORMAL] * (V - 1)
+    sp_model = spm.Model.__new__(spm.Model)
+    sp_model.pieces, sp_model.types = pieces, types
+    sp_model.byte_fallback = False
+
+    cfg = {
+        "cfg": {
+            "preprocessor": {
+                "sample_rate": 16000,
+                "n_fft": N,
+                "win_length": N,
+                "hop_length": 160,
+                "features": M,
+                "center": False,
+            },
+            "encoder": {
+                "causal_frontend": True,
+                "frontend_channels": "%d,%d,%d" % (C1, C2, C3),
+                "downsampling_factor": ",".join(map(str, ds_list)),
+                "encoder_dim": ",".join(map(str, dims)),
+                "num_encoder_layers": ",".join(map(str, layers_list)),
+                "num_heads": ",".join(map(str, heads_list)),
+                "query_head_dim": ",".join([str(qd)] * len(ds_list)),
+                "value_head_dim": ",".join([str(vd)] * len(ds_list)),
+                "feedforward_multiple": ",".join(map(str, ff_mults)),
+                "conv_params": ",".join(map(str, kernels)),
+            },
+            "heads": {
+                "e2e": {
+                    "decoder": {
+                        "num_classes": V + 1,
+                        "pred_hidden": P,
+                        "pred_rnn_layers": 1,
+                    },
+                    "joint": {
+                        "enc_hidden": D,
+                        "pred_hidden": P,
+                        "joint_hidden": J,
+                        "num_classes": V + 1,
+                    },
+                }
+            },
+            "decodings": {"e2e": {"max_symbols_per_step": 3}},
+            "language_conditioning": {
+                "embedding_dim": lang_dim,
+                "languages": langs,
+                "film": {"enabled": True, "placement": "custom", "layers": film_layers},
+                "late_fusion": {"enabled": True, "hidden": fusion_h},
+            },
+        }
+    }
+
+    L, params, _ = gigaam.pack(ck, cfg, sp_model)
+    ts = L.out + [
+        t for t in tensors(np.random.default_rng(SEED)) if t[0].startswith("vad.")
+    ]
+    meta = {
+        "family": "tiny",
+        "params": "%.0fK" % (sum(int(np.prod(d)) for _, _, d, _ in ts) / 1e3),
+        "source": "piquito-tools tiny --gigaam, seed %d" % SEED,
+        "source_sha256": hashlib.sha256(
+            b"piquito-tools tiny --gigaam, seed %d" % SEED
+        ).hexdigest(),
+        "license": "MIT",
+        "notice": "Synthetic weights for libpiquito's checks: seeded random, not a speech recognizer.",
+        "languages": ",".join(langs),
+        "pktito_min": "1.0.0",
+    }
+    vocab = pkf.vocab_blob(pieces, types, "")
+    return pkf.write(path, gigaam.ARCH, "piquito-tiny-gigaam", params, ts, vocab, meta)

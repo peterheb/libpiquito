@@ -1,0 +1,406 @@
+# GigaAM Multilingual v2 on Piquito's engine
+
+An evaluation and working CPU implementation, on the branch `gigaam`:
+`ai-sage/GigaAM-Multilingual-v2` (MIT license, revision `rnnt` / commit
+`c9d7aee4afe99fcc50064ac3ebab35d7db6fbc36`, 776.5M parameters, 21 languages)
+converted to a `.pkf` and run through `piquito-c` (`pk_asr`, multi-chunk
+parallel lanes, Silero VAD, retry, context, native 40 ms word timestamps,
+`--language`, and `--fast`).
+
+```sh
+piquito-tools gigaam GigaAM-Multilingual-v2/ silero_vad.onnx gigaam-multilingual-v2.pkf
+piquito-c -m gigaam-multilingual-v2.pkf talk.wav                  # auto language mode
+piquito-c -m gigaam-multilingual-v2.pkf --language kk talk.wav    # explicit language tag
+piquito-c -m gigaam-multilingual-v2.pkf --fast talk.wav           # block-64 activations
+piquito-c -m gigaam-multilingual-v2.pkf --srt talk.wav            # subtitles from 40 ms frames
+piquito-c bench -m gigaam-multilingual-v2.pkf talk.wav
+```
+
+## Summary and recommendation
+
+**Recommend including GigaAM Multilingual v2 as Piquito's dedicated Russian and
+CIS-state recognizer**, alongside Cohere Transcribe 2 Nano (English, Western
+European, CJK, Arabic, Vietnamese) and Parakeet Ultra (fast European, Ukrainian,
+lower RAM):
+
+- **Coverage**: MIT-licensed coverage of **11 CIS/post-Soviet languages**
+  Piquito does not support at all today — Kazakh (`kk`), Kyrgyz (`ky`), Uzbek
+  (`uz`), Belarusian (`be`), Azerbaijani (`az`), Georgian (`ka`), Armenian
+  (`hy`), Tajik (`tg`), Bashkir (`ba`), Tatar (`tt`), and Turkmen (`tk`) — with
+  3.8–9.2% WER across the 8 available in FLEURS.
+- **Russian and Romanian**: Cuts Russian WER by 32% relative over Parakeet Ultra
+  (`2.89%` vs `4.28%` with `ё`=`е`; `3.82%` vs `4.84%` strict) and 46% over
+  Parakeet v3 (`5.40%`), and cuts Romanian WER by 3.0x over Parakeet Ultra
+  (`3.33%` vs `9.91%`). Also beats Parakeet Ultra and Cohere nano on Polish and
+  Spanish.
+- **Clean Piquito fit**: Quantizes to single-plane int8 (`791.9 MB`) with no
+  accuracy loss (`3.82%` vs `3.91%` float32 over 140 clips in 7 languages), zero
+  hallucinations on silence/noise, bit-exact determinism across all CPU backends
+  and thread counts, native 40 ms word timestamps, and a tiny 3.83 MB RNN-T
+  decoder (2.1–7.0% of CPU runtime) that scales cleanly with multi-chunk CPU
+  lanes (`126.5x RT` default / `140.1x RT` `--fast` on M4 Pro) and batched GPU /
+  pipelined NPU encoders without needing Cohere/Qwen-style continuous-batching
+  decoding.
+- **Trade-offs and gaps**: No Ukrainian (`uk`, which Parakeet Ultra retains);
+  `791.9 MB` file and `~971 MB` peak RSS (rules out 1 GB boards like Pi 3B+);
+  ~1.8x slower than Parakeet Ultra on CPU (~2x encoder MACs/s); drops clauses on
+  long (~25 s) chunks containing abrupt multi-speaker transitions (mitigated by
+  shorter chunks or ungated retry); and `core/language.c` + `core/sentences.c`
+  need additions for the 11 new CIS languages before merging to `main`.
+
+## The model, beside Parakeet and Cohere
+
+| Property         | GigaAM Multilingual v2                             | Parakeet Ultra / v3            | Cohere Transcribe 2 Nano              |
+| ---------------- | -------------------------------------------------- | ------------------------------ | ------------------------------------- |
+| License          | MIT                                                | CC-BY-4.0 / NVIDIA Open        | Apache-2.0                            |
+| Parameters       | 776.5M (765.6M enc, 3.8M e2e dec)                  | 600M (580M enc, 20M dec)       | 456M (enc + 4-layer dec + align)      |
+| Int8 `.pkf` size | **791.9 MB**                                       | 647.6 MB                       | 502.0 MB                              |
+| Languages        | 21 (RU + 11 CIS + RO + 8 EU/EN)                    | 25 European (incl. RU, UK, RO) | 14 (EN, EU, CJK, AR, VI; no RU/CIS)   |
+| Encoder          | 3-stack Zapformer (7/12/6 layers)                  | 24-layer FastConformer         | 24-layer FastConformer                |
+| Frame step       | **40 ms** (stacks 0 & 2; 80 ms stack 1)            | 80 ms                          | 80 ms (10 ms align boundary head)     |
+| Decoder          | 1-layer 320 LSTM RNN-T (3.83 MB)                   | 2-layer 640 LSTM TDT           | 4-layer 1024 Transformer (73 MB)      |
+| Word timestamps  | Native (40 ms RNN-T frames)                        | Native (80 ms TDT frames)      | Aux CTC + boundary aligner            |
+| Language input   | Optional (`auto` or 21 tags via FiLM + LateFusion) | None (always auto)             | Optional (`<\|unklang\|>` or 14 tags) |
+| Native streaming | **Yes** (160 / 320 / 640 ms causal modes)          | No (VAD chunking)              | No (VAD chunking)                     |
+
+### Architecture details
+
+- **Features**: 64 HTK mel bands, `n_fft = win_length = 320` (20 ms), `hop = 160`
+  (10 ms), `center = False`, `log(clamp(mel, 1e-9, 1e9))`, no preemphasis, no
+  CMVN, no dither. `core/gigaam.c` computes the 320-point STFT via an exact
+  `5 x 64` Cooley-Tukey FFT using `core/vmath.h`'s `pk_sincosf` so no libm
+  transcendentals reach transcripts.
+- **Frontend (`ZapformerFrontend`)**: Causal 2D convolutions `1 -> 16 -> 64 -> 128`
+  with 4x time/frequency subsampling (`40 ms` frames, 15 frequency bins), a
+  ConvNeXt block (`3x3` depthwise + `128 -> 384 -> 128` pointwise with
+  `SwishL`), and a `1920 -> 1024` output linear projection.
+- **Encoder (`ZapformerEncoder`)**: Three U-Net-style hierarchical stacks:
+  - Stack 0: `ds = 1` (40 ms), 7 layers, `dim = 1024`, 16 heads (`q_dim = v_dim = 64`), `ff = 4096`, `kernel = 5`.
+  - Stack 1: `ds = 2` (80 ms), 12 layers, `dim = 1280`, 20 heads, `ff = 3840`, `kernel = 3`.
+  - Stack 2: `ds = 1` (40 ms), 6 layers, `dim = 1024`, 16 heads, `ff = 4096`, `kernel = 5`.
+  - Each layer applies `ff1`, gated self-attention with **interleaved-pair RoPE**
+    (`theta = 10000`, `qk` projected from the pre-`ff1` layer input, `vg` from
+    the post-`ff1` state), a global-mean-gated depthwise convolution module,
+    `ff2`, `SwishR` activations, and `RMSNorm(residual + 0.25 * (x - residual))`.
+    Stack down/up projections use `OrthogonalLinear` (weight scale
+    `in_dim^(-0.5) / 0.3` folded in float64 at conversion time) plus learned
+    stack bypass `residual_scales`, followed by a scalar output `RmsNorm`.
+- **Language conditioning**: Learned 128-dim embedding table (index `0` = `auto`,
+  `1..21` = language tags) injected via `LanguageFiLM` at layers `{3, 7, 11, 15,
+19, 23}` and `LanguageLateFusion` MLP (`1024 + 128 -> 2048 -> 1024`, with the
+  language columns pre-folded into the bias once per recording).
+- **Decoder**: Checkpoint carries two RNN-T heads (`e2e` cased/punctuated, 4026
+  SentencePiece pieces + blank; `raw` lowercase/unpunctuated, 2026 pieces).
+  `tools/piquito_tools/gigaam.py` packs only `e2e` and omits the 4x duplicated
+  `rope_bank` tables (`2.56M` params). Every linear matrix has dimensions
+  divisible by 16 (rows) and 32 (cols), and every encoder matrix divides 64 so
+  `--fast` block-64 activation quantization works directly.
+
+## Reference, converter, C11 parity, and safety
+
+- **Offline converter** (`tools/piquito_tools/gigaam.py`): numpy-only, converts
+  the safetensors checkpoint + `e2e_tokenizer.model` + `silero_vad.onnx` into
+  `gigaam-multilingual-v2.pkf` (`791.9 MB`, 890 tensors) in 3.3 s, or
+  `--f32 all` (`3105.4 MB`, 649 tensors) in 5.2 s.
+- **Float64 reference vs PyTorch float32** (`tools/piquito_tools/gigaam_ref.py`):
+  **10/10 exact** token-ID, frame, and text matches across English (even `T=250`
+  and odd `T=251` subsampled lengths), Russian (`auto` and `ru`), and Kazakh
+  (`auto` and `kk`); `feat_max <= 3.77e-4`, `enc_max <= 1.02e-2`.
+- **C11 float32 `.pkf` vs float64 reference** (`tests/gacheck`): **10/10 exact**
+  token-ID, frame, and text matches across `ru`, `kk`, `uz`, `ka`, and `en` (both
+  `auto` and explicit language).
+- **Cross-backend and thread determinism** (`tests/data/test.wav --json`, int8
+  `.pkf`, M4 Pro):
+  - Default (`a8b32`): bit-identical (`sha256=b442bae73e6fad57`, 31,083 bytes)
+    across `neon-sme -t 12`, `neon-sme -t 1`, `neon-i8mm -t 12`,
+    `neon-dp -t 12`, `neon -t 12`, and `ref -t 12`.
+  - Fast mode (`--fast`, `a8b64`): bit-identical (`sha256=6c27744d714427b4`,
+    31,076 bytes) across `neon-sme -t 12`, `neon-sme -t 1`, `neon-i8mm -t 12`,
+    and `ref -t 12`.
+- **Memory safety**: `tests/data/tiny-gigaam.pkf` passes all **23,161**
+  `pkfcheck` cases (8 valid, 2,261 truncated, 154 corrupt, 240 semantic, 82
+  engine including hostile overflow weights, NaN/Inf/extreme samples, odd/even
+  lengths, and auto/explicit languages, plus 20,416 bit-flip cases) under both
+  `make check-c` and ASan + UBSan (`make check-sanitize`).
+
+## Quantization study: single-plane int8 everywhere
+
+Measured via `tools/gigaam_quantcheck.py` (`tests/gacheck`, M4 Pro `neon-sme`,
+12 threads, 2026-12-18) over **140 recordings** across 7 languages and 5 scripts
+(20 clips each of FLEURS `ru`, `kk`, `uz`, `ka`, `hy`, `de`, plus `ls200` `en`;
+2,381 reference words, 38,492 encoder frames, 9,673 tokens, 48,164 RNN-T joint
+decisions), replaying float32's exact `(token, frame)` path through each
+candidate for paired `dlogp` and decision flips:
+
+| Configuration                      |         Size |       WER | WER vs f32 | Changed (of 140) |      `dlogp` | Paired `t` | Flips (/48,164) |   Run time |
+| ---------------------------------- | -----------: | --------: | ---------: | ---------------: | -----------: | ---------: | --------------: | ---------: |
+| Float32 (`--f32 all`)              |    3105.4 MB |     3.91% |      0.00% |                0 |      0.00000 |        0.0 |               0 |     57.3 s |
+| **All int8 (`w8row + a8b32`)**     | **791.9 MB** | **3.82%** |  **0.25%** |            **8** | **-0.00144** |   **-4.2** | **228 (0.47%)** | **16.0 s** |
+| All int8 `--fast` (`a8b64`)        |     791.9 MB |     3.86% |      0.21% |                7 |     -0.00166 |       -3.9 |     229 (0.48%) |     14.8 s |
+| `f32` `dec,joint`                  |     799.5 MB |     3.78% |      0.21% |                7 |     -0.00165 |       -4.8 |     212 (0.44%) |     18.0 s |
+| 2-plane `dec,joint`                |     794.4 MB |     3.78% |      0.21% |                8 |     -0.00166 |       -4.8 |     213 (0.44%) |     16.6 s |
+| `f32` `fusion`                     |     804.4 MB |     3.82% |      0.25% |                9 |     -0.00140 |       -4.1 |     225 (0.47%) |     16.2 s |
+| `f32` `proj`                       |     820.2 MB |     3.82% |      0.25% |                7 |     -0.00148 |       -3.7 |     208 (0.43%) |     16.2 s |
+| `f32` `fe`                         |     798.1 MB |     3.82% |      0.21% |                8 |     -0.00175 |       -4.0 |     227 (0.47%) |     16.3 s |
+| `f32` `fe,proj,fusion,dec,joint`   |     846.5 MB |     3.91% |      0.34% |                7 |     -0.00149 |       -3.9 |     194 (0.40%) |     18.9 s |
+| 2-plane `fe,proj,fusion,dec,joint` |     810.2 MB |     3.82% |      0.25% |                7 |     -0.00147 |       -5.4 |     194 (0.40%) |     16.9 s |
+| 2-plane `atto,conv`                |     925.5 MB |     3.86% |      0.21% |                7 |     -0.00132 |       -3.5 |     188 (0.39%) |     17.8 s |
+
+Per-language breakdown of all-int8 (`a8b32`) and `--fast` (`a8b64`) against float32:
+
+| Set (20 clips each)   |   f32 WER |  int8 WER | Changed |      `dlogp` |            Flips | `--fast` WER | `--fast` changed |
+| --------------------- | --------: | --------: | ------: | -----------: | ---------------: | -----------: | ---------------: |
+| `fleurs-ru_ru` (`ru`) |     0.86% |     1.14% |       1 |     -0.00056 |       33 / 6,804 |        0.86% |                0 |
+| `fleurs-kk_kz` (`kk`) |     7.05% |     6.73% |       3 |     -0.00098 |       44 / 8,632 |        6.73% |                3 |
+| `fleurs-uz_uz` (`uz`) |     3.01% |     3.01% |       0 |     -0.00025 |       21 / 7,153 |        3.01% |                1 |
+| `fleurs-ka_ge` (`ka`) |     5.33% |     5.33% |       0 |     -0.00367 |       33 / 7,319 |        5.62% |                1 |
+| `fleurs-hy_am` (`hy`) |     4.89% |     4.89% |       1 |     -0.00243 |       42 / 6,760 |        4.89% |                0 |
+| `fleurs-de_de` (`de`) |     3.89% |     3.41% |       3 |     -0.00136 |       35 / 7,741 |        3.65% |                2 |
+| `ls200` (`en`)        |     2.41% |     2.41% |       0 |     -0.00083 |       20 / 3,755 |        2.41% |                0 |
+| **All (140 clips)**   | **3.91%** | **3.82%** |   **8** | **-0.00144** | **228 / 48,164** |    **3.86%** |            **7** |
+
+Every matrix stays single-plane int8 (`w8row + a8b32`, `791.9 MB`). None of the
+float32 or 2-plane ablations moves WER, changed count, or `dlogp` meaningfully,
+and keeping `dec,joint` in float32 slows inference by 12.5% for zero benefit.
+Notice that in RNN-T, shifting a token emission by one 40 ms frame produces two
+decision flips (a blank and a non-blank) while emitting the exact same word
+sequence — hence 228 decision flips yield only 8 changed transcripts in 140.
+
+## Multilingual and CIS accuracy
+
+All C11 numbers below use `piquito-c --cpu` with the default int8 `.pkf` files
+and `tools/piquito_tools/wer.py`'s normalizer (2026-12-18).
+
+### Russian, CIS-state languages, and Romanian (FLEURS dev, 60 clips each)
+
+| Language                   | Words | GigaAM `auto` | GigaAM `--language` | GigaAM `--fast` | Parakeet Ultra | Parakeet v3 | `core/language.c` guess (`auto`)          |
+| -------------------------- | ----: | ------------: | ------------------: | --------------: | -------------: | ----------: | ----------------------------------------- |
+| Russian (`ru`, strict `ё`) | 1,074 |     **3.82%** |               4.10% |           4.00% |          4.84% |       5.87% | `ru` 46, `null` 14                        |
+| Russian (`ru`, `ё`=`е`)    | 1,074 |     **2.89%** |               3.17% |           3.07% |          4.28% |       5.40% | —                                         |
+| Romanian (`ro`)            | 1,322 |         3.48% |           **3.33%** |       **3.33%** |          9.91% |      12.56% | `ro` 57, `null` 3                         |
+| Armenian (`hy`)            | 1,080 |     **3.80%** |               3.89% |       **3.80%** |      105.17%\* |           — | `null` 60                                 |
+| Belarusian (`be`)          | 1,199 |         4.50% |           **4.42%** |       **4.42%** |              — |           — | `uk` 38, `null` 21, `bg` 1                |
+| Uzbek (`uz`)               |   974 |         5.75% |           **5.65%** |       **5.65%** |       96.69%\* |           — | `null` 43, `ro` 16, `da` 1                |
+| Azerbaijani (`az`)         | 1,078 |     **6.03%** |               6.22% |           6.12% |              — |           — | `null` 48, `es` 7, `hu` 3, `mt` 1, `en` 1 |
+| Georgian (`ka`)            |   981 |         7.03% |           **6.93%** |           7.03% |      115.09%\* |           — | `null` 60                                 |
+| Kazakh (`kk`)              |   896 |     **7.48%** |               7.92% |           7.92% |       98.40%\* |           — | `null` 58, `bg` 1, `en` 1                 |
+| Kyrgyz (`ky`)              |   938 |     **8.96%** |               9.38% |           9.38% |              — |           — | `null` 52, `bg` 4, `ru` 4                 |
+| Tajik (`tg`)               | 1,286 |     **9.18%** |               9.64% |           9.33% |              — |           — | `null` 53, `ru` 5, `bg` 2                 |
+
+\* Spot-checked on the first 20 clips of each set to confirm Parakeet Ultra has
+no coverage of these languages. Bashkir (`ba`), Tatar (`tt`), and Turkmen (`tk`)
+are not in `google/fleurs` (the model card reports 2.74%, 4.31%, and 6.85% WER
+on its internal benchmarks). Ukrainian (`uk`) is not among GigaAM's 21
+languages.
+
+Note on Russian `ё`: GigaAM writes proper Russian `ё` (`определённые`,
+`тёмноте`), while FLEURS references inconsistently substitute `е`; normalizing
+`ё` -> `е` brings GigaAM `auto` from `3.82%` to **`2.89%`** (vs Parakeet Ultra
+`4.28%` and Parakeet v3 `5.40%`). In PyTorch float32, the unformatted `raw` head
+scored worse than `e2e` on 9 of 10 sets (`ru` 5.59% vs 4.00%, `az` 10.85% vs
+6.40%, `tg` 12.03% vs 9.11%), validating packing only the formatted `e2e` head.
+
+### European FLEURS (60 clips each) and English `ls200` (200 clips)
+
+| Set                    | Words | GigaAM `auto` | GigaAM `--language` | GigaAM `--fast` | Parakeet Ultra | Parakeet v3 | Cohere Nano |
+| ---------------------- | ----: | ------------: | ------------------: | --------------: | -------------: | ----------: | ----------: |
+| `ls200` (`en`)         | 4,226 |         2.25% |               2.18% |           2.25% |          1.82% |       1.89% |   **1.66%** |
+| `fleurs-de_de` (`de`)  | 1,284 |         4.05% |               4.21% |           4.44% |      **3.89%** |       5.06% |       3.97% |
+| `fleurs-es_419` (`es`) | 1,386 |         2.09% |           **2.02%** |       **2.02%** |          2.16% |       2.53% |       2.24% |
+| `fleurs-fr_fr` (`fr`)  | 1,423 |         4.71% |               4.71% |           4.71% |          4.29% |       5.06% |   **3.87%** |
+| `fleurs-it_it` (`it`)  | 1,353 |         3.18% |               3.10% |           3.33% |      **2.66%** |       3.47% |       2.73% |
+| `fleurs-pl_pl` (`pl`)  | 1,129 |     **3.54%** |               3.81% |           3.81% |          4.96% |       4.87% |       5.14% |
+
+GigaAM beats Parakeet v3 on all 5 European FLEURS sets, beats both Parakeet
+Ultra and Cohere nano on Polish (`3.54%` vs `4.96%` / `5.14%`) and Spanish
+(`2.02%` vs `2.16%` / `2.24%`), and stays competitive on German, French, and
+Italian while trailing on English (`2.18%` vs `1.82%` / `1.66%`).
+
+### Language conditioning: `auto` vs explicit vs wrong tag
+
+Across the 16 tested languages above, `auto` (no `--language`) matches or beats
+explicit `--language` on 10 sets and is within 0.15 points on the remaining 6.
+On code-switched names (e.g., `"Ring"` inside Kazakh), `auto` preserves the
+Latin brand name whereas `--language kk` transliterates it (`"Ринг"`).
+
+Told the wrong language (first 30 clips of each set, int8 `.pkf`), GigaAM
+**never translates** and degrades gracefully:
+
+| Spoken | `auto` | Told correct | Told `ru` | Told `en` | Told `kk` |
+| ------ | -----: | -----------: | --------: | --------: | --------: |
+| `ru`   |  3.75% |        3.75% |         — |     5.72% |     4.14% |
+| `kk`   |  9.58% |       10.00% |    10.62% |    13.12% |         — |
+| `uz`   |  5.67% |        5.67% |     5.67% |     5.88% |         — |
+| `en`   |  2.39% |        2.39% |     2.39% |         — |         — |
+
+Apps can safely leave `--language` unset by default, passing it only when the
+user explicitly selects a language.
+
+### Silence, noise, and short clips
+
+Zero hallucinations across all six synthetic edge cases in both PyTorch float32
+and C11 `piquito-c`: 5 s silence, 25 s silence, 10 s `-80 dB` hiss (`1e-4`),
+10 s `-40 dB` noise (`1e-2`), 5 s 440 Hz sine wave, and a 50 ms noise burst all
+emit empty transcripts (`""`).
+
+## Long-form behavior and chunking
+
+### `long40` (40 LibriSpeech recordings, 154 minutes, 23,874 words)
+
+| Run                                       |   WER | Errors / words | Chunks | Retries | Wall time (M4 Pro, 12t) |   RTFx |
+| ----------------------------------------- | ----: | -------------: | -----: | ------: | ----------------------: | -----: |
+| GigaAM `auto` (`--max-chunk 30`)          | 2.66% |   634 / 23,874 |    364 |       0 |                  74.0 s | 125.0x |
+| GigaAM `--language en` (`--max-chunk 30`) | 2.66% |   636 / 23,874 |    364 |       0 |                  73.1 s | 126.5x |
+| GigaAM `--no-context`                     | 2.71% |   647 / 23,874 |      — |       0 |                  71.0 s | 130.4x |
+| GigaAM `--no-retry`                       | 2.66% |   636 / 23,874 |    364 |       0 |                  72.9 s | 126.9x |
+| GigaAM `--no-context --no-retry`          | 2.71% |   647 / 23,874 |      — |       0 |                  70.4 s | 131.4x |
+| GigaAM `--fast`                           | 2.67% |   638 / 23,874 |    364 |       0 |                  66.0 s | 140.1x |
+| GigaAM `--stream` (`--pause 1000`)        | 2.79% |   665 / 23,874 |      — |       — |                  94.3 s |  98.1x |
+| GigaAM `--max-chunk 25`                   | 2.69% |   642 / 23,874 |    447 |       0 |                  75.0 s | 123.3x |
+| GigaAM `--max-chunk 20`                   | 2.68% |   641 / 23,874 |    572 |       0 |                  76.5 s | 120.9x |
+| GigaAM `--max-chunk 15`                   | 2.72% |   649 / 23,874 |    809 |       0 |                  77.5 s | 119.3x |
+| Parakeet Ultra `--cpu`                    | 2.13% |   508 / 23,874 |      — |       — |                  40.2 s | 230.2x |
+| Cohere Nano `--cpu --language en`         | 1.90% |   454 / 23,874 |      — |       — |                  29.0 s | 318.7x |
+
+On continuous single-speaker recordings (`long40`), 30 s chunks achieve both the
+lowest WER (`2.66%`) and fastest throughput (`126.5x RT`), with zero speech-drop
+retries across 2.57 hours; Piquito's chunk-edge context cuts 11 errors (`2.71%`
+-> `2.66%`). On `tests/data/conv2.wav` (60 s, two alternating LibriSpeech
+readers), GigaAM transcribes every turn cleanly — including a sentence Parakeet
+v2 omits.
+
+### Caveat: multi-speaker splices inside ~25 s chunks
+
+Concatenating the first 18 `fleurs-ru_ru` clips (18 different speakers, 0.6 s
+pauses, 208.3 s total, with clip RMS ranging from `-40.6 dB` to `-24.2 dB`)
+exposed a genuine model behavior reproduced identically in PyTorch float32
+(both offline and 640 ms streaming):
+
+| Run on 208.3 s multi-speaker Russian concat (319 words) |               WER | Chunks |
+| ------------------------------------------------------- | ----------------: | -----: |
+| GigaAM `--max-chunk 30 --no-retry`                      |   21.00% (67/319) |     12 |
+| GigaAM `--max-chunk 30` (default retry, `-4 dB` gate)   |    7.52% (24/319) |     12 |
+| GigaAM `--max-chunk 30 --no-context`                    |    3.45% (11/319) |      8 |
+| **GigaAM `--max-chunk 15`**                             | **0.94% (3/319)** | **22** |
+| Parakeet Ultra (default)                                |     1.88% (6/319) |     12 |
+
+Isolated on clips 0 + 1 (`13.68 s + 11.04 s = 25.32 s`): at `25.32 s`, both
+PyTorch float32 and C11 drop a 9-word clause right after the speaker switch
+whether the gap is digital zero, `-50 dB` noise, or 0 s; trimming 5 s from the
+start (`20.32 s` total) recovers every word cleanly. Piquito's retry recovers 43
+of the 67 dropped words at 30 s, missing the remaining quiet (`-40 dB`) clips
+beside louder (`-25 dB`) clips because of Parakeet's `-4 dB` `RETRY_LEVEL` gate
+— the exact failure mode Cohere's level-ungated 4 s retry (`CO_RETRY_SPEECH_S`
+in `core/transcribe.c`) was designed to fix.
+
+## Speed, memory, stage breakdown, and batching architecture
+
+### Wall time and Peak RSS on `tests/data/test.wav` (60 s, 3 chunks)
+
+Measured on a quiet Apple M4 Pro (`neon-sme`, best of 3 runs via
+`/usr/bin/time -l`, 2026-12-18):
+
+| Model & config                     |   Wall time | Real-time factor | Peak RSS |
+| ---------------------------------- | ----------: | ---------------: | -------: |
+| GigaAM int8 `-t 12` (3 lanes x 4t) | **0.550 s** |    **109.1x RT** | 971.4 MB |
+| GigaAM int8 `--fast -t 12`         | **0.506 s** |    **118.7x RT** | 973.0 MB |
+| GigaAM int8 `-t 8`                 |     0.643 s |         93.3x RT | 970.4 MB |
+| GigaAM int8 `-t 4` (1 lane)        |     0.935 s |         64.2x RT | 897.0 MB |
+| GigaAM int8 `-t 1`                 |     2.204 s |         27.2x RT | 895.6 MB |
+| GigaAM int8 `--fast -t 1`          |     1.972 s |         30.4x RT | 894.5 MB |
+| Parakeet Ultra `--cpu -t 12`       |     0.305 s |        196.8x RT | 725.8 MB |
+| Parakeet Ultra `--cpu -t 1`        |     1.146 s |         52.3x RT | 666.1 MB |
+| Parakeet v3 `--cpu -t 12`          |     0.305 s |        196.5x RT | 725.9 MB |
+| Cohere Nano `--cpu -t 12`          |     0.256 s |        234.2x RT | 634.3 MB |
+| Cohere Nano `--cpu -t 1`           |     0.856 s |         70.1x RT | 597.3 MB |
+
+GigaAM is ~1.8x slower than Parakeet Ultra on CPU (reflecting ~2x higher
+encoder MACs/s from 40 ms frames in Stacks 0 & 2 and 1280-dim Stack 1) and uses
+`~971 MB` peak RSS (`792 MB` mmap'd weights + `~180 MB` activations/scratch for
+3 lanes). Multi-chunk parallel lanes (`run_lanes` in `core/asr.c`) scale
+throughput cleanly from `27.2x RT` (1t) -> `64.2x RT` (4t, 1 lane) -> `109.1x RT`
+(12t on 3 chunks) -> `126.5x RT` default / `140.1x RT` `--fast` on `long40`.
+
+### Per-stage timing breakdown (`tests/gacheck --times`, three 20 s chunks = 60 s)
+
+| Config             |  `mel` | `frontend` | `stack 0` (40 ms) | `stack 1` (80 ms) | `stack 2` (40 ms) | `fusion` | `decoder` (RNN-T) | Decoder share |
+| ------------------ | -----: | ---------: | ----------------: | ----------------: | ----------------: | -------: | ----------------: | ------------: |
+| `int8 -t 1`        | 7.6 ms |    52.5 ms |          643.5 ms |          644.0 ms |          549.2 ms |  13.2 ms |       **40.4 ms** |      **2.1%** |
+| `int8 -t 4`        | 2.4 ms |    19.0 ms |          260.5 ms |          264.3 ms |          222.9 ms |   5.2 ms |       **40.5 ms** |      **5.0%** |
+| `int8 -t 12`       | 1.1 ms |    14.1 ms |          171.7 ms |          196.0 ms |          141.7 ms |   3.3 ms |       **39.9 ms** |      **7.0%** |
+| `int8 --fast -t 1` | 7.6 ms |    52.5 ms |          574.7 ms |          557.3 ms |          489.8 ms |  11.4 ms |       **40.7 ms** |      **2.3%** |
+| `int8 --fast -t 4` | 2.3 ms |    19.0 ms |          232.3 ms |          233.5 ms |          197.1 ms |   4.6 ms |       **40.4 ms** |      **5.5%** |
+
+### Why GigaAM does NOT need continuous-batching decoding (and how accelerators fit)
+
+The stage table makes the architectural contrast with Cohere Transcribe 2 and
+Qwen3-ASR unambiguous:
+
+- **Cohere / Qwen3-ASR** have large autoregressive decoders (`73 MB` int8 in
+  Cohere nano, `~200 MB` in Cohere 2B, `450M–1.5B` in Qwen3-ASR) that read all
+  decoder weights for every single generated token (`M = 1` GEMV). Decoding
+  takes 30–55% of CPU time and dominates GPU latency unless **continuous
+  batching** groups `B = 8..16` active streams in lockstep (`co_slots_step` in
+  `core/cohere.c`).
+- **GigaAM Multilingual v2** has a **3.83 MB int8 RNN-T decoder** (0.48% of the
+  model) that stays resident in L2/L3 cache. Decoding 60 s of speech (1,500
+  frames, 325 tokens) takes **40 ms on a single core (~1,500x real time)** —
+  just 2.1% of single-threaded runtime and 7.0% at 12 threads.
+
+Consequently, GigaAM follows **`core/asr.c`'s Parakeet acceleration model**
+rather than Cohere's continuous-batching decoder:
+
+1. **CPU (working now)**: Multi-chunk parallel lanes (`run_lanes`, e.g., 3 lanes
+   x 4 threads on 12 cores) already saturate memory bandwidth and compute across
+   multi-chunk recordings (`126.5x–140.1x RT` on `long40`). Further CPU climb
+   headroom exists in fusing `SwishR` + int8 quantization into `ff1`/`ff2`
+   tiles, fusing `RMSNorm` + quantize, and vectorizing `conv_module` global-mean
+   gating.
+2. **GPU (CUDA / Vulkan)**: `core/asr.c`'s `gpu_chunks` design — **batched GPU
+   encoder (`B = 2..8` chunks per GPU pass) asynchronously overlapped with
+   parallel CPU RNN-T decoding of the previous batch** — matches GigaAM cleanly
+   with zero decoder bottleneck and no KV-cache memory growth.
+3. **NPU (Apple ANE / Qualcomm QNN)**: Static-shape pipelined encoder on NPU
+   overlapped with CPU RNN-T decoding, passing the `[1, 128]` language vector
+   as a small second input (or baking the `auto` embedding into a single-input
+   graph). One design constraint: Stacks 0 and 2 run at 40 ms (`T = 750` at
+   30 s vs `375` for Parakeet/Cohere), making attention scores 4x larger at 30 s
+   (`16 x 750 x 750` fp16 = `18 MB/layer`), so `15–20 s` static NPU windows
+   (`T = 375–500`) will fit NPU SRAM much more comfortably while also avoiding
+   the multi-speaker >20 s drop quirk.
+4. **Native dual-mode stateful streaming**: Unlike Parakeet and Cohere, GigaAM's
+   exact same weights support causal streaming with **160 / 320 / 640 ms**
+   future context (cached attention K/V + causal Conv2d / ConvNeXt / depthwise
+   conv states). Spot-checked in PyTorch float32 at 640 ms on the first 20
+   Russian FLEURS clips (350 words), streaming achieved **1.43% WER** (`1.14%`
+   with `ё`=`е`) — matching full-context accuracy at sub-second latency.
+
+## What a merge to `main` still needs
+
+1. **Text language detection (`core/language.c`, `core/langwords.h`)**:
+   Currently only covers Parakeet's 25 European languages + Cohere's 5 script
+   languages. In `auto` mode, Georgian (`ka`) and Armenian (`hy`) return `null`
+   (trivial `by_script()` additions via Unicode blocks `U+10A0..U+10FF` and
+   `U+0530..U+058F`), while Belarusian (`be`) is misclassified as `uk` on 38/60
+   clips and Uzbek (`uz`) as `ro` on 16/60 clips. Add distinctive Cyrillic/Latin
+   characters and FLEURS word lists for the 9 remaining CIS languages (`kk`,
+   `ky`, `uz`, `be`, `az`, `tg`, `ba`, `tt`, `tk`).
+2. **Sentence splitting (`core/sentences.c`)**: Extend `letter_case()` to cover
+   Cyrillic Extended (`U+04C0..U+04FF`, e.g. `Ө ө`, `Ә ә`, `Ӯ ӯ`), Azerbaijani
+   `Ə ə` (`U+018F`/`U+0259`), and Armenian (`U+0531..U+0586`); recognize
+   Armenian full stop `։` (`U+0589`) and sentence-final `:` in Armenian text
+   (GigaAM writes both on FLEURS `hy`).
+3. **Multi-speaker retry / chunk policy (`core/transcribe.c`)**: Evaluate
+   enabling a level-ungated 4 s retry floor (like Cohere's `CO_RETRY_SPEECH_S`)
+   and/or `chunk_s = 20.0` for GigaAM on multi-speaker CIS/Russian recordings so
+   quiet speakers following louder speakers in the same window are never lost.
+4. **GPU and NPU encoders**: Add `gpu/vk_gigaam.c`, `gpu/cu_gigaam.c`, and
+   `tools/ane/` / `npu/qnn.c` support for platform parity with Parakeet and
+   Cohere.
+5. **Catalog (`models.json`, `core/editions.h`)**: Place `gigaam-multilingual-v2`
+   as the recommended recognizer for `ru`, `ro`, and the 11 CIS languages on
+   devices with >= 2 GB RAM (`~971 MB` peak RSS), keeping Parakeet Ultra for
+   `uk` and low-RAM European devices and Cohere nano for English/EU/CJK/Arabic.
+6. **Optional native streaming API**: Expose GigaAM's cached 160/320/640 ms
+   Zapformer streaming mode through `pk_stream` for true sub-second live
+   transcription.

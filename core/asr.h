@@ -100,6 +100,8 @@ struct pk_asr {
      * then pool is its pool, and nothing below but ask, vad and pcm is
      * used */
     struct pk_cohere *co;
+    /* A GigaAM Multilingual v2 model's engine (core/gigaam.h), where m is one */
+    struct pk_gigaam *ga;
     /* What the caller said of the recording (pk_asr_set_ask); language is a
      * copy */
     pk_ask ask;

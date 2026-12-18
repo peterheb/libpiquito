@@ -15,6 +15,7 @@
 /tests/pkfcheck
 /tests/cocheck
 /tests/cocheck-san
+/tests/gacheck
 /tests/pkfcheck-san
 /tests/*.tmp
 /tests/pkfcheck.wav

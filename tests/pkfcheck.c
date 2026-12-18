@@ -51,6 +51,7 @@
  */
 #include "asr.h"
 #include "cohere.h"
+#include "gigaam.h"
 #include "model.h"
 #include "pkf.h"
 #include "vmath.h"
@@ -69,6 +70,7 @@ static int g_bad, g_cases;
 static int g_diar;                /* the tiny model is the diarizer's */
 static int g_embed;               /* the tiny model is the speaker embedder's */
 static int g_cohere;              /* the tiny model is a Cohere Transcribe 2 model's */
+static int g_gigaam;              /* the tiny model is a GigaAM Multilingual v2 model's */
 
 #define FAIL(...) do { if (g_bad++ < 40) { printf("FAIL "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
@@ -273,7 +275,7 @@ static void valid_cases(const char *path) {
     int pairs = 0;
     while (pk_model_meta_at(m, pairs, &k, &v) == 0) pairs++;
     g_cases++;
-    if (strcmp(pk_model_name(m), g_cohere ? "piquito-tiny-cohere" : g_embed ? "piquito-tiny-embed" : g_diar ? "piquito-tiny-diar" : "piquito-tiny") || !pk_model_meta(m, "family")
+    if (strcmp(pk_model_name(m), g_cohere ? "piquito-tiny-cohere" : g_gigaam ? "piquito-tiny-gigaam" : g_embed ? "piquito-tiny-embed" : g_diar ? "piquito-tiny-diar" : "piquito-tiny") || !pk_model_meta(m, "family")
         || strcmp(pk_model_meta(m, "family"), "tiny") || pk_model_meta(m, "no such key") || pairs < 4)
         FAIL("the tiny model's name or metadata");
     pk_model_free(m);
@@ -286,7 +288,7 @@ static void valid_cases(const char *path) {
     free(f);
     model e = g_m;
     e.meta_n = 0;
-    expect_model("no metadata at all", &e, !g_cohere);  /* a Cohere file says what it is (meta_cases) */
+    expect_model("no metadata at all", &e, !g_cohere && !g_gigaam);  /* a Cohere or GigaAM file says what it is (meta_cases) */
 }
 
 static void truncated_cases(void) {
@@ -525,10 +527,15 @@ static void diar_param_cases(void) {
 
 static void embed_param_cases(void);
 static void cohere_param_cases(void);
+static void gigaam_param_cases(void);
 
 static void param_cases(void) {
     if (g_embed) {
         embed_param_cases();
+        return;
+    }
+    if (g_gigaam) {
+        gigaam_param_cases();
         return;
     }
     int ns = find_param(&g_m, "n_fft");
@@ -588,7 +595,7 @@ static void descriptor_cases(void) {
     CORRUPT("ndim 0", dsc(c, 7)->ndim = 0);
     CORRUPT("ndim 3", dsc(c, 7)->ndim = 3);
     CORRUPT("a vector of two dims",
-            dsc(c, find_tensor(&g_m, g_embed ? "stem.b" : g_diar ? "rope.freq" : g_cohere ? "enc.rope" : "pos.freq"))->dims[1] = 2);
+            dsc(c, find_tensor(&g_m, g_embed ? "stem.b" : g_diar ? "rope.freq" : (g_cohere || g_gigaam) ? "enc.rope" : "pos.freq"))->dims[1] = 2);
     CORRUPT("dim 0", dsc(c, 7)->dims[0] = 0);
     CORRUPT("second dim 0", dsc(c, find_tensor(&g_m, g_embed ? "spec.mel" : "mel.fb"))->dims[1] = 0);
     CORRUPT("offset misaligned", dsc(c, 7)->offset += 4);
@@ -662,10 +669,10 @@ static void vocab_cases(void) {
     CORRUPT("punctuation one byte more", wr32(v_np(c), rd32(v_np(c)) + 1));
     CORRUPT("punctuation one byte fewer", wr32(v_np(c), rd32(v_np(c)) - 1));
     CORRUPT("punctuation huge", wr32(v_np(c), 0xFFFFFFFFu));
-    if (!g_cohere) {                 /* whose file has no punctuation */
+    if (!g_cohere && !g_gigaam) {    /* whose file has no punctuation */
         CORRUPT("punctuation not UTF-8", v_np(c)[4 + rd32(v_np(c)) - 1] = 0xFF);
         CORRUPT("a NUL in the punctuation", v_np(c)[4] = 0);
-    } else {
+    } else if (g_cohere) {
         /* a byte piece is one byte, and any byte: a piece of three is none */
         CORRUPT("a byte piece of three bytes", *v_type(c, euro) = PK_PIECE_BYTE);
     }
@@ -717,7 +724,7 @@ static void meta_cases(void) {
         static const char empty_value[] = "family\0\0";
         e.meta = (const unsigned char *)empty_value;
         e.meta_n = sizeof empty_value - 1;
-        expect_model("metadata with an empty value", &e, !g_cohere);
+        expect_model("metadata with an empty value", &e, !g_cohere && !g_gigaam);
     }
     /* pktito_min: a file made for a later release is refused by its
      * number, and one whose number is no version; the first of two wins
@@ -742,7 +749,7 @@ static void meta_cases(void) {
     /* a Cohere file without one of what it must say, or with a digest
      * that is none */
     static const char *NEED[] = { "languages", "license", "source_sha256", "pktito_min" };
-    for (size_t i = 0; g_cohere && i < 5; i++) {
+    for (size_t i = 0; (g_cohere || g_gigaam) && i < 5; i++) {
         unsigned char *meta = malloc(g_m.meta_n + 1);
         size_t n = 0;
         for (size_t at = 0; at < g_m.meta_n;) {
@@ -2754,6 +2761,278 @@ static void cohere_table_flips(void) {
     printf("pkfcheck: %d of 3000 flips in the word times' tables loaded\n", loaded);
 }
 
+/* ------------------------------------------- a GigaAM Multilingual v2 model --- */
+
+static void gigaam_param_cases(void) {
+#define GP(what, key, stmt) CORRUPT(what, (void)(prm(c, find_param(&g_m, key))->stmt))
+    CORRUPT("param key unterminated", memset(prm(c, 3)->key, 'x', PK_KEY));
+    CORRUPT("param key empty", prm(c, 3)->key[0] = 0);
+    CORRUPT("bytes after a param key", prm(c, 3)->key[PK_KEY - 1] = 'x');
+    CORRUPT("a param twice", memcpy(prm(c, 4)->key, prm(c, 3)->key, PK_KEY));
+    CORRUPT("param kind 3", prm(c, 3)->kind = 3);
+    GP("int where float is", "rms_eps", kind = PK_PARAM_U32);
+    GP("signed where unsigned is", "n_fft", kind = PK_PARAM_I32);
+    GP("sample rate 8000", "sample_rate", v.u = 8000);
+    GP("n_fft 512", "n_fft", v.u = 512);
+    GP("win_length 400", "win_length", v.u = 400);
+    GP("hop_length 0", "hop_length", v.u = 0);
+    GP("n_mels 8", "n_mels", v.u = 8);
+    GP("fe_c1 8", "fe_c1", v.u = 8);
+    GP("fe_c3 not mult 32", "fe_c3", v.u = 48);
+    GP("fe_causal 0", "fe_causal", v.u = 0);
+    GP("n_stacks 0", "n_stacks", v.u = 0);
+    GP("n_stacks 5", "n_stacks", v.u = 5);
+    GP("d_model not mult 32", "d_model", v.u = 48);
+    GP("q_dim != v_dim", "q_dim", v.u = 32);
+    GP("rms_eps 0", "rms_eps", v.f = 0.0f);
+    GP("rms_eps NaN", "rms_eps", v.f = NAN);
+    GP("rope_theta 1", "rope_theta", v.f = 1.0f);
+    GP("s0.ds 3", "s0.ds", v.u = 3);
+    GP("s0.dim not mult 32", "s0.dim", v.u = 48);
+    GP("s0.heads mismatch", "s0.heads", v.u = 3);
+    GP("s0.kernel even", "s0.kernel", v.u = 4);
+    GP("s1.layers past tensors", "s1.layers", v.u++);
+    GP("film_mask past total_layers", "film_mask", v.u = 1u << 10);
+    GP("n_langs mismatch metadata", "n_langs", v.u = 5);
+    GP("lang_dim 0 with langs", "lang_dim", v.u = 0);
+    GP("fusion_hidden not mult 32", "fusion_hidden", v.u = 48);
+    GP("vocab mismatch pieces", "vocab", v.u--);
+    GP("pred_hidden not mult 32", "pred_hidden", v.u = 48);
+    GP("pred_layers 2", "pred_layers", v.u = 2);
+    GP("joint_hidden not mult 32", "joint_hidden", v.u = 48);
+    GP("max_symbols 0", "max_symbols", v.u = 0);
+    GP("a param missing", "hop_length", key[9] = 'x');
+#undef GP
+    model e = g_m;
+    e.p[e.np] = e.p[5];
+    e.np++;
+    expect_invalid("a param twice, the copy added", &e);
+    e = g_m;
+    e.p[e.np] = e.p[0];
+    strcpy(e.p[e.np].key, "flavour");
+    e.np++;
+    expect_model("a param this build does not know", &e, 0);
+}
+
+static void gigaam_engine_cases(const pk_model *m, int deep);
+
+static void gigaam_meaning_cases(void) {
+    model e;
+    static const char *drop[] = { "fe.c1.w", "fe.c2.w", "fe.out.w", "s0.proj", "s1.proj_t",
+                                  "l0.ff1.up.scale", "l0.att.qk", "l0.conv.dw", "l0.film.w",
+                                  "enc.out_norm", "lang.embed", "fusion.w0_x", "dec.embed",
+                                  "dec.l0.wx", "joint.out.w", "mel.window", "vad.head.b" };
+    for (size_t i = 0; i < sizeof drop / sizeof drop[0]; i++) {
+        e = g_m;
+        int k = find_tensor(&e, drop[i]);
+        memmove(&e.t[k], &e.t[k + 1], (size_t)(e.nt - k - 1) * sizeof e.t[0]);
+        e.nt--;
+        char what[96];
+        snprintf(what, sizeof what, "no %s", drop[i]);
+        expect_model(what, &e, 0);
+    }
+    e = g_m;
+    e.t[e.nt] = e.t[find_tensor(&g_m, "fe.c1.b")];
+    strcpy(e.t[e.nt].name, "extra.w");
+    e.nt++;
+    expect_model("a tensor that is not the model's", &e, 0);
+    e = g_m;
+    e.t[e.nt] = e.t[find_tensor(&g_m, "fe.c1.b")];
+    e.nt++;
+    expect_invalid("a tensor twice, the copy added", &e);
+
+    int ffup = find_tensor(&g_m, "l0.ff1.up");
+    CORRUPT("a shape transposed", (dsc(c, ffup)->dims[0] = g_m.t[ffup].d1,
+                                   dsc(c, ffup)->dims[1] = g_m.t[ffup].d0));
+    {
+        int nw = find_tensor(&g_m, "l0.att.norm");
+        e = g_m;
+        e.t[nw].type = PK_Q8;
+        e.t[nw].bytes /= 4;
+        expect_model("an int8 vector where a float one is", &e, 0);
+        int sc = find_tensor(&g_m, "l0.att.qk.scale");
+        e = g_m;
+        e.t[sc].d0 /= 2;
+        e.t[sc].bytes /= 2;
+        expect_model("a scale for half the rows", &e, 0);
+    }
+    static const struct { const char *name; size_t at; float v; } bad[] = {
+        { "fe.c1.b", 0, NAN }, { "l0.att.norm", 3, NAN }, { "l1.norm", 5, INFINITY },
+        { "l0.att.qk.scale", 5, NAN }, { "l0.conv.dw", 8, NAN }, { "l0.film.b", 1, -INFINITY },
+        { "enc.out_norm", 0, NAN }, { "lang.embed", 2, INFINITY }, { "fusion.b1", 1, NAN },
+        { "dec.embed", 0, NAN }, { "joint.out.b", 0, INFINITY }, { "mel.fb", 10, -INFINITY },
+        { "vad.lstm.wx", 1000, NAN },
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        size_t n;
+        unsigned char *c = fresh(&n);
+        poke(c, find_tensor(&g_m, bad[i].name), bad[i].at, bad[i].v);
+        char what[96];
+        snprintf(what, sizeof what, "%g in %s", bad[i].v, bad[i].name);
+        expect(what, c, n, 0);
+        free(c);
+    }
+    static const char *tables[] = { "enc.rope", "vad.fft.cos", "vad.fft.sin", "vad.stft.window" };
+    for (size_t i = 0; i < sizeof tables / sizeof tables[0]; i++) {
+        size_t n;
+        unsigned char *c = fresh(&n);
+        int t = find_tensor(&g_m, tables[i]);
+        float v;
+        memcpy(&v, c + dsc(c, t)->offset + 12, 4);
+        poke(c, t, 3, v + 1e-3f);
+        char what[96];
+        snprintf(what, sizeof what, "a wrong value in %s", tables[i]);
+        expect(what, c, n, 0);
+        free(c);
+    }
+    static const struct { const char *name; size_t at; } extreme[] = {
+        { "fe.out.w.scale", 0 }, { "l0.att.norm", 1 }, { "l0.conv.dw", 0 },
+        { "fusion.b1", 0 }, { "joint.out.b", 0 },
+    };
+    for (size_t i = 0; i < sizeof extreme / sizeof extreme[0]; i++) {
+        size_t n;
+        unsigned char *c = fresh(&n);
+        poke(c, find_tensor(&g_m, extreme[i].name), extreme[i].at, 0x1.fffffep+127f);
+        char err[256] = "";
+        pk_model *m = pk_model_from_bytes(c, n, err, sizeof err);
+        g_cases++;
+        if (!m) {
+            FAIL("a finite extreme value in %s: %s", extreme[i].name, err);
+        } else {
+            gigaam_engine_cases(m, 0);
+            pk_model_free(m);
+        }
+        free(c);
+    }
+}
+
+typedef struct {
+    int32_t ids[4096];
+    int64_t times[4096];
+    size_t n, chunks;
+} gigaam_kept;
+
+static int gigaam_keep(void *arg, const pk_chunk_out *c) {
+    gigaam_kept *k = arg;
+    k->chunks++;
+    for (long i = 0; i < c->heard.n_toks && k->n < 4096; i++) {
+        k->ids[k->n] = c->heard.toks[i].id;
+        k->times[k->n++] = (c->at.start + c->heard.toks[i].start) * 1000003ll + (c->at.start + c->heard.toks[i].end);
+    }
+    return 0;
+}
+
+static void gigaam_engine_cases(const pk_model *m, int deep) {
+    pk_asr *a = pk_asr_new(m, deep ? 3 : 1);
+    g_cases++;
+    if (!a) {
+        FAIL("pk_asr_new (gigaam)");
+        return;
+    }
+    if (!deep) {
+        static const size_t lens[] = { 0, 160, 320, 640, 2 * 16000 };
+        for (size_t i = 0; i < sizeof lens / sizeof lens[0]; i++) {
+            float *x = audio(lens[i]);
+            char what[64];
+            snprintf(what, sizeof what, "gigaam %zu samples", lens[i]);
+            run(a, m, x, lens[i], what);
+            free(x);
+        }
+        pk_asr_free(a);
+        return;
+    }
+    {
+        pk_model_caps caps;
+        pk_model_caps_get(m, &caps);
+        pk_ask ok_lang = { .language = "ru" };
+        pk_ask bad_lang = { .language = "zz" };
+        pk_ask ctx = { .context = "hello" };
+        pk_ask clean = { .style = PK_STYLE_CLEAN };
+        char err[256] = "";
+        float *y = audio(16000);
+        pk_heard got;
+        g_cases++;
+        if (pk_asr_check(m, &ok_lang, err, sizeof err) != 0
+            || pk_asr_check(m, &bad_lang, err, sizeof err) != -1 || !err[0]
+            || pk_asr_check(m, &ctx, err, sizeof err) != -1 || !err[0]
+            || pk_asr_check(m, &clean, err, sizeof err) != -1 || !err[0]
+            || pk_asr_run(a, y, 16000, &bad_lang, &got) != -1
+            || pk_asr_run(a, y, 16000, &ok_lang, &got) < 0
+            || caps.task != PK_TASK_ASR || !caps.streams || !caps.takes_language || caps.takes_context
+            || !caps.fast_mode || !caps.word_times || caps.styles != (1u << PK_STYLE_VERBATIM)
+            || strcmp(caps.family, "gigaam-rnnt") || strlen(caps.id) != 64)
+            FAIL("what a GigaAM model's transcriber takes and refuses");
+        free(y);
+    }
+
+    static const size_t lens[] = { 0, 1, 319, 320, 321, 480, 640, 960, 1280, 1600, 4000, 16000, 16640, 48000 };
+    float *x = audio(35 * 16000);
+    for (size_t i = 0; i < sizeof lens / sizeof lens[0]; i++) {
+        char what[64];
+        snprintf(what, sizeof what, "gigaam %zu samples", lens[i]);
+        run(a, m, x, lens[i], what);
+    }
+
+    /* NaN and Inf samples are heard as 0; huge finite samples run safely */
+    {
+        const size_t n = 2 * 16000;
+        float *y = malloc(n * sizeof *y), *z = malloc(n * sizeof *z);
+        memcpy(y, x, n * sizeof *y);
+        memcpy(z, x, n * sizeof *z);
+        for (size_t i = 0; i < n; i += 97) {
+            y[i] = i % 3 == 0 ? NAN : i % 3 == 1 ? INFINITY : -INFINITY;
+            z[i] = 0;
+        }
+        pk_heard h1, h2;
+        const long n1 = pk_asr_run(a, z, n, NULL, &h1);
+        int32_t *ids1 = malloc(((size_t)(n1 > 0 ? n1 : 1)) * sizeof *ids1);
+        for (long i = 0; i < n1; i++)
+            ids1[i] = h1.toks[i].id;
+        const long n2 = pk_asr_run(a, y, n, NULL, &h2);
+        g_cases++;
+        int same = n1 >= 0 && n1 == n2;
+        for (long i = 0; same && i < n1; i++)
+            same = ids1[i] == h2.toks[i].id;
+        if (!same)
+            FAIL("gigaam: NaN/Inf samples not heard as 0");
+        free(ids1);
+        for (size_t i = 0; i < n; i += 7)
+            y[i] = i % 2 ? 1e30f : -3e38f;
+        run(a, m, y, n, "gigaam samples of 1e30");
+        free(y);
+        free(z);
+    }
+
+    /* chunked recording on 3 threads vs 1 thread, default and --fast, auto and --language ru */
+    for (int fast = 0; fast < 2; fast++) {
+        pk_asr *a1 = pk_asr_new(m, 1);
+        pk_asr_set_fast_mode(a, fast);
+        pk_asr_set_fast_mode(a1, fast);
+        pk_transcribe_opts o;
+        pk_transcribe_defaults(m, &o);
+        o.max_chunk_s = 10;
+        if (fast)
+            o.ask.language = "ru";
+        const pk_audio X = pk_audio_floats(x, 35 * 16000);
+        gigaam_kept *k3 = calloc(1, sizeof *k3), *k1 = calloc(1, sizeof *k1);
+        g_cases++;
+        if (pk_asr_transcribe(a, &X, &o, gigaam_keep, k3)
+            || pk_asr_transcribe(a1, &X, &o, gigaam_keep, k1))
+            FAIL("gigaam: pk_asr_transcribe failed (fast=%d)", fast);
+        g_cases++;
+        if (k3->n != k1->n || k3->chunks != k1->chunks || k3->chunks < 2
+            || memcmp(k3->ids, k1->ids, k1->n * sizeof k1->ids[0])
+            || memcmp(k3->times, k1->times, k1->n * sizeof k1->times[0]))
+            FAIL("gigaam (fast=%d): 3 threads and 1 differ (%zu vs %zu tokens)", fast, k3->n, k1->n);
+        free(k3);
+        free(k1);
+        pk_asr_free(a1);
+    }
+    pk_asr_set_fast_mode(a, 0);
+    free(x);
+    pk_asr_free(a);
+}
+
 static void flip_cases(void) {
     size_t n;
     unsigned char *f = fresh(&n);
@@ -2779,6 +3058,8 @@ static void flip_cases(void) {
                 ran++;
                 if (g_cohere)
                     cohere_engine_cases(m, 0);
+                else if (g_gigaam)
+                    gigaam_engine_cases(m, 0);
                 else if (g_embed)
                     embed_engine_cases(m, 0);
                 else if (g_diar)
@@ -2833,6 +3114,7 @@ int main(int argc, char **argv) {
     g_diar = !strcmp(g_m.arch, "sortformer");
     g_embed = !strcmp(g_m.arch, "redimnet2");
     g_cohere = !strcmp(g_m.arch, "cohere-asr");
+    g_gigaam = !strcmp(g_m.arch, "gigaam-rnnt");
     if (g_m.nt + 2 > MAXT || g_m.np + 2 > MAXP) {
         printf("pkfcheck: %s is bigger than this test's tables\n", argv[1]);
         return 2;
@@ -2852,6 +3134,8 @@ int main(int argc, char **argv) {
     corrupt = g_cases - at, at = g_cases;
     if (g_cohere) {
         cohere_meaning_cases();
+    } else if (g_gigaam) {
+        gigaam_meaning_cases();
     } else if (g_embed) {
         embed_meaning_cases();
     } else if (g_diar) {
@@ -2872,6 +3156,8 @@ int main(int argc, char **argv) {
     if (m) {
         if (g_cohere)
             cohere_engine_cases(m, 1);
+        else if (g_gigaam)
+            gigaam_engine_cases(m, 1);
         else if (g_embed)
             embed_engine_cases(m, 1);
         else if (g_diar)
