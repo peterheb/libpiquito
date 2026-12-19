@@ -1142,9 +1142,12 @@ static int make_cohere_graph(pk_qnn *e, const pk_model *m, char *err, size_t err
  *    with the mask over its sum, [1][T] [T][D]: the sum of a 27 s
  *    recording's frames reaches 8,929 (tools/ane/CLIMB.md, 2026-12-19),
  *    where fp16's steps are 8, and the weights here sum to 1.
- * Every sigmoid is y / (1 + exp(-x)), as the Neural Engine's is: the HTP's
- * own (PIQUITO_QNN_SIGMOID=native) is measured beside it in
- * tools/qnn/CLIMB.md. */
+ * Every sigmoid is y / (1 + exp(-x)), as the Neural Engine's is, with the
+ * -1 in the matrix that makes x: the HTP's own sigmoid is off by a bias
+ * that the feed-forwards' 3,840 to 4,096 hidden units add up, as Core ML's
+ * is (tools/qnn/CLIMB.md, 2026-12-19). PIQUITO_QNN_SIGMOID=native and
+ * =tanh (sigmoid(x) = (1 + tanh(x / 2)) / 2, the halves in the matrices
+ * around it) build the others, for measuring. */
 
 typedef struct {
     val m40, m80;                /* the frames' masks, [T2][1] and [T3][1] */
@@ -1154,7 +1157,7 @@ typedef struct {
     val cond;                    /* [1][N] */
     uint32_t film_off[64];       /* each layer's gamma's place in cond, or UINT32_MAX */
     uint32_t fusion_off;         /* the fusion bias's */
-    int exp_form;                /* sigmoids as y / (1 + exp(-x)) */
+    int form;                    /* GA_EXP, GA_NATIVE or GA_TANH (ga_form) */
 } ga_common;
 
 /* SwishR and SwishL (core/gigaam.c): u sigmoid(u) - a x + b, u = alpha x - beta */
@@ -1172,12 +1175,25 @@ static ga_swish ga_fold(const float k[4]) {
     return (ga_swish){ (float)alpha, (float)beta, (float)(a / alpha), (float)(bb - a * beta / alpha) };
 }
 
-/* the sigmoid form PIQUITO_QNN_SIGMOID asks for: 1 (exp, the default) or
- * 0 (native, the HTP's own) */
-static int ga_exp_form(void) {
+/* How the graph computes a sigmoid (PIQUITO_QNN_SIGMOID): y / (1 + exp(-x))
+ * (exp, the default); the HTP's own (native); or (1 + tanh(x / 2)) / 2
+ * (tanh). Each takes its input from the matrix before it scaled by
+ * ga_pre's factor, so that the -1 or the half costs no op of its own. */
+enum { GA_EXP, GA_NATIVE, GA_TANH };
+
+static int ga_form(void) {
     const char *s = getenv("PIQUITO_QNN_SIGMOID");
-    return !(s && !strcmp(s, "native"));
+    return !s || !*s || !strcmp(s, "exp") ? GA_EXP : !strcmp(s, "native") ? GA_NATIVE : !strcmp(s, "tanh") ? GA_TANH : -1;
 }
+
+static const char *ga_form_name(int f) { return f == GA_NATIVE ? " native" : f == GA_TANH ? " tanh" : ""; }
+
+/* what a gate's or a swish's input is made times: -x for exp, x/2 for tanh */
+static float ga_pre(const ga_common *c) { return c->form == GA_EXP ? -1.0f : c->form == GA_TANH ? 0.5f : 1.0f; }
+
+/* what ga_gate's output is of y sigmoid(g): twice it for tanh, which the
+ * matrix after it takes back */
+static float ga_gate_out(const ga_common *c) { return c->form == GA_TANH ? 2.0f : 1.0f; }
 
 /* a constant of one float */
 static val num(build *b, float v) {
@@ -1200,31 +1216,49 @@ static val expo(build *b, val x) {
     return y;
 }
 
-/* 1 + exp(-x) */
-static val ga_denom(build *b, val x) {
-    val m1 = num(b, -1.0f);
-    val e = expo(b, mul(b, x, m1));
+static val tanh_op(build *b, val x) {
+    val y = native(b, x.rank, x.d);
+    node(b, QNN_OP_TANH, &x, 1, &y, NULL, 0);
+    return y;
+}
+
+/* 1 + exp(t) */
+static val ga_denom(build *b, val t) {
+    val e = expo(b, t);
     val one = num(b, 1.0f);
     return add(b, e, one);
 }
 
-/* y sigmoid(g) */
-static val ga_gate(build *b, const ga_common *c, val y, val g) {
-    if (c->exp_form)
-        return divide(b, y, ga_denom(b, g));
-    return mul(b, y, sigmoid(b, g));
+/* y sigmoid(g) times ga_gate_out, p being g times ga_pre: y / (1 + exp(p)),
+ * y sigmoid(p), or y + y tanh(p) */
+static val ga_gate(build *b, const ga_common *c, val y, val p) {
+    if (c->form == GA_EXP)
+        return divide(b, y, ga_denom(b, p));
+    if (c->form == GA_TANH) {
+        val yt = mul(b, y, tanh_op(b, p));
+        return add(b, y, yt);
+    }
+    return mul(b, y, sigmoid(b, p));
 }
 
-/* u (sigmoid(u) - c1): the folded swish less its constant */
-static val ga_swish_u(build *b, const ga_common *c, val u, float c1) {
-    if (c->exp_form) {
-        val s = divide(b, u, ga_denom(b, u));
+/* u (sigmoid(u) - c1), the folded swish less its constant, p being u times
+ * ga_pre: with t = -u, c1 t - t / (1 + exp(t)); with h = u / 2,
+ * h (1 - 2 c1 + tanh(h)); or u (sigmoid(u) - c1) */
+static val ga_swish_u(build *b, const ga_common *c, val p, float c1) {
+    if (c->form == GA_EXP) {
+        val q = divide(b, p, ga_denom(b, p));
         val k = num(b, c1);
-        return sub(b, s, mul(b, u, k));
+        val ct = mul(b, p, k);
+        return sub(b, ct, q);
     }
-    val sg = sigmoid(b, u);
+    if (c->form == GA_TANH) {
+        val th = tanh_op(b, p);
+        val k = num(b, 1.0f - 2.0f * c1);
+        return mul(b, p, add(b, th, k));
+    }
+    val sg = sigmoid(b, p);
     val k = num(b, c1);
-    return mul(b, u, sub(b, sg, k));
+    return mul(b, p, sub(b, sg, k));
 }
 
 /* x times one float */
@@ -1353,7 +1387,8 @@ static float panel_at(const float *w, uint32_t cols, uint32_t r, uint32_t k) {
 /* A frontend convolution, 3x3 over [1][time][frequency][Cin] to Co
  * channels: taps w (panels, or for Cin 1 rows [Co][9]) at (3 dt + df) Cin
  * + ic, as core/gigaam.c's im2col takes them, and bias wb, both times k
- * and the bias less kb (the swish's alpha and beta folded in) */
+ * and the bias less kb (the swish's alpha and beta, and ga_pre, folded
+ * in) */
 static val ga_conv3(build *b, val x, const float *w, const float *wb, uint32_t Cin, uint32_t Co, float k, float kb,
                     uint32_t s, uint32_t t0, uint32_t t1, uint32_t f0, uint32_t f1) {
     const uint32_t K = 9 * Cin;
@@ -1384,18 +1419,19 @@ static val ga_frontend(build *b, const pk_model *m, const ga_common *c, val mel,
     const pk_gigaamw *w = m->ga;
     const ga_swish R = ga_fold(GA_SWISH_R), L = ga_fold(GA_SWISH_L);
     const uint32_t C1 = w->fe_c1, C2 = w->fe_c2, C3 = w->fe_c3, D = m->d_model;
+    const float pk = ga_pre(c);
     b->block = "fe";
-    val x = ga_conv3(b, mel, w->fe_c1_w, w->fe_c1_b, 1, C1, R.alpha, R.beta, 1, 2, 0, 1, 1);
+    val x = ga_conv3(b, mel, w->fe_c1_w, w->fe_c1_b, 1, C1, R.alpha * pk, R.beta * pk, 1, 2, 0, 1, 1);
     x = ga_swish_u(b, c, x, R.c1);
     val c0 = num(b, R.c0);
     x = add(b, x, c0);
     x = mul(b, x, m0);
-    x = ga_conv3(b, x, w->fe_c2_w, w->fe_c2_b, C1, C2, R.alpha, R.beta, 2, 1, 1, 0, 0);
+    x = ga_conv3(b, x, w->fe_c2_w, w->fe_c2_b, C1, C2, R.alpha * pk, R.beta * pk, 2, 1, 1, 0, 0);
     x = ga_swish_u(b, c, x, R.c1);
     c0 = num(b, R.c0);
     x = add(b, x, c0);
     x = mul(b, x, m1);
-    x = ga_conv3(b, x, w->fe_c3_w, w->fe_c3_b, C2, C3, R.alpha, R.beta, 2, 1, 1, 0, 0);
+    x = ga_conv3(b, x, w->fe_c3_w, w->fe_c3_b, C2, C3, R.alpha * pk, R.beta * pk, 2, 1, 1, 0, 0);
     x = ga_swish_u(b, c, x, R.c1);
     c0 = num(b, R.c0);
     x = add(b, x, c0);
@@ -1416,8 +1452,8 @@ static val ga_frontend(build *b, const pk_model *m, const ga_common *c, val mel,
     float *b1m = floats(b, 3 * (size_t)C3);
     if (b1 && b1m)
         for (uint32_t i = 0; i < 3 * C3; i++)
-            b1m[i] = b1[i] - L.beta;
-    y = ga_fc(b, y, &w->fe_pw1, NULL, 0, 3 * C3, NULL, L.alpha, b1m);
+            b1m[i] = (b1[i] - L.beta) * pk;
+    y = ga_fc(b, y, &w->fe_pw1, NULL, 0, 3 * C3, NULL, L.alpha * pk, b1m);
     y = ga_swish_u(b, c, y, L.c1);
     const float *b2 = ga_bias(b, w->fe_pw2_b, 0, C3, 1.0f, L.c0, ga_rowsums(b, &w->fe_pw2));
     y = ga_fc(b, y, &w->fe_pw2, NULL, 0, C3, NULL, 1.0f, b2);
@@ -1435,11 +1471,12 @@ static val ga_ff(build *b, const ga_common *c, val x, const pk_mat *up, const fl
                  const float *dn_b) {
     const ga_swish R = ga_fold(GA_SWISH_R);
     const uint32_t F = up->q.rows, Ds = dn->q.rows;
+    const float pk = ga_pre(c);
     float *bu = floats(b, F);
     if (bu)
         for (uint32_t i = 0; i < F; i++)
-            bu[i] = up_b[i] * R.alpha - R.beta;
-    val u = ga_fc(b, x, up, NULL, 0, F, NULL, R.alpha, bu);
+            bu[i] = (up_b[i] * R.alpha - R.beta) * pk;
+    val u = ga_fc(b, x, up, NULL, 0, F, NULL, R.alpha * pk, bu);
     val h = ga_swish_u(b, c, u, R.c1);
     const float *bd = ga_bias(b, dn_b, 0, Ds, 1.0f, R.c0, ga_rowsums(b, dn));
     return add(b, x, ga_fc(b, h, dn, NULL, 0, Ds, NULL, 1.0f, bd));
@@ -1495,9 +1532,13 @@ static val ga_layer(build *b, const pk_model *m, const ga_common *c, uint32_t s,
         }
     val Q = ga_fc(b, n, &L->att_qk, order, 0, Ds, NULL, qs, bq);
     val Kt = ga_fc(b, n, &L->att_qk, order + Ds, 0, Ds, NULL, 1.0f, bk);
+    /* the gates' inputs times ga_pre; their outputs ga_gate_out times
+     * what they gate, which att.o and the swish after the convolution
+     * take back */
+    const float pk = ga_pre(c), go_k = 1.0f / ga_gate_out(c);
     val v = ga_fc(b, x, &L->att_vg, NULL, 0, Ds, NULL, 1.0f, L->att_vg_b);
-    val gi = ga_fc(b, x, &L->att_vg, NULL, Ds, Ds, NULL, 1.0f, L->att_vg_b + Ds);
-    val go = ga_fc(b, x, &L->att_vg, NULL, 2 * Ds, Ds, NULL, 1.0f, L->att_vg_b + 2 * Ds);
+    val gi = ga_fc(b, x, &L->att_vg, NULL, Ds, Ds, NULL, pk, ga_bias(b, L->att_vg_b, Ds, Ds, pk, 0, NULL));
+    val go = ga_fc(b, x, &L->att_vg, NULL, 2 * Ds, Ds, NULL, pk, ga_bias(b, L->att_vg_b, 2 * Ds, Ds, pk, 0, NULL));
     v = ga_gate(b, c, v, gi);
     val Qh = heads(b, Q, H);
     Qh = co_rope_full(b, Qh, rc, rs);
@@ -1509,13 +1550,13 @@ static val ga_layer(build *b, const pk_model *m, const ga_common *c, uint32_t s,
     val p = softmax(b, sc);
     val o = unheads(b, matmul(b, p, Vh, 0));
     o = ga_gate(b, c, o, go);
-    x = add(b, x, ga_fc(b, o, &L->att_o, NULL, 0, Ds, NULL, 1.0f, L->att_o_b));
+    x = add(b, x, ga_fc(b, o, &L->att_o, NULL, 0, Ds, NULL, go_k * go_k, L->att_o_b));
 
     /* the convolution module: the valid frames' mean, a depthwise
      * convolution over them, the gate, SwishR */
     b->block = "conv";
     val xc = ga_fc(b, x, &L->conv_in, NULL, 0, Ds, NULL, 1.0f, L->conv_in_b);
-    val gc = ga_fc(b, x, &L->conv_in, NULL, Ds, Ds, NULL, 1.0f, L->conv_in_b + Ds);
+    val gc = ga_fc(b, x, &L->conv_in, NULL, Ds, Ds, NULL, pk, ga_bias(b, L->conv_in_b, Ds, Ds, pk, 0, NULL));
     xc = mul(b, xc, mask);
     val mean = matmul(b, mw, xc, 0);                     /* [1][Ds] */
     val wm = constant(b, 1, &Ds, L->conv_wm);
@@ -1532,8 +1573,9 @@ static val ga_layer(build *b, const pk_model *m, const ga_common *c, uint32_t s,
     val y = reshape(b, conv_pad(b, x4, filt, dwb, 1, 0, 0, K / 2, K / 2, 1), 2, d2);
     y = add(b, y, mean);
     y = ga_gate(b, c, y, gc);
-    y = ga_scale(b, y, R.alpha);
-    val beta = num(b, R.beta);
+    /* SwishR's u = alpha y - beta, times ga_pre */
+    y = ga_scale(b, y, R.alpha * go_k * pk);
+    val beta = num(b, R.beta * pk);
     y = sub(b, y, beta);
     y = ga_swish_u(b, c, y, R.c1);
     const float *bo = ga_bias(b, L->conv_out_b, 0, Ds, 1.0f, R.c0, ga_rowsums(b, &L->conv_out));
@@ -1647,7 +1689,7 @@ static int make_gigaam_graph(pk_qnn *e, const pk_model *m, char *err, size_t err
     build b = { e, NULL, 0, 0, 0, "in", 0, NULL };
     ga_common c;
     memset(&c, 0, sizeof c);
-    c.exp_form = ga_exp_form();
+    c.form = ga_form();
     /* the language's vectors' places in cond: gigaam.c's fill_cond order */
     uint32_t at = 0;
     for (uint32_t g = 0; g < 64; g++)
@@ -1794,7 +1836,7 @@ static void cache_key(const pk_qnn *e, const pk_model *m, char *key, size_t n) {
     const char *src = pk_model_meta(m, "source_sha256"), *conv = pk_model_meta(m, "converter");
     /* GigaAM's graph with the HTP's own sigmoid (PIQUITO_QNN_SIGMOID,
      * for measuring) is another graph */
-    const char *sig = e->is_gigaam && !ga_exp_form() ? " native" : "";
+    const char *sig = e->is_gigaam ? ga_form_name(ga_form()) : "";
     if (src && conv) {
         snprintf(key, n, "%s %s %u %u%s", src, conv, e->T0, e->layers, sig);
         return;
@@ -2527,6 +2569,11 @@ pk_qnn *pk_qnn_open(const pk_model *m, uint32_t frames, const char *cache, char 
             pk_qnn_free(e);
             return NULL;
         }
+    }
+    if (m->ga && ga_form() < 0) {
+        snprintf(err, errlen, "PIQUITO_QNN_SIGMOID is exp, native or tanh");
+        pk_qnn_free(e);
+        return NULL;
     }
     if (m->ga && !e->n_cond) {
         snprintf(err, errlen, "the QNN graph is made for GigaAM's language input, which this model has none of");
