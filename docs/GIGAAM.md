@@ -506,6 +506,56 @@ On `long300`, every GB10 and Arc Pro B50 run above emitted the exact same
 throughput over `B = 1` on GB10 CUDA (`532.5x` -> `716.5x RT`) and +28% on
 Arc Pro B50 Vulkan (`144.8x` -> `184.9x RT`).
 
+### On an iPhone 16e (2026-12-19)
+
+These runs used the iOS app's debug bench (`-bench KEY FILE`,
+`ios/App/Bench.swift`) on an iPhone 16e (A18, 8 GB, iOS 27.2.1, `neon-sme`).
+The app was a scratch build of the app's `main` (a2987f8) with this branch
+vendored (3728f64). GigaAM was added to that build's catalog with two
+editions: a CPU edition, and a Core ML edition that is the whole `.pkf` plus
+`gigaam-f3072.mlmodelc`, because `bind_gigaam` takes no slim file. Two small
+scratch changes to the bench went with it: a `-cpu` switch that runs the
+whole `.pkf` on the CPU when an encoder is also in place, and peak memory
+read from `task_info` over the launch. Each run was one launch, with 30-45 s
+between runs and the phone on USB. Real-time factor is from the file's
+opening to the transcript, as in AliceBench's iOS rows; each cell gives the
+three runs. Parakeet Ultra ran beside it on the same build, its catalog
+editions as shipped:
+
+| Model, edition                |      `test.wav` (60 s) |      Alice ch. 1 (640.5 s) | Peak footprint / resident: `test.wav`, ch. 1 |
+| ----------------------------- | ---------------------: | -------------------------: | -------------------------------------------: |
+| GigaAM, CPU                   |    47.4x, 47.1x, 47.3x |        39.8x, 38.2x, 37.4x |                 176 / 996 MB, 251 / 1,074 MB |
+| **GigaAM, Neural Engine**     | 107.9x, 110.9x, 111.2x | **145.5x, 146.4x, 145.6x** |               1,028 / 148 MB, 1,144 / 264 MB |
+| Parakeet Ultra, CPU           |    88.0x, 87.6x, 87.3x |        82.8x, 81.2x, 80.7x |                    82 / 757 MB, 159 / 835 MB |
+| Parakeet Ultra, Neural Engine |         255.8x, 258.7x |     356.7x, 359.5x, 357.9x |                   777 / 140 MB, 890 / 253 MB |
+
+- **GigaAM against Ultra.** GigaAM runs at 0.54 of Ultra's speed on the CPU
+  (`test.wav`) and at 0.41 of it on the Neural Engine (the chapter). From the
+  chapter's first CPU run to its third, GigaAM slowed by 6% and Ultra by 2.5%.
+- **Loading.** The Neural Engine edition's first load took 15.5 s, while
+  Core ML compiled the encoder for the device; later loads took 0.5 s. Ultra's
+  first load in the same new build took 21.1 s, and the transcription that
+  followed it ran at 144.8x, a figure left out of the table.
+- **Transcripts.** The CPU gives the Mac CPU's transcript
+  (`piquito-c --cpu`) on both recordings, line for line and word for word: 7
+  lines and 116 words on `test.wav`, 112 lines and 2,178 words on the chapter.
+  The three runs of each recording give the same bytes. The Neural Engine
+  gives the same bytes on every run and the CPU's words on `test.wav`. On the
+  chapter it is 3 word edits in 2,178 from the CPU, in two places (`2` ->
+  `two`, `Why? There's` -> `Why, there's`). The M4 Pro's Neural Engine is 6
+  word edits from the CPU on the same chapter: those two places and
+  `hand in hand` -> `hand-in-hand`. So the A18's Neural Engine and the M4
+  Pro's do not give the same bytes as each other. Ultra's CPU transcript
+  equals the Mac's on both recordings too.
+- **Memory.** Footprint is the figure iOS limits an app by. Resident also
+  counts the clean pages of the mapped `.pkf`. On the Neural Engine, Core ML's
+  copy of the encoder counts toward footprint, which is 1.0-1.1 GB for GigaAM
+  and 0.8-0.9 GB for Ultra. The whole `.pkf` that GigaAM's Core ML edition
+  loads stays mostly unread: 148-264 MB resident, because its CPU encoder
+  weights are never touched. Its cost is on disk: the 792 MB file sits beside
+  the 773 MB encoder (a 701 MB download as `.mlmodelc.aar`), where Ultra's
+  slim file is 35 MB.
+
 ### Why GigaAM does NOT need continuous-batching decoding (and how accelerators fit)
 
 The stage table makes the architectural contrast with Cohere Transcribe 2 and
@@ -578,10 +628,13 @@ rather than Cohere's continuous-batching decoder:
 3. **NPU encoders**: Apple's Neural Engine is done (`make ANE=1`,
    `piquito-c --encoder gigaam-f3072.mlmodelc`, built by
    `tools/ane/gigaam_encoder.py`, measured by `tools/ane/gigaam_anecheck.py`;
-   item 3 above). Left: Qualcomm QNN (`npu/qnn.c`), a run on an iPhone, a
-   `coreml` edition in `models.json`, and a slim GigaAM `.pkf`, which
-   `core/model.c`'s `bind_gigaam` does not take yet (CUDA `gpu/cu_gigaam.c`
-   and Vulkan `gpu/vk_gigaam.c` are complete).
+   item 3 above). It also runs in the iOS app on an iPhone 16e, at 146x on a
+   10.7-minute chapter against the CPU's 38x ("On an iPhone 16e"). Still
+   left: Qualcomm QNN (`npu/qnn.c`); a `coreml` edition in `models.json`; and
+   a slim GigaAM `.pkf`, which `core/model.c`'s `bind_gigaam` does not take
+   yet. Without the slim file, the Neural Engine's edition also needs the
+   whole 792 MB `.pkf`, of which it reads 148-264 MB. (CUDA
+   `gpu/cu_gigaam.c` and Vulkan `gpu/vk_gigaam.c` are complete.)
 4. **Catalog (`models.json`, `core/editions.h`)**: With GigaAM among the
    catalog models, `ed_best` on the everyday rates of an internal set of
    everyday recordings (2026-12-19) recommends it for the 11 CIS languages it
