@@ -261,10 +261,9 @@ typedef struct {
  * GPU (44.1x on a Surface Pro 8's Iris Xe), and 1 on a computer's CPU
  * (18.5x on the same Surface), a small computer's (5.3x on a Pi 5) and a
  * phone's (8.3x on the S24). GigaAM has 3 on Core ML (146x on an iPhone
- * 16e), 2 on a GPU, and 1 on a computer's CPU (17.9x, estimated for the
- * Surface from its speed against Ultra's on an i9-12900HK; an i9-10850K
- * runs it at 22.6x), a small computer's (8.5x estimated) and a phone's
- * (13.8x on the S24); it has no QNN edition yet. On a small computer nano
+ * 16e), 2 on a GPU (51.5x on the Surface's Iris Xe), and 1 on a computer's
+ * CPU (12.2x on the same Surface), a small computer's (8.5x estimated) and
+ * a phone's (13.8x on the S24); it has no QNN edition yet. On a small computer nano
  * has 2 (21.7x on a Pi 5) and every other model 1. An NPU edition below
  * its fast_memory counts 1: the 2B's Core ML edition asks 7 GiB, the 8 GB
  * iPhones and iPads, whose oldest chips are the M1 and the A17 Pro; on the

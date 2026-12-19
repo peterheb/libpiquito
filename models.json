@@ -1411,13 +1411,14 @@
           "from": "Alice chapter 1, the app, docs/GIGAAM.md, 2026-12-19"
         },
         "gpu": {
-          "x": 25.9,
-          "on": "an i9-12900HK, on its CPU: the GPU check declines its Iris Xe for GigaAM",
-          "from": "test.wav, docs/GIGAAM.md, 2026-12-18"
+          "x": 51.5,
+          "on": "a Surface Pro 8 (Iris Xe, Vulkan)",
+          "from": "Alice chapter 1, piquito-c bench, the middle of three runs, docs/GIGAAM.md, 2026-12-19"
         },
         "cpu-computer": {
-          "x": 17.9,
-          "estimated": "Parakeet Ultra's 51.8x on a Surface Pro 8 times 0.345, GigaAM's speed against Ultra's on an i9-12900HK's CPU (25.9x on test.wav, docs/GIGAAM.md; Ultra 75.0x on AliceBench 1.0.0), until the Surface is measured; an i9-10850K runs it at 22.6x"
+          "x": 12.2,
+          "on": "a Surface Pro 8 (i7-1185G7, 8 logical CPUs)",
+          "from": "Alice chapter 1, piquito-c bench, the middle of three runs, docs/GIGAAM.md, 2026-12-19"
         },
         "cpu-small": {
           "x": 8.5,

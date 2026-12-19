@@ -648,7 +648,11 @@ encoder (frontend, Stacks 0–2, language FiLM, and LateFusion) while keeping th
     `Хонсю`).
   - `tests/gpucheck` auto-adopts GB10 CUDA and Arc Pro B50 Vulkan (`5,643 vs
 761 GMAC/s`, `7.4x`) while rejecting integrated Iris Xe in `auto` mode
-    (runs cleanly when forced with `--gpu`). All three machines pass 3/3
+    (runs cleanly when forced with `--gpu`). That run predates main's Iris
+    Xe adoption (7341670, 2026-12-16), which reached this branch with the
+    merge of 2026-12-19 (3728f64): since then `auto` runs GigaAM on an Iris
+    Xe with Vulkan 1.4 and 1 GB of UMA, as it runs Parakeet and Cohere
+    ("On a Surface Pro 8", below). All three machines pass 3/3
     byte-identical `--json` stability runs and `tests/lostcheck` (4 synthetic
     device losses -> 3 reopens -> fallback to Vulkan or CPU).
 - **After merging `main` (2026-12-19, branch `gigaam-1.1`, DGX Spark GB10)**:
@@ -689,6 +693,39 @@ On `long300`, every GB10 and Arc Pro B50 run above emitted the exact same
 2,243 tokens as CPU. Batching (`B <= 4` + overlapped CPU decoding) adds +35%
 throughput over `B = 1` on GB10 CUDA (`532.5x` -> `716.5x RT`) and +28% on
 Arc Pro B50 Vulkan (`144.8x` -> `184.9x RT`).
+
+The Iris Xe rows are the i9-12900HK's, from before the merge of main on
+2026-12-19: on 2026-12-18 this branch did not yet have main's Iris Xe
+adoption, so `auto` kept GigaAM on its CPU (25.9x). Its CPU figure is not
+a GPU's, and the catalog's GPU figure is the Surface Pro 8's below.
+
+### On a Surface Pro 8 (2026-12-19)
+
+The class floor of a computer's CPU and of a GPU in models.json's `speed`
+is a Surface Pro 8 (i7-1185G7, 4 cores and 8 threads, Iris Xe 96 EU,
+Windows 11, Intel driver 32.0.101.7085, Vulkan 1.4.323), on mains power
+in the Balanced plan, with nothing else running. `piquito-c` was built on
+it (MSYS2 UCRT64, gcc 16.2.0, `avx512-vnni`, 4 threads) from feat/ranking
+97e1f93 with gigaam-1.1's Windows allocator (1ed4c5a). Each figure is
+`piquito-c bench` (best of 5) run three times, the middle one in bold;
+`auto` put both models on the Iris Xe (`tier2-q8 (dot4x8, exact)`,
+"verified unified GPU").
+
+| Model and path     | `test.wav` (60.0 s)      | Alice chapter 1 (640.5 s) |
+| ------------------ | ------------------------ | ------------------------- |
+| GigaAM, `--cpu`    | 12.2, **12.7**, 13.3x    | 12.1, **12.2**, 12.4x     |
+| GigaAM, auto (GPU) | 55.5, **55.5**, 55.8x    | 51.4, **51.5**, 51.5x     |
+| Ultra, `--cpu`     | 59.2, **63.6**, 65.4x    | 52.7, **53.0**, 56.8x     |
+| Ultra, auto (GPU)  | 103.1, **103.4**, 103.6x | 98.3, **98.4**, 98.5x     |
+
+The catalog takes chapter 1's, as GigaAM's Core ML figure does: 12.2x on
+the CPU (1 bolt) and 51.5x on the GPU (2 bolts). Ultra's chapter 1 here,
+53.0x and 98.4x, is within 3% and 7% of its catalog figures from the
+whole book (51.8x and 91.8x, AliceBench 1.0.0 and 1.0.1). Against Ultra,
+GigaAM runs at 0.23 of its speed on this CPU, where the 12900HK's gave
+0.345, so the estimate the catalog held before, 17.9x, was 47% high;
+neither figure moves a recommendation, as both are 1 bolt. GigaAM's
+`--cpu --json` on `test.wav` here is the M4 Pro's, byte for byte.
 
 ### On an iPhone 16e (2026-12-19)
 
@@ -903,10 +940,9 @@ rather than Cohere's continuous-batching decoder:
    recommends it for the 11 CIS languages it alone covers, on every
    device, and for `ru` (3.58%; Ultra 5.83%, 4 units) and `ro` (4.42%;
    Ultra 9.18%, 3 units) where it runs well: Core ML (146x on the 16e) and
-   a GPU. Elsewhere those get Ultra: a computer's CPU, where the class's
-   floor, a Surface Pro 8, is estimated at 17.9x for GigaAM from its speed
-   against Ultra's on an i9-12900HK (an i9-10850K runs it at 22.6x, and the
-   Surface is still to be measured); phones that run it on their CPU (13.8x
+   a GPU (51.5x on a Surface Pro 8's Iris Xe, below). Elsewhere those get
+   Ultra: a computer's CPU, where the class's floor, the same Surface, runs
+   it at 12.2x (an i9-10850K at 22.6x); phones that run it on their CPU (13.8x
    on the S24, below), where their QNN runs Ultra at 146x, which a QNN
    edition of GigaAM would change; and small computers, where neither runs
    well and Ultra is the faster. In Portuguese it has 4 units to nano's 3

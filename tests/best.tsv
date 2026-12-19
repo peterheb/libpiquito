@@ -14,10 +14,10 @@
 # QNN, a GPU: 2 bolts), elsewhere nano for them (2 or 3 bolts), or for
 # Portuguese GigaAM where it runs well and the 2B does not (a 6 GB iPhone's
 # Core ML). GigaAM for Russian and Romanian where it runs well (Core ML, a
-# GPU), Parakeet Ultra elsewhere: on a computer's CPU, where GigaAM is
-# estimated at 17.9x; on QNN and a phone's CPU; and on a small computer,
-# where neither runs well and Ultra is the faster (15.8x on a Pi 5 to
-# GigaAM's 8.5x estimated). The 7c, eight Arm cores and no NPU QNN runs on,
+# GPU), Parakeet Ultra elsewhere: on a computer's CPU, where GigaAM runs
+# at 12.2x on a Surface Pro 8; on QNN and a phone's CPU; and on a small
+# computer, where neither runs well and Ultra is the faster (15.8x on a
+# Pi 5 to GigaAM's 8.5x estimated). The 7c, eight Arm cores and no NPU QNN runs on,
 # is a small computer. For Kazakh and the other CIS languages GigaAM alone.
 # Ultra for the European languages only Parakeet lists, v3's size and
 # later released. Hindi: no model lists it. Both test suites read this

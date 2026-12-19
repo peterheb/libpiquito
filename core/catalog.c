@@ -693,7 +693,7 @@ const ed_model ed_catalog[] = {
         .withheld = withheld3,
         .everyday = everyday3,
         .n_everyday = 20,
-        .speed = { 146.4, 0, 25.9, 17.9, 8.5, 13.8 },
+        .speed = { 146.4, 0, 51.5, 12.2, 8.5, 13.8 },
     },
     {
         .name = "parakeet-tdt-0.6b-v2",

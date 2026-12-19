@@ -7,11 +7,11 @@
 # models.json (2026-12-19): Core ML gives nano, Ultra and GigaAM 3 and the
 # 2B 2, the 2B 1 where an iPhone reports under its 7 GiB; QNN gives the 2B
 # 2 and the rest 3, and GigaAM, which has no QNN edition yet, its CPU's: 1
-# on a phone (13.8x) and on snappy, a computer (17.9x estimated); a GPU
-# gives the 2B and GigaAM 2 (GigaAM's slowest is an Iris Xe its GPU check
-# declines, on the CPU); a computer's CPU of 8 logical CPUs or more, or not
-# known, gives the 2B 1 (a Surface Pro 8, 18.5x) and GigaAM 1 (17.9x
-# estimated from Ultra's); a small one, a Pi 5's figures, gives nano 2
+# on a phone (13.8x) and on snappy, a computer (12.2x); a GPU gives the 2B
+# and GigaAM 2 (a Surface Pro 8's Iris Xe, 44.1x and 51.5x); a computer's
+# CPU of 8 logical CPUs or more, or not known, gives the 2B 1 (the same
+# Surface, 18.5x) and GigaAM 1 (12.2x); a small one, a Pi 5's figures,
+# gives nano 2
 # (21.7x) and the rest 1, and so does an Arm computer that is not a Mac,
 # with no GPU and no NPU QNN runs on (the 7c, an Arm server); a phone's
 # CPU gives nano and the Parakeets 2. Both test suites read this file.
