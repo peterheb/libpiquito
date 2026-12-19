@@ -449,6 +449,7 @@ benches: $(BENCHES)
 # that a board without make, Android over adb, runs the same ones, and
 # tests/check-c.ps1 runs them on Windows without MSYS2.
 check-c: piquito-c $(TESTS) examples/transcribe
+	@sh tests/envcheck.sh
 	@MODEL=$(MODEL) sh tests/check-c.sh
 
 # The half that needs Python and NeMo's checkpoints to compare with: the
