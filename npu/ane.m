@@ -9,7 +9,13 @@
  * and the mask, and the last gives "enc" [1][d_model][1][T/8]. A function
  * of several lengths takes the attention's position tables for the length
  * as well, "pe", "turn_cos" and "turn_sin" [1][1][d_model][T/8], made here
- * once a length as encoder.py's turn_tables makes them. */
+ * once a length as encoder.py's turn_tables makes them.
+ *
+ * GigaAM's (tools/ane/gigaam_encoder.py) is the same shape but for two
+ * things: its frames are T/4 (40 ms), and each function takes the
+ * language's conditioning as well, "cond" [1][N][1][1], which the caller
+ * gives each call (pk_ane_encode_cond) and a slot's call copies into an
+ * input of its own. */
 #import <CoreML/CoreML.h>
 
 #include <math.h>
@@ -31,6 +37,7 @@ typedef struct {
     void *name;                      /* NSString; CFBridgingRetain'd, as are the rest */
     void *model;                     /* MLModel, NULL until a length of it is first needed */
     int tables;                      /* takes the position tables */
+    int cond;                        /* takes the conditioning */
 } ane_fn;
 
 typedef struct {
@@ -38,11 +45,14 @@ typedef struct {
     uint8_t fn[PK_ANE_MAX_PARTS];    /* each part's function, 1 + its index in pk_ane's; 0 none */
     int loaded;
     void *mel[PK_ANE_SLOTS], *mask[PK_ANE_SLOTS];  /* the first part's inputs, a slot's each */
+    void *cond[PK_ANE_SLOTS];        /* the conditioning, a slot's each, where a function takes it */
     void *pe, *cos, *sin;            /* the position tables, where its functions take them */
 } ane_len;
 
 struct pk_ane {
     uint32_t n_mels, d, n, nfn;
+    uint32_t halvings;               /* the encoder's frames: the features' halved this often */
+    uint32_t ncond;                  /* the conditioning's length, 0 where none is taken */
     uint32_t last;                   /* the length run last, 1 + its index in len; 0 none */
     float *freq;                     /* [d/2], the position encoding's frequencies */
     void *url;                       /* NSURL */
@@ -127,10 +137,11 @@ API_AVAILABLE(macos(15.0), ios(18.0)) static int len_tables(pk_ane *a, ane_len *
 API_AVAILABLE(macos(15.0), ios(18.0)) static int len_load(pk_ane *a, ane_len *l, char *err, size_t errlen) {
     @autoreleasepool {
         NSError *e = nil;
-        int tables = 0;
+        int tables = 0, cond = 0;
         for (uint32_t k = 0; k < l->nparts; k++) {
             ane_fn *f = &a->fn[l->fn[k] - 1];
             tables |= f->tables;
+            cond |= f->cond;
             if (f->model)
                 continue;
             MLModelConfiguration *c = [MLModelConfiguration new];
@@ -156,6 +167,14 @@ API_AVAILABLE(macos(15.0), ios(18.0)) static int len_load(pk_ane *a, ane_len *l,
             }
             l->mel[k] = (void *)CFBridgingRetain(mel);
             l->mask[k] = (void *)CFBridgingRetain(mask);
+            if (cond) {
+                MLMultiArray *cv = array16(@[ @1, @(a->ncond), @1, @1 ], &e);
+                if (!cv) {
+                    say(err, errlen, @"out of memory", e);
+                    return -1;
+                }
+                l->cond[k] = (void *)CFBridgingRetain(cv);
+            }
         }
         if (tables && len_tables(a, l, &e)) {
             say(err, errlen, @"out of memory", e);
@@ -215,6 +234,9 @@ API_AVAILABLE(macos(15.0), ios(18.0)) static pk_ane *open_model(const char *path
         pthread_mutex_init(&a->load, NULL);
         a->n_mels = n_mels;
         a->d = d_model;
+        /* Parakeet's and Cohere's subsampling halves the frames three
+         * times, to 80 ms; GigaAM's frontend twice, to 40 ms */
+        a->halvings = m->ga ? 2 : 3;
         a->url = (void *)CFBridgingRetain(url);
         if (m->pos_freq) {
             a->freq = malloc(d_model / 2 * sizeof *a->freq);
@@ -274,6 +296,19 @@ API_AVAILABLE(macos(15.0), ios(18.0)) static pk_ane *open_model(const char *path
                 return NULL;
             }
             a->fn[a->nfn].tables = in[@"pe"] != nil;
+            /* the conditioning: one length for every function that takes it */
+            NSArray<NSNumber *> *cs = in[@"cond"].multiArrayConstraint.shape;
+            if (cs) {
+                const uint32_t nc = cs.count == 4 ? cs[1].unsignedIntValue : 0;
+                if (!nc || (a->ncond && a->ncond != nc)) {
+                    say(err, errlen, [NSString stringWithFormat:@"function %@ of the Core ML model takes a conditioning "
+                                                                @"of another shape", name], nil);
+                    pk_ane_free(a);
+                    return NULL;
+                }
+                a->ncond = nc;
+                a->fn[a->nfn].cond = 1;
+            }
             a->fn[a->nfn++].name = (void *)CFBridgingRetain(name);
             NSDictionary<NSString *, MLFeatureDescription *> *outd = desc.outputDescriptionsByName;
             if (outd[@"hc"])
@@ -358,8 +393,8 @@ static int copy_out(MLMultiArray *arr, uint32_t Te, uint32_t D, float *dst) {
  * why in err if given. Calls in different slots run at once: Core ML's
  * predictions on one MLModel may, each with inputs and outputs of its own. */
 API_AVAILABLE(macos(15.0), ios(18.0)) static uint32_t len_run(pk_ane *a, ane_len *l, int k_slot, const float *feat,
-                                                               uint32_t T0, float *x, float *hc, float *hb,
-                                                               char *err, size_t errlen) {
+                                                               uint32_t T0, const float *cond, float *x, float *hc,
+                                                               float *hb, char *err, size_t errlen) {
     pthread_mutex_lock(&a->load);
     const int bad = !l->loaded && len_load(a, l, err, errlen);
     pthread_mutex_unlock(&a->load);
@@ -370,7 +405,7 @@ API_AVAILABLE(macos(15.0), ios(18.0)) static uint32_t len_run(pk_ane *a, ane_len
     a->last = (uint32_t)(l - a->len) + 1;
     const uint32_t T = l->frames, M = a->n_mels, D = a->d;
     uint32_t Te = T0;
-    for (int i = 0; i < 3; i++)
+    for (uint32_t i = 0; i < a->halvings; i++)
         Te = (Te + 1) / 2;
     @autoreleasepool {
         MLMultiArray *mel = (__bridge MLMultiArray *)l->mel[k_slot], *mask = (__bridge MLMultiArray *)l->mask[k_slot];
@@ -390,8 +425,18 @@ API_AVAILABLE(macos(15.0), ios(18.0)) static uint32_t len_run(pk_ane *a, ane_len
             for (uint32_t t = 0; t < T; t++)
                 p[t * st] = t < T0 ? (_Float16)1 : (_Float16)0;
         }];
+        MLMultiArray *cv = l->cond[k_slot] ? (__bridge MLMultiArray *)l->cond[k_slot] : nil;
+        if (cv)
+            [cv getMutableBytesWithHandler:^(void *bytes, NSInteger size, NSArray<NSNumber *> *strides) {
+                (void)size;
+                _Float16 *p = bytes;
+                const size_t sc = strides[1].unsignedLongValue;
+                for (uint32_t i = 0; i < a->ncond; i++)
+                    p[i * sc] = cond ? (_Float16)cond[i] : (_Float16)0;
+            }];
         NSError *e = nil;
         MLFeatureValue *maskv = [MLFeatureValue featureValueWithMultiArray:mask];
+        MLFeatureValue *condv = cv ? [MLFeatureValue featureValueWithMultiArray:cv] : nil;
         NSDictionary *tables = l->pe ? @{
             @"pe": [MLFeatureValue featureValueWithMultiArray:(__bridge MLMultiArray *)l->pe],
             @"turn_cos": [MLFeatureValue featureValueWithMultiArray:(__bridge MLMultiArray *)l->cos],
@@ -403,6 +448,11 @@ API_AVAILABLE(macos(15.0), ios(18.0)) static uint32_t len_run(pk_ane *a, ane_len
             if (a->fn[l->fn[k] - 1].tables) {
                 NSMutableDictionary *all = [in mutableCopy];
                 [all addEntriesFromDictionary:tables];
+                in = all;
+            }
+            if (a->fn[l->fn[k] - 1].cond) {
+                NSMutableDictionary *all = [in mutableCopy];
+                all[@"cond"] = condv;
                 in = all;
             }
             MLDictionaryFeatureProvider *p = [[MLDictionaryFeatureProvider alloc] initWithDictionary:in error:&e];
@@ -453,13 +503,13 @@ int pk_ane_warm(pk_ane *a, char *err, size_t errlen) {
      * run the encoder is known here rather than at the first recording */
     const uint32_t T = pk_ane_frames(a);
     float *feat = calloc((size_t)T * a->n_mels, sizeof *feat);
-    float *x = malloc((size_t)(T + 7) / 8 * a->d * sizeof *x);
+    float *x = malloc((((size_t)T >> a->halvings) + 1) * a->d * sizeof *x);
     int rc = feat && x ? 0 : -1;
     if (rc)
         say(err, errlen, @"out of memory", nil);
     if (@available(macOS 15.0, iOS 18.0, *))    /* always: a pk_ane is open_model's */
         for (uint32_t i = 0; i < a->n && rc == 0; i++)
-            if (!len_run(a, &a->len[i], PK_ANE_SLOTS - 1, feat, a->len[i].frames, x, NULL, NULL, err, errlen))
+            if (!len_run(a, &a->len[i], PK_ANE_SLOTS - 1, feat, a->len[i].frames, NULL, x, NULL, NULL, err, errlen))
                 rc = -1;
     free(feat);
     free(x);
@@ -482,6 +532,8 @@ void pk_ane_free(pk_ane *a) {
                 CFBridgingRelease(l->mel[k]);
             if (l->mask[k])
                 CFBridgingRelease(l->mask[k]);
+            if (l->cond[k])
+                CFBridgingRelease(l->cond[k]);
         }
         if (l->pe) {
             CFBridgingRelease(l->pe);
@@ -506,8 +558,9 @@ uint32_t pk_ane_encode_in(pk_ane *a, int slot, const float *feat, uint32_t T0, f
     return pk_ane_encode_taps(a, slot, feat, T0, x, NULL, NULL);
 }
 
-uint32_t pk_ane_encode_taps(pk_ane *a, int slot, const float *feat, uint32_t T0, float *x,
-                            float *hc, float *hb) {
+/* pk_ane_encode_taps and pk_ane_encode_cond: either's call */
+static uint32_t encode(pk_ane *a, int slot, const float *feat, uint32_t T0, const float *cond, float *x,
+                       float *hc, float *hb) {
     /* the shortest length that holds T0; but the one run last while it
      * holds T0 too and is less than 1536 frames longer: running a length
      * after another costs the Neural Engine about 40 ms more, where 1536
@@ -525,6 +578,18 @@ uint32_t pk_ane_encode_taps(pk_ane *a, int slot, const float *feat, uint32_t T0,
     if (!l || !T0)
         return 0;
     if (@available(macOS 15.0, iOS 18.0, *))    /* always: a pk_ane is open_model's */
-        return len_run(a, l, slot, feat, T0, x, hc, hb, NULL, 0);
+        return len_run(a, l, slot, feat, T0, cond, x, hc, hb, NULL, 0);
     return 0;
+}
+
+uint32_t pk_ane_encode_taps(pk_ane *a, int slot, const float *feat, uint32_t T0, float *x,
+                            float *hc, float *hb) {
+    return encode(a, slot, feat, T0, NULL, x, hc, hb);
+}
+
+uint32_t pk_ane_cond_len(const pk_ane *a) { return a->ncond; }
+
+uint32_t pk_ane_encode_cond(pk_ane *a, int slot, const float *feat, uint32_t T0, const float *cond,
+                            float *x) {
+    return encode(a, slot, feat, T0, cond, x, NULL, NULL);
 }

@@ -13,6 +13,9 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef PK_ANE
+#include "ane.h"
+#endif
 
 #define GA_ATT_BLOCK 16
 #define GA_TUNE_AT   2
@@ -189,6 +192,15 @@ struct pk_gigaam {
     size_t aq_cap, ad_cap;
     pk_packed packed;
 
+#ifdef PK_ANE
+    /* the encoder on the Neural Engine (pk_gigaam_set_ane), its language
+     * input, and its frames out */
+    struct pk_ane *ane;
+    float *cond;         /* [pk_gigaam_cond_len] */
+    float *ane_x;        /* [T2][D] */
+    size_t ane_x_cap;
+#endif
+
     /* decoder buffers */
     float *fproj;        /* [T_orig][J] */
     size_t fproj_cap;
@@ -218,6 +230,41 @@ int pk_gigaam_lang_slot(const pk_model *m, const char *lang) {
     }
     return -1;
 }
+
+uint32_t pk_gigaam_cond_len(const pk_model *m) {
+    const pk_gigaamw *w = m->ga;
+    if (!w || !w->n_langs || !w->lang_embed)
+        return 0;
+    uint32_t n = 0;
+    for (uint32_t s = 0; s < w->n_stacks; s++)
+        for (uint32_t l = 0; l < w->stacks[s].layers; l++)
+            if (w->layers[w->stacks[s].layer0 + l].film_w)
+                n += 2 * w->stacks[s].dim;
+    return n + w->fusion_hidden;
+}
+
+#ifdef PK_ANE
+/* The Neural Engine's language input: each FiLM layer's gamma and beta in
+ * layer order, then the fusion's bias, the language's columns folded in -
+ * the vectors update_lang_vectors computed, in the order
+ * tools/ane/gigaam_encoder.py's cond_layout gives the program */
+static void fill_cond(pk_gigaam *g) {
+    const pk_gigaamw *w = g->w;
+    if (!g->cond)
+        return;
+    float *c = g->cond;
+    for (uint32_t s = 0; s < w->n_stacks; s++)
+        for (uint32_t l = 0; l < w->stacks[s].layers; l++) {
+            const uint32_t gi = w->stacks[s].layer0 + l, n = 2 * w->stacks[s].dim;
+            if (!w->layers[gi].film_w)
+                continue;
+            memcpy(c, g->film_gb + (size_t)gi * 2 * g->max_dim, n * sizeof *c);
+            c += n;
+        }
+    if (w->fusion_hidden)
+        memcpy(c, g->fusion_b0, w->fusion_hidden * sizeof *c);
+}
+#endif
 
 static void update_lang_vectors(pk_gigaam *g) {
     const pk_gigaamw *w = g->w;
@@ -251,6 +298,9 @@ static void update_lang_vectors(pk_gigaam *g) {
             g->fusion_b0[r] = acc + w->fusion_b0[r];
         }
     }
+#ifdef PK_ANE
+    fill_cond(g);
+#endif
 }
 
 int pk_gigaam_set_language(pk_gigaam *g, const char *lang) {
@@ -265,6 +315,22 @@ int pk_gigaam_set_language(pk_gigaam *g, const char *lang) {
     }
     return 0;
 }
+
+#ifdef PK_ANE
+int pk_gigaam_set_ane(pk_gigaam *g, struct pk_ane *e) {
+    const uint32_t n = pk_gigaam_cond_len(g->m);
+    float *cond = NULL;
+    if (e && (pk_ane_cond_len(e) != n || (n && !(cond = malloc(n * sizeof *cond)))))
+        return -1;
+    free(g->cond);
+    g->cond = cond;
+    g->ane = e;
+    fill_cond(g);
+    return 0;
+}
+
+const float *pk_gigaam_cond(const pk_gigaam *g) { return g->ane ? g->cond : NULL; }
+#endif
 
 pk_gigaam *pk_gigaam_new(const pk_model *m, int threads) {
     if (!m || !m->ga)
@@ -332,6 +398,10 @@ void pk_gigaam_free(pk_gigaam *g) {
     }
     free(g->film_gb);
     ga_free(g->fusion_b0);
+#ifdef PK_ANE
+    free(g->cond);
+    ga_free(g->ane_x);
+#endif
     ga_free(g->feat);
     ga_free(g->f1);
     ga_free(g->f2);
@@ -1196,15 +1266,47 @@ static int ga_proj_enc(pk_gigaam *g, const float *enc, uint32_t T) {
     return 0;
 }
 
+/* feat's encoder frames in *enc: the Neural Engine's where it was given
+ * one that takes T0 frames, else, or where its call fails, the CPU's, as
+ * core/encoder.c falls back for Parakeet */
+static long ga_encode_feat(pk_gigaam *g, const float *feat, uint32_t T0, const float **enc) {
+#ifdef PK_ANE
+    if (g->ane && T0 <= pk_ane_frames(g->ane)) {
+        const uint32_t T2 = pk_gigaam_enc_frames(T0);
+        if (ga_grow((void **)&g->ane_x, &g->ane_x_cap, (size_t)T2 * g->m->d_model * sizeof(float)))
+            return -1;
+        const double t0 = pk_os_now();
+        const uint32_t Te = pk_ane_encode_cond(g->ane, PK_ANE_SLOTS - 1, feat, T0, g->cond, g->ane_x);
+        g->times.npu += pk_os_now() - t0;
+        if (Te) {
+            *enc = g->ane_x;
+            return (long)Te;
+        }
+    }
+#endif
+    const long T2 = pk_gigaam_encode_cpu(g, feat, T0, NULL);
+    *enc = g->x;                     /* where the encode left it: it grows g->x */
+    return T2;
+}
+
+long pk_gigaam_encode(pk_gigaam *g, const float *feat, uint32_t T0, float *x_out) {
+    const float *enc;
+    const long T2 = ga_encode_feat(g, feat, T0, &enc);
+    if (T2 > 0)
+        memcpy(x_out, enc, (size_t)T2 * g->m->d_model * sizeof(float));
+    return T2;
+}
+
 static int ga_encode_and_proj(pk_gigaam *g, const float *x, size_t n, uint32_t *out_T) {
     *out_T = 0;
     const long T0 = pk_gigaam_mel(g, x, n, NULL);
     if (T0 <= 0)
         return (int)T0;
-    const long T2 = pk_gigaam_encode_cpu(g, g->feat, (uint32_t)T0, NULL);
+    const float *enc;
+    const long T2 = ga_encode_feat(g, g->feat, (uint32_t)T0, &enc);
     if (T2 <= 0)
         return (int)T2;
-    if (ga_proj_enc(g, g->x, (uint32_t)T2))
+    if (ga_proj_enc(g, enc, (uint32_t)T2))
         return -1;
     *out_T = (uint32_t)T2;
     return 0;

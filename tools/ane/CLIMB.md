@@ -1008,3 +1008,173 @@ core/piquito.h, its archive libpiquito.a, its converter
 tools/piquito-tools, and every environment variable's prefix `PIQUITO_`
 (PKTITO_ANE_INFLIGHT is PIQUITO_ANE_INFLIGHT, and PKTITO_ANE_LOG
 likewise). The records above keep the names they were written under.
+
+# 2026-12-19 - GigaAM Multilingual v2
+
+## The machine and the tools
+
+|            |                                                                                                                                          |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| machine    | Mac mini, M4 Pro (8 P + 4 E, Neural Engine of 16 cores, 48 GB), macOS 27.0.1, in use while measuring (load averages before each row)     |
+| toolchain  | coremltools 9.0, Python 3.12, coremlcompiler 3610.2.3, Apple clang 21.0.0; iOS 18's opset, fp16 activations, the .pkf's own int8 weights |
+| model      | gigaam-multilingual-v2.pkf (int8, 791.9 MB) and its float32 file                                                                         |
+| converter  | tools/ane/gigaam_encoder.py: one function a stack, f3072p0 to f3072p2, 3072 feature frames (30.72 s)                                     |
+| per call   | a function's prediction alone through coremltools on random features, best of 5 after one untimed (a scratch harness)                    |
+| whole runs | `./piquito-c bench` (best of 5) on tests/data/test.wav (60 s, 3 chunks) and on long300 (12 LibriSpeech recordings, 2,734.9 s)            |
+| accuracy   | tools/ane/gigaam_anecheck.py through tests/gacheck --encoder, over the 1,400 recordings in 21 languages of docs/GIGAAM.md's quantization |
+
+## The program
+
+Three functions, one a stack, run one after the other: the frontend and
+stack 0 (7 layers, D 1024, 40 ms frames), stack 1 (12 layers, D 1280,
+80 ms, with its frame pairs' down and up projections), and stack 2 (6
+layers) with the output norm and the late fusion. Each takes the
+features' mask and hands the next the outer stream [1][1024][1][768].
+npu/ane.m runs GigaAM's as it runs Parakeet's and Cohere's, but for two
+things: its frames are the features' halved twice, not three times, and a
+function that takes an input "cond" is given it on each call.
+
+The language is that input, "cond" [1][15872][1][1]: the six FiLM layers'
+gamma and beta and the fusion's bias, the language's columns folded in -
+the vectors core/gigaam.c computes in float32 when a language is set,
+rounded once to fp16. One program serves `auto` and the 21 tags, and the
+CPU's vectors are the ones the program uses. Two others were possible and
+not built: a program a language (22 programs, each its own compile cache,
+below) and the 128-wide embedding as the input with the FiLM and fusion
+products in the program (fp16 products of a vector the CPU computes once
+for nothing). The FiLM is written x + x gamma + beta, not x (1 + gamma) +
+beta: gamma is at most 0.44 in magnitude and near 0.01 on average, and
+1 + gamma in fp16 has a step of 2^-10, a tenth of a typical gamma.
+
+The rewrites that are exact, and the padding (a chunk padded to 3072
+frames and masked: the frontend's first two convolutions, the outer stream
+before stack 1, the convolution module's input, and -10000 on the padded
+keys' scores), are in gigaam_encoder.py's docstring. One that is not
+obvious: the convolution module's mean over the valid frames is
+reduce_mean over all of them times T / (the mask's sum), because the sum
+itself reaches 8,929 in float64 on a 27 s recording, where fp16's step is 8.
+
+In float32 on the CPU (--f32) against the float64 reference with the same
+dequantized weights: 1.95e-6 relative on a 27 s LibriSpeech recording
+(2961-960-0000, 2,717 feature frames), largest difference 3.6e-5, and
+1.9e-6 on 505 frames of a Kazakh one with language slot 3, an odd length
+that tests every mask. Built one stack at a time (MLComputePlan plans a
+multifunction model's default function alone), placement.py puts every op
+of each on the Neural Engine. Compiled: 737 MB (.mlmodelc), in 22 s at
+2.2 GB peak.
+
+## The sigmoids (exp form everywhere, kept)
+
+The first build took Parakeet's split (2026-10-31): y / (1 + exp(-x)) in
+the gates, the convolution module and the frontend, Core ML's sigmoid in
+the feed-forwards (--act mix). Over the 1,400 it changed 90 transcripts
+against the CPU's, and on short recordings it was far from float64: on
+cv-tk's tk-read-0058 (2.7 s, 68 encoder frames) 17.2%, against 2.8% on the
+27 s one. Each stack alone on the reference's input was 0.99%, 2.6% and
+2.6%; chained, 0.99%, 3.7% and 17.2%. Stack 2 did not amplify noise of
+the size stack 1 left (2.59% with random noise of that size, 2.58%
+without), nor the padding (the reference's frames with the program's
+padding: 2.58%), but stack 1's own error, 59% of it the same in every
+frame: a bias. With the exp form in the feed-forwards as well (--act exp)
+it was 0.90% on that recording and 0.29% on the 27 s one, for 128 ms a
+30.72 s chunk where mix took 123:
+
+| program | tk-read-0058 (2.7 s) vs float64 | 2961-960-0000 (27 s) vs float64 | ms a 30.72 s chunk |
+| ------- | ------------------------------- | ------------------------------- | ------------------ |
+| mix     | 17.2%, cosine min 0.873         | 2.78%, cosine min 0.971         | 123                |
+| exp     | 0.90%, cosine min 0.9993        | 0.29%, cosine min 0.9998        | 128                |
+
+The CPU's int8 path is 2.5% from float64 on tk-read-0058: the exp program
+is nearer float64 than the CPU is, its int8 weights being the CPU's and its
+activations fp16, not int8.
+
+The functions' times, mix (best of 5, load averages 2.4 to 3.8): f3072p0
+47.0 ms, f3072p1 37.1, f3072p2 39.3; 123 ms a chunk, the encoder alone
+250x real time on full chunks.
+
+## Stack 1's up projection as a transposed convolution (rejected)
+
+Written as conv_transpose of kernel 2 and stride 2 over time, Core ML put
+it on the CPU, and the add after it with it. A 1x1 convolution to the
+pairs' 2 x 1024 channels and a reshape and transpose to the frames runs on
+the Neural Engine, in the same time (f3072p1 36.7 and 37.0 ms).
+
+## The distance from the CPU, and from float32 (1,400 recordings)
+
+gigaam_anecheck.py over the 1,400 (14,504 s; three are longer than
+30.72 s and ran on the CPU on both sides), against the CPU's int8 run:
+
+| program | changed | WER (CPU 4.83%) | WER against the CPU's | dlogp (t)        | flips           | encoder, mean / worst |
+| ------- | ------- | --------------- | --------------------- | ---------------- | --------------- | --------------------- |
+| mix     | 90      | 4.87%           | 0.21%                 | -0.00225 (-11.0) | 2,448 / 457,555 | 4.25% / 18.6%         |
+| exp     | 41      | 4.85%           | 0.08%                 | -0.00053 (-9.0)  | 1,030 / 457,555 | 2.13% / 9.27%         |
+
+And against float32 (4.86%), as tools/gigaam_quantcheck.py measures the
+.pkf's int8 (its row here is docs/GIGAAM.md's, to its digits):
+
+|                         | WER   | WER against float32's | changed | dlogp (t)       | flips           |
+| ----------------------- | ----- | --------------------- | ------- | --------------- | --------------- |
+| int8, the CPU           | 4.83% | 0.15%                 | 68      | -0.00165 (-9.4) | 2,116 / 457,588 |
+| int8, the Neural Engine | 4.85% | 0.17%                 | 73      | -0.00115 (-7.0) | 1,851 / 457,588 |
+
+The exp program is as far from float32 as the CPU's int8 is, nearer it by
+dlogp, and part of its distance from the CPU is the CPU's own, its int8
+activations: on tk-read-0058 (above) the CPU is 2.5% from float64, the
+Neural Engine 0.90%. Of its 41 changed transcripts, 22 differ in
+punctuation or case alone; of the other 19, 4 are nearer the references,
+10 farther and 5 level, 5 errors more in 25,441 words. Every set is
+within 0.24 points of the CPU's WER (cv-ba 7.86% to 7.62%, fleurs-tg_tj
+9.25% to 9.41%), and dlogp lies between -0.00009 (de) and -0.00165 (fr).
+
+## Stability
+
+Each program's two runs over the 1,400 gave the same tokens on every
+recording, mix and exp alike. Calls in flight (below) give
+`piquito-c --json` on test.wav byte for byte as one call at a time does.
+
+## Whole runs (exp, two calls in flight)
+
+`./piquito-c bench`, best of 5, load averages 1.9 to 2.0 before each set
+(the board in use; the 15-minute average was 7 from other work):
+
+| recording                          | CPU              | Neural Engine, one call at a time | two calls in flight |
+| ---------------------------------- | ---------------- | --------------------------------- | ------------------- |
+| test.wav (60 s, 3 chunks)          | 0.453 s (132.4x) | 0.421 s (142.4x)                  | 0.385 s (155.7x)    |
+| long300 (12 recordings, 2,734.9 s) | 20.81 s (131.4x) | 15.16 s (180.4x)                  | 13.12 s (208.5x)    |
+
+mix, measured before at load averages 2.1 to 2.5: test.wav 0.371 s
+(161.6x), long300 12.61 s (216.9x), the CPU 21.24 s (128.7x).
+
+Two calls in flight are 13% faster than one on long300 (chunk i's search
+on the CPU while chunk i + 1's encoder runs; core/asr.c, ga_ane_chunks),
+and three no faster than two on test.wav (0.373 s and 0.371 for mix), so
+PIQUITO_ANE_INFLIGHT's default of 2 stays GigaAM's. The Neural Engine is
+what the run waits on: test.wav's three chunks are 3 x 128 ms, its last
+of 3.2 s costing a whole chunk's call.
+
+The CPU is the faster on short recordings alone. The 1,400 (10.4 s on
+average, one call each through tests/gacheck) took the Neural Engine
+177.2 s, 126.8 ms a call, and the CPU's encoder 145.4 s on 12 threads: on
+this M4 Pro, a recording shorter than about 25 s is encoded sooner by SME2
+than by a call padded to 30.72 s. A second length (1,024 frames, say)
+would take short recordings and last chunks; it is not built, being
+another compiled program and another compile cache (below).
+
+## The compile cache
+
+The first run of a program that loads the encoder compiles it for the
+Neural Engine: piquito-c's first test.wav took 12.2 s, the next 0.61 s,
+and the internal disk lost 0.73 GB across that first run, to Core ML's
+cache in /Library/Caches/com.apple.aned (not readable here). It is one
+cache a program that loads it: piquito-c, tests/gacheck and Python's
+coremltools each have their own. Python's runs of the float32 build on
+the CPU (--f32) also leave e5rt bundles in
+~/Library/Caches/python/com.apple.e5rt.e5bundlecache, 1.6 GB a part;
+CFFIXED_USER_HOME set to a folder on another disk puts those there, as
+the later checks here did.
+
+## Not done
+
+QNN; a device run (an iPhone's app given the .mlmodelc, iOS 18, its first
+load timed as above); a coreml edition in models.json; a slim GigaAM .pkf,
+which core/model.c's bind_gigaam does not take yet; and the second length.

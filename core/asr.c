@@ -303,6 +303,17 @@ int pk_asr_use_ane(pk_asr *a, const char *path, char *err, size_t errlen) {
     pk_ane *e = NULL;
     if (path && !(e = pk_ane_open(path, a->m, err, errlen)))
         return -1;
+    /* GigaAM's takes the language as an input of its own, which has to be
+     * the length the model's FiLM layers and fusion give */
+    if (a->ga && pk_gigaam_set_ane(a->ga, e)) {
+        if (err && errlen && pk_ane_cond_len(e) != pk_gigaam_cond_len(a->m))
+            snprintf(err, errlen, "the Core ML model's language input is %u long, this model's %u",
+                     pk_ane_cond_len(e), pk_gigaam_cond_len(a->m));
+        else if (err && errlen)
+            snprintf(err, errlen, "out of memory");
+        pk_ane_free(e);
+        return -1;
+    }
     pk_ane_free(a->ane);
     a->ane = e;
     if (a->co)
@@ -951,6 +962,8 @@ static void search_aside(void *arg) {
 #ifdef PK_ANE
 static int ane_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t most, int depth,
                       pk_each_fn each, void *arg);
+static int ga_ane_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t most, int depth,
+                         pk_each_fn each, void *arg);
 
 /* The Neural Engine's calls a run keeps in flight: two. AliceBench v2,
  * one process, best of three (2 of 2 on the M4 Pro), x real time:
@@ -959,7 +972,9 @@ static int ane_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t 
  * the transcript the same at each (tools/ane/CLIMB.md, 2026-11-02). Two
  * keep both of the Ultra's busy, a chunk every 31 ms; one Neural Engine
  * gains 5% from the CPU's side of a call hidden behind the other's.
- * PIQUITO_ANE_INFLIGHT (1 to 4, 1 the one-at-a-time path) is for measuring
+ * GigaAM's (ga_ane_chunks), whose search the second call hides, on the
+ * M4 Pro over long300: 1 180x, 2 209x; test.wav 2 and 3 the same
+ * (tools/ane/CLIMB.md, 2026-12-19). PIQUITO_ANE_INFLIGHT (1 to 4, 1 the one-at-a-time path) is for measuring
  * a chip again. */
 static int ane_depth(void) {
     return pk_env_int("PIQUITO_ANE_INFLIGHT", 2);
@@ -1505,7 +1520,8 @@ int pk_run_chunks_with(pk_asr *a, const pk_audio *x, const pk_seg *c, size_t n,
     const chunk_list l = { c, n, NULL };
 #ifdef PK_ANE
     if (a->ane && n > 1 && ane_depth() > 1)
-        return ane_chunks(a, x, &l, most, ane_depth(), each, arg);
+        return a->ga ? ga_ane_chunks(a, x, &l, most, ane_depth(), each, arg)
+                     : ane_chunks(a, x, &l, most, ane_depth(), each, arg);
 #endif
     const int has_gpu = !a->ane && !a->qnn && pk_asr_ensure_gpu(a);
     const int gbatch = has_gpu ? gpu_batch_max(a) : 1;
@@ -1542,7 +1558,8 @@ int pk_run_source_with(pk_asr *a, const pk_audio *x, const pk_chunk_src *src, si
     const chunk_list l = { NULL, 0, src };
 #ifdef PK_ANE
     if (a->ane && ane_depth() > 1)
-        return ane_chunks(a, x, &l, most, ane_depth(), each, arg);
+        return a->ga ? ga_ane_chunks(a, x, &l, most, ane_depth(), each, arg)
+                     : ane_chunks(a, x, &l, most, ane_depth(), each, arg);
 #endif
     const int has_accel = a->ane || a->qnn || pk_asr_ensure_gpu(a);
     return run_chunks(a, x, &l, most, longest, has_accel ? 1 : a->lanes, each, arg);
@@ -1684,6 +1701,104 @@ static int ane_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t 
     }
     /* the calls still out, which hold their slots' buffers, waited for */
     for (size_t j = i + 1; j < sent; j++)
+        dispatch_semaphore_wait(call[j % (size_t)depth].done, DISPATCH_TIME_FOREVER);
+    for (int k = 0; k < depth; k++)
+        dispatch_release(call[k].done);
+    pk_os_rethrottle(was);
+    return rc;
+}
+
+/* GigaAM's chunk call: its language input with it, and the CPU's encoder
+ * where Core ML fails it (cpu), as pk_gigaam_run falls back */
+static void ga_call_run(void *arg) {
+    ane_call *k = arg;
+    const uint32_t Te = pk_ane_encode_cond(k->a->ane, k->slot, k->a->ane_feat[k->slot], k->T0,
+                                           pk_gigaam_cond(k->a->ga), k->a->ane_x[k->slot]);
+    k->Te = (long)Te;
+    k->cpu = !Te;
+    dispatch_semaphore_signal(k->done);
+}
+
+/* chunk c's features into its slot on this thread, and its call sent off;
+ * Te -1 where its samples cannot be read, cpu where it is longer than the
+ * Core ML model takes */
+static void ga_ane_send(pk_asr *a, const pk_audio *x, const pk_seg *c, ane_call *k) {
+    const size_t n = (size_t)(c->end - c->start);
+    k->T0 = (uint32_t)pk_gigaam_mel_frames(a->m, n);
+    k->cpu = k->T0 > pk_ane_frames(a->ane);
+    k->Te = 0;
+    if (k->T0 && (n > a->pcm_cap || pk_audio_read(x, c->start, a->pcm, n)
+                  || pk_gigaam_mel(a->ga, a->pcm, n, a->ane_feat[k->slot]) != (long)k->T0))
+        k->Te = -1;
+    if (k->T0 == 0 || k->Te < 0 || k->cpu) {
+        dispatch_semaphore_signal(k->done);
+        return;
+    }
+    dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), k, ga_call_run);
+}
+
+/* chunk k's call waited for, and its tokens searched on this thread: their
+ * count, -1 if not */
+static long ga_ane_take(pk_asr *a, ane_call *k, const pk_ftok **toks) {
+    dispatch_semaphore_wait(k->done, DISPATCH_TIME_FOREVER);
+    *toks = NULL;
+    if (k->Te < 0 || k->T0 == 0)
+        return k->Te;
+    long Te = k->Te;
+    if (k->cpu)
+        Te = pk_gigaam_encode_cpu(a->ga, a->ane_feat[k->slot], k->T0, a->ane_x[k->slot]);
+    if (Te <= 0)
+        return Te;
+    PROF(PK_P_DEC, Te = pk_gigaam_decode_enc(a->ga, a->ane_x[k->slot], (uint32_t)Te, toks));
+    return Te;
+}
+
+/* GigaAM's chunks with depth of the Neural Engine's calls in flight, as
+ * ane_chunks has Parakeet's: chunk i's tokens searched on this thread
+ * while chunk i + 1's encoder runs, then chunk i + depth's features made
+ * and its call sent into the slot chunk i left. The chunks are taken in
+ * order, so the tokens are pk_gigaam_run's one at a time. */
+static int ga_ane_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t most, int depth,
+                         pk_each_fn each, void *arg) {
+    const pk_model *m = a->m;
+    if (a->ane_cap < most) {
+        for (int k = 0; k < 4; k++) {
+            free(a->ane_feat[k]);
+            free(a->ane_x[k]);
+            a->ane_feat[k] = a->ane_x[k] = NULL;
+        }
+        a->ane_cap = most;
+    }
+    const size_t Tc = pk_gigaam_enc_frames((uint32_t)a->ane_cap);
+    for (int k = 0; k < depth; k++) {
+        if (!a->ane_feat[k])
+            a->ane_feat[k] = malloc(a->ane_cap * m->n_mels * sizeof(float));
+        if (!a->ane_x[k])
+            a->ane_x[k] = malloc(Tc * m->d_model * sizeof(float));
+        if (!a->ane_feat[k] || !a->ane_x[k])
+            return -1;
+    }
+    ane_call call[4];
+    for (int k = 0; k < depth; k++)
+        call[k] = (ane_call){ a, k, 0, 0, 0, dispatch_semaphore_create(0) };
+    pk_os_throttle was = pk_os_unthrottle();
+    pk_seg c;
+    size_t sent = 0, i = 0;
+    int more = 1;
+    while (more == 1 && sent < (size_t)depth)
+        if ((more = chunk_get(l, sent, a->pool, &c)) == 1)
+            ga_ane_send(a, x, &c, &call[sent++ % (size_t)depth]);
+    int rc = more < 0 ? -1 : 0;
+    for (; i < sent && rc == 0; i++) {
+        const pk_ftok *toks;
+        const long nt = ga_ane_take(a, &call[i % (size_t)depth], &toks);
+        /* chunk i's slot is free: chunk i + depth's call goes out */
+        if (nt >= 0 && more == 1 && (more = chunk_get(l, sent, a->pool, &c)) == 1)
+            ga_ane_send(a, x, &c, &call[sent++ % (size_t)depth]);
+        rc = nt < 0 || more < 0 ? -1 : each(arg, i, toks, nt, NULL);
+    }
+    /* the calls still out, which hold their slots' buffers, waited for */
+    for (size_t j = i; j < sent; j++)
         dispatch_semaphore_wait(call[j % (size_t)depth].done, DISPATCH_TIME_FOREVER);
     for (int k = 0; k < depth; k++)
         dispatch_release(call[k].done);

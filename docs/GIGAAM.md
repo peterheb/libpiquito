@@ -42,8 +42,9 @@ lower RAM):
   decoder (2.1–7.0% of CPU runtime) that scales cleanly with multi-chunk CPU
   lanes (`126.5x RT` default / `140.1x RT` `--fast` on M4 Pro) and batched GPU
   encoders (CUDA and Vulkan implemented and verified, up to `716.5x RT` on GB10
-  CUDA and `184.9x RT` on Arc Pro B50 Vulkan) without needing Cohere/Qwen-style
-  continuous-batching decoding.
+  CUDA and `184.9x RT` on Arc Pro B50 Vulkan) and Apple's Neural Engine
+  (`208.5x RT` on `long300` on the M4 Pro, as near float32 as the CPU's int8)
+  without needing Cohere/Qwen-style continuous-batching decoding.
 - **Trade-offs and gaps**: No Ukrainian (`uk`, which Parakeet Ultra retains);
   `791.9 MB` file and `~971 MB` peak RSS (rules out 1 GB boards like Pi 3B+);
   ~1.8x slower than Parakeet Ultra on CPU (~2x encoder MACs/s); drops stretches
@@ -518,14 +519,23 @@ rather than Cohere's continuous-batching decoder:
    `gpu/vk_gigaam.c`) asynchronously overlapped with parallel CPU RNN-T decoding
    of the previous batch — reaching `716.5x RT` on GB10 CUDA and `184.9x RT` on
    Arc Pro B50 Vulkan with zero decoder bottleneck and no KV-cache memory growth.
-3. **NPU (Apple ANE / Qualcomm QNN)**: Static-shape pipelined encoder on NPU
-   overlapped with CPU RNN-T decoding, passing the `[1, 128]` language vector
-   as a small second input (or baking the `auto` embedding into a single-input
-   graph). One design constraint: Stacks 0 and 2 run at 40 ms (`T = 750` at
-   30 s vs `375` for Parakeet/Cohere), making attention scores 4x larger at 30 s
-   (`16 x 750 x 750` fp16 = `18 MB/layer`), so `15–20 s` static NPU windows
-   (`T = 375–500`) will fit NPU SRAM much more comfortably while also avoiding
-   the multi-speaker >20 s drop quirk.
+3. **NPU (Apple's Neural Engine working now; Qualcomm QNN not yet)**:
+   `tools/ane/gigaam_encoder.py` writes the encoder as a Core ML program of
+   three functions, one a stack, at one length (3072 feature frames, 30.72 s;
+   a shorter chunk padded and masked), with the `.pkf`'s int8 weights and fp16
+   activations. The language is an input, the FiLM layers' gamma and beta and
+   the fusion's bias as `core/gigaam.c` computes them, so one program serves
+   `auto` and all 21 tags. Every op runs on the Neural Engine, the 40 ms
+   stacks' `768 x 768` scores included, in 128 ms a chunk on the M4 Pro.
+   `core/asr.c` (`ga_ane_chunks`) keeps two calls in flight, each chunk's
+   RNN-T search on the CPU beside the next chunk's encoder. Over the 1,400
+   recordings it changes 41 transcripts against the CPU's (WER `4.83%` to
+   `4.85%`, `dlogp -0.00053`), is as far from float32 as the CPU's int8
+   (73 changed against 68, `dlogp -0.00115` against `-0.00165`), and gives
+   the same tokens run to run. Whole runs: `208.5x RT` on `long300` against
+   the CPU's `131.4x`, `155.7x` against `132.4x` on `test.wav`; alone, a
+   recording under about 25 s is encoded sooner by the M4 Pro's CPU than by a
+   30.72 s call. `tools/ane/CLIMB.md` (2026-12-19) has the measurements.
 4. **Native dual-mode stateful streaming**: Unlike Parakeet and Cohere, GigaAM's
    exact same weights support causal streaming with **160 / 320 / 640 ms**
    future context (cached attention K/V + causal Conv2d / ConvNeXt / depthwise
@@ -548,9 +558,13 @@ rather than Cohere's continuous-batching decoder:
    `Ə ə` (`U+018F`/`U+0259`), and Armenian (`U+0531..U+0586`); recognize
    Armenian full stop `։` (`U+0589`) and sentence-final `:` in Armenian text
    (GigaAM writes both on FLEURS `hy`).
-3. **NPU encoders**: Add `tools/ane/` / `npu/qnn.c` support for Apple ANE and
-   Qualcomm QNN parity with Parakeet and Cohere (CUDA `gpu/cu_gigaam.c` and
-   Vulkan `gpu/vk_gigaam.c` are complete).
+3. **NPU encoders**: Apple's Neural Engine is done (`make ANE=1`,
+   `piquito-c --encoder gigaam-f3072.mlmodelc`, built by
+   `tools/ane/gigaam_encoder.py`, measured by `tools/ane/gigaam_anecheck.py`;
+   item 3 above). Left: Qualcomm QNN (`npu/qnn.c`), a run on an iPhone, a
+   `coreml` edition in `models.json`, and a slim GigaAM `.pkf`, which
+   `core/model.c`'s `bind_gigaam` does not take yet (CUDA `gpu/cu_gigaam.c`
+   and Vulkan `gpu/vk_gigaam.c` are complete).
 4. **Catalog (`models.json`, `core/editions.h`)**: With GigaAM among the
    catalog models, `ed_best` on the everyday rates of an internal set of
    everyday recordings (2026-12-19) recommends it for the 11 CIS languages it

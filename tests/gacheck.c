@@ -1,19 +1,30 @@
 /* Drive GigaAM Multilingual v2 directly from C for parity and quantization
- * measurements (tools/gigaam_quantcheck.py):
+ * measurements (tools/gigaam_quantcheck.py), and, built with ANE=1 and
+ * given a Neural Engine's encoder, for its distance from the CPU's
+ * (tools/ane/gigaam_anecheck.py):
  *
- *   tests/gacheck [--fast] [--threads N] [--times] model.pkf
+ *   tests/gacheck [--fast] [--threads N] [--times] [--encoder ENC.mlmodelc] model.pkf
  *
  * Reads tab-separated lines on stdin:
  *   run\tWAV\tLANG           -> prints: WAV\tids_csv\tframes_csv\tTEXT
  *   score\tWAV\tLANG\tID:FRAME,...  -> prints: WAV\tdecs\tflips\tsum_logp
+ *   enc\tWAV\tLANG           -> prints: WAV\tframes\trel\tcos_mean\tcos_min\tmax_abs
+ *     (with --encoder: the encoder's output against the CPU's, ||a - c|| /
+ *     ||c|| over the recording and the cosine of each frame's)
  *
- * With --times, prints per-stage wall seconds on stderr at exit.
+ * With --encoder, run and score take the Neural Engine's encoder where it
+ * takes the recording, as piquito-c does. With --times, prints per-stage
+ * wall seconds on stderr at exit.
  */
 #include "asr.h"
 #include "gigaam.h"
 #include "model.h"
 #include "wav.h"
+#ifdef PK_ANE
+#include "ane.h"
+#endif
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,9 +106,50 @@ static size_t parse_ref(char *s, pk_ftok **out) {
     return n;
 }
 
+/* the encoder's output for one recording on the Neural Engine and on the
+ * CPU, and how far apart: enc's line */
+static int enc_line(pk_gigaam *g, const pk_model *m, const char *wav, const float *pcm, size_t ns) {
+    const long T0 = pk_gigaam_mel(g, pcm, ns, NULL);
+    if (T0 <= 0)
+        return -1;
+    const size_t D = m->d_model, T2 = pk_gigaam_enc_frames((uint32_t)T0);
+    float *a = malloc(T2 * D * sizeof *a), *c = malloc(T2 * D * sizeof *c);
+    long ta = -1, tc = -1;
+    if (a && c) {
+        ta = pk_gigaam_encode(g, pk_gigaam_feat_ptr(g), (uint32_t)T0, a);
+        tc = pk_gigaam_encode_cpu(g, pk_gigaam_feat_ptr(g), (uint32_t)T0, c);
+    }
+    if (ta <= 0 || ta != tc) {
+        free(a);
+        free(c);
+        return -1;
+    }
+    double dd = 0, cc = 0, cmean = 0, cmin = 1, maxd = 0;
+    for (long t = 0; t < tc; t++) {
+        double xy = 0, xx = 0, yy = 0;
+        for (size_t d = 0; d < D; d++) {
+            const double u = a[t * D + d], v = c[t * D + d];
+            dd += (u - v) * (u - v);
+            cc += v * v;
+            xy += u * v;
+            xx += u * u;
+            yy += v * v;
+            maxd = fabs(u - v) > maxd || !isfinite(u) ? fabs(u - v) : maxd;
+        }
+        const double cs = xy / sqrt(xx * yy + 1e-30);
+        cmean += cs;
+        cmin = cs < cmin || !isfinite(cs) ? cs : cmin;
+    }
+    printf("%s\t%ld\t%.6g\t%.6f\t%.6f\t%.6g\n", wav, tc, sqrt(dd / (cc + 1e-30)), cmean / tc, cmin, maxd);
+    fflush(stdout);
+    free(a);
+    free(c);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     int fast = 0, threads = 0, show_times = 0;
-    const char *mpath = NULL;
+    const char *mpath = NULL, *enc = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--fast"))
             fast = 1;
@@ -105,13 +157,21 @@ int main(int argc, char **argv) {
             show_times = 1;
         else if (!strcmp(argv[i], "--threads") && i + 1 < argc)
             threads = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--encoder") && i + 1 < argc)
+            enc = argv[++i];
         else
             mpath = argv[i];
     }
     if (!mpath) {
-        fprintf(stderr, "usage: gacheck [--fast] [--threads N] [--times] model.pkf\n");
+        fprintf(stderr, "usage: gacheck [--fast] [--threads N] [--times] [--encoder ENC.mlmodelc] model.pkf\n");
         return 2;
     }
+#ifndef PK_ANE
+    if (enc) {
+        fprintf(stderr, "gacheck: --encoder: built without ANE=1\n");
+        return 2;
+    }
+#endif
     char err[256];
     pk_model *m = pk_model_load(mpath, err, sizeof err);
     if (!m) {
@@ -125,6 +185,16 @@ int main(int argc, char **argv) {
         return 1;
     }
     pk_gigaam_set_fast_mode(g, fast);
+#ifdef PK_ANE
+    pk_ane *ane = NULL;
+    if (enc) {
+        ane = pk_ane_open(enc, m, err, sizeof err);
+        if (!ane || pk_gigaam_set_ane(g, ane)) {
+            fprintf(stderr, "gacheck: %s: %s\n", enc, ane ? "its language input is not this model's" : err);
+            return 1;
+        }
+    }
+#endif
 
     char *line = NULL;
     size_t lcap = 0;
@@ -192,6 +262,12 @@ int main(int argc, char **argv) {
             }
             printf("%s\t%ld\t%zu\t%.9f\n", wav, decs, flips, sum);
             fflush(stdout);
+        } else if (!strcmp(cmd, "enc")) {
+            if (!enc || enc_line(g, m, wav, pcm, ns)) {
+                fprintf(stderr, "gacheck: enc %s on %s\n", enc ? "failed" : "needs --encoder", wav);
+                free(pcm);
+                return 1;
+            }
         }
         free(pcm);
     }
@@ -199,12 +275,15 @@ int main(int argc, char **argv) {
         pk_gigaam_times tm;
         pk_gigaam_times_get(g, &tm);
         fprintf(stderr,
-                "times mel=%.4f fe=%.4f s0=%.4f s1=%.4f s2=%.4f fusion=%.4f dec=%.4f frames=%zu tokens=%zu\n",
-                tm.mel, tm.frontend, tm.stack[0], tm.stack[1], tm.stack[2], tm.fusion, tm.decoder,
+                "times mel=%.4f fe=%.4f s0=%.4f s1=%.4f s2=%.4f fusion=%.4f npu=%.4f dec=%.4f frames=%zu tokens=%zu\n",
+                tm.mel, tm.frontend, tm.stack[0], tm.stack[1], tm.stack[2], tm.fusion, tm.npu, tm.decoder,
                 tm.frames, tm.tokens);
     }
     free(line);
     pk_gigaam_free(g);
+#ifdef PK_ANE
+    pk_ane_free(ane);
+#endif
     pk_model_free(m);
     return 0;
 }
