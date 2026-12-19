@@ -220,11 +220,17 @@ int main(int argc, char **argv) {
     }
 #endif
 
-    char *line = NULL;
-    size_t lcap = 0;
+    /* fgets, not POSIX's getline, which Windows' C library has not; a line
+     * is a command, a path and a language, and one longer than the buffer
+     * is refused, not split */
+    static char line[16384];
     char text[65536];
-    while (getline(&line, &lcap, stdin) > 0) {
+    while (fgets(line, sizeof line, stdin)) {
         size_t len = strlen(line);
+        if (len == sizeof line - 1 && line[len - 1] != '\n' && !feof(stdin)) {
+            fprintf(stderr, "gacheck: a line longer than %zu bytes\n", sizeof line - 2);
+            return 1;
+        }
         while (len && (line[len - 1] == '\n' || line[len - 1] == '\r'))
             line[--len] = 0;
         if (!len)
@@ -303,7 +309,6 @@ int main(int argc, char **argv) {
                 tm.mel, tm.frontend, tm.stack[0], tm.stack[1], tm.stack[2], tm.fusion, tm.npu, tm.decoder,
                 tm.frames, tm.tokens);
     }
-    free(line);
     pk_gigaam_free(g);
 #ifdef PK_ANE
     pk_ane_free(ane);
