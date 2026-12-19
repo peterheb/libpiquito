@@ -1,0 +1,32 @@
+# Each model's speed on a device as bolts (core/editions.h's ed_bolts, from
+# the edition ed_choose gives and models.json's speed for its class): 3 at
+# 60x real time or more, 2 at 20x, else 1; "-" for a model the device runs
+# nothing of unasked. A device is its system, os, QNN's chip, logical CPUs,
+# whether a transcriber runs on its GPU and the memory it reports in GiB
+# ("-" not known), as tests/best.tsv has them. On models.json (2026-12-19):
+# Core ML gives nano, Ultra and GigaAM 3 and the 2B 2, the 2B 1 where an
+# iPhone reports under its 7 GiB; QNN gives the 2B 2 and the rest 3, and
+# GigaAM, which has no QNN edition yet, its phone CPU's 13.8x, 1; a GPU
+# gives the 2B and GigaAM 2 (GigaAM's slowest is an Iris Xe its GPU check
+# declines, on the CPU); a computer's CPU of 8 logical CPUs or more, or not
+# known, gives the 2B 1 (a Surface Pro 8, 18.5x); a smaller one gives every
+# model 1 (a Pi 3B+, 1.8x with nano); a phone's CPU gives nano and the
+# Parakeets 2. Both test suites read this file.
+device	system	os	qnn	cores	gpu	memory	cohere-transcribe-2.0-nano	cohere-transcribe-2.0	parakeet-ultra	gigaam-multilingual-v2	parakeet-tdt-0.6b-v2	parakeet-tdt-0.6b-v3
+a Mac, macOS 26	macos	26.0	-	12	-	16	3	2	3	3	3	3
+a Mac whose memory is not read	macos	26.0	-	12	-	-	3	2	3	3	3	3
+a Mac on macOS 14	macos	14.7	-	8	-	16	3	1	2	2	2	2
+an iPhone 16e (8 GB)	ios	26.7	-	6	-	7	3	2	3	3	3	3
+an iPhone of 6 GB	ios	26.4	-	6	-	5	3	1	3	3	3	3
+an iPhone on iOS 17	ios	17.5	-	6	-	5	2	1	2	1	2	2
+the S24 (QNN)	android	36.0	57,75,8,1,0	8	-	-	3	2	3	1	3	3
+an Android phone with no NPU	android	34.0	-	8	-	-	2	1	2	1	2	2
+snappy (X Elite, QNN)	windows	0.0	2147483647,73,8,1,1	12	-	-	3	2	3	2	3	3
+the 7c (8 logical CPUs)	windows	0.0	-	8	-	-	3	1	2	2	2	2
+a 9950X with a GPU	windows	0.0	-	32	gpu	-	3	2	3	2	3	3
+a 9950X on its CPU	linux	0.0	-	32	-	-	3	1	2	2	2	2
+a Surface Pro 8 (Iris Xe)	windows	0.0	-	8	gpu	-	3	2	3	2	3	3
+a four-core laptop	windows	0.0	-	4	-	-	1	1	1	1	1	1
+a four-core laptop with a GPU	windows	0.0	-	4	gpu	-	3	2	3	2	3	3
+a Pi 5	linux	0.0	-	4	-	-	1	1	1	1	1	1
+a computer whose CPUs are not known	linux	0.0	-	-	-	-	3	1	2	2	2	2

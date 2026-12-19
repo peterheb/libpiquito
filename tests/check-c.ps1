@@ -66,6 +66,9 @@ run 'tests\langcheck.exe'
 run 'tests\markcheck.exe'
 run 'tests\editioncheck.exe tests\editions.tsv'
 run 'tests\editioncheck.exe tests\editions-rules.tsv'
+run 'tests\editioncheck.exe --best tests\best.tsv'
+run 'tests\editioncheck.exe --best-rules tests\best-rules.tsv'
+run 'tests\editioncheck.exe --bolts tests\bolts.tsv'
 run 'tests\chunkcheck.exe'
 $wasGpu = $env:PIQUITO_GPU
 $env:PIQUITO_GPU = '0'
@@ -260,9 +263,9 @@ $env:PIQUITO_GPU = $wasGpuEnv
 
 # check-c.sh's --language picks: with both of NVIDIA's recognizers in models\
 # and no -m, the catalog's best for the language of the files found (Cohere
-# nano for English where it is there, else v2; nano for Japanese and
-# German where it is there, else Ultra for German, v3 without Ultra, and
-# no model for Japanese), and nothing else does
+# nano for English, Japanese and German where it is there, 5 units in each;
+# else v2 for English, the smallest at 4 units, Ultra for German, v3 without
+# Ultra, and no model for Japanese), and nothing else does
 if ((Test-Path 'models\parakeet-tdt-0.6b-v2.pkf') -and (Test-Path 'models\parakeet-tdt-0.6b-v3.pkf') -and -not $env:PIQUITO_MODEL) {
     $english = 'parakeet-tdt-0.6b-v2'
     $german = if (Test-Path 'models\parakeet-ultra.pkf') { 'parakeet-ultra' } else { 'parakeet-tdt-0.6b-v3' }

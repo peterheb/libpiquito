@@ -674,6 +674,16 @@ editions as shipped:
   slim file is 35 MB. GigaAM's slim file, made since, is 17.0 MB ("The
   slim file for the NPU editions").
 
+### On a Galaxy S24 Ultra's CPU (2026-12-19)
+
+The whole AliceBench book (10,731.4 s) through `piquito-c` for Android
+(branch `gigaam` 8348ff5, `neon-i8mm`, 8 threads), each run from a cool
+start (zone0 31.8 C and 39.5 C): GigaAM at 13.8x real time (778.4 s) and
+Parakeet Ultra at 25.4x (422.5 s), 0.54 of Ultra's speed, as on the 16e's
+CPU. AliceBench 1.0.0's S24 row for Ultra, 17.9x, started at 77 C, after
+the 2B's 21 minutes. The catalog's speeds for a phone's CPU take the
+cool-start figures, as nano's 43.6x is (models.json's `speed`).
+
 ### The slim file for the NPU editions (2026-12-19)
 
 `piquito-tools slim gigaam-multilingual-v2.pkf gigaam-multilingual-v2-slim.pkf`
@@ -789,32 +799,40 @@ rather than Cohere's continuous-batching decoder:
    `piquito-c --encoder gigaam-f3072.mlmodelc`, built by
    `tools/ane/gigaam_encoder.py`, measured by `tools/ane/gigaam_anecheck.py`;
    item 3 above). It also runs in the iOS app on an iPhone 16e, at 146x on a
-   10.7-minute chapter against the CPU's 38x ("On an iPhone 16e"). Still
-   left: Qualcomm QNN (`npu/qnn.c`), and `coreml` and `qnn-*` editions in
-   `models.json`. Both take the slim file, `gigaam-multilingual-v2-slim.pkf`
+   10.7-minute chapter against the CPU's 38x ("On an iPhone 16e"), and is
+   the catalog's `coreml` edition (item 4). Still left: Qualcomm QNN
+   (`npu/qnn.c`) and its `qnn-*` editions in `models.json`, which take the
+   slim file, `gigaam-multilingual-v2-slim.pkf`
    (17.0 MB; "The slim file for the NPU editions"), in place of the whole
    792 MB `.pkf`. (CUDA `gpu/cu_gigaam.c` and Vulkan `gpu/vk_gigaam.c` are
    complete.)
-4. **Catalog (`models.json`, `core/editions.h`)**: With GigaAM among the
-   catalog models, `ed_best` on the everyday rates of an internal set of
-   everyday recordings (2026-12-19) recommends it for the 11 CIS languages it
-   alone covers, on every device, and on computers for `ro` (4.61%, one read
-   set only; Ultra 10.89%) and `ru` (3.59%; Ultra 5.94%). Phones keep Ultra
-   there, because a CPU edition on a phone is not fast to `ed_best`; an NPU
-   edition (item 3) would change that. Polish keeps the 2B (4.58% against
-   GigaAM's 5.10%), and every other language keeps its recommendation. Its
-   dots: 5 in `ru`, `ro`, `pl`, `de` and `fr`, 4 in `es`, `it` and `pt`, 3 in
-   English and 2 in Dutch. Peak RSS is `~971 MB`, so devices with >= 2 GB RAM.
-   The catalog lists 20 of its 21 languages, all but Dutch (`nl`): on
-   broadcast and conversational Dutch it writes parliamentary speaker labels
-   no one said, real ministers' names among them ("De voorzitter:",
-   "Minister Van Gennip:"; 56 of 157 broadcast clips, 39 of 70
-   conversational), and on broadcast it makes 19.09% errors against Ultra's
-   8.45%, last of the five models. An ordinary error costs a word; an
-   invented name puts words in a real person's mouth, so a ranking that
-   lists it last is not enough. These rates and dots predate the retry-join
-   fix above and the broadcast cells rebuilt on 2026-12-19, and are
-   refreshed when those are scored.
+4. **Catalog (`models.json`, `core/editions.h`)**: done, with a `cpu`
+   edition (the whole `.pkf`) and a `coreml` edition (the slim file and
+   `gigaam-f3072.mlmodelc` as `gigaam-multilingual-v2-encoder.mlmodelc.aar`,
+   701.2 MB), needing 1.1.0; the files are not uploaded yet. `ed_best`
+   (core/editions.h, the rule of accuracy units and speed bolts) on the
+   everyday rates of an internal set of everyday recordings (2026-12-19)
+   recommends it for the 11 CIS languages it alone covers, on every
+   device, and for `ru` (3.58%; Ultra 5.83%, 4 units) and `ro` (4.42%;
+   Ultra 9.18%, 3 units) wherever it runs well: Core ML (146x on the 16e),
+   a GPU, a computer's CPU (22.6x on an i9-10850K). Phones that run it on
+   their CPU (13.8x on the S24, below) keep Ultra, which their QNN runs at
+   146x; a QNN edition would change that. In Portuguese it has 4 units to
+   nano's 3 and is recommended where the 2B is slow (a computer's CPU, a 6 GB
+   iPhone). Its units: 5 in `de`, `fr`, `ru`, `ro` and its CIS languages,
+   4 in `en`, `es`, `it` and `pt`, 3 in `pl`. Peak RSS is `~971 MB`, so
+   devices with >= 2 GB RAM. The catalog lists 20 of its 21 languages, all
+   but Dutch (`nl`): on broadcast and conversational Dutch it writes
+   parliamentary speaker labels no one said, real ministers' names among
+   them ("De voorzitter:", "Minister Van Gennip:"; 56 of 157 broadcast
+   clips, 39 of 70 conversational), and on broadcast it makes 19.09% errors
+   against Ultra's 8.45%, last of the five models. An ordinary error costs
+   a word; an invented name puts words in a real person's mouth, so a
+   ranking that lists it last is not enough. Two things remain for the
+   files: the `.pkf`'s metadata has no `card` (tools/catalog.py checks it
+   against `source` once the file is in `models/`), and says `pktito_min`
+   1.0.0 where 1.1.0 loads it; the converter's fix changes the bytes, so
+   the catalog's SHA-256 changes with it.
 5. **Optional native streaming API**: Expose GigaAM's cached 160/320/640 ms
    Zapformer streaming mode through `pk_stream` for true sub-second live
    transcription.

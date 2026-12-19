@@ -57,12 +57,28 @@ typedef struct {
 } ed_measured;
 
 /* A transcriber's errors in one language on an internal set of everyday
- * recordings. ed_best recommends by these. */
+ * recordings, and its accuracy there as the apps draw it: written by
+ * tools/catalog.py --everyday from the set's tools/everyday.py, never by
+ * hand. ed_best recommends by the units. */
 typedef struct {
     const char *language;
     double rate;                      /* errors over the words, or characters for ja, zh
-                                         and ko: 0.1071 is 10.71 in 100 */
+                                         and ko, each recording's counted up to its words:
+                                         0.1071 is 10.71 in 100 */
+    double sure;                      /* the part of its gap to the language's most
+                                         accurate model the recordings are sure of: the
+                                         5th percentile of a paired bootstrap of its rate
+                                         less the best's, a fraction; 0 for the best */
+    int units;                        /* 5 less the lines of 1, 2.5, 5 and 10 errors in 100
+                                         that sure is over: 1 to 5 */
 } ed_rate;
+
+/* The classes of device a model's speed is measured on (models.json's
+ * speed, by these names): an NPU, Core ML's or QNN's; and for the CPU's
+ * edition, a computer whose GPU a transcriber runs on (pk_gpu_info.asr), a
+ * computer of ED_SMALL_CORES logical CPUs or more, a smaller one, and a
+ * phone. ed_class says which a device's edition is of. */
+enum { ED_NPU_COREML, ED_NPU_QNN, ED_GPU, ED_CPU_COMPUTER, ED_CPU_SMALL, ED_CPU_PHONE, ED_N_CLASSES };
 
 typedef struct {
     const char *name, *about;
@@ -86,6 +102,10 @@ typedef struct {
     int n_measured;
     const ed_rate *everyday;          /* a transcriber's rate a language, on everyday speech */
     int n_everyday;
+    double speed[ED_N_CLASSES];       /* a transcriber's real-time factor on each class of
+                                         device, the slowest device measured in it (or an
+                                         estimate models.json marks as one); 0: none, as for
+                                         an NPU it has no edition for */
 } ed_model;
 
 /* core/catalog.c, written from models.json by tools/catalog.py */
@@ -108,12 +128,12 @@ typedef struct {
     int memory;
 } ed_device;
 
-/* A computer with fewer logical CPUs than this and no GPU a transcriber
- * runs on is not fast for a larger model on its CPU (ed_best): the 2B runs
- * on a Pi 5 or a four-core laptop, only slower, so it stays one choice
- * away; a Mac's Neural Engine, a Snapdragon X's QNN or a GPU runs it at
- * 230x and more (gpu/CLIMB.md: RTX 5090 236x, GB10 232x on AliceBench
- * chapter 1), and the 9950X's CPU at 59x. */
+/* A computer with this many logical CPUs or more is of the class
+ * cpu-computer, one with fewer cpu-small (ED_CPU_COMPUTER, ED_CPU_SMALL).
+ * The slowest computer measured of 8 is a Surface Pro 8 (i7-1185G7: 4
+ * cores, 8 threads), at 80.6x with nano on AliceBench; the small class
+ * holds the Pi 3B+ and the Pi 5, at 1.8x and 21.7x (models.json's speed
+ * has each figure's record). */
 #define ED_SMALL_CORES 8
 
 /* How well e fits d: 3 Core ML on a system at its floor or later, or QNN
@@ -137,33 +157,53 @@ int ed_may(const ed_model *m, const ed_edition *e, int named);
 const ed_edition *ed_choose(const ed_model *m, const ed_device *d, int (*can_run)(const ed_edition *), int named);
 
 /* Downloads closer than this, as a fraction of the smaller, are one size to
- * ed_best: Parakeet Ultra and v3 are 128 bytes apart (models.json), and
- * the smaller of two otherwise equal files is no reason to start on the
- * one with more errors. */
+ * ed_best, which then takes the later released: Parakeet Ultra and v3 are
+ * 128 bytes apart (models.json), too little to choose between them by. */
 #define ED_SAME_SIZE 0.01
 
-/* How many fewer errors in 100 words a larger download must make, in one
- * of the languages asked for, for ed_best to recommend it over a smaller
- * one: 1.5. On models.json's everyday rates (2026-12-10) the 2B against nano is 6.06 in Chinese, 3.58 in Portuguese,
- * 2.14 in Greek, 1.80 in Polish and 1.58 in Arabic; then 1.31 in French,
- * 1.13 in Korean and 1.11 in Vietnamese, under it, and 0.82 in English.
- * The line keeps the five that the earlier rule's 20% fewer errors or
- * clearly fewer bad failures gave a computer, and is one sentence a
- * person can check against the table. */
-#define ED_STEP_UP 0.015
+/* A model's speed on a device as bolts: 3 at ED_BOLT_3 times real time or
+ * more (an hour in a minute), 2 at ED_BOLT_2 or more (an hour in three
+ * minutes), else 1. ED_RUNS_WELL bolts or more run well here, which
+ * ed_best asks before it asks which is the most accurate. */
+#define ED_BOLT_3 60.0
+#define ED_BOLT_2 20.0
+#define ED_RUNS_WELL 2
+
+/* The class of device d's edition e is of (ED_NPU_COREML ... ED_CPU_PHONE):
+ * an NPU edition's own; the CPU's on Android and iOS a phone's; else a
+ * GPU's where d's runs a transcriber, then a computer's where d has
+ * ED_SMALL_CORES or more, or does not say (0), and a small one's. */
+int ed_class(const ed_edition *e, const ed_device *d);
+
+/* m's bolts on d from e, the edition d runs it from (ed_choose): its speed
+ * on e's class, as ED_BOLT_3 and ED_BOLT_2 count it; 1 where m has no
+ * figure for the class, and where e is an NPU's that asks more memory
+ * (fast_memory) than d reports. */
+int ed_bolts(const ed_model *m, const ed_edition *e, const ed_device *d);
+
+/* m's accuracy units in a language, 1 to 5 (models.json's meter); 0 where
+ * it has none. */
+int ed_units(const ed_model *m, const char *language);
 
 /* The most languages ed_best is asked about at once: lacks is a bit each */
 #define ED_MAX_LANGUAGES 32
 
+/* Why ed_best recommends its model, for an app to say in a sentence:
+ * ED_WHY_ONLY, no other model is offered for the languages here;
+ * ED_WHY_RUNS_WELL, a more accurate one is slow here and this one runs
+ * well; ED_WHY_ACCURATE, it is the most accurate of those that run well
+ * (of all, where none does); ED_WHY_FASTER, it is as accurate as another
+ * and faster; ED_WHY_SMALLER, it is as accurate and as fast as another
+ * and the smaller download, or one size and the later released. */
+enum { ED_WHY_ONLY, ED_WHY_RUNS_WELL, ED_WHY_ACCURATE, ED_WHY_FASTER, ED_WHY_SMALLER };
+
 /* What ed_best recommends: the model, NULL where no model d may run is
- * offered for any of the languages; the language, as an index into those
- * asked about, whose errors took it to a larger model than the smallest
- * that covers them (-1 for none: the smallest); and those of the
+ * offered for any of the languages; why (ED_WHY_*); and those of the
  * languages it is not offered for, bit i for languages[i] (0: it covers
- * them all). The apps say why from these. */
+ * them all). */
 typedef struct {
     const ed_model *model;
-    int larger_for;
+    int why;
     unsigned lacks;
 } ed_pick;
 
@@ -176,35 +216,53 @@ typedef struct {
  * those, the ones offered for the first language, then the second, and so
  * on, so that every one left covers the same languages.
  *
- * Of those, the smallest download (the chosen edition's files), downloads
- * within ED_SAME_SIZE of it counting as one size: of those the lowest mean
- * everyday rate over the languages both have one for, then the later
- * released (a model with no date before any with one), then the first.
+ * Of those, the ones that run well here, ED_RUNS_WELL bolts or more
+ * (ed_bolts), or all of them where none does. Of those, the most
+ * accurate: the most units (ed_units) in the first of the languages they
+ * cover, then the most over the others. Then the most bolts, then the
+ * smaller download (the chosen edition's files, ED_SAME_SIZE apart one
+ * size), then the later released (a model with no date before any with
+ * one), then the first.
  *
- * Then a larger one, where it makes ED_STEP_UP fewer errors in one of the
- * languages than the model so far and runs fast here: its edition is an
- * NPU's, on a device with fast_memory or more, or it is the CPU's on a
- * computer, not a phone, with ED_SMALL_CORES or a GPU. The smallest such,
- * and again from there. The fast test stands for 20x real time or more:
- * the 2B runs at 54x on the S24's QNN, 67x on the S25's and 96x on the
- * S26's (tools/qnn/CLIMB.md, 2026-12-13), 74x to 106x on the iPhone 16e's
- * Neural Engine and 22x to 23x on the M1 iPad Pro's (AliceBench chapters
- * 12 and 1, 2026-12-13), 59x on the 9950X's CPU, and 7.9x to 17.3x on the
- * phones' CPUs. The 2B's Core ML edition asks 7 GiB: the 8 GB devices,
- * whose oldest chips are the M1 and the A17 Pro, the M1 the slowest
- * measured; on the 16e it peaks at 2,468 MB with 1,173 MB of the app's
- * allowance left, room a 6 GB phone would not have.
+ * Units count only the part of a model's gap to the language's most
+ * accurate model that the everyday recordings are sure of, so equal units
+ * perform about the same, and one clip or a redrawn set does not move
+ * them: one clip's errors count up to its words (nano's 280 repeated
+ * syllables in one Polish clip no longer cost it a unit on their own). On
+ * models.json (2026-12-19) German has five models at 5 units, the 2B at
+ * 4.76 errors in 100, GigaAM 5.62, nano 5.68 and Ultra 5.88, none surely
+ * a point behind (0.60 to 0.87), and v3 at 4 (7.48, surely 2.02 behind);
+ * in Chinese nano is 3.29 behind the 2B and surely 2.94, 3 units.
+ *
+ * Bolts are a model's speed on the slowest device measured in its class
+ * (models.json's speed has each figure's record). The 2B has 2 on Core ML
+ * (22.7x on the M1 iPad Pro, the whole book), QNN (51.8x on the S24) and a
+ * GPU (44.1x on a Surface Pro 8's Iris Xe), and 1 on a computer's CPU
+ * (18.5x on the same Surface) and a phone's (8.3x on the S24). GigaAM has 3
+ * on Core ML (146x on an iPhone 16e), 2 on a computer's CPU (22.6x on an
+ * i9-10850K) and 1 on a phone's (13.8x on the S24); it has no QNN edition
+ * yet. Every model has 1 on a computer of fewer than ED_SMALL_CORES
+ * logical CPUs and no GPU, where nano runs at 1.8x on a Pi 3B+, so there
+ * the most accurate is recommended. An NPU edition below its fast_memory
+ * counts 1: the 2B's Core ML edition asks 7 GiB, the 8 GB iPhones and
+ * iPads, whose oldest chips are the M1 and the A17 Pro; on the 16e it
+ * peaks at 2,468 MB with 1,173 MB of the app's allowance left, room a 6
+ * GB phone would not have.
  *
  * On models.json that is nano for English, German, Spanish, French,
- * Italian, Dutch, Japanese, Korean and Vietnamese everywhere; the 2B for
- * Chinese, Portuguese, Greek, Polish and Arabic where it runs fast and
- * nano elsewhere; Parakeet Ultra for the sixteen European languages only
- * Parakeet lists (bg cs da et fi hr hu lt lv mt ro ru sk sl sv uk), the
- * size of v3 and 0.8 to 5.5 fewer errors in 100 in each it has a rate for.
- * Parakeet v3 and Ultra are not offered for Greek, at ~35% errors and a
- * bad failure in half the recordings, and that is the model's own: NeMo's
- * v3 drops word-final ς as libpiquito's does, word for word (checked
- * 2026-12-10).
+ * Italian, Dutch, Japanese, Korean and Vietnamese everywhere (5 units, and
+ * the fastest or smallest of those with 5); the 2B for Chinese, Greek,
+ * Polish, Portuguese and Arabic where it runs well, and where nothing does,
+ * and nano elsewhere (GigaAM for Portuguese, 4 units to nano's 3); GigaAM
+ * for Russian and Romanian where it runs well, and Ultra on phones that
+ * run GigaAM on their CPU; GigaAM alone for its eleven CIS languages;
+ * Parakeet Ultra for the European languages only Parakeet lists, the size
+ * of v3 and released later. Parakeet v3 and Ultra are not offered for
+ * Greek, at ~35% errors and a bad failure in half the recordings, and
+ * that is the model's own: NeMo's v3 drops word-final ς as libpiquito's
+ * does, word for word (checked 2026-12-10); nor GigaAM for Dutch, where it
+ * writes speaker labels no one said (models.json's withheld). tests/best.tsv
+ * has the answer for each device.
  *
  * n_languages is 1 to ED_MAX_LANGUAGES. */
 ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, int n_languages,
@@ -236,7 +294,8 @@ const ed_model *ed_find(const char *name);
 /* this machine, as far as it can tell: its system and version, its
  * logical CPUs, its memory, and QNN's chip where qnn_chip is given and finds one. gpu
  * is left 0: core/ does not open Vulkan, so the caller sets it from
- * pk_gpu_describe where it matters (cores under ED_SMALL_CORES) */
+ * pk_gpu_describe, on every computer, since the class of its CPU editions
+ * (ed_class) depends on it */
 void ed_this_device(ed_device *d, int (*qnn_chip)(char *chip, unsigned cap));
 
 #endif

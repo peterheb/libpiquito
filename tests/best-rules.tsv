@@ -1,53 +1,65 @@
 # ed_best on the made-up models of tests/editions-rules.json: languages
 # (the first the one spoken most), the device (memory in GiB), then the
-# model, the language that took it to a larger one and those it lacks.
-# en: rules-best-small (300 bytes) and rules-best-same (301) are one size,
-# and same's 9.8 errors in 100 are under small's 10.0; big's 9.0 and
-# bigger's 8.9 are not 1.5 fewer. de: same's 7.9, big's 6.0 (1.9 fewer)
-# and bigger's 4.0 (2.0 fewer than big's): bigger where its CPU edition
-# runs fast (a computer with 8 cores or more, a GPU, or cores not known),
-# big where only big's NPU edition does (the S25's QNN; Core ML with 7
-# GiB or more, or memory not known), same where neither does. fr: same
-# does not list it, so small; big's 10.5 against small's 12.0 is exactly
-# 1.5 fewer, and counts. en,fr: only small and big list both, and big's
-# step is French's. en,de: the mean over both, same's 8.85 against
-# small's 9.0. cs: rules-best-cs-b (100) over cs-a (200); cs,pl and cs,sv
-# the one that lists both; pl,sv and sv,pl a model lists one of them, so
-# the first language decides, and the other is lacking. pl,sv,cs: cs-a
-# and cs-b list two each, and cs-a has the first. de,cs: no model lists
-# both, so German's, lacking Czech. it: three models of one size and no
-# rates: the later released, a model with no date before any with one.
-# et: the smaller model withholds it; fi: it does not. ja: the preview and
-# the too-new model are never chosen. uk: no model lists it. Both test
-# suites read this file.
-languages	system	os	qnn	cores	gpu	memory	model	larger_for	lacks
-en	linux	0.0	-	16	-	-	rules-best-same	-	-
-de	linux	0.0	-	16	-	-	rules-best-bigger	de	-
-de	linux	0.0	-	4	-	-	rules-best-same	-	-
-de	linux	0.0	-	4	gpu	-	rules-best-bigger	de	-
-de	linux	0.0	-	-	-	-	rules-best-bigger	de	-
-de	android	36.0	69,79,8,1,0	8	-	-	rules-best-big	de	-
-de	android	36.0	-	8	-	-	rules-best-same	-	-
-de	ios	26.7	-	6	-	7	rules-best-big	de	-
-de	ios	26.7	-	6	-	5	rules-best-same	-	-
-de	ios	26.7	-	6	-	-	rules-best-big	de	-
-de	macos	15.0	-	10	-	16	rules-best-bigger	de	-
-de	macos	15.0	-	4	-	8	rules-best-big	de	-
-de	macos	14.7	-	4	-	8	rules-best-same	-	-
-fr	linux	0.0	-	16	-	-	rules-best-big	fr	-
-fr	linux	0.0	-	4	-	-	rules-best-small	-	-
-en,fr	linux	0.0	-	16	-	-	rules-best-big	fr	-
-en,de	linux	0.0	-	4	-	-	rules-best-same	-	-
-cs	linux	0.0	-	16	-	-	rules-best-cs-b	-	-
-cs,pl	linux	0.0	-	16	-	-	rules-best-cs-a	-	-
-cs,sv	linux	0.0	-	16	-	-	rules-best-cs-b	-	-
-pl,sv	linux	0.0	-	16	-	-	rules-best-cs-a	-	sv
-sv,pl	linux	0.0	-	16	-	-	rules-best-cs-b	-	pl
-pl,sv,cs	linux	0.0	-	16	-	-	rules-best-cs-a	-	sv
-de,cs	linux	0.0	-	16	-	-	rules-best-bigger	de	cs
-it	linux	0.0	-	16	-	-	rules-best-dated	-	-
-et	linux	0.0	-	16	-	-	rules-best-et	-	-
-fi	linux	0.0	-	16	-	-	rules-best-withholds	-	-
-ja	linux	0.0	-	16	-	-	rules-best-ja	-	-
-uk	linux	0.0	-	16	-	-	-	-	-
-en,uk	linux	0.0	-	16	-	-	rules-best-same	-	uk
+# model, why, its units in the first language and its bolts there, and the
+# languages it lacks.
+# The four rules-best models of en, de and fr, by units (en/de/fr) and
+# speed (Core ML, QNN, GPU, a computer's CPU, a small one's, a phone's):
+# small 4/3/3, 200x on a GPU and 100x on a computer, 30x small or a phone;
+# same 5/4, as fast as small and 301 bytes to its 300; big 5/5/5, 25x on
+# Core ML (7 GiB), 70x on the S25's QNN, 50x on a GPU, 15x on a computer,
+# 5x small or a phone; bigger 5/5, 25x on a GPU and 10x or less elsewhere.
+# en: same, the most accurate of small and same, which run well; big and
+# bigger run slowly and are no more accurate. de: big and bigger are the
+# more accurate, slow on a computer's CPU, a small one, a phone's CPU and
+# an iPhone that reports under big's 7 GiB, so same runs well; big where
+# its NPU edition runs well (QNN 3 bolts, Core ML 2), and on a GPU, where
+# both run at 2 bolts and big is the smaller. fr: same and bigger do not
+# list it, so small, or big where it runs well. en,fr: only small and big
+# list both. en,de on a small computer: same, which runs well; big, as
+# accurate in English, is the more accurate over German, the others. On
+# the S25: big, level with same in English and above it in German.
+# lt: neither runs well, so the more accurate. lv: as accurate, fast-a the
+# faster on a computer; on a small one both run at 2 bolts and fast-b is
+# the smaller. cs: no units and no speeds, so cs-b (100 bytes) over cs-a
+# (200); cs,pl and cs,sv the one that lists both; pl,sv and sv,pl a model
+# lists one of them, so the first language decides, and the other is
+# lacking. pl,sv,cs: cs-a and cs-b list two each, and cs-a has the first.
+# de,cs: no model lists both, so German's, lacking Czech. it: three models
+# of one size and no units or speeds: the later released, a model with no
+# date before any with one. et: the smaller model withholds it; fi: it
+# does not. ja: the preview and the too-new model are never chosen. uk: no
+# model lists it. Both test suites read this file.
+languages	system	os	qnn	cores	gpu	memory	model	why	units	bolts	lacks
+en	linux	0.0	-	16	-	-	rules-best-same	accurate	5	3	-
+de	linux	0.0	-	16	-	-	rules-best-same	runs_well	4	3	-
+de	linux	0.0	-	4	-	-	rules-best-same	runs_well	4	2	-
+de	linux	0.0	-	4	gpu	-	rules-best-big	smaller	5	2	-
+de	linux	0.0	-	-	-	-	rules-best-same	runs_well	4	3	-
+de	android	36.0	69,79,8,1,0	8	-	-	rules-best-big	accurate	5	3	-
+de	android	36.0	-	8	-	-	rules-best-same	runs_well	4	2	-
+de	ios	26.7	-	6	-	7	rules-best-big	accurate	5	2	-
+de	ios	26.7	-	6	-	5	rules-best-same	runs_well	4	2	-
+de	ios	26.7	-	6	-	-	rules-best-big	accurate	5	2	-
+de	macos	15.0	-	10	-	16	rules-best-big	accurate	5	2	-
+de	macos	14.7	-	4	-	8	rules-best-same	runs_well	4	2	-
+fr	linux	0.0	-	16	-	-	rules-best-small	runs_well	3	3	-
+fr	linux	0.0	-	16	gpu	-	rules-best-big	accurate	5	2	-
+en,fr	linux	0.0	-	16	gpu	-	rules-best-big	accurate	5	2	-
+en,de	linux	0.0	-	4	-	-	rules-best-same	runs_well	5	2	-
+en,de	android	36.0	69,79,8,1,0	8	-	-	rules-best-big	accurate	5	3	-
+lt	linux	0.0	-	16	-	-	rules-best-slow-b	accurate	5	1	-
+lv	linux	0.0	-	16	-	-	rules-best-fast-a	faster	5	3	-
+lv	linux	0.0	-	4	-	-	rules-best-fast-b	smaller	5	2	-
+cs	linux	0.0	-	16	-	-	rules-best-cs-b	smaller	0	1	-
+cs,pl	linux	0.0	-	16	-	-	rules-best-cs-a	only	0	1	-
+cs,sv	linux	0.0	-	16	-	-	rules-best-cs-b	only	0	1	-
+pl,sv	linux	0.0	-	16	-	-	rules-best-cs-a	only	0	1	sv
+sv,pl	linux	0.0	-	16	-	-	rules-best-cs-b	only	0	1	pl
+pl,sv,cs	linux	0.0	-	16	-	-	rules-best-cs-a	only	0	1	sv
+de,cs	linux	0.0	-	16	-	-	rules-best-same	runs_well	4	3	cs
+it	linux	0.0	-	16	-	-	rules-best-dated	smaller	0	1	-
+et	linux	0.0	-	16	-	-	rules-best-et	only	0	1	-
+fi	linux	0.0	-	16	-	-	rules-best-withholds	only	0	1	-
+ja	linux	0.0	-	16	-	-	rules-best-ja	only	0	1	-
+uk	linux	0.0	-	16	-	-	-	-	-	-	-
+en,uk	linux	0.0	-	16	-	-	rules-best-same	accurate	5	3	uk

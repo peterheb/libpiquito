@@ -7,7 +7,7 @@
 
 const char ed_base[] = "https://models.piquito.net/";
 const char ed_everyday_by[] = "an internal set of everyday recordings";
-const char ed_everyday_at[] = "2026-12-10";
+const char ed_everyday_at[] = "2026-12-19";
 
 static const char *const on_android[] = { "android", NULL };
 static const char *const on_android_windows[] = { "android", "windows", NULL };
@@ -261,6 +261,29 @@ static const ed_edition model3[] = {
         .about = "any CPU",
         .kind = ED_CPU,
         .status = ED_STABLE,
+        .needs = "1.1.0",
+        .model = { "gigaam-multilingual-v2.pkf", 791869252u, "dbf74ea23093cfefdd6a3559372136944775f3ae9e5e37840d1a0e2ca5792911" },
+    },
+    {
+        .id = "coreml",
+        .about = "Apple's Neural Engine",
+        .kind = ED_COREML,
+        .status = ED_STABLE,
+        .needs = "1.1.0",
+        .macos = { 15, 0 },
+        .ios = { 18, 0 },
+        .model = { "gigaam-multilingual-v2-slim.pkf", 17009604u, "cc3c87df5788bdbd5857213f280171ef19dc13c76674caf3fda77d15ca0384ba" },
+        .encoder = { "gigaam-multilingual-v2-encoder.mlmodelc.aar", 701242510u, "47f1c07cae4185ebb428874f78edec867686bc0a9086b4fa4580e59a9d6fffa2" },
+        .note = "1,400 clips in 21 languages vs CPU int8 on M4 Pro: 41 changed, WER 4.83% -> 4.85%, dlogp -0.00053; long300 208.5x M4 Pro, Alice ch. 1 146.4x iPhone 16e",
+    },
+};
+
+static const ed_edition model4[] = {
+    {
+        .id = "cpu",
+        .about = "any CPU",
+        .kind = ED_CPU,
+        .status = ED_STABLE,
         .model = { "parakeet-tdt-0.6b-v2.pkf", 624480196u, "8bfa6750b83cd7c447bad82057c7a12473563b72b3d35487fcca6da0786d83c7" },
     },
     {
@@ -326,7 +349,7 @@ static const ed_edition model3[] = {
     },
 };
 
-static const ed_edition model4[] = {
+static const ed_edition model5[] = {
     {
         .id = "cpu",
         .about = "any CPU",
@@ -397,7 +420,7 @@ static const ed_edition model4[] = {
     },
 };
 
-static const ed_edition model5[] = {
+static const ed_edition model6[] = {
     {
         .id = "cpu",
         .about = "any CPU",
@@ -408,7 +431,7 @@ static const ed_edition model5[] = {
     },
 };
 
-static const ed_edition model6[] = {
+static const ed_edition model7[] = {
     {
         .id = "cpu",
         .about = "any CPU",
@@ -421,20 +444,20 @@ static const ed_edition model6[] = {
 
 static const char *const languages0[] = { "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh", NULL };
 static const ed_rate everyday0[] = {
-    { "ar", 0.1887 },
-    { "de", 0.074 },
-    { "el", 0.0912 },
-    { "en", 0.1071 },
-    { "es", 0.0478 },
-    { "fr", 0.1109 },
-    { "it", 0.0955 },
-    { "ja", 0.136 },
-    { "ko", 0.0995 },
-    { "nl", 0.1933 },
-    { "pl", 0.0638 },
-    { "pt", 0.1985 },
-    { "vi", 0.1193 },
-    { "zh", 0.1452 },
+    { "ar", 0.1876, 0.0251, 3 },
+    { "de", 0.0568, 0.0076, 5 },
+    { "el", 0.0909, 0.0177, 4 },
+    { "en", 0.0977, 0.0046, 5 },
+    { "es", 0.0441, 0.0046, 5 },
+    { "fr", 0.0969, 0.0098, 5 },
+    { "it", 0.0754, 0.0023, 5 },
+    { "ja", 0.1363, 0.0041, 5 },
+    { "ko", 0.094, 0.0089, 5 },
+    { "nl", 0.1537, 0.0089, 5 },
+    { "pl", 0.0631, 0.0144, 4 },
+    { "pt", 0.1584, 0.0251, 3 },
+    { "vi", 0.1177, 0.0091, 5 },
+    { "zh", 0.1097, 0.0294, 3 },
 };
 static const ed_measured measured0[] = {
     { "ar", 0.1166, 0, "FLEURS dev, 295 recordings", "2026-12-08", "cpu" },
@@ -454,20 +477,20 @@ static const ed_measured measured0[] = {
 };
 static const char *const languages1[] = { "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh", NULL };
 static const ed_rate everyday1[] = {
-    { "ar", 0.1729 },
-    { "de", 0.0634 },
-    { "el", 0.0698 },
-    { "en", 0.0989 },
-    { "es", 0.0406 },
-    { "fr", 0.0978 },
-    { "it", 0.0913 },
-    { "ja", 0.1291 },
-    { "ko", 0.0882 },
-    { "nl", 0.1828 },
-    { "pl", 0.0458 },
-    { "pt", 0.1627 },
-    { "vi", 0.1082 },
-    { "zh", 0.0846 },
+    { "ar", 0.1598, 0.0, 5 },
+    { "de", 0.0476, 0.0, 5 },
+    { "el", 0.0696, 0.0, 5 },
+    { "en", 0.0901, 0.0, 5 },
+    { "es", 0.0379, 0.0, 5 },
+    { "fr", 0.0849, 0.0, 5 },
+    { "it", 0.0713, 0.0, 5 },
+    { "ja", 0.1285, 0.0, 5 },
+    { "ko", 0.0829, 0.0, 5 },
+    { "nl", 0.1426, 0.0, 5 },
+    { "pl", 0.0446, 0.0, 5 },
+    { "pt", 0.1296, 0.0, 5 },
+    { "vi", 0.1067, 0.0, 5 },
+    { "zh", 0.0768, 0.0, 5 },
 };
 static const ed_measured measured1[] = {
     { "ar", 0.1059, 0, "FLEURS dev, 295 recordings", "2026-12-08", "cpu" },
@@ -488,30 +511,30 @@ static const ed_measured measured1[] = {
 static const char *const languages2[] = { "en", "es", "fr", "de", "bg", "hr", "cs", "da", "nl", "et", "fi", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "sv", "ru", "uk", NULL };
 static const char *const withheld2[] = { "el", NULL };
 static const ed_rate everyday2[] = {
-    { "bg", 0.0962 },
-    { "cs", 0.112 },
-    { "da", 0.1583 },
-    { "de", 0.0724 },
-    { "el", 0.3382 },
-    { "en", 0.12 },
-    { "es", 0.0477 },
-    { "et", 0.1411 },
-    { "fi", 0.1209 },
-    { "fr", 0.1098 },
-    { "hr", 0.1056 },
-    { "hu", 0.1223 },
-    { "it", 0.0959 },
-    { "lt", 0.1897 },
-    { "lv", 0.1868 },
-    { "mt", 0.1844 },
-    { "nl", 0.2027 },
-    { "pl", 0.0601 },
-    { "pt", 0.2226 },
-    { "ro", 0.1089 },
-    { "ru", 0.0588 },
-    { "sk", 0.0737 },
-    { "sl", 0.1978 },
-    { "sv", 0.1177 },
+    { "bg", 0.0962, 0.0, 5 },
+    { "cs", 0.112, 0.0, 5 },
+    { "da", 0.1583, 0.0, 5 },
+    { "de", 0.0588, 0.0087, 5 },
+    { "en", 0.1096, 0.0151, 4 },
+    { "es", 0.0477, 0.0076, 5 },
+    { "et", 0.1411, 0.0, 5 },
+    { "fi", 0.1209, 0.0, 5 },
+    { "fr", 0.1008, 0.013, 4 },
+    { "hr", 0.1056, 0.0, 5 },
+    { "hu", 0.1223, 0.0, 5 },
+    { "it", 0.0831, 0.0085, 5 },
+    { "lt", 0.1897, 0.0, 5 },
+    { "lv", 0.1868, 0.0, 5 },
+    { "mt", 0.1827, 0.0, 5 },
+    { "nl", 0.1689, 0.0231, 4 },
+    { "pl", 0.0655, 0.0181, 4 },
+    { "pt", 0.1797, 0.0458, 3 },
+    { "ro", 0.0918, 0.0399, 3 },
+    { "ru", 0.0583, 0.0186, 4 },
+    { "sk", 0.0737, 0.0, 5 },
+    { "sl", 0.1978, 0.0, 5 },
+    { "sv", 0.1177, 0.0, 5 },
+    { "uk", 0.0653, 0.0, 5 },
 };
 static const ed_measured measured2[] = {
     { "de", 0.0471, 0, "FLEURS dev, 363 recordings", "2026-12-08", "cpu" },
@@ -524,42 +547,66 @@ static const ed_measured measured2[] = {
     { "pl", 0.0571, 0, "FLEURS dev, 338 recordings", "2026-12-08", "cpu" },
     { "pt", 0.0386, 0, "FLEURS dev, 386 recordings", "2026-12-08", "cpu" },
 };
-static const char *const languages3[] = { "en", NULL };
+static const char *const languages3[] = { "ru", "en", "kk", "ky", "uz", "be", "fr", "es", "ba", "ka", "hy", "ro", "tk", "az", "tg", "de", "it", "nl", "pl", "pt", "tt", NULL };
+static const char *const withheld3[] = { "nl", NULL };
 static const ed_rate everyday3[] = {
-    { "en", 0.126 },
+    { "az", 0.0676, 0.0, 5 },
+    { "ba", 0.0695, 0.0, 5 },
+    { "be", 0.0539, 0.0, 5 },
+    { "de", 0.0562, 0.006, 5 },
+    { "en", 0.126, 0.0241, 4 },
+    { "es", 0.0601, 0.017, 4 },
+    { "fr", 0.0943, 0.0059, 5 },
+    { "hy", 0.0681, 0.0, 5 },
+    { "it", 0.0925, 0.0154, 4 },
+    { "ka", 0.0761, 0.0, 5 },
+    { "kk", 0.0645, 0.0, 5 },
+    { "ky", 0.0628, 0.0, 5 },
+    { "pl", 0.0799, 0.0301, 3 },
+    { "pt", 0.1547, 0.0202, 4 },
+    { "ro", 0.0442, 0.0, 5 },
+    { "ru", 0.0358, 0.0, 5 },
+    { "tg", 0.0633, 0.0, 5 },
+    { "tk", 0.1345, 0.0, 5 },
+    { "tt", 0.0633, 0.0, 5 },
+    { "uz", 0.0668, 0.0, 5 },
 };
-static const ed_measured measured3[] = {
-    { "en", 0.0192, 0, "LibriSpeech test-clean, 2620 recordings", "2026-12-08", "cpu" },
-};
-static const char *const languages4[] = { "en", "es", "fr", "de", "bg", "hr", "cs", "da", "nl", "et", "fi", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "sv", "ru", "uk", NULL };
-static const char *const withheld4[] = { "el", NULL };
+static const char *const languages4[] = { "en", NULL };
 static const ed_rate everyday4[] = {
-    { "bg", 0.1169 },
-    { "cs", 0.1411 },
-    { "da", 0.1839 },
-    { "de", 0.0806 },
-    { "el", 0.3538 },
-    { "en", 0.126 },
-    { "es", 0.0507 },
-    { "et", 0.1651 },
-    { "fi", 0.1404 },
-    { "fr", 0.1556 },
-    { "hr", 0.1203 },
-    { "hu", 0.154 },
-    { "it", 0.1044 },
-    { "lt", 0.2405 },
-    { "lv", 0.2293 },
-    { "mt", 0.2249 },
-    { "nl", 0.2144 },
-    { "pl", 0.0672 },
-    { "pt", 0.223 },
-    { "ro", 0.1305 },
-    { "ru", 0.0665 },
-    { "sk", 0.0879 },
-    { "sl", 0.2523 },
-    { "sv", 0.1442 },
+    { "en", 0.1161, 0.0222, 4 },
 };
 static const ed_measured measured4[] = {
+    { "en", 0.0192, 0, "LibriSpeech test-clean, 2620 recordings", "2026-12-08", "cpu" },
+};
+static const char *const languages5[] = { "en", "es", "fr", "de", "bg", "hr", "cs", "da", "nl", "et", "fi", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "sv", "ru", "uk", NULL };
+static const char *const withheld5[] = { "el", NULL };
+static const ed_rate everyday5[] = {
+    { "bg", 0.1169, 0.015, 4 },
+    { "cs", 0.1411, 0.0201, 4 },
+    { "da", 0.1839, 0.0174, 4 },
+    { "de", 0.0748, 0.0202, 4 },
+    { "en", 0.1152, 0.0215, 4 },
+    { "es", 0.0738, 0.0273, 3 },
+    { "et", 0.1651, 0.0155, 4 },
+    { "fi", 0.1404, 0.0101, 4 },
+    { "fr", 0.215, 0.1181, 1 },
+    { "hr", 0.1203, 0.0066, 5 },
+    { "hu", 0.154, 0.0229, 4 },
+    { "it", 0.0885, 0.0134, 4 },
+    { "lt", 0.2402, 0.0389, 3 },
+    { "lv", 0.2293, 0.0319, 3 },
+    { "mt", 0.2223, 0.0304, 3 },
+    { "nl", 0.1815, 0.0355, 3 },
+    { "pl", 0.0742, 0.0258, 3 },
+    { "pt", 0.1872, 0.0517, 2 },
+    { "ro", 0.1205, 0.0684, 2 },
+    { "ru", 0.067, 0.0269, 3 },
+    { "sk", 0.0879, 0.0078, 5 },
+    { "sl", 0.2523, 0.0427, 3 },
+    { "sv", 0.1442, 0.0186, 4 },
+    { "uk", 0.0733, 0.005, 5 },
+};
+static const ed_measured measured5[] = {
     { "de", 0.0574, 0, "FLEURS dev, 363 recordings", "2026-12-08", "cpu" },
     { "el", 0.369, 0, "FLEURS dev, 271 recordings", "2026-12-08", "cpu" },
     { "en", 0.0216, 0, "LibriSpeech test-clean, 2620 recordings", "2026-12-08", "cpu" },
@@ -589,6 +636,7 @@ const ed_model ed_catalog[] = {
         .n_everyday = 14,
         .measured = measured0,
         .n_measured = 14,
+        .speed = { 228.1, 184.8, 161.5, 80.6, 1.8, 43.6 },
     },
     {
         .name = "cohere-transcribe-2.0",
@@ -607,6 +655,7 @@ const ed_model ed_catalog[] = {
         .n_everyday = 14,
         .measured = measured1,
         .n_measured = 14,
+        .speed = { 22.7, 51.8, 44.1, 18.5, 5.3, 8.3 },
     },
     {
         .name = "parakeet-ultra",
@@ -626,6 +675,25 @@ const ed_model ed_catalog[] = {
         .n_everyday = 24,
         .measured = measured2,
         .n_measured = 9,
+        .speed = { 227.9, 146.0, 91.8, 51.8, 1.1, 25.4 },
+    },
+    {
+        .name = "gigaam-multilingual-v2",
+        .about = "20 languages, Russian, Kazakh, Uzbek and Georgian among them",
+        .task = ED_TRANSCRIBE,
+        .status = ED_STABLE,
+        .needs = "1.1.0",
+        .editions = model3,
+        .n_editions = 2,
+        .word_times_from = NULL,
+        .by = "SaluteDevices",
+        .released = "2026-11-27",
+        .family = "gigaam-rnnt",
+        .languages = languages3,
+        .withheld = withheld3,
+        .everyday = everyday3,
+        .n_everyday = 20,
+        .speed = { 146.4, 0, 25.9, 22.6, 8.5, 13.8 },
     },
     {
         .name = "parakeet-tdt-0.6b-v2",
@@ -633,17 +701,18 @@ const ed_model ed_catalog[] = {
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
         .needs = NULL,
-        .editions = model3,
+        .editions = model4,
         .n_editions = 7,
         .word_times_from = NULL,
         .by = "NVIDIA",
         .released = "2025-05-01",
         .family = "parakeet-tdt",
-        .languages = languages3,
-        .everyday = everyday3,
+        .languages = languages4,
+        .everyday = everyday4,
         .n_everyday = 1,
-        .measured = measured3,
+        .measured = measured4,
         .n_measured = 1,
+        .speed = { 227.9, 146.0, 91.8, 51.8, 1.1, 25.4 },
     },
     {
         .name = "parakeet-tdt-0.6b-v3",
@@ -651,18 +720,19 @@ const ed_model ed_catalog[] = {
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
         .needs = NULL,
-        .editions = model4,
+        .editions = model5,
         .n_editions = 7,
         .word_times_from = NULL,
         .by = "NVIDIA",
         .released = "2025-08-14",
         .family = "parakeet-tdt",
-        .languages = languages4,
-        .withheld = withheld4,
-        .everyday = everyday4,
+        .languages = languages5,
+        .withheld = withheld5,
+        .everyday = everyday5,
         .n_everyday = 24,
-        .measured = measured4,
+        .measured = measured5,
         .n_measured = 9,
+        .speed = { 227.9, 146.0, 91.8, 51.8, 1.1, 25.4 },
     },
     {
         .name = "nemotron-3-diarization",
@@ -670,7 +740,7 @@ const ed_model ed_catalog[] = {
         .task = ED_DIARIZE,
         .status = ED_STABLE,
         .needs = "0.9.8",
-        .editions = model5,
+        .editions = model6,
         .n_editions = 1,
         .word_times_from = NULL,
         .by = "NVIDIA",
@@ -683,7 +753,7 @@ const ed_model ed_catalog[] = {
         .task = ED_EMBED,
         .status = ED_STABLE,
         .needs = "0.9.9",
-        .editions = model6,
+        .editions = model7,
         .n_editions = 1,
         .word_times_from = NULL,
         .by = "Palabra.ai",
@@ -691,4 +761,4 @@ const ed_model ed_catalog[] = {
         .family = "redimnet2",
     },
 };
-const int ed_n_models = 7;
+const int ed_n_models = 8;

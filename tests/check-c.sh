@@ -40,6 +40,7 @@ run ./tests/editioncheck tests/editions.tsv
 run ./tests/editioncheck tests/editions-rules.tsv
 run ./tests/editioncheck --best tests/best.tsv
 run ./tests/editioncheck --best-rules tests/best-rules.tsv
+run ./tests/editioncheck --bolts tests/bolts.tsv
 run ./tests/chunkcheck
 run env PIQUITO_GPU=0 ./tests/transcheck "$MODEL" tests/data/test.wav
 run env PIQUITO_GPU=0 ./tests/growcheck "$MODEL" tests/data/test.wav
@@ -222,12 +223,13 @@ rc 1 env PIQUITO_GPU=0 ./piquito-c speakers --gpu --diarizer "$TINY_DIAR" tests/
 echo "piquito-c: ends 2 for a command line it cannot act on and 1 for a run that failed; PIQUITO_GPU=0 keeps --gpu off the GPU"
 
 # With both of NVIDIA's recognizers in models/ and no -m, --language picks
-# the one ed_best recommends of the files found (core/editions.h): the
-# smallest that lists the language, so Cohere nano for English, German
-# and Japanese where models/ has it (Ultra's German is 0.16 fewer errors
-# in 100, under the 1.5 a larger file must make), else v2 for English,
-# Ultra for German (v3's size, fewer errors), v3 where there is no Ultra,
-# and no model for Japanese; and nothing else does.
+# the one ed_best recommends of the files found (core/editions.h): of those
+# that run well here the most accurate, then the fastest, then the
+# smallest. So Cohere nano for English, German and Japanese where models/
+# has it (5 units in each, and on a computer's CPU 3 bolts to the
+# Parakeets' 2), else v2 for English (4 units, as v3 and Ultra, and the
+# smallest file), Ultra for German (5 units to v3's 4), v3 where there is
+# no Ultra, and no model for Japanese; and nothing else does.
 if [ -f models/parakeet-tdt-0.6b-v2.pkf ] && [ -f models/parakeet-tdt-0.6b-v3.pkf ] && [ -z "${PIQUITO_MODEL:-}" ]; then
   english=parakeet-tdt-0.6b-v2
   german=parakeet-tdt-0.6b-v3

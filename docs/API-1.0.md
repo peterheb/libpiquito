@@ -262,50 +262,66 @@ published models go ("What of it is built" below). The shape:
   measures (tests/wercheck.py over tools/corpus.py's sets), never by
   hand, and a language with no row was not measured.
 - `everyday` is a transcriber's error rate in each language on an
-  internal set of everyday recordings, written by `tools/catalog.py
---everyday` and named by the file's `everyday` block (what measured it,
-  and the day). An NPU edition may carry `fast_memory`, the
-  GiB a device must report for the rule below to count it fast.
+  internal set of everyday recordings, each recording's errors counted up
+  to its words, and `meter` its accuracy there as the apps draw it: the
+  part of its gap to the language's most accurate model the recordings are
+  sure of (the 5th percentile of a paired bootstrap) and the units that
+  gives, 5 less the lines of 1, 2.5, 5 and 10 errors in 100 it is over.
+  Both are written by `tools/catalog.py --everyday` from the set's
+  aggregate table and named by the file's `everyday` block (what measured
+  them, and the day). `speed` is a transcriber's real-time factor on each
+  class of device (an NPU, Core ML's or QNN's; a GPU; a computer's CPU of
+  8 logical CPUs or more, a smaller one's, a phone's), the slowest device
+  measured in it, with its record, or an estimate marked as one. An NPU
+  edition may carry `fast_memory`, the GiB a device must report for the
+  rule below to give it its class's speed.
 - The recommendation is a rule, not a field, over the languages someone
   speaks, the first the one they speak most. Of the stable transcribers
   with an edition that runs here (`ed_choose`), those offered for the
-  most of the languages, the first language breaking a tie; of those,
-  the smallest download (within 1% is one size, and there the fewer
-  everyday errors, then the later released); then a larger one where it
-  makes 1.5 fewer errors in 100 in one of the languages and runs fast
-  here: an NPU edition (with its `fast_memory`), or the CPU's on a
-  computer with 8 cores or more or a GPU, never a phone's CPU. The result
-  names the language that took it to the larger model and the languages
-  it lacks, so an app can say why in a sentence. core/editions.c holds
-  the rule and tests/editioncheck holds it to tables, as it does
-  `ed_choose`, so piquito-c and the apps recommend the same model:
+  most of the languages, the first language breaking a tie; of those, the
+  ones that run well here, 2 bolts or more (20x real time; 3 at 60x), or
+  all where none does; of those the most accurate, by its units in the
+  first language, then over the others; then the most bolts, the smaller
+  download (within 1% one size), the later released. The result says why
+  (the only model, a more accurate one slow here, the most accurate, the
+  fastest of the most accurate, the smallest of those) and names the
+  languages it lacks, so an app can say why in a sentence; `ed_units` and
+  `ed_bolts` give the figures an app's list shows for every model.
+  core/editions.c holds the rule and tests/editioncheck holds it to
+  tables, as it does `ed_choose`, so piquito-c and the apps recommend the
+  same model:
 
 ```c
 ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, int n_languages,
                 const ed_device *d, int (*can_run)(const ed_edition *));
+int ed_units(const ed_model *m, const char *language);
+int ed_bolts(const ed_model *m, const ed_edition *e, const ed_device *d);
 ```
 
-On models.json that is nano for English, German, Spanish, French,
-Italian, Dutch, Japanese, Korean and Vietnamese; the 2B for Chinese,
-Portuguese, Greek, Polish and Arabic where it runs fast (a Mac, an iPhone
-or iPad of 8 GB, a phone whose QNN runs it, a Snapdragon X, a computer of
-8 cores or a GPU) and nano elsewhere; Parakeet Ultra for the sixteen
-European languages only Parakeet lists, the size of v3 and lower in each.
-The 2B's Core ML edition carries `fast_memory` 7: an 8 GB iPhone or iPad
-reports a little under 8 GiB (the 16e 8,095 MB, the M1 iPad Pro 7,904)
-and a 6 GB one under 6. On the 16e the 2B runs at 74-106x real time and
-peaks at 2,468 MB with 1,173 MB of the app's allowance left; on the M1
-iPad Pro, the oldest 8 GB chip with the A17 Pro, at 22-23x (AliceBench
-chapters 12 and 1, 2026-12-13). The line of 1.5 keeps the five languages
-the earlier measured picks gave a computer the 2B for, and is one sentence
-the site's guide can state with the table beside it.
+On models.json (2026-12-19) that is nano for English, German, Spanish,
+French, Italian, Dutch, Japanese, Korean and Vietnamese, 5 units in each
+and the fastest or smallest of those with 5; the 2B for Chinese, Greek,
+Polish, Portuguese and Arabic where it runs well (Core ML on an 8 GB
+device, QNN, a GPU: 22.7x to 51.8x at their slowest) and where nothing
+does (a computer of under 8 logical CPUs and no GPU, where nano runs at
+1.8x on a Pi 3B+), and nano elsewhere, or GigaAM for Portuguese; GigaAM
+for Russian and Romanian except on phones that run it on their CPU
+(13.8x on the S24), which get Parakeet Ultra; GigaAM alone for its eleven
+CIS languages; Ultra for the European languages only Parakeet lists. The
+2B's Core ML edition carries `fast_memory` 7: an 8 GB iPhone or iPad
+reports a little under 8 GiB (the 16e 8,095 MB, the M1 iPad Pro 7,904) and
+a 6 GB one under 6. On the 16e the 2B peaks at 2,468 MB with 1,173 MB of
+the app's allowance left. core/editions.h has the numbers behind each
+clause, and tests/best.tsv the answer on each device.
 
 A model may withhold some of the languages its file lists (models.json's
 `withheld`, each with the measurement that says why): ed_best and the
 app's mirror of it pass over it for them, Manage models does not list it
 under them, and it still runs on them when named. Since 2026-12-10
 Parakeet v3 and Ultra withhold Greek, where they measure 33.5-36.9% on
-FLEURS against Cohere's 4.9-8.4%.
+FLEURS against Cohere's 4.9-8.4%, and GigaAM withholds Dutch, where it
+writes speaker labels no one said in 56 of 157 broadcast clips of the
+everyday set.
 
 ### What of it is built (2026-12-08)
 

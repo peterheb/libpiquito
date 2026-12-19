@@ -2,7 +2,7 @@
   "base": "https://models.piquito.net/",
   "everyday": {
     "by": "an internal set of everyday recordings",
-    "measured": "2026-12-10"
+    "measured": "2026-12-19"
   },
   "models": [
     {
@@ -322,20 +322,110 @@
         }
       },
       "everyday": {
-        "ar": 0.1887,
-        "de": 0.074,
-        "el": 0.0912,
-        "en": 0.1071,
-        "es": 0.0478,
-        "fr": 0.1109,
-        "it": 0.0955,
-        "ja": 0.136,
-        "ko": 0.0995,
-        "nl": 0.1933,
-        "pl": 0.0638,
-        "pt": 0.1985,
-        "vi": 0.1193,
-        "zh": 0.1452
+        "ar": 0.1876,
+        "de": 0.0568,
+        "el": 0.0909,
+        "en": 0.0977,
+        "es": 0.0441,
+        "fr": 0.0969,
+        "it": 0.0754,
+        "ja": 0.1363,
+        "ko": 0.094,
+        "nl": 0.1537,
+        "pl": 0.0631,
+        "pt": 0.1584,
+        "vi": 0.1177,
+        "zh": 0.1097
+      },
+      "speed": {
+        "npu-coreml": {
+          "x": 228.1,
+          "on": "an iPhone 16e (A18)",
+          "from": "AliceBench 1.0.0, 2026-12-15"
+        },
+        "npu-qnn": {
+          "x": 184.8,
+          "on": "a Galaxy S24 Ultra (SM8650)",
+          "from": "AliceBench 1.0.0, 2026-12-15"
+        },
+        "gpu": {
+          "x": 161.5,
+          "on": "a Surface Pro 8 (Iris Xe, Vulkan)",
+          "from": "AliceBench 1.0.1, 2026-12-17"
+        },
+        "cpu-computer": {
+          "x": 80.6,
+          "on": "a Surface Pro 8 (i7-1185G7, 8 logical CPUs)",
+          "from": "AliceBench 1.0.1, 2026-12-17"
+        },
+        "cpu-small": {
+          "x": 1.8,
+          "on": "a Raspberry Pi 3B+",
+          "from": "AliceBench 1.0.0, 2026-12-15"
+        },
+        "cpu-phone": {
+          "x": 43.6,
+          "on": "a Galaxy S24 Ultra's CPU",
+          "from": "AliceBench 1.0.0, 2026-12-15"
+        }
+      },
+      "meter": {
+        "ar": {
+          "sure": 0.0251,
+          "units": 3
+        },
+        "de": {
+          "sure": 0.0076,
+          "units": 5
+        },
+        "el": {
+          "sure": 0.0177,
+          "units": 4
+        },
+        "en": {
+          "sure": 0.0046,
+          "units": 5
+        },
+        "es": {
+          "sure": 0.0046,
+          "units": 5
+        },
+        "fr": {
+          "sure": 0.0098,
+          "units": 5
+        },
+        "it": {
+          "sure": 0.0023,
+          "units": 5
+        },
+        "ja": {
+          "sure": 0.0041,
+          "units": 5
+        },
+        "ko": {
+          "sure": 0.0089,
+          "units": 5
+        },
+        "nl": {
+          "sure": 0.0089,
+          "units": 5
+        },
+        "pl": {
+          "sure": 0.0144,
+          "units": 4
+        },
+        "pt": {
+          "sure": 0.0251,
+          "units": 3
+        },
+        "vi": {
+          "sure": 0.0091,
+          "units": 5
+        },
+        "zh": {
+          "sure": 0.0294,
+          "units": 3
+        }
       }
     },
     {
@@ -656,20 +746,110 @@
         }
       },
       "everyday": {
-        "ar": 0.1729,
-        "de": 0.0634,
-        "el": 0.0698,
-        "en": 0.0989,
-        "es": 0.0406,
-        "fr": 0.0978,
-        "it": 0.0913,
-        "ja": 0.1291,
-        "ko": 0.0882,
-        "nl": 0.1828,
-        "pl": 0.0458,
-        "pt": 0.1627,
-        "vi": 0.1082,
-        "zh": 0.0846
+        "ar": 0.1598,
+        "de": 0.0476,
+        "el": 0.0696,
+        "en": 0.0901,
+        "es": 0.0379,
+        "fr": 0.0849,
+        "it": 0.0713,
+        "ja": 0.1285,
+        "ko": 0.0829,
+        "nl": 0.1426,
+        "pl": 0.0446,
+        "pt": 0.1296,
+        "vi": 0.1067,
+        "zh": 0.0768
+      },
+      "speed": {
+        "npu-coreml": {
+          "x": 22.7,
+          "on": "an M1 iPad Pro",
+          "from": "the whole book on the Neural Engine, tools/ane/CLIMB.md, 2026-12-15"
+        },
+        "npu-qnn": {
+          "x": 51.8,
+          "on": "a Galaxy S24 Ultra (SM8650)",
+          "from": "AliceBench 1.0.0, 2026-12-15"
+        },
+        "gpu": {
+          "x": 44.1,
+          "on": "an i9-12900HK's and a Surface Pro 8's Iris Xe (Vulkan)",
+          "from": "AliceBench 1.0.1, 2026-12-17"
+        },
+        "cpu-computer": {
+          "x": 18.5,
+          "on": "a Surface Pro 8 (i7-1185G7, 8 logical CPUs)",
+          "from": "AliceBench 1.0.0, 2026-12-15"
+        },
+        "cpu-small": {
+          "x": 5.3,
+          "on": "a Raspberry Pi 5 (a 3B+ cannot hold it)",
+          "from": "AliceBench 1.0.0, 2026-12-15"
+        },
+        "cpu-phone": {
+          "x": 8.3,
+          "on": "a Galaxy S24 Ultra's CPU",
+          "from": "AliceBench 1.0.0, 2026-12-15"
+        }
+      },
+      "meter": {
+        "ar": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "de": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "el": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "en": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "es": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "fr": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "it": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "ja": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "ko": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "nl": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "pl": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "pt": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "vi": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "zh": {
+          "sure": 0.0,
+          "units": 5
+        }
       }
     },
     {
@@ -975,27 +1155,384 @@
         "bg": 0.0962,
         "cs": 0.112,
         "da": 0.1583,
-        "de": 0.0724,
-        "el": 0.3382,
-        "en": 0.12,
+        "de": 0.0588,
+        "en": 0.1096,
         "es": 0.0477,
         "et": 0.1411,
         "fi": 0.1209,
-        "fr": 0.1098,
+        "fr": 0.1008,
         "hr": 0.1056,
         "hu": 0.1223,
-        "it": 0.0959,
+        "it": 0.0831,
         "lt": 0.1897,
         "lv": 0.1868,
-        "mt": 0.1844,
-        "nl": 0.2027,
-        "pl": 0.0601,
-        "pt": 0.2226,
-        "ro": 0.1089,
-        "ru": 0.0588,
+        "mt": 0.1827,
+        "nl": 0.1689,
+        "pl": 0.0655,
+        "pt": 0.1797,
+        "ro": 0.0918,
+        "ru": 0.0583,
         "sk": 0.0737,
         "sl": 0.1978,
-        "sv": 0.1177
+        "sv": 0.1177,
+        "uk": 0.0653
+      },
+      "speed": {
+        "npu-coreml": {
+          "x": 227.9,
+          "on": "an iPhone 16e (A18)",
+          "from": "AliceBench 1.0.0, 2026-12-15"
+        },
+        "npu-qnn": {
+          "x": 146.0,
+          "on": "a Galaxy S24 Ultra (SM8650)",
+          "from": "AliceBench 1.0.0, 2026-12-15"
+        },
+        "gpu": {
+          "x": 91.8,
+          "on": "a Surface Pro 8 (Iris Xe, Vulkan)",
+          "from": "AliceBench 1.0.1, 2026-12-17"
+        },
+        "cpu-computer": {
+          "x": 51.8,
+          "on": "a Surface Pro 8 (i7-1185G7, 8 logical CPUs)",
+          "from": "AliceBench 1.0.0, 2026-12-15"
+        },
+        "cpu-small": {
+          "x": 1.1,
+          "on": "a Raspberry Pi 3B+",
+          "from": "AliceBench 1.0.0, 2026-12-15"
+        },
+        "cpu-phone": {
+          "x": 25.4,
+          "on": "a Galaxy S24 Ultra's CPU",
+          "from": "the whole book from a cool start, docs/GIGAAM.md, 2026-12-19 (AliceBench 1.0.0 gave 17.9x, started at 77 C after the 2B)"
+        }
+      },
+      "meter": {
+        "bg": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "cs": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "da": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "de": {
+          "sure": 0.0087,
+          "units": 5
+        },
+        "en": {
+          "sure": 0.0151,
+          "units": 4
+        },
+        "es": {
+          "sure": 0.0076,
+          "units": 5
+        },
+        "et": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "fi": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "fr": {
+          "sure": 0.013,
+          "units": 4
+        },
+        "hr": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "hu": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "it": {
+          "sure": 0.0085,
+          "units": 5
+        },
+        "lt": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "lv": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "mt": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "nl": {
+          "sure": 0.0231,
+          "units": 4
+        },
+        "pl": {
+          "sure": 0.0181,
+          "units": 4
+        },
+        "pt": {
+          "sure": 0.0458,
+          "units": 3
+        },
+        "ro": {
+          "sure": 0.0399,
+          "units": 3
+        },
+        "ru": {
+          "sure": 0.0186,
+          "units": 4
+        },
+        "sk": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "sl": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "sv": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "uk": {
+          "sure": 0.0,
+          "units": 5
+        }
+      }
+    },
+    {
+      "name": "gigaam-multilingual-v2",
+      "task": "transcribe",
+      "status": "stable",
+      "needs": "1.1.0",
+      "about": "20 languages, Russian, Kazakh, Uzbek and Georgian among them",
+      "languages": [
+        "ru",
+        "en",
+        "kk",
+        "ky",
+        "uz",
+        "be",
+        "fr",
+        "es",
+        "ba",
+        "ka",
+        "hy",
+        "ro",
+        "tk",
+        "az",
+        "tg",
+        "de",
+        "it",
+        "nl",
+        "pl",
+        "pt",
+        "tt"
+      ],
+      "withheld": {
+        "nl": "on broadcast and conversational Dutch of an internal set of everyday recordings it writes speaker labels no one said, real ministers' names among them (56 of 157 broadcast clips, 39 of 70 conversational), and makes 19.09% errors on broadcast against Ultra's 8.45%, last of the five models"
+      },
+      "by": "SaluteDevices",
+      "license": "MIT",
+      "license_url": "https://opensource.org/license/mit",
+      "source": "https://huggingface.co/ai-sage/GigaAM-Multilingual-v2",
+      "changes": "int8",
+      "notice": "Copyright (c) 2026 Giga",
+      "includes": [
+        {
+          "name": "Silero VAD",
+          "task": "vad",
+          "by": "Silero Team",
+          "license": "MIT",
+          "license_url": "https://github.com/snakers4/silero-vad/blob/master/LICENSE",
+          "source": "https://github.com/snakers4/silero-vad",
+          "notice": "Copyright (c) 2020-present Silero Team"
+        }
+      ],
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "gigaam-multilingual-v2.pkf",
+            "bytes": 791869252,
+            "sha256": "dbf74ea23093cfefdd6a3559372136944775f3ae9e5e37840d1a0e2ca5792911",
+            "made": {
+              "by": "piquito-tools gigaam, from ai-sage/GigaAM-Multilingual-v2 c9d7aee and Silero VAD; the file names its converter piquito-tools 1.0.0-rc.1 ddca376"
+            }
+          }
+        },
+        {
+          "id": "coreml",
+          "about": "Apple's Neural Engine",
+          "runtime": {
+            "kind": "coreml",
+            "macos": [15, 0],
+            "ios": [18, 0]
+          },
+          "model": {
+            "file": "gigaam-multilingual-v2-slim.pkf",
+            "bytes": 17009604,
+            "sha256": "cc3c87df5788bdbd5857213f280171ef19dc13c76674caf3fda77d15ca0384ba",
+            "made": {
+              "by": "piquito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "gigaam-multilingual-v2-encoder.mlmodelc.aar",
+            "bytes": 701242510,
+            "sha256": "47f1c07cae4185ebb428874f78edec867686bc0a9086b4fa4580e59a9d6fffa2",
+            "made": {
+              "by": "tools/ane/gigaam_encoder.py (libpiquito gigaam-ane f977ee5), then aa archive",
+              "with": "coremltools 9.0, coremlcompiler 3610.2.3",
+              "on": "2026-12-19",
+              "note": "1,400 clips in 21 languages vs CPU int8 on M4 Pro: 41 changed, WER 4.83% -> 4.85%, dlogp -0.00053; long300 208.5x M4 Pro, Alice ch. 1 146.4x iPhone 16e"
+            }
+          }
+        }
+      ],
+      "family": "gigaam-rnnt",
+      "released": "2026-11-27",
+      "speed": {
+        "npu-coreml": {
+          "x": 146.4,
+          "on": "an iPhone 16e (A18)",
+          "from": "Alice chapter 1, the app, docs/GIGAAM.md, 2026-12-19"
+        },
+        "gpu": {
+          "x": 25.9,
+          "on": "an i9-12900HK, on its CPU: the GPU check declines its Iris Xe for GigaAM",
+          "from": "test.wav, docs/GIGAAM.md, 2026-12-18"
+        },
+        "cpu-computer": {
+          "x": 22.6,
+          "on": "an i9-10850K (20 logical CPUs, 10 threads run)",
+          "from": "test.wav, docs/GIGAAM.md, 2026-12-18"
+        },
+        "cpu-small": {
+          "x": 8.5,
+          "estimated": "Parakeet Ultra's 15.8x on a Raspberry Pi 5 times 0.54, GigaAM's speed against Ultra's on the CPUs of an iPhone 16e (47.3x and 87.6x) and a Galaxy S24 Ultra (13.8x and 25.4x); a Pi 3B+'s 905 MB cannot hold it (971 MB at its peak)"
+        },
+        "cpu-phone": {
+          "x": 13.8,
+          "on": "a Galaxy S24 Ultra's CPU",
+          "from": "the whole book from a cool start, docs/GIGAAM.md, 2026-12-19"
+        }
+      },
+      "everyday": {
+        "az": 0.0676,
+        "ba": 0.0695,
+        "be": 0.0539,
+        "de": 0.0562,
+        "en": 0.126,
+        "es": 0.0601,
+        "fr": 0.0943,
+        "hy": 0.0681,
+        "it": 0.0925,
+        "ka": 0.0761,
+        "kk": 0.0645,
+        "ky": 0.0628,
+        "pl": 0.0799,
+        "pt": 0.1547,
+        "ro": 0.0442,
+        "ru": 0.0358,
+        "tg": 0.0633,
+        "tk": 0.1345,
+        "tt": 0.0633,
+        "uz": 0.0668
+      },
+      "meter": {
+        "az": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "ba": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "be": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "de": {
+          "sure": 0.006,
+          "units": 5
+        },
+        "en": {
+          "sure": 0.0241,
+          "units": 4
+        },
+        "es": {
+          "sure": 0.017,
+          "units": 4
+        },
+        "fr": {
+          "sure": 0.0059,
+          "units": 5
+        },
+        "hy": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "it": {
+          "sure": 0.0154,
+          "units": 4
+        },
+        "ka": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "kk": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "ky": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "pl": {
+          "sure": 0.0301,
+          "units": 3
+        },
+        "pt": {
+          "sure": 0.0202,
+          "units": 4
+        },
+        "ro": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "ru": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "tg": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "tk": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "tt": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "uz": {
+          "sure": 0.0,
+          "units": 5
+        }
       }
     },
     {
@@ -1215,9 +1752,41 @@
         }
       },
       "everyday": {
-        "en": 0.126
+        "en": 0.1161
       },
-      "released": "2025-05-01"
+      "released": "2025-05-01",
+      "speed": {
+        "npu-coreml": {
+          "x": 227.9,
+          "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder with a smaller vocabulary (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
+        },
+        "npu-qnn": {
+          "x": 146.0,
+          "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder with a smaller vocabulary (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
+        },
+        "gpu": {
+          "x": 91.8,
+          "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder with a smaller vocabulary (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
+        },
+        "cpu-computer": {
+          "x": 51.8,
+          "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder with a smaller vocabulary (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
+        },
+        "cpu-small": {
+          "x": 1.1,
+          "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder with a smaller vocabulary (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
+        },
+        "cpu-phone": {
+          "x": 25.4,
+          "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder with a smaller vocabulary (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
+        }
+      },
+      "meter": {
+        "en": {
+          "sure": 0.0222,
+          "units": 4
+        }
+      }
     },
     {
       "name": "parakeet-tdt-0.6b-v3",
@@ -1516,29 +2085,153 @@
         "bg": 0.1169,
         "cs": 0.1411,
         "da": 0.1839,
-        "de": 0.0806,
-        "el": 0.3538,
-        "en": 0.126,
-        "es": 0.0507,
+        "de": 0.0748,
+        "en": 0.1152,
+        "es": 0.0738,
         "et": 0.1651,
         "fi": 0.1404,
-        "fr": 0.1556,
+        "fr": 0.215,
         "hr": 0.1203,
         "hu": 0.154,
-        "it": 0.1044,
-        "lt": 0.2405,
+        "it": 0.0885,
+        "lt": 0.2402,
         "lv": 0.2293,
-        "mt": 0.2249,
-        "nl": 0.2144,
-        "pl": 0.0672,
-        "pt": 0.223,
-        "ro": 0.1305,
-        "ru": 0.0665,
+        "mt": 0.2223,
+        "nl": 0.1815,
+        "pl": 0.0742,
+        "pt": 0.1872,
+        "ro": 0.1205,
+        "ru": 0.067,
         "sk": 0.0879,
         "sl": 0.2523,
-        "sv": 0.1442
+        "sv": 0.1442,
+        "uk": 0.0733
       },
-      "released": "2025-08-14"
+      "released": "2025-08-14",
+      "speed": {
+        "npu-coreml": {
+          "x": 227.9,
+          "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
+        },
+        "npu-qnn": {
+          "x": 146.0,
+          "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
+        },
+        "gpu": {
+          "x": 91.8,
+          "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
+        },
+        "cpu-computer": {
+          "x": 51.8,
+          "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
+        },
+        "cpu-small": {
+          "x": 1.1,
+          "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
+        },
+        "cpu-phone": {
+          "x": 25.4,
+          "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
+        }
+      },
+      "meter": {
+        "bg": {
+          "sure": 0.015,
+          "units": 4
+        },
+        "cs": {
+          "sure": 0.0201,
+          "units": 4
+        },
+        "da": {
+          "sure": 0.0174,
+          "units": 4
+        },
+        "de": {
+          "sure": 0.0202,
+          "units": 4
+        },
+        "en": {
+          "sure": 0.0215,
+          "units": 4
+        },
+        "es": {
+          "sure": 0.0273,
+          "units": 3
+        },
+        "et": {
+          "sure": 0.0155,
+          "units": 4
+        },
+        "fi": {
+          "sure": 0.0101,
+          "units": 4
+        },
+        "fr": {
+          "sure": 0.1181,
+          "units": 1
+        },
+        "hr": {
+          "sure": 0.0066,
+          "units": 5
+        },
+        "hu": {
+          "sure": 0.0229,
+          "units": 4
+        },
+        "it": {
+          "sure": 0.0134,
+          "units": 4
+        },
+        "lt": {
+          "sure": 0.0389,
+          "units": 3
+        },
+        "lv": {
+          "sure": 0.0319,
+          "units": 3
+        },
+        "mt": {
+          "sure": 0.0304,
+          "units": 3
+        },
+        "nl": {
+          "sure": 0.0355,
+          "units": 3
+        },
+        "pl": {
+          "sure": 0.0258,
+          "units": 3
+        },
+        "pt": {
+          "sure": 0.0517,
+          "units": 2
+        },
+        "ro": {
+          "sure": 0.0684,
+          "units": 2
+        },
+        "ru": {
+          "sure": 0.0269,
+          "units": 3
+        },
+        "sk": {
+          "sure": 0.0078,
+          "units": 5
+        },
+        "sl": {
+          "sure": 0.0427,
+          "units": 3
+        },
+        "sv": {
+          "sure": 0.0186,
+          "units": 4
+        },
+        "uk": {
+          "sure": 0.005,
+          "units": 5
+        }
+      }
     },
     {
       "name": "nemotron-3-diarization",

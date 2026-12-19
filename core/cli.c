@@ -508,23 +508,35 @@ static int qnn_chip(char *chip, unsigned cap) {
 }
 
 /* this machine as models.json's rule sees it, asked once: with QNN=1 QNN
- * loads its library to name the NPU's chip, and a computer with fewer
- * CPUs than ED_SMALL_CORES runs the GPU probe (0.35-0.39 s on a GB10,
- * pk_gpu_describe), which a bigger one is never asked for */
-static const ed_device *device(void) {
+ * loads its library to name the NPU's chip. Its GPU is left to
+ * device_gpu, since only ed_best's speeds ask it */
+static ed_device *device_of(void) {
     static ed_device d;
     static int asked;
     if (!asked) {
         hush_begin();
         ed_this_device(&d, qnn_chip), asked = 1;
-        if (d.cores > 0 && d.cores < ED_SMALL_CORES) {
-            pk_gpu_info g;
-            pk_gpu_describe(&g);
-            d.gpu = g.asr;
-        }
         hush_end();
     }
     return &d;
+}
+
+static const ed_device *device(void) { return device_of(); }
+
+/* the same, with whether a transcriber runs on its GPU, which sets the
+ * class of a CPU edition's speed (ed_class): the GPU probe, 0.35-0.39 s on
+ * a GB10 (pk_gpu_describe), run once and only for ed_best */
+static const ed_device *device_gpu(void) {
+    static int asked;
+    ed_device *d = device_of();
+    if (!asked) {
+        pk_gpu_info g;
+        hush_begin();
+        pk_gpu_describe(&g), asked = 1;
+        hush_end();
+        d->gpu = g.asr;
+    }
+    return d;
 }
 
 /* an edition's encoder as it sits in a models folder: a Core ML model
@@ -612,8 +624,8 @@ static int named_only(const ed_model *m, char *why, size_t cap) {
  * edition is all there (a slim file and its encoder), else its whole .pkf,
  * the CPU's; one model, or -m says which, or --language does: of two or
  * more there, the one ed_best recommends of them for that language (the
- * smallest, or a larger one for 1.5 fewer errors in 100 on everyday speech
- * where it runs fast, as piquito-c models --all prints the rates) */
+ * most accurate of those that run well here, by the units piquito-c
+ * models --all prints) */
 static int want_dev;    /* the command line's --cpu, --gpu or --npu, for find_model */
 static const char *want_language;   /* its --language, or NULL */
 /* --language chose the model, and the model is not told one (Parakeet
@@ -659,7 +671,7 @@ static const char *find_model(const char *argv0, char *found, size_t cap) {
         }
         int k = 0;
         if (n > 1) {
-            const ed_model *best = want_language ? ed_best(have, n, &want_language, 1, device(), can_run).model : NULL;
+            const ed_model *best = want_language ? ed_best(have, n, &want_language, 1, device_gpu(), can_run).model : NULL;
             if (!best)
                 die("two models, %s and %s: say which with -m%s", at[0], at[1],
                     want_language ? "" : ", or the language spoken with --language");
@@ -3055,12 +3067,14 @@ static int models(const opts *o, const char *argv0) {
                 printf("  %s: %.2f%% %s on %s (%s, the %s edition)\n", r->language, 100 * r->rate,
                        r->cer ? "CER" : "WER", r->set, r->at, r->edition);
             }
-            /* and on everyday speech, which ed_best recommends by */
+            /* and on everyday speech, with the units ed_best recommends by */
             for (int k = 0; k < m->n_everyday; k++)
-                printf("%s%s %.2f%s", k ? ", " : "  errors in 100 on everyday speech: ", m->everyday[k].language,
-                       100 * m->everyday[k].rate, k + 1 < m->n_everyday ? "" : "\n");
+                printf("%s%s %.2f (%d/5)%s", k ? ", " : "  errors in 100 on everyday speech: ",
+                       m->everyday[k].language, 100 * m->everyday[k].rate, m->everyday[k].units,
+                       k + 1 < m->n_everyday ? "" : "\n");
             if (m->n_everyday)
-                printf("    (%s, %s; characters for ja, ko and zh)\n", ed_everyday_by, ed_everyday_at);
+                printf("    (%s, %s; characters for ja, ko and zh; n/5 its accuracy units)\n", ed_everyday_by,
+                       ed_everyday_at);
             for (int k = 0; k < m->n_editions; k++) {
                 const ed_edition *e = &m->editions[k];
                 printf("  %-13s %s: ", e->id, e->about);

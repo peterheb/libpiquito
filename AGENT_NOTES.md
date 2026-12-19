@@ -12,14 +12,17 @@ languages; docs/COHERE.md) and Parakeet Ultra (25 European languages,
 Moondream's post-training of NVIDIA's Parakeet TDT 0.6B v3). Parakeet TDT
 0.6B v2 (English) and v3 stay supported. Many measurements below were made
 on v2 and v3 and are kept where they are the evidence a current rule rests
-on; new decisions rest on nano, the 2B and Ultra. Speakers come from
+on; new decisions rest on nano, the 2B and Ultra. For 1.1, GigaAM Multilingual
+v2 (SaluteDevices; 21 languages, 20 of them offered) joins them for
+Russian, Romanian and eleven CIS languages (docs/GIGAAM.md). Speakers come from
 NVIDIA's Nemotron 3 Diarization, and saved voices are told apart across
 recordings with ReDimNet2 B4 (docs/VOICES.md).
 
 ## What this is
 
 - **Models:** Cohere Transcribe 2 nano (479 MB) and 2B (2,186 MB), Parakeet
-  Ultra (648 MB), Parakeet TDT 0.6B v2 (624 MB) and v3 (648 MB); Nemotron 3
+  Ultra (648 MB), GigaAM Multilingual v2 (792 MB), Parakeet TDT 0.6B v2
+  (624 MB) and v3 (648 MB); Nemotron 3
   Diarization (100 MB); ReDimNet2 B4 (9 MB). models.json is the catalog;
   `./piquito-c models --all` lists it.
 - **Backends:** `neon-sme` (SME2's SMOPA, and FMOPA for the attention's
@@ -310,6 +313,18 @@ encoder, and `-v` says where it ran. A QNN graph runs on its own chip and on
 another of the same Hexagon with at least its VTCM. In the library,
 `pk_asr_use_encoder`; examples/README.md has it from Python, Go, Rust and
 Node.
+
+Which transcriber a person starts on is core/editions.h's `ed_best`, which
+the apps mirror: of the models offered for their languages, those that run
+well on the device (2 bolts or more: 20x real time on the slowest device
+measured in the edition's class, models.json's `speed`), then the most
+accurate by units, which count only the part of a model's gap to the best
+that an internal set of everyday recordings is sure of (models.json's
+`meter`, written by that set's tools/everyday.py), then the fastest, then
+the smaller download. It replaced, in 1.1, a rule of the smallest download
+stepped up for 1.5 fewer errors in 100 where a larger model ran fast,
+whose German list showed nano recommended at 4 dots above three 5-dot
+models; tests/best.tsv has its answer on each device.
 
 On a Mac the Command Line Tools are enough: `make ANE=1`, then
 `./piquito-c models`. The first time a program runs the encoder, Core ML

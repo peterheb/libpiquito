@@ -250,11 +250,51 @@ static const ed_edition model17[] = {
         .about = "any CPU",
         .kind = ED_CPU,
         .status = ED_STABLE,
-        .model = { "rules-aligner.pkf", 400u, "443f4125f17d75f57eee9f4e86cfed04ee6ea8e149a4bfd3b95bc263716014c4" },
+        .model = { "rules-best-slow-a.pkf", 100u, "0000000000000000000000000000000000000000000000000000000000000064" },
     },
 };
 
 static const ed_edition model18[] = {
+    {
+        .id = "cpu",
+        .about = "any CPU",
+        .kind = ED_CPU,
+        .status = ED_STABLE,
+        .model = { "rules-best-slow-b.pkf", 900u, "0000000000000000000000000000000000000000000000000000000000000065" },
+    },
+};
+
+static const ed_edition model19[] = {
+    {
+        .id = "cpu",
+        .about = "any CPU",
+        .kind = ED_CPU,
+        .status = ED_STABLE,
+        .model = { "rules-best-fast-a.pkf", 900u, "0000000000000000000000000000000000000000000000000000000000000066" },
+    },
+};
+
+static const ed_edition model20[] = {
+    {
+        .id = "cpu",
+        .about = "any CPU",
+        .kind = ED_CPU,
+        .status = ED_STABLE,
+        .model = { "rules-best-fast-b.pkf", 100u, "0000000000000000000000000000000000000000000000000000000000000067" },
+    },
+};
+
+static const ed_edition model21[] = {
+    {
+        .id = "cpu",
+        .about = "any CPU",
+        .kind = ED_CPU,
+        .status = ED_STABLE,
+        .model = { "rules-aligner.pkf", 400u, "443f4125f17d75f57eee9f4e86cfed04ee6ea8e149a4bfd3b95bc263716014c4" },
+    },
+};
+
+static const ed_edition model22[] = {
     {
         .id = "cpu",
         .about = "any CPU",
@@ -266,25 +306,25 @@ static const ed_edition model18[] = {
 
 static const char *const languages3[] = { "en", "de", "fr", NULL };
 static const ed_rate everyday3[] = {
-    { "de", 0.08 },
-    { "en", 0.1 },
-    { "fr", 0.12 },
+    { "de", 0.08, 0.03, 3 },
+    { "en", 0.1, 0.012, 4 },
+    { "fr", 0.12, 0.03, 3 },
 };
 static const char *const languages4[] = { "en", "de", NULL };
 static const ed_rate everyday4[] = {
-    { "de", 0.079 },
-    { "en", 0.098 },
+    { "de", 0.079, 0.015, 4 },
+    { "en", 0.098, 0.0, 5 },
 };
 static const char *const languages5[] = { "en", "de", "fr", NULL };
 static const ed_rate everyday5[] = {
-    { "de", 0.06 },
-    { "en", 0.09 },
-    { "fr", 0.105 },
+    { "de", 0.06, 0.005, 5 },
+    { "en", 0.09, 0.0, 5 },
+    { "fr", 0.105, 0.0, 5 },
 };
 static const char *const languages6[] = { "en", "de", NULL };
 static const ed_rate everyday6[] = {
-    { "de", 0.04 },
-    { "en", 0.089 },
+    { "de", 0.04, 0.0, 5 },
+    { "en", 0.089, 0.0, 5 },
 };
 static const char *const languages7[] = { "cs", "pl", NULL };
 static const char *const languages8[] = { "cs", "sv", NULL };
@@ -297,8 +337,24 @@ static const char *const languages13[] = { "et", NULL };
 static const char *const languages14[] = { "ja", NULL };
 static const char *const languages15[] = { "ja", NULL };
 static const char *const languages16[] = { "ja", NULL };
-static const char *const languages17[] = { "en", "de", NULL };
-static const char *const languages18[] = { "en", "de", NULL };
+static const char *const languages17[] = { "lt", NULL };
+static const ed_rate everyday17[] = {
+    { "lt", 0.08, 0.03, 3 },
+};
+static const char *const languages18[] = { "lt", NULL };
+static const ed_rate everyday18[] = {
+    { "lt", 0.05, 0.0, 5 },
+};
+static const char *const languages19[] = { "lv", NULL };
+static const ed_rate everyday19[] = {
+    { "lv", 0.05, 0.0, 5 },
+};
+static const char *const languages20[] = { "lv", NULL };
+static const ed_rate everyday20[] = {
+    { "lv", 0.054000000000000006, 0.004, 5 },
+};
+static const char *const languages21[] = { "en", "de", NULL };
+static const char *const languages22[] = { "en", "de", NULL };
 
 const ed_model ed_rules_catalog[] = {
     {
@@ -355,6 +411,7 @@ const ed_model ed_rules_catalog[] = {
         .languages = languages3,
         .everyday = everyday3,
         .n_everyday = 3,
+        .speed = { 0, 0, 200.0, 100.0, 30.0, 30.0 },
     },
     {
         .name = "rules-best-same",
@@ -371,6 +428,7 @@ const ed_model ed_rules_catalog[] = {
         .languages = languages4,
         .everyday = everyday4,
         .n_everyday = 2,
+        .speed = { 0, 0, 200.0, 100.0, 30.0, 30.0 },
     },
     {
         .name = "rules-best-big",
@@ -387,6 +445,7 @@ const ed_model ed_rules_catalog[] = {
         .languages = languages5,
         .everyday = everyday5,
         .n_everyday = 3,
+        .speed = { 25.0, 70.0, 50.0, 15.0, 5.0, 5.0 },
     },
     {
         .name = "rules-best-bigger",
@@ -403,6 +462,7 @@ const ed_model ed_rules_catalog[] = {
         .languages = languages6,
         .everyday = everyday6,
         .n_everyday = 2,
+        .speed = { 0, 0, 25.0, 10.0, 2.0, 1.0 },
     },
     {
         .name = "rules-best-cs-a",
@@ -546,9 +606,9 @@ const ed_model ed_rules_catalog[] = {
         .languages = languages16,
     },
     {
-        .name = "rules-aligner",
-        .about = "a made-up model for ed_aligner",
-        .task = ED_ALIGN,
+        .name = "rules-best-slow-a",
+        .about = "a made-up model for ed_best's rules: Lithuanian, slow everywhere, the less accurate",
+        .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
         .needs = NULL,
         .editions = model17,
@@ -556,8 +616,76 @@ const ed_model ed_rules_catalog[] = {
         .word_times_from = NULL,
         .by = "nobody",
         .released = NULL,
-        .family = "qwen3-asr",
+        .family = "parakeet-tdt",
         .languages = languages17,
+        .everyday = everyday17,
+        .n_everyday = 1,
+        .speed = { 0, 0, 10.0, 10.0, 10.0, 10.0 },
+    },
+    {
+        .name = "rules-best-slow-b",
+        .about = "a made-up model for ed_best's rules: Lithuanian, slow everywhere, the more accurate",
+        .task = ED_TRANSCRIBE,
+        .status = ED_STABLE,
+        .needs = NULL,
+        .editions = model18,
+        .n_editions = 1,
+        .word_times_from = NULL,
+        .by = "nobody",
+        .released = NULL,
+        .family = "parakeet-tdt",
+        .languages = languages18,
+        .everyday = everyday18,
+        .n_everyday = 1,
+        .speed = { 0, 0, 15.0, 15.0, 15.0, 15.0 },
+    },
+    {
+        .name = "rules-best-fast-a",
+        .about = "a made-up model for ed_best's rules: Latvian, the faster on a computer",
+        .task = ED_TRANSCRIBE,
+        .status = ED_STABLE,
+        .needs = NULL,
+        .editions = model19,
+        .n_editions = 1,
+        .word_times_from = NULL,
+        .by = "nobody",
+        .released = NULL,
+        .family = "parakeet-tdt",
+        .languages = languages19,
+        .everyday = everyday19,
+        .n_everyday = 1,
+        .speed = { 0, 0, 70.0, 70.0, 25.0, 25.0 },
+    },
+    {
+        .name = "rules-best-fast-b",
+        .about = "a made-up model for ed_best's rules: Latvian, the smaller",
+        .task = ED_TRANSCRIBE,
+        .status = ED_STABLE,
+        .needs = NULL,
+        .editions = model20,
+        .n_editions = 1,
+        .word_times_from = NULL,
+        .by = "nobody",
+        .released = NULL,
+        .family = "parakeet-tdt",
+        .languages = languages20,
+        .everyday = everyday20,
+        .n_everyday = 1,
+        .speed = { 0, 0, 30.0, 30.0, 25.0, 25.0 },
+    },
+    {
+        .name = "rules-aligner",
+        .about = "a made-up model for ed_aligner",
+        .task = ED_ALIGN,
+        .status = ED_STABLE,
+        .needs = NULL,
+        .editions = model21,
+        .n_editions = 1,
+        .word_times_from = NULL,
+        .by = "nobody",
+        .released = NULL,
+        .family = "qwen3-asr",
+        .languages = languages21,
     },
     {
         .name = "rules-aligned",
@@ -565,13 +693,13 @@ const ed_model ed_rules_catalog[] = {
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
         .needs = NULL,
-        .editions = model18,
+        .editions = model22,
         .n_editions = 1,
         .word_times_from = "rules-aligner",
         .by = "nobody",
         .released = NULL,
         .family = "qwen3-asr",
-        .languages = languages18,
+        .languages = languages22,
     },
 };
-const int ed_rules_n_models = 19;
+const int ed_rules_n_models = 23;

@@ -10,12 +10,14 @@
  *
  * And ed_best, the transcriber for the languages someone speaks:
  * tests/best.tsv's rows on models.json, tests/best-rules.tsv's on the
- * made-up models, whose rates, sizes, languages and editions hold each
- * clause of the rule.
+ * made-up models, whose units, speeds, sizes, languages and editions hold
+ * each clause of the rule; and ed_bolts, each model's speed on each kind
+ * of device, tests/bolts.tsv's on models.json.
  *
  *     tests/editioncheck tests/editions.tsv
  *     tests/editioncheck --best tests/best.tsv
- *     tests/editioncheck --best-rules tests/best-rules.tsv */
+ *     tests/editioncheck --best-rules tests/best-rules.tsv
+ *     tests/editioncheck --bolts tests/bolts.tsv */
 #include "editions.h"
 #include "piquito.h"
 
@@ -23,7 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_COLS 16
+#define MAX_COLS 32     /* editions-rules.tsv has 26 */
 
 extern const ed_model ed_rules_catalog[];
 extern const int ed_rules_n_models;
@@ -118,12 +120,30 @@ static int fields(char *line, char *f[MAX_COLS]) {
     return n;
 }
 
+/* a device from a table's system, os, qnn, cores ("-" not known), gpu
+ * ("gpu" or "-") and memory in GiB ("-" not known): 1, or 0 having said
+ * what was wrong */
+static int device_of(char *const f[6], const char *path, ed_device *d) {
+    memset(d, 0, sizeof *d);
+    snprintf(d->system, sizeof d->system, "%s", f[0]);
+    if (sscanf(f[1], "%d.%d", &d->os[0], &d->os[1]) != 2) {
+        fprintf(stderr, "editioncheck: %s: os %s is not major.minor\n", path, f[1]);
+        return 0;
+    }
+    snprintf(d->qnn, sizeof d->qnn, "%s", strcmp(f[2], "-") ? f[2] : "");
+    d->cores = strcmp(f[3], "-") ? atoi(f[3]) : 0;
+    d->gpu = !strcmp(f[4], "gpu");
+    d->memory = strcmp(f[5], "-") ? atoi(f[5]) : 0;
+    return 1;
+}
+
+static const char *const WHY[] = { "only", "runs_well", "accurate", "faster", "smaller" };
+
 /* a table of languages (comma-separated, the first the one spoken most),
- * system, os, qnn, cores ("-" not known), gpu ("gpu" or "-"), memory in
- * GiB ("-" not known), then what ed_best gives over catalog's n models:
- * the model, the language that took it to a larger one and the languages
- * it lacks ("-" for none of each). 0, 1 having said which rows were wrong,
- * or 2 */
+ * the device (device_of's six), then what ed_best gives over catalog's n
+ * models: the model, why, its units in the first language and its bolts
+ * there, and the languages it lacks ("-" for none of each). 0, 1 having
+ * said which rows were wrong, or 2 */
 static int best(const char *path, const ed_model *catalog, int n) {
     FILE *in = fopen(path, "r");
     char line[1024], *f[MAX_COLS];
@@ -131,40 +151,40 @@ static int best(const char *path, const ed_model *catalog, int n) {
     while (in && fgets(line, sizeof line, in)) {
         if (line[0] == '#' || line[0] == '\n')
             continue;
-        if (fields(line, f) != 10) {
+        if (fields(line, f) != 12) {
             fprintf(stderr, "editioncheck: %s: a line of the wrong width: %s\n", path, f[0]);
             return 2;
         }
         if (!head++)
             continue;
         ed_device d;
-        memset(&d, 0, sizeof d);
-        snprintf(d.system, sizeof d.system, "%s", f[1]);
-        if (sscanf(f[2], "%d.%d", &d.os[0], &d.os[1]) != 2) {
-            fprintf(stderr, "editioncheck: %s: os %s is not major.minor\n", path, f[2]);
+        if (!device_of(&f[1], path, &d))
             return 2;
-        }
-        snprintf(d.qnn, sizeof d.qnn, "%s", strcmp(f[3], "-") ? f[3] : "");
-        d.cores = strcmp(f[4], "-") ? atoi(f[4]) : 0;
-        d.gpu = !strcmp(f[5], "gpu");
-        d.memory = strcmp(f[6], "-") ? atoi(f[6]) : 0;
         char list[256], *langs[ED_MAX_LANGUAGES];
         int nl = 0;
         snprintf(list, sizeof list, "%s", f[0]);
         for (char *t = strtok(list, ","); t && nl < ED_MAX_LANGUAGES; t = strtok(NULL, ","))
             langs[nl++] = t;
         const ed_pick p = ed_best(catalog, n, (const char *const *)langs, nl, &d, NULL);
-        char lacks[256] = "";
+        char lacks[256] = "", units[8] = "-", bolts[8] = "-";
         for (int k = 0; k < nl; k++)
             if (p.lacks >> k & 1)
                 snprintf(lacks + strlen(lacks), sizeof lacks - strlen(lacks), "%s%s", lacks[0] ? "," : "", langs[k]);
-        const char *got[3] = { p.model ? p.model->name : "-", p.larger_for >= 0 ? langs[p.larger_for] : "-",
+        if (p.model) {
+            snprintf(units, sizeof units, "%d", ed_units(p.model, langs[0]));
+            snprintf(bolts, sizeof bolts, "%d", ed_bolts(p.model, ed_choose(p.model, &d, NULL, 0), &d));
+        }
+        const char *got[5] = { p.model ? p.model->name : "-", p.model ? WHY[p.why] : "-", units, bolts,
                                lacks[0] ? lacks : "-" };
         rows++;
-        if (strcmp(got[0], f[7]) || strcmp(got[1], f[8]) || strcmp(got[2], f[9])) {
-            printf("editioncheck: FAIL - %s on %s %s (qnn %s, cores %s, %s, memory %s): %s for %s lacking %s, not %s "
-                   "for %s lacking %s\n",
-                   f[0], f[1], f[2], f[3], f[4], f[5], f[6], got[0], got[1], got[2], f[7], f[8], f[9]);
+        int same = 1;
+        for (int c = 0; c < 5; c++)
+            same &= !strcmp(got[c], f[7 + c]);
+        if (!same) {
+            printf("editioncheck: FAIL - %s on %s %s (qnn %s, cores %s, %s, memory %s): %s %s %s %s lacking %s, not "
+                   "%s %s %s %s lacking %s\n",
+                   f[0], f[1], f[2], f[3], f[4], f[5], f[6], got[0], got[1], got[2], got[3], got[4], f[7], f[8], f[9],
+                   f[10], f[11]);
             bad++;
         }
     }
@@ -179,7 +199,58 @@ static int best(const char *path, const ed_model *catalog, int n) {
     return bad ? 1 : 0;
 }
 
+/* a table of devices (a name, then device_of's six) and each model's bolts
+ * on it from the edition it runs (ed_bolts, ed_choose), "-" for a model it
+ * runs nothing of unasked: 0, 1 having said which were wrong, or 2 */
+static int bolts(const char *path) {
+    FILE *in = fopen(path, "r");
+    char line[1024], head[1024], *h[MAX_COLS] = { 0 }, *f[MAX_COLS];
+    int nh = 0, rows = 0, bad = 0;
+    while (in && fgets(line, sizeof line, in)) {
+        if (line[0] == '#' || line[0] == '\n')
+            continue;
+        if (!nh) {
+            memcpy(head, line, sizeof head);
+            nh = fields(head, h);
+            for (int c = 7; c < nh; c++)
+                if (!ed_find(h[c])) {
+                    fprintf(stderr, "editioncheck: %s: no model %s in models.json\n", path, h[c]);
+                    return 2;
+                }
+            continue;
+        }
+        ed_device d;
+        if (fields(line, f) != nh || !device_of(&f[1], path, &d)) {
+            fprintf(stderr, "editioncheck: %s: a line of the wrong width or device: %s\n", path, f[0]);
+            return 2;
+        }
+        rows++;
+        for (int c = 7; c < nh; c++) {
+            const ed_model *m = ed_find(h[c]);
+            const ed_edition *e = ed_choose(m, &d, NULL, 0);
+            char got[8] = "-";
+            if (e)
+                snprintf(got, sizeof got, "%d", ed_bolts(m, e, &d));
+            if (strcmp(got, f[c])) {
+                printf("editioncheck: FAIL - %s: %s's bolts %s, not %s\n", f[0], m->name, got, f[c]);
+                bad++;
+            }
+        }
+    }
+    if (in)
+        fclose(in);
+    if (!rows) {
+        fprintf(stderr, "editioncheck: %s: no rows\n", path);
+        return 2;
+    }
+    if (!bad)
+        printf("editioncheck: %d devices, each model's bolts as %s says\n", rows, path);
+    return bad ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--bolts"))
+        return bolts(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "--best"))
         return best(argv[2], ed_catalog, ed_n_models);
     if (argc == 3 && !strcmp(argv[1], "--best-rules")) {
@@ -188,7 +259,8 @@ int main(int argc, char **argv) {
     }
     FILE *in = argc == 2 ? fopen(argv[1], "r") : NULL;
     if (!in) {
-        fprintf(stderr, "usage: editioncheck tests/editions.tsv | --best tests/best.tsv | --best-rules tests/best-rules.tsv\n");
+        fprintf(stderr, "usage: editioncheck tests/editions.tsv | --best tests/best.tsv | --best-rules tests/best-rules.tsv"
+                        " | --bolts tests/bolts.tsv\n");
         return 2;
     }
     char line[1024], head[1024], *h[MAX_COLS] = { 0 }, *f[MAX_COLS];

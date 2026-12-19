@@ -222,7 +222,43 @@
             "sha256": "21b7f8a8ee64ba7b9b5faec7c8ce381279b3d051dd8b5cbba0f1922c34648f6a"
           }
         }
-      ]
+      ],
+      "meter": {
+        "de": {
+          "sure": 0.03,
+          "units": 3
+        },
+        "en": {
+          "sure": 0.012,
+          "units": 4
+        },
+        "fr": {
+          "sure": 0.03,
+          "units": 3
+        }
+      },
+      "speed": {
+        "gpu": {
+          "x": 200,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-computer": {
+          "x": 100,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-small": {
+          "x": 30,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-phone": {
+          "x": 30,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        }
+      }
     },
     {
       "name": "rules-best-same",
@@ -252,7 +288,39 @@
             "sha256": "5551fcd52fc0f2bdbcf5fb2de85933ee4c11a658c66dc379aaa9bec24f503134"
           }
         }
-      ]
+      ],
+      "meter": {
+        "de": {
+          "sure": 0.015,
+          "units": 4
+        },
+        "en": {
+          "sure": 0.0,
+          "units": 5
+        }
+      },
+      "speed": {
+        "gpu": {
+          "x": 200,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-computer": {
+          "x": 100,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-small": {
+          "x": 30,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-phone": {
+          "x": 30,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        }
+      }
     },
     {
       "name": "rules-best-big",
@@ -335,7 +403,53 @@
             }
           }
         }
-      ]
+      ],
+      "meter": {
+        "de": {
+          "sure": 0.005,
+          "units": 5
+        },
+        "en": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "fr": {
+          "sure": 0.0,
+          "units": 5
+        }
+      },
+      "speed": {
+        "npu-coreml": {
+          "x": 25,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "npu-qnn": {
+          "x": 70,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "gpu": {
+          "x": 50,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-computer": {
+          "x": 15,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-small": {
+          "x": 5,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-phone": {
+          "x": 5,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        }
+      }
     },
     {
       "name": "rules-best-bigger",
@@ -365,7 +479,39 @@
             "sha256": "e9c22daec5bdf247587041f0699de06b71e417cd13f8dd97255c220351787ec7"
           }
         }
-      ]
+      ],
+      "meter": {
+        "de": {
+          "sure": 0.0,
+          "units": 5
+        },
+        "en": {
+          "sure": 0.0,
+          "units": 5
+        }
+      },
+      "speed": {
+        "gpu": {
+          "x": 25,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-computer": {
+          "x": 10,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-small": {
+          "x": 2,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-phone": {
+          "x": 1,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        }
+      }
     },
     {
       "name": "rules-best-cs-a",
@@ -632,6 +778,234 @@
           }
         }
       ]
+    },
+    {
+      "name": "rules-best-slow-a",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "a made-up model for ed_best's rules: Lithuanian, slow everywhere, the less accurate",
+      "languages": ["lt"],
+      "by": "nobody",
+      "license": "MIT",
+      "license_url": "https://example.invalid/license",
+      "source": "https://example.invalid/rules-best-slow-a",
+      "family": "parakeet-tdt",
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "rules-best-slow-a.pkf",
+            "bytes": 100,
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000064"
+          }
+        }
+      ],
+      "everyday": {
+        "lt": 0.08
+      },
+      "meter": {
+        "lt": {
+          "sure": 0.03,
+          "units": 3
+        }
+      },
+      "speed": {
+        "gpu": {
+          "x": 10,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-computer": {
+          "x": 10,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-small": {
+          "x": 10,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-phone": {
+          "x": 10,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        }
+      }
+    },
+    {
+      "name": "rules-best-slow-b",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "a made-up model for ed_best's rules: Lithuanian, slow everywhere, the more accurate",
+      "languages": ["lt"],
+      "by": "nobody",
+      "license": "MIT",
+      "license_url": "https://example.invalid/license",
+      "source": "https://example.invalid/rules-best-slow-b",
+      "family": "parakeet-tdt",
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "rules-best-slow-b.pkf",
+            "bytes": 900,
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000065"
+          }
+        }
+      ],
+      "everyday": {
+        "lt": 0.05
+      },
+      "meter": {
+        "lt": {
+          "sure": 0.0,
+          "units": 5
+        }
+      },
+      "speed": {
+        "gpu": {
+          "x": 15,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-computer": {
+          "x": 15,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-small": {
+          "x": 15,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-phone": {
+          "x": 15,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        }
+      }
+    },
+    {
+      "name": "rules-best-fast-a",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "a made-up model for ed_best's rules: Latvian, the faster on a computer",
+      "languages": ["lv"],
+      "by": "nobody",
+      "license": "MIT",
+      "license_url": "https://example.invalid/license",
+      "source": "https://example.invalid/rules-best-fast-a",
+      "family": "parakeet-tdt",
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "rules-best-fast-a.pkf",
+            "bytes": 900,
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000066"
+          }
+        }
+      ],
+      "everyday": {
+        "lv": 0.05
+      },
+      "meter": {
+        "lv": {
+          "sure": 0.0,
+          "units": 5
+        }
+      },
+      "speed": {
+        "gpu": {
+          "x": 70,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-computer": {
+          "x": 70,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-small": {
+          "x": 25,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-phone": {
+          "x": 25,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        }
+      }
+    },
+    {
+      "name": "rules-best-fast-b",
+      "task": "transcribe",
+      "status": "stable",
+      "about": "a made-up model for ed_best's rules: Latvian, the smaller",
+      "languages": ["lv"],
+      "by": "nobody",
+      "license": "MIT",
+      "license_url": "https://example.invalid/license",
+      "source": "https://example.invalid/rules-best-fast-b",
+      "family": "parakeet-tdt",
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "rules-best-fast-b.pkf",
+            "bytes": 100,
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000067"
+          }
+        }
+      ],
+      "everyday": {
+        "lv": 0.054000000000000006
+      },
+      "meter": {
+        "lv": {
+          "sure": 0.004,
+          "units": 5
+        }
+      },
+      "speed": {
+        "gpu": {
+          "x": 30,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-computer": {
+          "x": 30,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-small": {
+          "x": 25,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        },
+        "cpu-phone": {
+          "x": 25,
+          "on": "a made-up device",
+          "from": "a made-up bench"
+        }
+      }
     },
     {
       "name": "rules-aligner",
