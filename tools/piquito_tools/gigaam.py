@@ -426,6 +426,7 @@ def convert(src_dir, vad_path, dst_path, f32=()):
         lic = "MIT"
     meta = {
         "source": "ai-sage/GigaAM-Multilingual-v2",
+        "card": "https://huggingface.co/ai-sage/GigaAM-Multilingual-v2",
         "source_file": "model.safetensors",
         "source_revision": revision(os.path.join(src_dir, "model.safetensors"))
         or "rnnt",
