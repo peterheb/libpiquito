@@ -209,8 +209,27 @@ def main():
             f"{o['t']:7.1f} {o['flips']:5d}/{o['decs']:<4d} {cdt:6.1f}",
             flush=True,
         )
+        # the transcripts that change, float32's and the candidate's, so a
+        # record can say what changed (a comma, a capital, a word)
+        changed = [
+            dict(
+                set=r["set"],
+                wav=os.path.basename(r["wav"]),
+                ref=r["ref"],
+                f32=b["text"],
+                cand=c["text"],
+            )
+            for r, b, c in zip(rows, base_run, crun)
+            if b["text"] != c["text"]
+        ]
         results["candidates"][label] = dict(
-            path=pkf, fast=fast, mb=mb, seconds=cdt, times=ctimes, summary=csum
+            path=pkf,
+            fast=fast,
+            mb=mb,
+            seconds=cdt,
+            times=ctimes,
+            summary=csum,
+            changed=changed,
         )
 
     if a.json:

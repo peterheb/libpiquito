@@ -35,7 +35,8 @@ lower RAM):
   (`3.33%` vs `9.91%`). Also beats Parakeet Ultra and Cohere nano on Polish and
   Spanish.
 - **Clean Piquito fit**: Quantizes to single-plane int8 (`791.9 MB`) with no
-  accuracy loss (`3.82%` vs `3.91%` float32 over 140 clips in 7 languages), zero
+  accuracy loss (`4.83%` vs `4.86%` float32 over 1,400 clips in all 21
+  languages), zero
   hallucinations on silence/noise, bit-exact determinism across all CPU backends
   and thread counts, native 40 ms word timestamps, and a tiny 3.83 MB RNN-T
   decoder (2.1–7.0% of CPU runtime) that scales cleanly with multi-chunk CPU
@@ -45,10 +46,12 @@ lower RAM):
   continuous-batching decoding.
 - **Trade-offs and gaps**: No Ukrainian (`uk`, which Parakeet Ultra retains);
   `791.9 MB` file and `~971 MB` peak RSS (rules out 1 GB boards like Pi 3B+);
-  ~1.8x slower than Parakeet Ultra on CPU (~2x encoder MACs/s); drops clauses on
-  long (~25 s) chunks containing abrupt multi-speaker transitions (mitigated by
-  shorter chunks or ungated retry); and `core/language.c` + `core/sentences.c`
-  need additions for the 11 new CIS languages before merging to `main`.
+  ~1.8x slower than Parakeet Ultra on CPU (~2x encoder MACs/s); drops stretches
+  of speech after a change of speaker inside one window, the same stretches
+  GigaAM's own PyTorch code drops, which Piquito's retry recovers in part and
+  no chunking rule measured recovers better; and `core/language.c` +
+  `core/sentences.c` need additions for the 11 new CIS languages before
+  merging to `main`.
 
 ## The model, beside Parakeet and Cohere
 
@@ -111,6 +114,14 @@ lower RAM):
 - **C11 float32 `.pkf` vs float64 reference** (`tests/gacheck`): **10/10 exact**
   token-ID, frame, and text matches across `ru`, `kk`, `uz`, `ka`, and `en` (both
   `auto` and explicit language).
+- **C11 vs GigaAM's own PyTorch code on conversation** (2026-12-19): 28
+  windows of 25 s or less from meeting and conversation recordings in six
+  languages, each heard whole by both, `e2e` head, no retry. The float32
+  `.pkf` gives the PyTorch transcript word for word on all 28, including
+  every stretch the model leaves out, so those drops are the model's and not
+  the port's. Int8 matches on 15: on audio this hard a small numeric change
+  can decide whether a stretch is dropped, and it goes both ways (1,341
+  words against 1,336).
 - **Cross-backend and thread determinism** (`tests/data/test.wav --json`, int8
   `.pkf`, M4 Pro):
   - Default (`a8b32`): bit-identical (`sha256=b442bae73e6fad57`, 31,083 bytes)
@@ -126,6 +137,55 @@ lower RAM):
   `make check-c` and ASan + UBSan (`make check-sanitize`).
 
 ## Quantization study: single-plane int8 everywhere
+
+`tools/gigaam_quantcheck.py` over **1,400 recordings in all 21 languages**
+(`tests/gacheck`, M4 Pro `neon-sme`, 2026-12-18): 60 FLEURS dev clips each of
+`ru ro hy be uz az ka kk ky tg de es fr it nl pl pt`, 60 Common Voice clips
+each of `tk tt ba` (FLEURS has none), and `ls200`; 25,441 reference words and
+457,588 RNN-T decisions, float32's `(token, frame)` path replayed through each
+candidate:
+
+| Configuration         |         Size |       WER | WER vs f32 | Changed (of 1,400) |      `dlogp` | Paired `t` |  Flips (/457,588) |
+| --------------------- | -----------: | --------: | ---------: | -----------------: | -----------: | ---------: | ----------------: |
+| Float32 (`--f32 all`) |    3105.4 MB |     4.86% |          — |                  — |            — |          — |                 — |
+| **All int8**          | **791.9 MB** | **4.83%** |  **0.15%** |             **68** | **-0.00165** |   **-9.4** | **2,116 (0.46%)** |
+| All int8 `--fast`     |     791.9 MB |     4.86% |      0.21% |                 84 |     -0.00222 |      -11.4 |     2,366 (0.52%) |
+| `f32` `dec,joint`     |     799.5 MB |     4.85% |      0.15% |                 70 |     -0.00185 |      -10.6 |     2,002 (0.44%) |
+
+Of int8's 68 changed transcripts, 36 differ from float32's in punctuation
+or capitals only. Of the 32 whose words differ, int8's is nearer the
+reference on 12, further on 6 and as near on 14: 9 errors fewer in all
+(case, punctuation and numbers normalized per language). No language moves
+more than 0.32 points, and `dlogp` lies between -0.0006 and -0.0040 in
+every set:
+
+| Set             | Clips | f32 WER | int8 WER | Changed |  `dlogp` |          Flips | `--fast` WER |
+| --------------- | ----: | ------: | -------: | ------: | -------: | -------------: | -----------: |
+| `fleurs-ru_ru`  |    60 |   3.82% |    3.82% |       2 | -0.00134 |    92 / 20,777 |        3.82% |
+| `fleurs-ro_ro`  |    60 |   3.40% |    3.48% |       3 | -0.00305 |   111 / 19,687 |        3.56% |
+| `fleurs-hy_am`  |    60 |   3.98% |    3.80% |       6 | -0.00111 |   114 / 21,263 |        3.80% |
+| `fleurs-be_by`  |    60 |   4.42% |    4.50% |       2 | -0.00096 |   104 / 26,101 |        4.59% |
+| `fleurs-uz_uz`  |    60 |   5.85% |    5.75% |       3 | -0.00104 |    89 / 20,499 |        5.85% |
+| `fleurs-az_az`  |    60 |   6.31% |    6.03% |       3 | -0.00096 |    93 / 22,570 |        6.31% |
+| `fleurs-ka_ge`  |    60 |   7.03% |    7.03% |       0 | -0.00104 |    93 / 21,411 |        7.03% |
+| `fleurs-kk_kz`  |    60 |   7.14% |    7.25% |       2 | -0.00061 |    81 / 24,283 |        7.14% |
+| `fleurs-ky_kg`  |    60 |   8.85% |    8.96% |       2 | -0.00133 |    99 / 19,951 |        8.96% |
+| `fleurs-tg_tj`  |    60 |   9.56% |    9.25% |       7 | -0.00065 |   134 / 26,062 |        9.41% |
+| `cv-tk`         |    60 |  14.29% |   14.06% |       2 | -0.00104 |    32 / 10,515 |       14.06% |
+| `cv-tt`         |    60 |   9.87% |   10.19% |       4 | -0.00131 |     33 / 8,062 |       10.51% |
+| `cv-ba`         |    60 |   8.10% |    7.86% |       4 | -0.00396 |     47 / 9,720 |        8.10% |
+| `fleurs-de_de`  |    60 |   4.21% |    4.13% |       4 | -0.00104 |   112 / 24,643 |        4.28% |
+| `fleurs-es_419` |    60 |   2.09% |    2.09% |       1 | -0.00260 |   113 / 21,737 |        2.02% |
+| `fleurs-fr_fr`  |    60 |   4.64% |    4.71% |       2 | -0.00205 |   100 / 20,325 |        4.50% |
+| `fleurs-it_it`  |    60 |   3.18% |    3.18% |       6 | -0.00191 |   129 / 25,899 |        3.33% |
+| `fleurs-nl_nl`  |    60 |   5.87% |    5.79% |       1 | -0.00360 |    92 / 18,239 |        5.87% |
+| `fleurs-pl_pl`  |    60 |   3.54% |    3.54% |       3 | -0.00240 |    97 / 19,431 |        3.63% |
+| `fleurs-pt_br`  |    60 |   4.45% |    4.38% |       5 | -0.00185 |    98 / 23,470 |        4.45% |
+| `ls200`         |   200 |   2.25% |    2.25% |       6 | -0.00138 |   253 / 52,943 |        2.18% |
+| **All**         |  1400 |   4.86% |    4.83% |      68 | -0.00165 | 2116 / 457,588 |        4.86% |
+
+The 140-recording study the format was chosen on, with its float32 and
+two-plane ablations (Gemini, 2026-12-18):
 
 Measured via `tools/gigaam_quantcheck.py` (`tests/gacheck`, M4 Pro `neon-sme`,
 12 threads, 2026-12-18) over **140 recordings** across 7 languages and 5 scripts
@@ -295,6 +355,31 @@ beside louder (`-25 dB`) clips because of Parakeet's `-4 dB` `RETRY_LEVEL` gate
 — the exact failure mode Cohere's level-ungated 4 s retry (`CO_RETRY_SPEECH_S`
 in `core/transcribe.c`) was designed to fix.
 
+### Chunking on everyday recordings: the default stays
+
+The splice above is the model's: GigaAM's own PyTorch code drops the same
+clause, and on 28 windows of real meetings and conversation it drops the same
+stretches as the float32 `.pkf`, word for word (see "Reference, converter,
+C11 parity, and safety"). The rules that could recover them were measured as
+mean WER over an internal set of everyday recordings in all 21 languages
+(2026-12-18 and 19, M4 Pro, int8):
+
+| Rule                                                                      |   Mean WER |
+| ------------------------------------------------------------------------- | ---------: |
+| **Default: speech packed to 30 s, context at cuts, Parakeet's retry**     | **11.15%** |
+| GigaAM's own long-form recipe: split at pauses of 0.7 s past 30 s only    |     11.16% |
+| Split at pauses of 0.7 s everywhere, context only at shorter cuts         |     11.41% |
+| `--max-chunk 15`                                                          |     11.75% |
+| Retry by Parakeet's rule or Cohere's 4 s rule                             |     11.13% |
+| Both retry rules, a wordless stretch re-heard in pieces cut at its pauses |     11.11% |
+
+None buys more than 0.04 points, and each trades gains on some recordings
+for losses of about the same size on others: 15 s chunks fix the splice
+above but cost GigaAM context everywhere else, and splitting at short pauses
+cuts recordings of 30 s or less that GigaAM's own code hears whole. The
+default is kept with no GigaAM-specific rule. The re-hearing variants'
+engine change is not in the tree.
+
 ## Speed, memory, stage breakdown, and batching architecture
 
 ### Wall time and Peak RSS on `tests/data/test.wav` (60 s, 3 chunks)
@@ -456,17 +541,13 @@ rather than Cohere's continuous-batching decoder:
    `Ə ə` (`U+018F`/`U+0259`), and Armenian (`U+0531..U+0586`); recognize
    Armenian full stop `։` (`U+0589`) and sentence-final `:` in Armenian text
    (GigaAM writes both on FLEURS `hy`).
-3. **Multi-speaker retry / chunk policy (`core/transcribe.c`)**: Evaluate
-   enabling a level-ungated 4 s retry floor (like Cohere's `CO_RETRY_SPEECH_S`)
-   and/or `chunk_s = 20.0` for GigaAM on multi-speaker CIS/Russian recordings so
-   quiet speakers following louder speakers in the same window are never lost.
-4. **NPU encoders**: Add `tools/ane/` / `npu/qnn.c` support for Apple ANE and
+3. **NPU encoders**: Add `tools/ane/` / `npu/qnn.c` support for Apple ANE and
    Qualcomm QNN parity with Parakeet and Cohere (CUDA `gpu/cu_gigaam.c` and
    Vulkan `gpu/vk_gigaam.c` are complete).
-5. **Catalog (`models.json`, `core/editions.h`)**: Place `gigaam-multilingual-v2`
+4. **Catalog (`models.json`, `core/editions.h`)**: Place `gigaam-multilingual-v2`
    as the recommended recognizer for `ru`, `ro`, and the 11 CIS languages on
    devices with >= 2 GB RAM (`~971 MB` peak RSS), keeping Parakeet Ultra for
    `uk` and low-RAM European devices and Cohere nano for English/EU/CJK/Arabic.
-6. **Optional native streaming API**: Expose GigaAM's cached 160/320/640 ms
+5. **Optional native streaming API**: Expose GigaAM's cached 160/320/640 ms
    Zapformer streaming mode through `pk_stream` for true sub-second live
    transcription.
