@@ -244,6 +244,26 @@ static const ed_edition model16[] = {
     },
 };
 
+static const ed_edition model17[] = {
+    {
+        .id = "cpu",
+        .about = "any CPU",
+        .kind = ED_CPU,
+        .status = ED_STABLE,
+        .model = { "rules-aligner.pkf", 400u, "443f4125f17d75f57eee9f4e86cfed04ee6ea8e149a4bfd3b95bc263716014c4" },
+    },
+};
+
+static const ed_edition model18[] = {
+    {
+        .id = "cpu",
+        .about = "any CPU",
+        .kind = ED_CPU,
+        .status = ED_STABLE,
+        .model = { "rules-aligned.pkf", 400u, "dfdea674368f6b870b441f56577759561fffa5f85a0402790014179bdac7a663" },
+    },
+};
+
 static const char *const languages3[] = { "en", "de", "fr", NULL };
 static const ed_rate everyday3[] = {
     { "de", 0.08 },
@@ -277,6 +297,8 @@ static const char *const languages13[] = { "et", NULL };
 static const char *const languages14[] = { "ja", NULL };
 static const char *const languages15[] = { "ja", NULL };
 static const char *const languages16[] = { "ja", NULL };
+static const char *const languages17[] = { "en", "de", NULL };
+static const char *const languages18[] = { "en", "de", NULL };
 
 const ed_model ed_rules_catalog[] = {
     {
@@ -287,6 +309,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model0,
         .n_editions = 3,
+        .word_times_from = NULL,
         .by = "no one",
         .released = NULL,
         .family = NULL,
@@ -299,6 +322,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model1,
         .n_editions = 3,
+        .word_times_from = NULL,
         .by = "no one",
         .released = NULL,
         .family = NULL,
@@ -311,6 +335,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model2,
         .n_editions = 1,
+        .word_times_from = NULL,
         .by = "no one",
         .released = NULL,
         .family = NULL,
@@ -323,6 +348,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model3,
         .n_editions = 1,
+        .word_times_from = NULL,
         .by = "nobody",
         .released = "2026-02",
         .family = "parakeet-tdt",
@@ -338,6 +364,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model4,
         .n_editions = 1,
+        .word_times_from = NULL,
         .by = "nobody",
         .released = NULL,
         .family = "parakeet-tdt",
@@ -353,6 +380,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model5,
         .n_editions = 3,
+        .word_times_from = NULL,
         .by = "nobody",
         .released = NULL,
         .family = "parakeet-tdt",
@@ -368,6 +396,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model6,
         .n_editions = 1,
+        .word_times_from = NULL,
         .by = "nobody",
         .released = NULL,
         .family = "parakeet-tdt",
@@ -383,6 +412,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model7,
         .n_editions = 1,
+        .word_times_from = NULL,
         .by = "nobody",
         .released = NULL,
         .family = "parakeet-tdt",
@@ -396,6 +426,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model8,
         .n_editions = 1,
+        .word_times_from = NULL,
         .by = "nobody",
         .released = NULL,
         .family = "parakeet-tdt",
@@ -409,6 +440,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model9,
         .n_editions = 1,
+        .word_times_from = NULL,
         .by = "nobody",
         .released = NULL,
         .family = "parakeet-tdt",
@@ -422,6 +454,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model10,
         .n_editions = 1,
+        .word_times_from = NULL,
         .by = "nobody",
         .released = "2025-08-14",
         .family = "parakeet-tdt",
@@ -435,6 +468,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model11,
         .n_editions = 1,
+        .word_times_from = NULL,
         .by = "nobody",
         .released = "2026-02",
         .family = "parakeet-tdt",
@@ -448,6 +482,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model12,
         .n_editions = 1,
+        .word_times_from = NULL,
         .by = "nobody",
         .released = NULL,
         .family = "parakeet-tdt",
@@ -462,6 +497,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model13,
         .n_editions = 1,
+        .word_times_from = NULL,
         .by = "nobody",
         .released = NULL,
         .family = "parakeet-tdt",
@@ -475,6 +511,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model14,
         .n_editions = 1,
+        .word_times_from = NULL,
         .by = "nobody",
         .released = NULL,
         .family = "parakeet-tdt",
@@ -488,6 +525,7 @@ const ed_model ed_rules_catalog[] = {
         .needs = "99.0.0",
         .editions = model15,
         .n_editions = 1,
+        .word_times_from = NULL,
         .by = "nobody",
         .released = NULL,
         .family = "parakeet-tdt",
@@ -501,10 +539,39 @@ const ed_model ed_rules_catalog[] = {
         .needs = NULL,
         .editions = model16,
         .n_editions = 1,
+        .word_times_from = NULL,
         .by = "nobody",
         .released = NULL,
         .family = "parakeet-tdt",
         .languages = languages16,
     },
+    {
+        .name = "rules-aligner",
+        .about = "a made-up model for ed_aligner",
+        .task = ED_ALIGN,
+        .status = ED_STABLE,
+        .needs = NULL,
+        .editions = model17,
+        .n_editions = 1,
+        .word_times_from = NULL,
+        .by = "nobody",
+        .released = NULL,
+        .family = "qwen3-asr",
+        .languages = languages17,
+    },
+    {
+        .name = "rules-aligned",
+        .about = "a made-up model for ed_aligner",
+        .task = ED_TRANSCRIBE,
+        .status = ED_STABLE,
+        .needs = NULL,
+        .editions = model18,
+        .n_editions = 1,
+        .word_times_from = "rules-aligner",
+        .by = "nobody",
+        .released = NULL,
+        .family = "qwen3-asr",
+        .languages = languages18,
+    },
 };
-const int ed_rules_n_models = 17;
+const int ed_rules_n_models = 19;

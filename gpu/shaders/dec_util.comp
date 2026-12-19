@@ -1,0 +1,151 @@
+#version 450
+
+/* Lightweight decoder utilities:
+ *   mode == 0 (strided argmax):
+ *     Scans Src[t * stride + 0..n_classes-1] for t = gl_WorkGroupID.x < N,
+ *     writes argmax uint to OutU[out_off + t].
+ *     Dispatch: (N, 1, 1), Block: (256, 1, 1).
+ *   mode == 1 (gather rows):
+ *     Copies Src[Idx[t] * D + 0..D-1] -> Dst[t * D + 0..D-1] for t = gl_WorkGroupID.x < N.
+ *     Dispatch: (N, 1, 1), Block: (256, 1, 1).
+ *   mode == 2 (per-head RMSNorm in-place on Dst = Q[T][QH * HD]):
+ *     Applies RMSNorm with weight Src[w_off + 0..HD-1] and eps (uintBitsToFloat(aux))
+ *     to head h = gl_WorkGroupID.x of frame t = gl_WorkGroupID.y.
+ *     Dispatch: (QH, T, 1), Block: (256, 1, 1) (uses first HD <= 128 lanes).
+ *   mode == 3 (split strided argmax partial):
+ *     Splits 0..n_classes-1 across S = out_off workgroups per token t = gl_WorkGroupID.y < N,
+ *     writes (best_val, uintBitsToFloat(best_idx)) to Dst[(t * S + sp) * 2 + 0..1].
+ *     Dispatch: (S, N, 1), Block: (256, 1, 1).
+ *   mode == 4 (split strided argmax reduce):
+ *     Reduces S = stride partials per token t = gl_WorkGroupID.x < N from Dst[]
+ *     and writes final argmax uint to OutU[out_off + t].
+ *     Dispatch: (N, 1, 1), Block: (256, 1, 1).
+ */
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer BufSrc  { float Src[];  };
+layout(set = 0, binding = 1) readonly  buffer BufIdx  { uint  Idx[];  };
+layout(set = 0, binding = 2)           buffer BufDst  { float Dst[];  };
+layout(set = 0, binding = 3)           buffer BufOutU { uint  OutU[]; };
+
+layout(push_constant) uniform PC {
+    uint mode;
+    uint N;
+    uint stride;   /* mode0/3: logit stride; mode1: D; mode2: QH; mode4: S */
+    uint n_classes;/* mode0/3: V/n_classes;  mode2: HD */
+    uint out_off;  /* mode0/4: OutU offset;  mode2: weight offset; mode3: S */
+    uint aux;      /* mode2: floatBitsToUint(eps) */
+};
+
+shared float s_val[256];
+shared uint  s_idx[256];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+
+    if (mode == 0u || mode == 3u) {
+        uint t, lo, hi, sp = 0u, S = 1u;
+        if (mode == 0u) {
+            t = gl_WorkGroupID.x;
+            if (t >= N) return;
+            lo = 0u;
+            hi = n_classes;
+        } else {
+            sp = gl_WorkGroupID.x;
+            t  = gl_WorkGroupID.y;
+            S  = out_off;
+            if (t >= N || sp >= S) return;
+            uint chunk = (n_classes + S - 1u) / S;
+            lo = sp * chunk;
+            hi = min(n_classes, lo + chunk);
+        }
+        uint base = t * stride;
+        float bv = -3.402823466e+38;
+        uint  bi = 0xFFFFFFFFu;
+        for (uint i = lo + tid; i < hi; i += 256u) {
+            float v = Src[base + i];
+            if (bi == 0xFFFFFFFFu || v > bv || (v == bv && i < bi)) {
+                bv = v;
+                bi = i;
+            }
+        }
+        s_val[tid] = bv;
+        s_idx[tid] = bi;
+        barrier();
+        for (uint s = 128u; s > 0u; s >>= 1u) {
+            if (tid < s) {
+                float ov = s_val[tid + s];
+                uint  oi = s_idx[tid + s];
+                if (oi != 0xFFFFFFFFu && (s_idx[tid] == 0xFFFFFFFFu || ov > s_val[tid]
+                                          || (ov == s_val[tid] && oi < s_idx[tid]))) {
+                    s_val[tid] = ov;
+                    s_idx[tid] = oi;
+                }
+            }
+            barrier();
+        }
+        if (tid == 0u) {
+            if (mode == 0u) {
+                OutU[out_off + t] = (s_idx[0] == 0xFFFFFFFFu) ? 0u : s_idx[0];
+            } else {
+                uint o = (t * S + sp) * 2u;
+                Dst[o + 0u] = s_val[0];
+                Dst[o + 1u] = uintBitsToFloat(s_idx[0]);
+            }
+        }
+        return;
+    }
+
+    if (mode == 4u) {
+        uint t = gl_WorkGroupID.x;
+        if (t >= N) return;
+        uint S = stride;
+        if (tid == 0u) {
+            float bv = -3.402823466e+38;
+            uint  bi = 0xFFFFFFFFu;
+            uint base = t * S * 2u;
+            for (uint sp = 0u; sp < S; sp++) {
+                float v = Dst[base + sp * 2u + 0u];
+                uint  i = floatBitsToUint(Dst[base + sp * 2u + 1u]);
+                if (i != 0xFFFFFFFFu && (bi == 0xFFFFFFFFu || v > bv || (v == bv && i < bi))) {
+                    bv = v;
+                    bi = i;
+                }
+            }
+            OutU[out_off + t] = (bi == 0xFFFFFFFFu) ? 0u : bi;
+        }
+        return;
+    }
+
+    if (mode == 1u) {
+        uint t = gl_WorkGroupID.x;
+        if (t >= N) return;
+        uint D   = stride;
+        uint src = Idx[t] * D;
+        uint dst = t * D;
+        for (uint i = tid; i < D; i += 256u)
+            Dst[dst + i] = Src[src + i];
+        return;
+    }
+
+    /* mode == 2u: per-head RMSNorm in-place on Dst[t * QH * HD + h * HD + d] */
+    uint h  = gl_WorkGroupID.x;
+    uint t  = gl_WorkGroupID.y;
+    uint QH = stride;
+    uint HD = n_classes;
+    if (h >= QH || t >= N) return;
+
+    uint base = (t * QH + h) * HD;
+    float v = (tid < HD) ? Dst[base + tid] : 0.0;
+    s_val[tid] = v * v;
+    barrier();
+    for (uint s = 128u; s > 0u; s >>= 1u) {
+        if (tid < s) s_val[tid] += s_val[tid + s];
+        barrier();
+    }
+    if (tid < HD) {
+        float eps = uintBitsToFloat(aux);
+        precise float inv = 1.0 / sqrt(s_val[0] / float(HD) + eps);
+        Dst[base + tid] = v * inv * Src[out_off + tid];
+    }
+}

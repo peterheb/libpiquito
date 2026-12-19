@@ -112,6 +112,21 @@ fi
   && ./piquito-c -m $TINY_COHERE tests/data/test.wav tests/data/test.wav > /dev/null \
   && echo "piquito-c: the tiny Cohere model's words and times are ref's" \
   || { echo "piquito-c: FAIL - the tiny Cohere model's differ from tests/data/test.tiny-cohere.json"; exit 1; }
+# On the CPU a chunk takes the slot of one handed over (core/cohere.c,
+# co_run_chunks_cpu). Eight-second chunks of test.wav, more than the slots:
+# through five slots on two lanes, two slots on one thread and three on one
+# lane, each the document of a chunk at a time; and down a pipe, where the
+# batch grows as chunks are handed over, through five slots on two lanes and
+# three on one, each the pipe's document of a chunk at a time.
+one=$(PIQUITO_COHERE_BATCH=1 ./piquito-c --cpu -m $TINY_COHERE --max-chunk 8 --json tests/data/test.wav | doc)
+piped=$(PIQUITO_COHERE_BATCH=1 ./piquito-c --cpu -m $TINY_COHERE --max-chunk 8 --json - < tests/data/test.wav | doc)
+[ "$(PIQUITO_COHERE_BATCH=5 PIQUITO_COHERE_LANES=2 ./piquito-c --cpu -t 12 -m $TINY_COHERE --max-chunk 8 --json tests/data/test.wav | doc)" = "$one" ] \
+  && [ "$(PIQUITO_COHERE_BATCH=2 ./piquito-c --cpu -t 1 -m $TINY_COHERE --max-chunk 8 --json tests/data/test.wav | doc)" = "$one" ] \
+  && [ "$(PIQUITO_COHERE_BATCH=3 PIQUITO_COHERE_LANES=1 ./piquito-c --cpu -t 4 -m $TINY_COHERE --max-chunk 8 --json tests/data/test.wav | doc)" = "$one" ] \
+  && [ "$(PIQUITO_COHERE_BATCH=5 PIQUITO_COHERE_LANES=2 ./piquito-c --cpu -t 12 -m $TINY_COHERE --max-chunk 8 --json - < tests/data/test.wav | doc)" = "$piped" ] \
+  && [ "$(PIQUITO_COHERE_BATCH=3 PIQUITO_COHERE_LANES=1 ./piquito-c --cpu -t 4 -m $TINY_COHERE --max-chunk 8 --json - < tests/data/test.wav | doc)" = "$piped" ] \
+  && echo "piquito-c: the tiny Cohere model's chunks, taking freed slots, are a chunk at a time's" \
+  || { echo "piquito-c: FAIL - the tiny Cohere model's chunks differ through fewer slots than chunks"; exit 1; }
 f=models/cohere-transcribe-2.0-nano.pkf
 if [ ! -f $f ]; then echo "test.wav: no $f - skipped"
 else
@@ -123,11 +138,13 @@ else
   # cocheck.in, a chunk a line) for two of FLEURS's recordings: a Chinese
   # one with characters in byte pieces (采 阻 宗 增), a Japanese one with
   # marks inside a name (・), and a mixed Chinese/English chunk (where Latin
-  # outnumbers CJK, as after a language-switch retry); "+" joins two with
-  # no space in tests/data/cocheck.words
+  # outnumbers CJK, as after a language-switch retry); and the word mark
+  # alone, which Cohere writes for a chunk with no words in it, and the same
+  # after a chunk's last word, which make no word (an empty one shows as
+  # "∅"); "+" joins two with no space in tests/data/cocheck.words
   ./tests/cocheck $f --words < tests/data/cocheck.in | cmp -s - tests/data/cocheck.words \
-    && echo "cocheck: Chinese and Japanese tokens make whole words, their marks with them" \
-    || { echo "cocheck: FAIL - nano's Chinese and Japanese words differ from tests/data/cocheck.words"; exit 1; }
+    && echo "cocheck: Chinese and Japanese tokens make whole words, their marks with them, and a lone mark none" \
+    || { echo "cocheck: FAIL - nano's words differ from tests/data/cocheck.words"; exit 1; }
 fi
 # A GigaAM Multilingual RNN-T model's words and times: the tiny model's on
 # every thread, on one, on three lanes, with --fast, and with --language

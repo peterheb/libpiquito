@@ -1,0 +1,76 @@
+#version 450
+
+/* Split-K reduction for dec_attn_q8 (HD == 128) -> fused PK_Q8 qb=32 (Au, Ad).
+ * Dispatch: (QH, n_run, 1), Block: (128, 1, 1).
+ */
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer BufPart { float Part[]; };
+layout(set = 0, binding = 1)           buffer BufAu   { uint  Au[];   };
+layout(set = 0, binding = 2)           buffer BufAd   { float Ad[];   };
+
+layout(push_constant) uniform PC {
+    uint QH;
+    uint n_splits;
+};
+
+shared float s_red[128];
+shared uint  s_q[128];
+
+void main() {
+    uint qh  = gl_WorkGroupID.x;
+    uint t   = gl_WorkGroupID.y;
+    uint tid = gl_LocalInvocationID.x; /* 0..127 -> 1 head dim per thread */
+
+    uint base = (t * QH + qh) * n_splits * 130u;
+    float m_max = -3.402823466e+38;
+    for (uint s = 0u; s < n_splits; s++) {
+        float ms = Part[base + s * 130u + 0u];
+        if (Part[base + s * 130u + 1u] > 0.0 && ms > m_max)
+            m_max = ms;
+    }
+
+    float o_tot = 0.0;
+    float l_tot = 0.0;
+    for (uint s = 0u; s < n_splits; s++) {
+        uint pb = base + s * 130u;
+        float ls = Part[pb + 1u];
+        if (ls > 0.0) {
+            float w = exp(Part[pb + 0u] - m_max);
+            l_tot += ls * w;
+            o_tot = fma(Part[pb + 2u + tid], w, o_tot);
+        }
+    }
+
+    float val = (l_tot > 0.0) ? (o_tot / l_tot) : 0.0;
+    bool bad_v = isnan(val) || isinf(val);
+    s_red[tid] = bad_v ? -1.0 : abs(val);
+    barrier();
+
+    uint b0 = tid & ~31u;
+    float amax = 0.0;
+    bool bad = false;
+    for (uint k = 0u; k < 32u; k++) {
+        float mk = s_red[b0 + k];
+        if (mk < 0.0) bad = true;
+        else amax = max(amax, mk);
+    }
+    float min_amax = uintBitsToFloat(0x03000000u);
+    int qv = 0;
+    float dv = 0.0;
+    if (!bad && amax >= min_amax) {
+        dv = amax / 127.0;
+        precise float id = 127.0 / amax;
+        qv = clamp(int(roundEven(val * id)), -127, 127);
+    }
+    s_q[tid] = uint(qv) & 0xFFu;
+    uint g_blk = (t * QH + qh) * 4u + (tid >> 5u);
+    if ((tid & 31u) == 0u)
+        Ad[g_blk] = dv;
+    barrier();
+
+    if (tid < 32u) {
+        uint i = tid * 4u;
+        Au[(t * QH + qh) * 32u + tid] = s_q[i] | (s_q[i + 1u] << 8u) | (s_q[i + 2u] << 16u) | (s_q[i + 3u] << 24u);
+    }
+}

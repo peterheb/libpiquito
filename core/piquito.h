@@ -66,7 +66,7 @@
  * candidates), as SemVer writes them. A pre-release is its release to
  * what a file or edition needs (pktito_min, models.json's needs): main
  * carries the formats it is to ship with. */
-#define PIQUITO_VERSION "1.0.0-rc.1"
+#define PIQUITO_VERSION "1.0.1"
 
 /* ---------------------------------------------------------------- model --- */
 
@@ -121,7 +121,7 @@ double pk_model_frame_seconds(const pk_model *m);
 
 /* What a model is and can do: a caller asks, and does not tell a family by
  * its name (docs/API-1.0.md). family and id last as long as the model. */
-typedef enum { PK_TASK_ASR = 1, PK_TASK_DIAR, PK_TASK_EMBED } pk_task;
+typedef enum { PK_TASK_ASR = 1, PK_TASK_DIAR, PK_TASK_EMBED, PK_TASK_ALIGN } pk_task;
 typedef enum { PK_STYLE_DEFAULT = 0, PK_STYLE_VERBATIM, PK_STYLE_CLEAN } pk_style;
 typedef struct {
     pk_task     task;
@@ -135,7 +135,8 @@ typedef struct {
     int    tells_language;      /* it says a chunk's language itself */
     int    takes_context;       /* words to expect */
     int    styles;              /* bit 1 << s for each pk_style s it writes in */
-    int    word_times;          /* 1: its words have times */
+    int    word_times;          /* 1: its words have times; 2: with an aligner's model
+                                   (pk_asr_use_aligner), and without one each is its chunk's */
     int    streams;             /* it hears a recording a stretch at a time as it arrives */
     int    fast_mode;           /* pk_asr_set_fast_mode changes something */
     double time_step_s;         /* what its times are multiples of: 0.08, 0.01 */
@@ -261,6 +262,15 @@ int     pk_asr_use_ane(pk_asr *a, const char *path, char *err, size_t errlen);
  * the full model file, whose encoder is libpiquito's own. */
 int     pk_asr_ane_warm(pk_asr *a, char *err, size_t errlen);
 
+/* The seconds pk_asr_ane_warm's run of the encoder took, its longest
+ * length's predictions on silence (not the loading): a model of fixed
+ * shapes, so the work of any chunk of that length. Core ML can place the
+ * encoder on the CPU and say nothing: an M1 iPad's put the 2B's there on
+ * 2026-12-15 until it restarted, 7.8x real time where the Neural Engine
+ * gives 22x. The time is what tells, against the least this device has
+ * taken for the same encoder. 0 before a warm, or with no Core ML model. */
+double  pk_asr_ane_warm_seconds(pk_asr *a);
+
 /* The encoder on Qualcomm's Hexagon NPU (a build with QNN=1; Android or
  * Windows on a Snapdragon), on: a graph built from the model's own weights
  * (npu/qnn.h), which QNN compiles now, in a minute or two (94 to 114 s
@@ -319,13 +329,27 @@ typedef struct {
 typedef struct {
     const char    *text;        /* UTF-8, NUL-terminated: for Parakeet as NeMo writes it */
     size_t         text_len;
-    const char    *language;    /* the code asked for (pk_ask), or NULL: not known, which
-                                   pk_language_guess may tell */
+    const char    *language;    /* the code asked for (pk_ask); with none asked, the one
+                                   a model that tells it (pk_model_caps) heard, a
+                                   chunk's own in a recording's; or NULL: not known,
+                                   which pk_language_guess may tell */
     const pk_word *words;
     long           n_words;
     const pk_tok  *toks;
     long           n_toks;
 } pk_heard;
+
+/* The times of a recognizer's words from a forced aligner's model, for a
+ * recognizer that has none of its own (pk_model_caps: word_times 2, and
+ * the aligner's task PK_TASK_ALIGN; Qwen3-ASR and Qwen3-ForcedAligner).
+ * From then each chunk is heard twice, by the recognizer and then, with
+ * its text, by the aligner, on as many threads again, and a word's time is
+ * the aligner's fitted to the chunk's speech (docs/QWEN.md, "Word times").
+ * The aligner's model must outlast the transcriber; NULL takes it away.
+ * 0, or -1 with why in err: a is not such a recognizer, the model is not
+ * an aligner's, or memory ran out. pk_asr_has_aligner: whether it has one. */
+int pk_asr_use_aligner(pk_asr *a, const pk_model *aligner, char *err, size_t errlen);
+int pk_asr_has_aligner(const pk_asr *a);
 
 /* Transcribe n samples of 16 kHz mono audio, nominally in [-1, 1], as one
  * utterance: the whole of it through the encoder at once, as NeMo's
@@ -1118,5 +1142,4 @@ size_t  pk_voice_first(const float *clips, size_t n, int dim);
 void    pk_voice_profile(const float *clips, size_t n, int dim, float *out);
 int32_t pk_voice_name(const float *clips, size_t n, const float *profiles, const int32_t *person,
                       size_t n_profiles, int dim);
-
 #endif /* PIQUITO_H */

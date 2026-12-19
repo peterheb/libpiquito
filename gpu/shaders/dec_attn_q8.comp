@@ -1,0 +1,199 @@
+#version 450
+#extension GL_KHR_shader_subgroup_shuffle : require
+
+/* Zero-barrier-loop Split-K qb=32 INT8 GQA Attention (HD == 128).
+ *
+ * 128 threads = 16 independent KV lanes (kg = 0..15) x 8 uvec4 dim lanes (l8 = 0..7).
+ * Subgroup shuffle reduces Q.K across l8 = 0..7 with zero workgroup barriers inside
+ * the KV loop, then merges the 16 independent online-softmax states once at the end.
+ *
+ *   flags & 1 == 0 (self-attention):  kv_len = Meta[32 + t] + 1
+ *   flags & 1 == 1 (cross-attention): kv_len = Meta[64 + slot]
+ *   n_splits == 1: normalizes and writes PK_Q8 (Au, Ad) directly.
+ *   n_splits > 1:  writes partial (m, l, o[128]) to Part[] for dec_attn_reduce.comp.
+ *
+ * Dispatch: (QH, T, n_splits), Block: (128, 1, 1).
+ */
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer BufQ    { float Q[];    };
+layout(set = 0, binding = 1) readonly  buffer BufSK4  { uvec4 SK4[];  };
+layout(set = 0, binding = 2) readonly  buffer BufSKS  { float SKS[];  };
+layout(set = 0, binding = 3) readonly  buffer BufSV4  { uvec4 SV4[];  };
+layout(set = 0, binding = 4) readonly  buffer BufSVS  { float SVS[];  };
+layout(set = 0, binding = 5)           buffer BufPart { float Part[]; };
+layout(set = 0, binding = 6)           buffer BufAu   { uint  Au[];   };
+layout(set = 0, binding = 7)           buffer BufAd   { float Ad[];   };
+layout(set = 0, binding = 8) readonly  buffer BufMeta { uint  Meta[]; };
+
+layout(push_constant) uniform PC {
+    uint  layer, dec_layers, QH, KH, max_tokens, n_splits, flags;
+    float scale;
+};
+
+shared float s_out[16][128];
+shared float s_m[16];
+shared float s_l[16];
+shared float s_qbuf[128];
+
+float dot_uvec4_q(uvec4 kv, float q0, float q1, float q2, float q3,
+                  float q4, float q5, float q6, float q7,
+                  float q8, float q9, float q10, float q11,
+                  float q12, float q13, float q14, float q15) {
+    float s = 0.0;
+    s = fma(float(bitfieldExtract(int(kv.x),  0, 8)), q0,  s);
+    s = fma(float(bitfieldExtract(int(kv.x),  8, 8)), q1,  s);
+    s = fma(float(bitfieldExtract(int(kv.x), 16, 8)), q2,  s);
+    s = fma(float(bitfieldExtract(int(kv.x), 24, 8)), q3,  s);
+    s = fma(float(bitfieldExtract(int(kv.y),  0, 8)), q4,  s);
+    s = fma(float(bitfieldExtract(int(kv.y),  8, 8)), q5,  s);
+    s = fma(float(bitfieldExtract(int(kv.y), 16, 8)), q6,  s);
+    s = fma(float(bitfieldExtract(int(kv.y), 24, 8)), q7,  s);
+    s = fma(float(bitfieldExtract(int(kv.z),  0, 8)), q8,  s);
+    s = fma(float(bitfieldExtract(int(kv.z),  8, 8)), q9,  s);
+    s = fma(float(bitfieldExtract(int(kv.z), 16, 8)), q10, s);
+    s = fma(float(bitfieldExtract(int(kv.z), 24, 8)), q11, s);
+    s = fma(float(bitfieldExtract(int(kv.w),  0, 8)), q12, s);
+    s = fma(float(bitfieldExtract(int(kv.w),  8, 8)), q13, s);
+    s = fma(float(bitfieldExtract(int(kv.w), 16, 8)), q14, s);
+    s = fma(float(bitfieldExtract(int(kv.w), 24, 8)), q15, s);
+    return s;
+}
+
+void main() {
+    uint qh  = gl_WorkGroupID.x;
+    uint t   = gl_WorkGroupID.y;
+    uint sp  = gl_WorkGroupID.z;
+    uint tid = gl_LocalInvocationID.x;
+    uint kg  = tid >> 3u;
+    uint l8  = tid & 7u;
+    uint blk = l8 >> 1u;
+
+    uint slot    = Meta[t];
+    uint kv_len  = ((flags & 1u) != 0u) ? Meta[64u + slot] : (Meta[32u + t] + 1u);
+    uint kh      = qh / (QH / KH);
+    uint kv_base = (((slot * dec_layers + layer) * KH + kh) * max_tokens);
+
+    uint chunk   = (kv_len + n_splits - 1u) / n_splits;
+    uint j_start = sp * chunk;
+    uint j_end   = min(kv_len, j_start + chunk);
+
+    if (j_start >= j_end) {
+        if (n_splits > 1u && tid == 0u) {
+            uint pb = ((t * QH + qh) * n_splits + sp) * 130u;
+            Part[pb + 0u] = -3.402823466e+38;
+            Part[pb + 1u] = 0.0;
+        }
+        return;
+    }
+
+    uint qbase = (t * QH + qh) * 128u + l8 * 16u;
+    float q0  = Q[qbase +  0u], q1  = Q[qbase +  1u], q2  = Q[qbase +  2u], q3  = Q[qbase +  3u];
+    float q4  = Q[qbase +  4u], q5  = Q[qbase +  5u], q6  = Q[qbase +  6u], q7  = Q[qbase +  7u];
+    float q8  = Q[qbase +  8u], q9  = Q[qbase +  9u], q10 = Q[qbase + 10u], q11 = Q[qbase + 11u];
+    float q12 = Q[qbase + 12u], q13 = Q[qbase + 13u], q14 = Q[qbase + 14u], q15 = Q[qbase + 15u];
+
+    float o0 = 0.0, o1 = 0.0, o2 = 0.0, o3 = 0.0, o4 = 0.0, o5 = 0.0, o6 = 0.0, o7 = 0.0;
+    float o8 = 0.0, o9 = 0.0, o10 = 0.0, o11 = 0.0, o12 = 0.0, o13 = 0.0, o14 = 0.0, o15 = 0.0;
+    float m_cur = -3.402823466e+38;
+    float l_cur = 0.0;
+
+    for (uint j = j_start + kg; j < j_end; j += 16u) {
+        uint tok_idx = kv_base + j;
+        uvec4 kv = SK4[tok_idx * 8u + l8];
+        float ks = SKS[tok_idx * 4u + blk];
+        float d  = dot_uvec4_q(kv, q0, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15) * ks;
+        d += subgroupShuffleXor(d, 1u);
+        d += subgroupShuffleXor(d, 2u);
+        d += subgroupShuffleXor(d, 4u);
+
+        float sc    = d * scale;
+        float m_new = max(m_cur, sc);
+        float alpha = (m_cur > -1e37) ? exp(m_cur - m_new) : 0.0;
+        float p     = exp(sc - m_new);
+        l_cur = l_cur * alpha + p;
+        m_cur = m_new;
+
+        uvec4 vv = SV4[tok_idx * 8u + l8];
+        float pw = p * SVS[tok_idx * 4u + blk];
+        o0  = fma(pw, float(bitfieldExtract(int(vv.x),  0, 8)), o0  * alpha);
+        o1  = fma(pw, float(bitfieldExtract(int(vv.x),  8, 8)), o1  * alpha);
+        o2  = fma(pw, float(bitfieldExtract(int(vv.x), 16, 8)), o2  * alpha);
+        o3  = fma(pw, float(bitfieldExtract(int(vv.x), 24, 8)), o3  * alpha);
+        o4  = fma(pw, float(bitfieldExtract(int(vv.y),  0, 8)), o4  * alpha);
+        o5  = fma(pw, float(bitfieldExtract(int(vv.y),  8, 8)), o5  * alpha);
+        o6  = fma(pw, float(bitfieldExtract(int(vv.y), 16, 8)), o6  * alpha);
+        o7  = fma(pw, float(bitfieldExtract(int(vv.y), 24, 8)), o7  * alpha);
+        o8  = fma(pw, float(bitfieldExtract(int(vv.z),  0, 8)), o8  * alpha);
+        o9  = fma(pw, float(bitfieldExtract(int(vv.z),  8, 8)), o9  * alpha);
+        o10 = fma(pw, float(bitfieldExtract(int(vv.z), 16, 8)), o10 * alpha);
+        o11 = fma(pw, float(bitfieldExtract(int(vv.z), 24, 8)), o11 * alpha);
+        o12 = fma(pw, float(bitfieldExtract(int(vv.w),  0, 8)), o12 * alpha);
+        o13 = fma(pw, float(bitfieldExtract(int(vv.w),  8, 8)), o13 * alpha);
+        o14 = fma(pw, float(bitfieldExtract(int(vv.w), 16, 8)), o14 * alpha);
+        o15 = fma(pw, float(bitfieldExtract(int(vv.w), 24, 8)), o15 * alpha);
+    }
+
+    uint d0 = l8 * 16u;
+    s_out[kg][d0 +  0u] = o0;  s_out[kg][d0 +  1u] = o1;  s_out[kg][d0 +  2u] = o2;  s_out[kg][d0 +  3u] = o3;
+    s_out[kg][d0 +  4u] = o4;  s_out[kg][d0 +  5u] = o5;  s_out[kg][d0 +  6u] = o6;  s_out[kg][d0 +  7u] = o7;
+    s_out[kg][d0 +  8u] = o8;  s_out[kg][d0 +  9u] = o9;  s_out[kg][d0 + 10u] = o10; s_out[kg][d0 + 11u] = o11;
+    s_out[kg][d0 + 12u] = o12; s_out[kg][d0 + 13u] = o13; s_out[kg][d0 + 14u] = o14; s_out[kg][d0 + 15u] = o15;
+    if (l8 == 0u) { s_m[kg] = m_cur; s_l[kg] = l_cur; }
+    barrier();
+
+    float m_max = -3.402823466e+38;
+    for (uint k = 0u; k < 16u; k++)
+        if (s_l[k] > 0.0 && s_m[k] > m_max) m_max = s_m[k];
+
+    float sum_o = 0.0, sum_l = 0.0;
+    for (uint k = 0u; k < 16u; k++) {
+        float lk = s_l[k];
+        if (lk > 0.0) {
+            float w = exp(s_m[k] - m_max);
+            sum_l += lk * w;
+            sum_o = fma(s_out[k][tid], w, sum_o);
+        }
+    }
+
+    if (n_splits > 1u) {
+        uint pb = ((t * QH + qh) * n_splits + sp) * 130u;
+        if (tid == 0u) { Part[pb + 0u] = m_max; Part[pb + 1u] = sum_l; }
+        Part[pb + 2u + tid] = sum_o;
+        return;
+    }
+
+    float val = (sum_l > 0.0) ? (sum_o / sum_l) : 0.0;
+    bool bad_v = isnan(val) || isinf(val);
+    s_qbuf[tid] = bad_v ? -1.0 : abs(val);
+    barrier();
+
+    uint b0 = tid & ~31u;
+    float amax = 0.0;
+    bool bad = false;
+    for (uint k = 0u; k < 32u; k++) {
+        float mk = s_qbuf[b0 + k];
+        if (mk < 0.0) bad = true;
+        else amax = max(amax, mk);
+    }
+    float min_amax = uintBitsToFloat(0x03000000u);
+    int qv = 0;
+    float dv = 0.0;
+    if (!bad && amax >= min_amax) {
+        dv = amax / 127.0;
+        precise float id = 127.0 / amax;
+        qv = clamp(int(roundEven(val * id)), -127, 127);
+    }
+    s_out[0][tid] = uintBitsToFloat(uint(qv) & 0xFFu);
+    if ((tid & 31u) == 0u)
+        Ad[(t * QH + qh) * 4u + (tid >> 5u)] = dv;
+    barrier();
+    if (tid < 32u) {
+        uint i = tid * 4u;
+        Au[(t * QH + qh) * 32u + tid] =
+            floatBitsToUint(s_out[0][i])
+            | (floatBitsToUint(s_out[0][i + 1u]) << 8u)
+            | (floatBitsToUint(s_out[0][i + 2u]) << 16u)
+            | (floatBitsToUint(s_out[0][i + 3u]) << 24u);
+    }
+}

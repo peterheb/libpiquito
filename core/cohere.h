@@ -192,7 +192,7 @@ typedef struct {
     uint32_t *ids;
     size_t ids_cap, n_ids, pos;
     uint32_t next_tok;
-    int active, state;         /* state: 0 free, 1 decoding, 2 done */
+    int active, state;         /* state: 0 free, 1 decoding, 2 done, 3 encoding, 4 ready */
 } co_slot;
 
 #define CO_LANES_MAX 4
@@ -217,7 +217,8 @@ struct pk_cohere {
     int dec_pair_side;             /* side (0=all, 1=fast) of current half-pair */
     int dec_warm;                  /* warmup steps completed for dec_wide race */
     pk_pool *lane_drive;           /* driver pool for parallel CPU encoder lanes */
-    struct pk_cohere *lanes[CO_LANES_MAX]; /* lanes[1..L-1] helper transcribers */
+    pk_pool *enc_bg;               /* background driver for overlapped CPU encode+decode */
+    struct pk_cohere *lanes[CO_LANES_MAX + 1]; /* lanes[1..CO_LANES_MAX] helper transcribers */
 #ifdef PK_ANE
     struct pk_ane *ane;            /* borrowed from pk_asr or caller; not freed here */
     float *ane_x;                  /* [Te][D] when encoder runs on ANE (avoids CPU ebuf) */
@@ -292,6 +293,8 @@ struct pk_cohere {
     size_t n_words, n_labels, words_cap, labels_cap;
     int timed;                 /* 0 no word timed, 1 by the alignment alone, 2 placed */
     float *ctc, *em, *bbuf;
+    float *ctcw;               /* a bf16 CTC head's panel widened, one a thread */
+    size_t ctcw_cap;
     double *alpha;
     uint32_t *panel;           /* the CTC head's panels a transcript needs */
     size_t panel_cap;

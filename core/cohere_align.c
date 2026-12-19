@@ -403,7 +403,12 @@ size_t co_tok_words(const pk_model *m, const pk_ftok *t, size_t n, pk_fword *out
         out[k - 1].ntok++;
         out[k - 1].end = t[i].frame + t[i].dur;
     }
-    return k;
+    /* with nothing after it to take, a word that wrote nothing is none:
+     * Cohere writes the word mark alone for a chunk with no words in it
+     * (nano and 2B, for the 14.4 s that end a 12.8-minute recording), and
+     * kept, it made a caption and a segment with no text that spanned the
+     * chunk; after a chunk's last word it made an empty word glued to it */
+    return k - (k && !text);
 }
 
 /* The chunk's tokens as words, each with its labels: c->words, c->labels.
@@ -472,7 +477,9 @@ int co_words(pk_cohere *c, const char *language, const uint32_t *ids, size_t n) 
  * panel (core/pkf.h), and a panel is the least a product makes, so the
  * panels that hold one of the transcript's labels or the blank are
  * computed, a hundred or so of nano's 936 (backend/avx2/CLIMB.md,
- * 2026-12-07). */
+ * 2026-12-07). A bfloat16 head, the converter's, is widened a panel at a
+ * time into the thread's own float32 copy, 48 KB of nano's and 80 KB of
+ * the 2B's, and the product over it is the float32 head's to the bit. */
 typedef struct {
     pk_cohere *c;
     const pk_act *act;
@@ -482,7 +489,6 @@ typedef struct {
 } ctc_job;
 
 static void ctc_item(void *arg, int i, int th) {
-    (void)th;
     ctc_job *j = arg;
     const pk_cohere *c = j->c;
     const pk_co_align *a = &c->w->al;
@@ -490,6 +496,12 @@ static void ctc_item(void *arg, int i, int th) {
     const uint32_t p = j->panel[i], D = m->cols;
     float *out = j->out + (size_t)i * 16;
     const size_t os = (size_t)j->n * 16;
+    if (m->h) {
+        float *w = c->ctcw + (size_t)th * D * 16;
+        pk_k_bf16_f32(w, m->h + (size_t)p * D * 16, (size_t)D * 16);
+        pk_k_gemm_f32(out, os, w, D, 16, D, c->hc, D, c->A, a->ctc_b + p * 16, 0, 0);
+        return;
+    }
     if (m->f) {
         pk_k_gemm_f32(out, os, m->f + (size_t)p * D * 16, D, 16, D, c->hc, D, c->A, a->ctc_b + p * 16, 0, 0);
         return;
@@ -1175,7 +1187,10 @@ int co_align(pk_cohere *c, const char *language, const uint32_t *ids, size_t n, 
     if (co_grow((void **)&c->ctc, &c->ctc_cap, (size_t)A * np * 16 * sizeof(float))
         || co_grow((void **)&c->em, &c->em_cap, Tf * (L + 1) * sizeof(float))
         || co_grow((void **)&c->span, &c->span_cap, 2 * L * sizeof(uint32_t))
-        || (!a->ctc.f && co_quantize(c, &act, c->hc, c->m->d_model, A, c->m->d_model)))
+        || (a->ctc.h
+            && co_grow((void **)&c->ctcw, &c->ctcw_cap,
+                       (size_t)pk_pool_threads(c->pool) * c->m->d_model * 16 * sizeof(float)))
+        || (!a->ctc.f && !a->ctc.h && co_quantize(c, &act, c->hc, c->m->d_model, A, c->m->d_model)))
         return -1;
     ctc_job cj = { c, &act, c->panel, np, c->ctc };
     pk_pool_run(c->pool, ctc_item, &cj, (int)np);

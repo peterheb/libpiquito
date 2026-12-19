@@ -32,7 +32,8 @@ const pk_kernels *const pk_kernels_built[] = {
     &pk_kernels_neon_sme,
 #endif
 /* neon-sve next: on the GB10 15 to 16% faster than neon-dp at its ten
- * X925s, 24% on one (backend/neon-dp/CLIMB.md, 2026-11-02) */
+ * X925s, 24% on one (backend/neon-dp/CLIMB.md, 2026-11-02). It competes:
+ * on a core where its SMMLA loses, the probe keeps SDOT (2026-12-16) */
 #ifdef PK_HAVE_neon_sve
     &pk_kernels_neon_sve,
 #endif
@@ -441,3 +442,5 @@ void pk_k_rmsnorm(float *out, size_t os, const float *x, size_t xs, uint32_t T, 
                   const float *w, float eps) {
     K_OR_REF(rmsnorm)(out, os, x, xs, T, n, w, eps);
 }
+
+void pk_k_bf16_f32(float *out, const uint16_t *w, size_t n) { K_OR_REF(bf16_f32)(out, w, n); }

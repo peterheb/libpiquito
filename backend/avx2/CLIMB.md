@@ -4357,6 +4357,34 @@ it was not measured on. KEPT, both: nano's default is 12% quicker here.
 Not done: the embedders' count on a board of six fast cores and eight
 slow, where eight threads are 2% better than six.
 
+## 2026-12-08: Qwen's threads on the 12900HK
+
+Hypothesis, before the edit: Qwen's engine takes a thread a core of every
+kind (core/qwen.c, pk_qwen_new: pk_os_cores, 14 here), and like Cohere's
+(above, the same day) it is a decoder of one token at a time behind an
+encoder, so the eight E cores cost its tokens more than they give its
+encoder, and pk_os_cores_but_slowest, the six P cores, is quicker.
+
+Before, Qwen3-ASR 0.6B in pk_asr, `pktito-c bench --no-align
+tests/data/test.wav` (60 s, three chunks, 145 tokens), best of 5,
+avx2-vnni, the board idle:
+
+| `-t`    | default (14) | 20    | 14    | 8     | 6            | 4     |
+| ------- | ------------ | ----- | ----- | ----- | ------------ | ----- |
+| seconds | 4.191, 4.357 | 4.417 | 4.367 | 4.142 | 3.723, 3.719 | 4.094 |
+
+After (core/qwen.c: pk_os_cores_but_slowest; `pktito-c info` says 6
+threads by default for a Qwen file), the same command, three runs: 3.730,
+3.711, 3.698 s, against 4.191 and 4.357 before: 12 to 15% quicker. The
+`--json` document with the aligner is the one written before the edit
+and the 9950X's and Pi 5's (the same bytes but for the engine's lines).
+With the aligner, pktito-c whole, the files' load in it: 5.86, 5.79 s
+(not timed before the edit). The 9950X has one kind of core and keeps 16
+threads (2.193 s, was 2.188), the Pi 5 its four. KEPT.
+
+Not measured: the M4 Pro, where the rule gives the ten performance cores
+of fourteen, and the aligner's own count apart from the recognizer's.
+
 ## 2026-12-09 - Cohere Transcribe 2: cross-uarch x86 microkernel + engine climb (A1 rejected; A2, B1, B2, D1, D2, D4, D5 kept)
 
 Profiled Cohere Transcribe 2 nano (`wonderland_ch_01.wav`, 640.5 s, 23 chunks, 2944 tokens) across `evo1` (Ryzen AI Max+ 395, 16c Zen 5, `avx512-vnni`), `storage1` (i9-12900HK, 6P+8E Alder Lake, `avx2-vnni`), and `orbot1` (Ryzen 7 7735HS, 8c Zen 3+, `avx2`). Key pass shares before changes: `cross.pack` (1 frame/item false sharing + 14.4 MB per-chunk `memset`) was 84.0% of cross keys on `evo1`, 39.8% on `storage1`, and 32.2% on `orbot1`; `dec.cross_att` was 27.5-49.0% of the decoder, already at ~85-90% of DRAM/IF read bandwidth (33.5 GB FP32 cross-KV read per run: 107 GB/s on `evo1`, 45-46 GB/s on `storage1`/`orbot1`); `dec.argmax` was 3.7-4.2% on x86 (18.5% on M4 Pro).
@@ -5421,3 +5449,15 @@ core/piquito.h, its archive libpiquito.a, its converter
 tools/piquito-tools, and every environment variable's prefix `PIQUITO_`
 (PKTITO_KERNELS is PIQUITO_KERNELS). The records above keep the names they
 were written under.
+
+## 2026-12-16 — Cohere on the CPU: chunks join the batch as slots free
+
+core/cohere.c's CPU path now admits each chunk to a slot when one frees,
+instead of in waves of B. The hypothesis and result, for every board, are
+in backend/neon-dp/CLIMB.md under this date. On the 12900HK (storage1, gcc
+15.2, four lanes), `piquito-c bench --cpu`, main (ddca376) against the
+change, means of eight alternating runs in seconds: nano on ch01 6.072 and
+6.071; 2B on ch01 25.331 and 25.447; nano on test.wav 0.648 and 0.656; 2B
+on test.wav 2.481 and 2.448. Before the final admission rule, an earlier
+version that took four chunks at a time onto the four lanes took 6.391 s
+for nano on ch01 against main's 6.171. `make check-c` passed.

@@ -1,0 +1,231 @@
+#version 450
+
+/* Causal GQA FlashAttention (BQ=32 x BK=32, HD == 128) for Qwen3 prefill & ForcedAligner.
+ * Writes fused PK_Q8 qb=32 output directly into (Au, Ad) (eliminates separate quant_cast).
+ *
+ * 256 threads (16x16): each thread computes a 2x2 score micro-tile in QK^T and
+ * accumulates 8 head dims for 2 query rows in PV. Only 12.2 KiB shared memory.
+ *
+ * Dispatch: (QH, (T + 31) / 32, 1), Block: (16, 16, 1).
+ */
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer BufQ  { float Q[];  };
+layout(set = 0, binding = 1) readonly  buffer BufK  { float K[];  };
+layout(set = 0, binding = 2) readonly  buffer BufV  { float V[];  };
+layout(set = 0, binding = 3)           buffer BufAu { uint  Au[]; };
+layout(set = 0, binding = 4)           buffer BufAd { float Ad[]; };
+
+layout(push_constant) uniform PC {
+    uint  T;
+    uint  QH;
+    uint  KH;
+    float scale;
+};
+
+shared float sTile[16][129]; /* K[16][32] transposed, V[16][128] row-major, or epilogue scratch */
+shared float sS[32][33];     /* Q[32][16], then scores/probs [32][32], then block amax */
+
+void quant_store_row(uint row, uint qh, uint lx, uint ly, vec4 oa, vec4 ob, float l_run) {
+    bool valid = (row < T);
+    float inv = (valid && l_run > 0.0) ? (1.0 / l_run) : 0.0;
+    oa *= inv;
+    ob *= inv;
+
+    float m0 = (isnan(oa.x) || isinf(oa.x) || isnan(oa.y) || isinf(oa.y)) ? -1.0 : max(abs(oa.x), abs(oa.y));
+    float m1 = (isnan(oa.z) || isinf(oa.z) || isnan(oa.w) || isinf(oa.w)) ? -1.0 : max(abs(oa.z), abs(oa.w));
+    float m2 = (isnan(ob.x) || isinf(ob.x) || isnan(ob.y) || isinf(ob.y)) ? -1.0 : max(abs(ob.x), abs(ob.y));
+    float m3 = (isnan(ob.z) || isinf(ob.z) || isnan(ob.w) || isinf(ob.w)) ? -1.0 : max(abs(ob.z), abs(ob.w));
+
+    sTile[ly][lx +  0u] = m0;
+    sTile[ly][lx + 16u] = m1;
+    sTile[ly][lx + 32u] = m2;
+    sTile[ly][lx + 48u] = m3;
+    barrier();
+
+    if (lx < 4u) {
+        uint bbase = lx * 16u;
+        float am = 0.0;
+        bool bad = false;
+        for (uint k = 0u; k < 16u; k++) {
+            float v = sTile[ly][bbase + k];
+            if (v < 0.0) bad = true;
+            else am = max(am, v);
+        }
+        sS[ly][lx] = bad ? -1.0 : am;
+    }
+    barrier();
+
+    float min_amax = uintBitsToFloat(0x03000000u);
+    float am0 = sS[ly][0u], am1 = sS[ly][1u], am2 = sS[ly][2u], am3 = sS[ly][3u];
+
+    int q0 = 0, q1 = 0, q2 = 0, q3 = 0, q4 = 0, q5 = 0, q6 = 0, q7 = 0;
+    if (am0 >= min_amax) {
+        precise float id0 = 127.0 / am0;
+        q0 = clamp(int(roundEven(oa.x * id0)), -127, 127);
+        q1 = clamp(int(roundEven(oa.y * id0)), -127, 127);
+    }
+    if (am1 >= min_amax) {
+        precise float id1 = 127.0 / am1;
+        q2 = clamp(int(roundEven(oa.z * id1)), -127, 127);
+        q3 = clamp(int(roundEven(oa.w * id1)), -127, 127);
+    }
+    if (am2 >= min_amax) {
+        precise float id2 = 127.0 / am2;
+        q4 = clamp(int(roundEven(ob.x * id2)), -127, 127);
+        q5 = clamp(int(roundEven(ob.y * id2)), -127, 127);
+    }
+    if (am3 >= min_amax) {
+        precise float id3 = 127.0 / am3;
+        q6 = clamp(int(roundEven(ob.z * id3)), -127, 127);
+        q7 = clamp(int(roundEven(ob.w * id3)), -127, 127);
+    }
+
+    sTile[ly][lx +   0u] = uintBitsToFloat(uint(q0) & 0xFFu);
+    sTile[ly][lx +  16u] = uintBitsToFloat(uint(q1) & 0xFFu);
+    sTile[ly][lx +  32u] = uintBitsToFloat(uint(q2) & 0xFFu);
+    sTile[ly][lx +  48u] = uintBitsToFloat(uint(q3) & 0xFFu);
+    sTile[ly][lx +  64u] = uintBitsToFloat(uint(q4) & 0xFFu);
+    sTile[ly][lx +  80u] = uintBitsToFloat(uint(q5) & 0xFFu);
+    sTile[ly][lx +  96u] = uintBitsToFloat(uint(q6) & 0xFFu);
+    sTile[ly][lx + 112u] = uintBitsToFloat(uint(q7) & 0xFFu);
+    barrier();
+
+    if (valid) {
+        if (lx < 4u) {
+            float am = sS[ly][lx];
+            Ad[(row * QH + qh) * 4u + lx] = (am >= min_amax) ? (am / 127.0) : 0.0;
+        }
+        uint ubase = (row * QH + qh) * 32u;
+        uint i0 = lx * 4u;
+        uint i1 = (lx + 16u) * 4u;
+        Au[ubase + lx] = floatBitsToUint(sTile[ly][i0 + 0u])
+                       | (floatBitsToUint(sTile[ly][i0 + 1u]) << 8u)
+                       | (floatBitsToUint(sTile[ly][i0 + 2u]) << 16u)
+                       | (floatBitsToUint(sTile[ly][i0 + 3u]) << 24u);
+        Au[ubase + lx + 16u] = floatBitsToUint(sTile[ly][i1 + 0u])
+                             | (floatBitsToUint(sTile[ly][i1 + 1u]) << 8u)
+                             | (floatBitsToUint(sTile[ly][i1 + 2u]) << 16u)
+                             | (floatBitsToUint(sTile[ly][i1 + 3u]) << 24u);
+    }
+    barrier();
+}
+
+void main() {
+    uint lx   = gl_LocalInvocationID.x;
+    uint ly   = gl_LocalInvocationID.y;
+    uint qh   = gl_WorkGroupID.x;
+    uint i0   = gl_WorkGroupID.y * 32u;
+    if (i0 >= T) return;
+
+    uint kh   = qh / (QH / KH);
+    uint Qdim = QH * 128u;
+    uint Kdim = KH * 128u;
+    uint qo   = qh * 128u;
+    uint ko   = kh * 128u;
+
+    uint row0 = i0 + ly;
+    uint row1 = i0 + ly + 16u;
+    uint qi0  = min(row0, T - 1u);
+    uint qi1  = min(row1, T - 1u);
+
+    float m_run0 = -3.402823466e+38, l_run0 = 0.0;
+    float m_run1 = -3.402823466e+38, l_run1 = 0.0;
+    vec4 o0a = vec4(0.0), o0b = vec4(0.0);
+    vec4 o1a = vec4(0.0), o1b = vec4(0.0);
+
+    uint j_limit = min(T, i0 + 32u);
+    for (uint j0 = 0u; j0 < j_limit; j0 += 32u) {
+        uint nk = min(32u, j_limit - j0);
+        float s00 = 0.0, s01 = 0.0;
+        float s10 = 0.0, s11 = 0.0;
+
+        uint jj0 = min(j0 + ly,       T - 1u);
+        uint jj1 = min(j0 + ly + 16u, T - 1u);
+
+        for (uint kd = 0u; kd < 128u; kd += 16u) {
+            sS[ly      ][lx] = Q[qi0 * Qdim + qo + kd + lx];
+            sS[ly + 16u][lx] = Q[qi1 * Qdim + qo + kd + lx];
+            sTile[lx][ly      ] = K[jj0 * Kdim + ko + kd + lx];
+            sTile[lx][ly + 16u] = K[jj1 * Kdim + ko + kd + lx];
+            barrier();
+
+            for (uint d = 0u; d < 16u; d++) {
+                float q0 = sS[ly      ][d];
+                float q1 = sS[ly + 16u][d];
+                float k0 = sTile[d][lx      ];
+                float k1 = sTile[d][lx + 16u];
+                s00 = fma(q0, k0, s00); s01 = fma(q0, k1, s01);
+                s10 = fma(q1, k0, s10); s11 = fma(q1, k1, s11);
+            }
+            barrier();
+        }
+
+        bool v00 = (lx < nk)       && ((j0 + lx)       <= row0);
+        bool v01 = (lx + 16u < nk) && ((j0 + lx + 16u) <= row0);
+        bool v10 = (lx < nk)       && ((j0 + lx)       <= row1);
+        bool v11 = (lx + 16u < nk) && ((j0 + lx + 16u) <= row1);
+
+        s00 = v00 ? s00 * scale : -3.402823466e+38;
+        s01 = v01 ? s01 * scale : -3.402823466e+38;
+        s10 = v10 ? s10 * scale : -3.402823466e+38;
+        s11 = v11 ? s11 * scale : -3.402823466e+38;
+
+        sS[ly      ][lx      ] = s00; sS[ly      ][lx + 16u] = s01;
+        sS[ly + 16u][lx      ] = s10; sS[ly + 16u][lx + 16u] = s11;
+        barrier();
+
+        float mt0 = -3.402823466e+38, mt1 = -3.402823466e+38;
+        for (uint k = 0u; k < nk; k++) {
+            mt0 = max(mt0, sS[ly      ][k]);
+            mt1 = max(mt1, sS[ly + 16u][k]);
+        }
+        float mn0 = max(m_run0, mt0);
+        float mn1 = max(m_run1, mt1);
+        float a0 = (m_run0 > -1e37) ? exp(m_run0 - mn0) : 0.0;
+        float a1 = (m_run1 > -1e37) ? exp(m_run1 - mn1) : 0.0;
+
+        float p00 = v00 ? exp(s00 - mn0) : 0.0;
+        float p01 = v01 ? exp(s01 - mn0) : 0.0;
+        float p10 = v10 ? exp(s10 - mn1) : 0.0;
+        float p11 = v11 ? exp(s11 - mn1) : 0.0;
+        barrier();
+
+        sS[ly      ][lx      ] = p00; sS[ly      ][lx + 16u] = p01;
+        sS[ly + 16u][lx      ] = p10; sS[ly + 16u][lx + 16u] = p11;
+        barrier();
+
+        float lt0 = 0.0, lt1 = 0.0;
+        o0a *= a0; o0b *= a0;
+        o1a *= a1; o1b *= a1;
+
+        for (uint kc = 0u; kc < nk; kc += 16u) {
+            uint nkc = min(16u, nk - kc);
+            uint jv  = min(j0 + kc + ly, T - 1u);
+            uint vb  = jv * Kdim + ko;
+            for (uint u = 0u; u < 8u; u++) {
+                uint d = lx + u * 16u;
+                sTile[ly][d] = V[vb + d];
+            }
+            barrier();
+
+            for (uint k = 0u; k < nkc; k++) {
+                float w0 = sS[ly      ][kc + k];
+                float w1 = sS[ly + 16u][kc + k];
+                lt0 += w0; lt1 += w1;
+                vec4 va = vec4(sTile[k][lx +  0u], sTile[k][lx + 16u],
+                               sTile[k][lx + 32u], sTile[k][lx + 48u]);
+                vec4 vb4 = vec4(sTile[k][lx + 64u], sTile[k][lx + 80u],
+                                sTile[k][lx + 96u], sTile[k][lx + 112u]);
+                o0a = fma(vec4(w0), va, o0a); o0b = fma(vec4(w0), vb4, o0b);
+                o1a = fma(vec4(w1), va, o1a); o1b = fma(vec4(w1), vb4, o1b);
+            }
+            barrier();
+        }
+        l_run0 = l_run0 * a0 + lt0; m_run0 = mn0;
+        l_run1 = l_run1 * a1 + lt1; m_run1 = mn1;
+    }
+
+    quant_store_row(row0, qh, lx, ly, o0a, o0b, l_run0);
+    quant_store_row(row1, qh, lx, ly, o1a, o1b, l_run1);
+}

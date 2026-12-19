@@ -15,6 +15,7 @@
 #include "os.h"
 #include "pool.h"
 #include "shaders_spv.h"
+#include "vmath.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -205,15 +206,27 @@ static int load_device_procs(pk_vk_ctx *c) {
 
 /* ----------------------------------------------------- buffer & pipeline --- */
 
-static uint32_t find_mem_type(const VkPhysicalDeviceMemoryProperties *mp, uint32_t bits,
-                              VkFlags req, VkFlags forbid) {
+static uint32_t find_mem_type_heap(const VkPhysicalDeviceMemoryProperties *mp, uint32_t bits,
+                                   VkFlags req, VkFlags forbid, uint64_t min_heap) {
+    uint32_t best = UINT32_MAX;
+    uint64_t best_sz = 0;
     for (uint32_t i = 0; i < mp->memoryTypeCount; i++) {
         if (!(bits & (1u << i))) continue;
         VkFlags fl = mp->memoryTypes[i].propertyFlags;
-        if ((fl & req) == req && (fl & forbid) == 0)
-            return i;
+        if ((fl & req) != req || (fl & forbid) != 0) continue;
+        uint64_t sz = mp->memoryHeaps[mp->memoryTypes[i].heapIndex].size;
+        if (sz < min_heap) continue;
+        if (best == UINT32_MAX || sz > best_sz) {
+            best = i;
+            best_sz = sz;
+        }
     }
-    return UINT32_MAX;
+    return best;
+}
+
+static uint32_t find_mem_type(const VkPhysicalDeviceMemoryProperties *mp, uint32_t bits,
+                              VkFlags req, VkFlags forbid) {
+    return find_mem_type_heap(mp, bits, req, forbid, 0);
 }
 
 int pk_vk_buf_alloc(pk_vk_ctx *c, pk_vk_buf *b, VkDeviceSize size, VkFlags usage, int host_visible) {
@@ -235,14 +248,18 @@ int pk_vk_buf_alloc(pk_vk_ctx *c, pk_vk_buf *b, VkDeviceSize size, VkFlags usage
 
     uint32_t mtype;
     VkFlags  mflags;
-    if (host_visible || c->is_unified) {
-        mtype  = c->is_unified ? c->dev_mem_type  : c->host_mem_type;
-        mflags = c->is_unified ? c->dev_mem_flags : c->host_mem_flags;
+    if (host_visible) {
+        mtype  = c->host_mem_type;
+        mflags = c->host_mem_flags;
         if (!(mr.memoryTypeBits & (1u << mtype))) {
             VkPhysicalDeviceMemoryProperties mp;
             c->vkGetPhysicalDeviceMemoryProperties(c->phys, &mp);
             mtype = find_mem_type(&mp, mr.memoryTypeBits,
-                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
+                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+                                  | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0);
+            if (mtype == UINT32_MAX)
+                mtype = find_mem_type(&mp, mr.memoryTypeBits,
+                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
             if (mtype == UINT32_MAX) {
                 c->vkDestroyBuffer(c->dev, b->buf, NULL);
                 b->buf = 0;
@@ -282,6 +299,7 @@ int pk_vk_buf_alloc(pk_vk_ctx *c, pk_vk_buf *b, VkDeviceSize size, VkFlags usage
         return -1;
     }
     b->coherent = (mflags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
+    b->host_cached = (mflags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0;
     if (!b->device_only) {
         if (c->vkMapMemory(c->dev, b->mem, 0, VK_WHOLE_SIZE, 0, &b->mapped) != VK_SUCCESS) {
             pk_vk_buf_free(c, b);
@@ -359,7 +377,7 @@ int pk_vk_buf_upload(pk_vk_ctx *c, pk_vk_buf *dst, const void *src, VkDeviceSize
 int pk_vk_buf_download(pk_vk_ctx *c, void *dst, pk_vk_buf *src, VkDeviceSize size, VkDeviceSize src_off) {
     if (c->lost) return -1;
     if (size == 0) return 0;
-    if (src->mapped) {
+    if (pk_vk_buf_readable(c, src)) {
         if (!src->coherent && c->vkInvalidateMappedMemoryRanges) {
             VkMappedMemoryRange r = { VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, NULL, src->mem, 0, VK_WHOLE_SIZE };
             c->vkInvalidateMappedMemoryRanges(c->dev, 1, &r);
@@ -382,24 +400,25 @@ int pk_vk_buf_download(pk_vk_ctx *c, void *dst, pk_vk_buf *src, VkDeviceSize siz
     return rc;
 }
 
-/* The two Iris Xe drivers want different shapes. The 2 x 8 tile on
- * Windows can lose to the ordinary shader (gpu/CLIMB.md, 2026-12-11).
- * Use it only on the device and OS where it won. */
+/* Intel Gen12 Iris Xe drivers prefer different register tiles: 1 x 10 on
+ * Windows and 2 x 8 on Linux Mesa ANV (2 x 8 regresses on Windows;
+ * gpu/CLIMB.md, 2026-12-11). Apply by OS across unified Iris Xe parts
+ * (Tiger/Alder/Raptor Lake) so other Iris Xe PCI IDs do not fall back to the
+ * slower 64 x 64 tile. */
 static pk_vk_tile xe_tile(const pk_vk_ctx *c) {
-    if (c->is_unified && c->vendor_id == 0x8086u) {
+    if (c->is_iris_xe) {
 #ifdef _WIN32
-        if (c->device_id == 0x9a49u) /* Tiger Lake */
-            return (pk_vk_tile){ 1, 10 };
+        return (pk_vk_tile){ 1, 10 };
 #elif defined(__linux__)
-        if (c->device_id == 0x46a6u) /* Alder Lake */
-            return (pk_vk_tile){ 2, 8 };
+        return (pk_vk_tile){ 2, 8 };
 #endif
     }
     return (pk_vk_tile){ 0, 0 };
 }
 
-int pk_vk_pipe_create(pk_vk_ctx *c, pk_vk_pipe *p, const uint32_t *spv, size_t spv_bytes,
-                      uint32_t n_bindings, uint32_t pc_size, uint32_t req_subg) {
+static int pipe_create_spec(pk_vk_ctx *c, pk_vk_pipe *p, const uint32_t *spv, size_t spv_bytes,
+                            uint32_t n_bindings, uint32_t pc_size, uint32_t req_subg,
+                            const VkSpecializationInfo *ext_spec) {
     memset(p, 0, sizeof *p);
     p->n_bindings = n_bindings;
     p->pc_size = pc_size;
@@ -469,9 +488,12 @@ int pk_vk_pipe_create(pk_vk_ctx *c, pk_vk_pipe *p, const uint32_t *spv, size_t s
     cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     cpci.stage.module = sm;
     cpci.stage.pName = "main";
-    if (p->xe.rows)
+    if (ext_spec)
+        cpci.stage.pSpecializationInfo = ext_spec;
+    else if (p->xe.rows)
         cpci.stage.pSpecializationInfo = &spec;
-    if (req_subg && c->has_subg_ctrl) {
+    int subg_ok = (req_subg == 16u) ? c->has_subg_ctrl_16 : c->has_subg_ctrl;
+    if (req_subg && subg_ok) {
         cpci.stage.pNext = &rss;
         cpci.stage.flags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
     }
@@ -484,6 +506,11 @@ int pk_vk_pipe_create(pk_vk_ctx *c, pk_vk_pipe *p, const uint32_t *spv, size_t s
         return -1;
     }
     return 0;
+}
+
+int pk_vk_pipe_create(pk_vk_ctx *c, pk_vk_pipe *p, const uint32_t *spv, size_t spv_bytes,
+                      uint32_t n_bindings, uint32_t pc_size, uint32_t req_subg) {
+    return pipe_create_spec(c, p, spv, spv_bytes, n_bindings, pc_size, req_subg, NULL);
 }
 
 void pk_vk_pipe_free(pk_vk_ctx *c, pk_vk_pipe *p) {
@@ -667,6 +694,24 @@ int pk_vk_submit_done(pk_vk_ctx *c, VkCommandBuffer cmd, VkFence fen) {
 
 void pk_vk_cmd_gemm(pk_vk_ctx *c, VkCommandBuffer cmd, const pk_vk_pipe *gp,
                     VkDescriptorSet ds, const pk_vk_pc_gemm *pc) {
+    if (gp == &c->pipes.gemm_t2 && c->use_t2_wmma == 1 && c->pipes.gemm_t2_wmma.pipe
+        && pc->T >= 64u && pc->R >= 128u && (pc->w_off & 3u) == 0u) {
+        const pk_vk_pipe *wp = &c->pipes.gemm_t2_wmma;
+        c->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wp->pipe);
+        c->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wp->pl, 0, 1, &ds, 0, NULL);
+        c->vkCmdPushConstants(cmd, wp->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof *pc, pc);
+        c->vkCmdDispatch(cmd, (pc->R + 127u) / 128u, (pc->T + 127u) / 128u, 1u);
+        return;
+    }
+    if (gp == &c->pipes.gemm_t2 && c->use_t2_wmma == 2 && c->pipes.gemm_t2_xmx.pipe
+        && pc->T >= 64u && pc->R >= 128u && (pc->w_off & 3u) == 0u) {
+        const pk_vk_pipe *wp = &c->pipes.gemm_t2_xmx;
+        c->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wp->pipe);
+        c->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wp->pl, 0, 1, &ds, 0, NULL);
+        c->vkCmdPushConstants(cmd, wp->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof *pc, pc);
+        c->vkCmdDispatch(cmd, (pc->R + 127u) / 128u, (pc->T + 127u) / 128u, 1u);
+        return;
+    }
     const pk_vk_grid grid = pk_vk_gemm_grid(gp, pc->R, pc->T);
     c->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gp->pipe);
     c->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gp->pl, 0, 1, &ds, 0, NULL);
@@ -727,6 +772,8 @@ void pk_vk_barrier_xfer_to_host(pk_vk_ctx *c, VkCommandBuffer cmd) {
 static void free_pipes_locked(pk_vk_ctx *c) {
     pk_vk_pipe_free(c, &c->pipes.gemm_t1);
     pk_vk_pipe_free(c, &c->pipes.gemm_t2);
+    pk_vk_pipe_free(c, &c->pipes.gemm_t2_wmma);
+    pk_vk_pipe_free(c, &c->pipes.gemm_t2_xmx);
     pk_vk_pipe_free(c, &c->pipes.gemm_t3);
     pk_vk_pipe_free(c, &c->pipes.layernorm);
     pk_vk_pipe_free(c, &c->pipes.quant_cast);
@@ -734,16 +781,33 @@ static void free_pipes_locked(pk_vk_ctx *c) {
     pk_vk_pipe_free(c, &c->pipes.conv_glu_dw);
     pk_vk_pipe_free(c, &c->pipes.pos_emb);
     pk_vk_pipe_free(c, &c->pipes.rel_attn);
+    pk_vk_pipe_free(c, &c->pipes.rel_attn_wmma);
     pk_vk_pipe_free(c, &c->pipes.rope_attn);
     pk_vk_pipe_free(c, &c->pipes.diar_ops);
     pk_vk_pipe_free(c, &c->pipes.cohere_swiglu);
     pk_vk_pipe_free(c, &c->pipes.cohere_qknorm_rope);
     pk_vk_pipe_free(c, &c->pipes.cohere_attn);
+    pk_vk_pipe_free(c, &c->pipes.cohere_attn_wmma96);
+    pk_vk_pipe_free(c, &c->pipes.cohere_attn_wmma160);
+    pk_vk_pipe_free(c, &c->pipes.dec_q8_gemm);
+    pk_vk_pipe_free(c, &c->pipes.dec_q8_qkv);
+    pk_vk_pipe_free(c, &c->pipes.dec_q8_pair);
+    pk_vk_pipe_free(c, &c->pipes.dec_embed);
+    pk_vk_pipe_free(c, &c->pipes.dec_util);
+    pk_vk_pipe_free(c, &c->pipes.dec_kv_store);
+    pk_vk_pipe_free(c, &c->pipes.dec_attn_q8);
+    pk_vk_pipe_free(c, &c->pipes.dec_attn_reduce);
+    pk_vk_pipe_free(c, &c->pipes.qw_prefill_attn);
+    pk_vk_pipe_free(c, &c->pipes.qw_prefill_attn_wmma);
+    pk_vk_pipe_free(c, &c->pipes.qw_enc_ops);
+    pk_vk_pipe_free(c, &c->pipes.qw_enc_attn);
+    pk_vk_pipe_free(c, &c->pipes.qw_enc_attn_xmx);
     pk_vk_pipe_free(c, &c->pipes.gigaam_fe_conv);
     pk_vk_pipe_free(c, &c->pipes.gigaam_qkv_rope);
     pk_vk_pipe_free(c, &c->pipes.gigaam_attn);
     pk_vk_pipe_free(c, &c->pipes.gigaam_conv);
     pk_vk_pipe_free(c, &c->pipes.gigaam_post);
+    c->pipes.rel_attn_bq = 0u;
     c->pipes.ready = 0;
 }
 
@@ -765,6 +829,18 @@ int pk_vk_ensure_model_pipes(pk_vk_ctx *c, int which, int tier) {
     if ((all_gemm || tier == PK_VK_TIER_2_Q8_DOT4X8) && c->has_dot4x8 && !c->pipes.gemm_t2.pipe) {
         if (pk_vk_pipe_create(c, &c->pipes.gemm_t2, pk_spv_gemm_q8_t2, sizeof pk_spv_gemm_q8_t2,
                               5, sizeof(pk_vk_pc_gemm), 0) != 0)
+            ok = 0;
+    }
+    if ((all_gemm || (tier == PK_VK_TIER_2_Q8_DOT4X8 && c->use_t2_wmma == 1))
+        && c->has_coop_i8 && !c->pipes.gemm_t2_wmma.pipe) {
+        if (pk_vk_pipe_create(c, &c->pipes.gemm_t2_wmma, pk_spv_gemm_q8_t2_wmma, sizeof pk_spv_gemm_q8_t2_wmma,
+                              5, sizeof(pk_vk_pc_gemm), 32u) != 0)
+            ok = 0;
+    }
+    if ((all_gemm || (tier == PK_VK_TIER_2_Q8_DOT4X8 && c->use_t2_wmma == 2))
+        && c->has_xmx_i8 && !c->pipes.gemm_t2_xmx.pipe) {
+        if (pk_vk_pipe_create(c, &c->pipes.gemm_t2_xmx, pk_spv_gemm_q8_t2_xmx, sizeof pk_spv_gemm_q8_t2_xmx,
+                              5, sizeof(pk_vk_pc_gemm), 16u) != 0)
             ok = 0;
     }
     if ((all_gemm || tier == PK_VK_TIER_3_W8A16) && c->has_fp16 && !c->pipes.gemm_t3.pipe) {
@@ -793,6 +869,21 @@ int pk_vk_ensure_model_pipes(pk_vk_ctx *c, int which, int tier) {
         if (ok && !c->pipes.rel_attn.pipe
             && pk_vk_pipe_create(c, &c->pipes.rel_attn, pk_spv_rel_attn, sizeof pk_spv_rel_attn,
                                  6, sizeof(pk_vk_pc_relattn), 0) != 0) ok = 0;
+        if (ok && c->has_coop_f16 && c->has_fp16 && c->has_subg_shuffle
+            && (c->subg_size == 32u || c->has_subg_ctrl) && !c->pipes.rel_attn_wmma.pipe) {
+            /* Optional FP16 WMMA relative attention (dk == 128); falls back to rel_attn. */
+            if (pk_vk_pipe_create(c, &c->pipes.rel_attn_wmma,
+                                  pk_spv_rel_attn_wmma, sizeof pk_spv_rel_attn_wmma,
+                                  8, sizeof(pk_vk_pc_relattn_wmma), 32u) == 0)
+                c->pipes.rel_attn_bq = 64u;
+        } else if (ok && c->has_xmx_f16 && c->has_fp16 && c->has_subg_shuffle
+                   && (c->subg_size == 16u || c->has_subg_ctrl_16) && !c->pipes.rel_attn_wmma.pipe) {
+            /* Optional Intel XMX FP16 relative attention (dk == 128, BQ=32). */
+            if (pk_vk_pipe_create(c, &c->pipes.rel_attn_wmma,
+                                  pk_spv_rel_attn_xmx, sizeof pk_spv_rel_attn_xmx,
+                                  8, sizeof(pk_vk_pc_relattn_wmma), 16u) == 0)
+                c->pipes.rel_attn_bq = 32u;
+        }
     }
     if (which & PK_VK_PIPES_DIAR) {
         if (ok && !c->pipes.rope_attn.pipe
@@ -812,6 +903,86 @@ int pk_vk_ensure_model_pipes(pk_vk_ctx *c, int which, int tier) {
         if (ok && !c->pipes.cohere_attn.pipe
             && pk_vk_pipe_create(c, &c->pipes.cohere_attn, pk_spv_cohere_attn, sizeof pk_spv_cohere_attn,
                                  4, sizeof(pk_vk_pc_co_attn), 0) != 0) ok = 0;
+        if (ok && c->has_fp16 && c->has_subg_shuffle
+            && ((c->has_coop_f16 && (c->subg_size == 32u || c->has_subg_ctrl))
+                || (c->has_xmx_f16 && (c->subg_size == 16u || c->has_subg_ctrl_16)))) {
+            const int use_xmx = !c->has_coop_f16;
+            const uint32_t *cspv = use_xmx ? pk_spv_cohere_attn_xmx : pk_spv_cohere_attn_wmma;
+            const size_t csz = use_xmx ? sizeof pk_spv_cohere_attn_xmx : sizeof pk_spv_cohere_attn_wmma;
+            const uint32_t req_sg = use_xmx ? 16u : 32u;
+            const VkSpecializationMapEntry ent = { 0, 0, sizeof(uint32_t) };
+            if (!c->pipes.cohere_attn_wmma96.pipe) {
+                uint32_t dk96 = 96u;
+                const VkSpecializationInfo sp = { 1, &ent, sizeof dk96, &dk96 };
+                (void)pipe_create_spec(c, &c->pipes.cohere_attn_wmma96, cspv, csz,
+                                       6, sizeof(pk_vk_pc_co_attn_wmma), req_sg, &sp);
+            }
+            if (!c->pipes.cohere_attn_wmma160.pipe) {
+                uint32_t dk160 = 160u;
+                const VkSpecializationInfo sp = { 1, &ent, sizeof dk160, &dk160 };
+                (void)pipe_create_spec(c, &c->pipes.cohere_attn_wmma160, cspv, csz,
+                                       6, sizeof(pk_vk_pc_co_attn_wmma), req_sg, &sp);
+            }
+        }
+    }
+    if ((which & (PK_VK_PIPES_DEC | PK_VK_PIPES_QWEN)) && c->has_dot4x8 && c->has_subg_shuffle) {
+        if (ok && !c->pipes.cohere_swiglu.pipe
+            && pk_vk_pipe_create(c, &c->pipes.cohere_swiglu, pk_spv_cohere_swiglu, sizeof pk_spv_cohere_swiglu,
+                                 5, sizeof(pk_vk_pc_swiglu), 0) != 0) ok = 0;
+        if (ok && !c->pipes.dec_q8_gemm.pipe
+            && pk_vk_pipe_create(c, &c->pipes.dec_q8_gemm, pk_spv_dec_q8_gemm, sizeof pk_spv_dec_q8_gemm,
+                                 5, sizeof(pk_vk_pc_gemm), 0) != 0) ok = 0;
+        if (ok && !c->pipes.dec_q8_qkv.pipe
+            && pk_vk_pipe_create(c, &c->pipes.dec_q8_qkv, pk_spv_dec_q8_qkv, sizeof pk_spv_dec_q8_qkv,
+                                 7, sizeof(pk_vk_pc_dec_qkv), 0) != 0) ok = 0;
+        if (ok && !c->pipes.dec_q8_pair.pipe
+            && pk_vk_pipe_create(c, &c->pipes.dec_q8_pair, pk_spv_dec_q8_pair, sizeof pk_spv_dec_q8_pair,
+                                 6, sizeof(pk_vk_pc_dec_pair), 0) != 0) ok = 0;
+        if (ok && !c->pipes.dec_embed.pipe
+            && pk_vk_pipe_create(c, &c->pipes.dec_embed, pk_spv_dec_embed, sizeof pk_spv_dec_embed,
+                                 8, sizeof(pk_vk_pc_dec_embed), 0) != 0) ok = 0;
+        if (ok && !c->pipes.dec_util.pipe
+            && pk_vk_pipe_create(c, &c->pipes.dec_util, pk_spv_dec_util, sizeof pk_spv_dec_util,
+                                 4, sizeof(pk_vk_pc_dec_util), 0) != 0) ok = 0;
+        if (ok && !c->pipes.dec_kv_store.pipe
+            && pk_vk_pipe_create(c, &c->pipes.dec_kv_store, pk_spv_dec_kv_store, sizeof pk_spv_dec_kv_store,
+                                 11, sizeof(pk_vk_pc_dec_kv), 0) != 0) ok = 0;
+        if (ok && !c->pipes.dec_attn_q8.pipe
+            && pk_vk_pipe_create(c, &c->pipes.dec_attn_q8, pk_spv_dec_attn_q8, sizeof pk_spv_dec_attn_q8,
+                                 9, sizeof(pk_vk_pc_dec_attn), 0) != 0) ok = 0;
+        if (ok && !c->pipes.dec_attn_reduce.pipe
+            && pk_vk_pipe_create(c, &c->pipes.dec_attn_reduce, pk_spv_dec_attn_reduce, sizeof pk_spv_dec_attn_reduce,
+                                 3, sizeof(pk_vk_pc_dec_red), 0) != 0) ok = 0;
+    }
+    if ((which & PK_VK_PIPES_QWEN) && c->has_dot4x8 && c->has_subg_shuffle) {
+        if (ok && !c->pipes.qw_prefill_attn.pipe
+            && pk_vk_pipe_create(c, &c->pipes.qw_prefill_attn, pk_spv_qw_prefill_attn, sizeof pk_spv_qw_prefill_attn,
+                                 5, sizeof(pk_vk_pc_pf_attn), 0) != 0) ok = 0;
+        if (ok && c->has_coop_f16 && c->has_fp16 && (c->subg_size == 32u || c->has_subg_ctrl)
+            && !c->pipes.qw_prefill_attn_wmma.pipe) {
+            /* Optional FP16 WMMA FlashAttention; silently falls back to scalar qw_prefill_attn. */
+            (void)pk_vk_pipe_create(c, &c->pipes.qw_prefill_attn_wmma,
+                                    pk_spv_qw_prefill_attn_wmma, sizeof pk_spv_qw_prefill_attn_wmma,
+                                    5, sizeof(pk_vk_pc_pf_attn), 32u);
+        } else if (ok && c->has_xmx_f16 && c->has_fp16 && (c->subg_size == 16u || c->has_subg_ctrl_16)
+                   && !c->pipes.qw_prefill_attn_wmma.pipe) {
+            /* Optional Intel XMX FP16 FlashAttention; falls back to scalar qw_prefill_attn. */
+            (void)pk_vk_pipe_create(c, &c->pipes.qw_prefill_attn_wmma,
+                                    pk_spv_qw_prefill_attn_xmx, sizeof pk_spv_qw_prefill_attn_xmx,
+                                    5, sizeof(pk_vk_pc_pf_attn), 16u);
+        }
+        if (ok && !c->pipes.qw_enc_ops.pipe
+            && pk_vk_pipe_create(c, &c->pipes.qw_enc_ops, pk_spv_qw_enc_ops, sizeof pk_spv_qw_enc_ops,
+                                 7, sizeof(pk_vk_pc_qw_enc_ops), 0) != 0) ok = 0;
+        if (ok && !c->pipes.qw_enc_attn.pipe
+            && pk_vk_pipe_create(c, &c->pipes.qw_enc_attn, pk_spv_qw_enc_attn, sizeof pk_spv_qw_enc_attn,
+                                 3, sizeof(pk_vk_pc_qw_enc_attn), 0) != 0) ok = 0;
+        if (ok && c->has_xmx_f16 && c->has_fp16 && (c->subg_size == 16u || c->has_subg_ctrl_16)
+            && !c->pipes.qw_enc_attn_xmx.pipe) {
+            (void)pk_vk_pipe_create(c, &c->pipes.qw_enc_attn_xmx,
+                                    pk_spv_qw_enc_attn_xmx, sizeof pk_spv_qw_enc_attn_xmx,
+                                    3, sizeof(pk_vk_pc_qw_enc_attn), 16u);
+        }
     }
     if (which & PK_VK_PIPES_GIGAAM) {
         if (ok && !c->pipes.gigaam_fe_conv.pipe
@@ -881,16 +1052,54 @@ static int mem_types(const VkPhysicalDeviceMemoryProperties *mp, uint32_t device
     uint32_t dev_mt = UINT32_MAX, host_mt = UINT32_MAX;
     int is_unified = 0;
     if (device_type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
-        dev_mt = find_mem_type(mp, ~0u,
+        /* Avoid trapping on small 256 MB BAR / UMA apertures exposed by Windows
+         * AMD WDDM drivers (e.g., Radeon 780M/880M) when a multi-GB unified
+         * heap is available beside them. */
+        uint64_t max_heap = 0;
+        for (uint32_t i = 0; i < mp->memoryHeapCount; i++) {
+            if (mp->memoryHeaps[i].size > max_heap)
+                max_heap = mp->memoryHeaps[i].size;
+        }
+        uint64_t min_dev = max_heap / 2u;
+        if (min_dev > ((uint64_t)1024u << 20))
+            min_dev = (uint64_t)1024u << 20; /* skip 256-512 MB BAR/UMA, keep >=1 GB UMA */
+        host_mt = find_mem_type_heap(mp, ~0u,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+            | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0, min_dev);
+        if (host_mt == UINT32_MAX)
+            host_mt = find_mem_type_heap(mp, ~0u,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+                | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0, 0);
+        if (host_mt == UINT32_MAX)
+            host_mt = find_mem_type_heap(mp, ~0u,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0, 0);
+
+        dev_mt = find_mem_type_heap(mp, ~0u,
             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
-            | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0);
-        if (dev_mt == UINT32_MAX)
-            dev_mt = find_mem_type(mp, ~0u,
-                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
-                | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
+            | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0, min_dev);
         if (dev_mt != UINT32_MAX) {
             host_mt = dev_mt;
             is_unified = 1;
+        } else {
+            /* Unified APUs whose large DEVICE_LOCAL|HOST_VISIBLE heap is
+             * write-combined (Linux AMD RADV: Strix Halo, Vega 8): keep dev_mt
+             * for GPU buffers and host_mt (HOST_CACHED) for fast CPU readback. */
+            dev_mt = find_mem_type_heap(mp, ~0u,
+                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
+                | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0, min_dev);
+            if (dev_mt == UINT32_MAX)
+                dev_mt = find_mem_type_heap(mp, ~0u, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, min_dev);
+            if (dev_mt == UINT32_MAX)
+                dev_mt = find_mem_type_heap(mp, ~0u,
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                    VK_MEMORY_PROPERTY_HOST_CACHED_BIT, min_dev);
+            if (dev_mt == UINT32_MAX)
+                dev_mt = host_mt;
+            if (dev_mt != UINT32_MAX) {
+                if (host_mt == UINT32_MAX)
+                    host_mt = dev_mt;
+                is_unified = 1;
+            }
         }
     }
     if (!is_unified) {
@@ -912,59 +1121,93 @@ static int mem_types(const VkPhysicalDeviceMemoryProperties *mp, uint32_t device
     return is_unified;
 }
 
-static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
-    VkPhysicalDeviceProperties p10;
-    memset(&p10, 0, sizeof p10);
-    c->vkGetPhysicalDeviceProperties(phys, &p10);
-    if (p10.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
-        return -1;
+static uint32_t detect_small_uma_mb(const VkPhysicalDeviceMemoryProperties *mp,
+                                    uint32_t device_type, uint32_t dev_mt) {
+    if (device_type != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU || dev_mt == UINT32_MAX)
+        return 0u;
+    if (mp->memoryTypes[dev_mt].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+        return 0u;
+    uint64_t dev_local_max = 0, shared_max = 0;
+    for (uint32_t i = 0; i < mp->memoryHeapCount; i++) {
+        if (mp->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+            if (mp->memoryHeaps[i].size > dev_local_max)
+                dev_local_max = mp->memoryHeaps[i].size;
+        } else if (mp->memoryHeaps[i].size > shared_max) {
+            shared_max = mp->memoryHeaps[i].size;
+        }
+    }
+    if (dev_local_max > 0 && dev_local_max <= ((uint64_t)512u << 20)
+        && shared_max >= ((uint64_t)4096u << 20))
+        return (uint32_t)(dev_local_max >> 20);
+    return 0u;
+}
 
-    uint32_t api_maj = VK_API_VERSION_MAJOR(p10.apiVersion);
-    uint32_t api_min = VK_API_VERSION_MINOR(p10.apiVersion);
+typedef struct {
+    VkPhysicalDeviceProperties       p10;
+    VkPhysicalDeviceMemoryProperties mp;
+    uint32_t dev_mt, host_mt, qfam, subg_size, small_uma_mb;
+    uint64_t vram;
+    int      viable;
+    int      is_unified;
+    int      has_13;
+    int      has_mem_budget;
+    int      has_fp16;
+    int      has_dot;
+    int      has_subg_ctrl;
+    int      has_subg_ctrl_16;
+    int      has_subg_shuffle;
+    int      has_coop_f16;
+    int      has_coop_i8;
+    int      has_xmx_f16;
+    int      has_xmx_i8;
+} pk_vk_phys_caps;
+
+/* Query physical-device queues, memory heaps, and compute capabilities without
+ * creating a logical device. Shared by open_physical_device() and
+ * pk_vk_asr_never(). */
+static void query_phys_caps(pk_vk_ctx *c, VkPhysicalDevice phys, pk_vk_phys_caps *out) {
+    memset(out, 0, sizeof *out);
+    out->dev_mt = out->host_mt = out->qfam = UINT32_MAX;
+    c->vkGetPhysicalDeviceProperties(phys, &out->p10);
+    if (out->p10.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
+        return;
+
+    uint32_t api_maj = VK_API_VERSION_MAJOR(out->p10.apiVersion);
+    uint32_t api_min = VK_API_VERSION_MINOR(out->p10.apiVersion);
     if (api_maj == 1 && api_min < 2)
-        return -1;
+        return;
 
-    /* Find a compute queue family */
     uint32_t nq = 0;
     c->vkGetPhysicalDeviceQueueFamilyProperties(phys, &nq, NULL);
-    if (nq == 0 || nq > 64) return -1;
+    if (nq == 0 || nq > 64) return;
     VkQueueFamilyProperties qps[64];
     c->vkGetPhysicalDeviceQueueFamilyProperties(phys, &nq, qps);
-    uint32_t qfam = UINT32_MAX;
     for (uint32_t i = 0; i < nq; i++) {
-        if (qps[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { qfam = i; break; }
+        if (qps[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { out->qfam = i; break; }
     }
-    if (qfam == UINT32_MAX) return -1;
+    if (out->qfam == UINT32_MAX) return;
 
-    /* Memory heaps & types */
-    VkPhysicalDeviceMemoryProperties mp;
-    memset(&mp, 0, sizeof mp);
-    c->vkGetPhysicalDeviceMemoryProperties(phys, &mp);
-    uint64_t vram = 0;
-    for (uint32_t i = 0; i < mp.memoryHeapCount; i++) {
-        if ((mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && mp.memoryHeaps[i].size > vram)
-            vram = mp.memoryHeaps[i].size;
-    }
-    if (vram < PK_VK_MIN_VRAM) return -1;
-
-    uint32_t dev_mt, host_mt;
-    int is_unified = mem_types(&mp, p10.deviceType, &dev_mt, &host_mt);
-    if (dev_mt == UINT32_MAX || host_mt == UINT32_MAX) return -1;
+    c->vkGetPhysicalDeviceMemoryProperties(phys, &out->mp);
+    out->is_unified = mem_types(&out->mp, out->p10.deviceType, &out->dev_mt, &out->host_mt);
+    if (out->dev_mt == UINT32_MAX || out->host_mt == UINT32_MAX) return;
+    out->vram = out->mp.memoryHeaps[out->mp.memoryTypes[out->dev_mt].heapIndex].size;
+    if (out->vram < PK_VK_MIN_VRAM) return;
+    out->small_uma_mb = detect_small_uma_mb(&out->mp, out->p10.deviceType, out->dev_mt);
 
     /* What Vulkan 1.3 adds may be used only where the device and the
      * instance both have it: an instance the loader would create at 1.2
      * only (below, at vkCreateInstance) makes a 1.3 device a 1.2 one for
      * this program, and a 1.3 struct in a chain is then one the driver was
      * never told to expect. */
-    int has_13 = ((api_maj > 1) || (api_min >= 3)) && c->inst_api >= VK_API_VERSION_1_3;
-    int has_coop_ext = has_13 && has_device_ext(c, phys, "VK_KHR_cooperative_matrix");
-    int has_mem_budget = has_device_ext(c, phys, "VK_EXT_memory_budget");
+    out->has_13 = ((api_maj > 1) || (api_min >= 3)) && c->inst_api >= VK_API_VERSION_1_3;
+    int has_coop_ext = out->has_13 && has_device_ext(c, phys, "VK_KHR_cooperative_matrix");
+    out->has_mem_budget = has_device_ext(c, phys, "VK_EXT_memory_budget");
 
     VkPhysicalDeviceVulkan13Properties p13 = {0};
     p13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES;
     VkPhysicalDeviceVulkan11Properties p11 = {0};
     p11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES;
-    p11.pNext = has_13 ? (void *)&p13 : NULL;
+    p11.pNext = out->has_13 ? (void *)&p13 : NULL;
     VkPhysicalDeviceProperties2 p2 = {0};
     p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
     p2.pNext = &p11;
@@ -977,7 +1220,7 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
     f13.pNext = has_coop_ext ? (void *)&fcm : NULL;
     VkPhysicalDeviceVulkan12Features f12 = {0};
     f12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    f12.pNext = has_13 ? (void *)&f13 : NULL;
+    f12.pNext = out->has_13 ? (void *)&f13 : NULL;
     VkPhysicalDeviceVulkan11Features f11 = {0};
     f11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
     f11.pNext = &f12;
@@ -986,15 +1229,24 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
     f2.pNext = &f11;
     c->vkGetPhysicalDeviceFeatures2(phys, &f2);
 
-    int has_fp16 = f12.shaderFloat16 && f11.storageBuffer16BitAccess;
-    int has_dot  = has_13 && f13.shaderIntegerDotProduct && p13.integerDotProduct4x8BitPackedSignedAccelerated;
-    int has_subg_ctrl = has_13 && f13.subgroupSizeControl && f13.computeFullSubgroups
-                     && (p13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT)
-                     && p13.minSubgroupSize <= 32u && p13.maxSubgroupSize >= 32u;
-    int has_coop_f16 = 0;
-    /* gemm_w8a16_t1 is the one shader in the Vulkan memory model (GLSL's
-     * cooperative matrices compile to it), so tier 1 needs that feature too */
-    if (has_coop_ext && fcm.cooperativeMatrix && f12.vulkanMemoryModel
+    out->has_fp16 = f12.shaderFloat16 && f11.storageBuffer16BitAccess;
+    out->has_dot  = out->has_13 && f13.shaderIntegerDotProduct
+                 && p13.integerDotProduct4x8BitPackedSignedAccelerated;
+    out->has_subg_ctrl = out->has_13 && f13.subgroupSizeControl && f13.computeFullSubgroups
+                      && (p13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT)
+                      && p13.minSubgroupSize <= 32u && p13.maxSubgroupSize >= 32u;
+    out->has_subg_ctrl_16 = out->has_13 && f13.subgroupSizeControl && f13.computeFullSubgroups
+                         && (p13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT)
+                         && p13.minSubgroupSize <= 16u && p13.maxSubgroupSize >= 16u;
+    out->has_subg_shuffle = (p11.subgroupSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0
+                         && (p11.subgroupSupportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT) != 0
+                         && p11.subgroupSize >= 8u;
+    out->subg_size = p11.subgroupSize ? p11.subgroupSize : 32u;
+
+    /* Cooperative matrix shaders compile to the Vulkan memory model, so both
+     * FP16 and INT8 WMMA paths require vulkanMemoryModel (and INT8 also needs
+     * shaderInt8). */
+    if (out->has_13 && has_coop_ext && fcm.cooperativeMatrix && f12.vulkanMemoryModel
         && c->vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR) {
         uint32_t nc = 0;
         if (c->vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(phys, &nc, NULL) == VK_SUCCESS && nc > 0 && nc <= 256) {
@@ -1006,13 +1258,34 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
                     for (uint32_t k = 0; k < nc; k++) {
                         if (cm[k].scope == VK_SCOPE_SUBGROUP_KHR && cm[k].saturatingAccumulation == 0
                             && cm[k].MSize == 16 && cm[k].NSize == 16 && cm[k].KSize == 16
-                            && cm[k].AType == VK_COMPONENT_TYPE_FLOAT16_KHR
-                            && cm[k].BType == VK_COMPONENT_TYPE_FLOAT16_KHR
-                            && cm[k].CType == VK_COMPONENT_TYPE_FLOAT32_KHR
-                            && cm[k].ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR) {
-                            /* Requires subgroup size 32 (native or via subgroupSizeControl) */
-                            if (p11.subgroupSize == 32u || has_subg_ctrl)
-                                has_coop_f16 = 1;
+                            && (p11.subgroupSize == 32u || out->has_subg_ctrl)) {
+                            if (cm[k].AType == VK_COMPONENT_TYPE_FLOAT16_KHR
+                                && cm[k].BType == VK_COMPONENT_TYPE_FLOAT16_KHR
+                                && cm[k].CType == VK_COMPONENT_TYPE_FLOAT32_KHR
+                                && cm[k].ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR)
+                                out->has_coop_f16 = 1;
+                            if (f12.shaderInt8
+                                && cm[k].AType == VK_COMPONENT_TYPE_SINT8_KHR
+                                && cm[k].BType == VK_COMPONENT_TYPE_SINT8_KHR
+                                && cm[k].CType == VK_COMPONENT_TYPE_SINT32_KHR
+                                && cm[k].ResultType == VK_COMPONENT_TYPE_SINT32_KHR)
+                                out->has_coop_i8 = 1;
+                        }
+                        if (cm[k].scope == VK_SCOPE_SUBGROUP_KHR && cm[k].saturatingAccumulation == 0
+                            && (p11.subgroupSize == 16u || out->has_subg_ctrl_16)) {
+                            if (cm[k].MSize == 8 && cm[k].NSize == 16 && cm[k].KSize == 16
+                                && cm[k].AType == VK_COMPONENT_TYPE_FLOAT16_KHR
+                                && cm[k].BType == VK_COMPONENT_TYPE_FLOAT16_KHR
+                                && cm[k].CType == VK_COMPONENT_TYPE_FLOAT32_KHR
+                                && cm[k].ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR)
+                                out->has_xmx_f16 = 1;
+                            if (f12.shaderInt8
+                                && cm[k].MSize == 8 && cm[k].NSize == 16 && cm[k].KSize == 32
+                                && cm[k].AType == VK_COMPONENT_TYPE_SINT8_KHR
+                                && cm[k].BType == VK_COMPONENT_TYPE_SINT8_KHR
+                                && cm[k].CType == VK_COMPONENT_TYPE_SINT32_KHR
+                                && cm[k].ResultType == VK_COMPONENT_TYPE_SINT32_KHR)
+                                out->has_xmx_i8 = 1;
                         }
                     }
                 }
@@ -1021,43 +1294,53 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
         }
     }
 
-    if (!has_dot && !has_fp16)
+    if (out->has_dot || out->has_fp16)
+        out->viable = 1;
+}
+
+static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
+    pk_vk_phys_caps cap;
+    query_phys_caps(c, phys, &cap);
+    if (!cap.viable)
         return -1;
 
     /* The device is created with the features the shaders use and no
      * others: 16-bit storage and float16 (gemm_w8a16_t1, _t3), the 4x8
      * integer dot product (gemm_q8_t2), the subgroup size the cooperative
-     * matrices need, the matrices themselves and the memory model their
-     * shader is compiled to. That list is the capabilities the modules in
-     * shaders_spv.h declare, and the validation layer holds it to them: it
-     * reports a module whose capability has no feature enabled
-     * (gpu/CLIMB.md, 2026-12-12). The structs the driver filled above name
-     * everything it has, and handing those back turned all of it on (ray
-     * queries, descriptor indexing, the rest): legal, and a larger surface
-     * than this program has any use for. */
+     * matrices need, the matrices themselves, shaderInt8 (gemm_q8_t2_wmma),
+     * and the memory model their shaders compile to. That list is the
+     * capabilities the modules in shaders_spv.h declare, and the validation
+     * layer holds it to them: it reports a module whose capability has no
+     * feature enabled (gpu/CLIMB.md, 2026-12-12). The structs the driver
+     * filled above name everything it has, and handing those back turned all
+     * of it on (ray queries, descriptor indexing, the rest): legal, and a
+     * larger surface than this program has any use for. */
+    int has_coop_any = cap.has_coop_f16 || cap.has_coop_i8 || cap.has_xmx_f16 || cap.has_xmx_i8;
+    int has_subg_any = cap.has_subg_ctrl || cap.has_subg_ctrl_16;
     VkPhysicalDeviceCooperativeMatrixFeaturesKHR ecm = {0};
     ecm.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
-    ecm.cooperativeMatrix = has_coop_f16 ? VK_TRUE : VK_FALSE;
+    ecm.cooperativeMatrix = has_coop_any ? VK_TRUE : VK_FALSE;
     VkPhysicalDeviceVulkan13Features e13 = {0};
     e13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-    e13.pNext = has_coop_f16 ? (void *)&ecm : NULL;
-    e13.shaderIntegerDotProduct = has_dot ? VK_TRUE : VK_FALSE;
-    e13.subgroupSizeControl = has_subg_ctrl ? VK_TRUE : VK_FALSE;
-    e13.computeFullSubgroups = has_subg_ctrl ? VK_TRUE : VK_FALSE;
+    e13.pNext = has_coop_any ? (void *)&ecm : NULL;
+    e13.shaderIntegerDotProduct = cap.has_dot ? VK_TRUE : VK_FALSE;
+    e13.subgroupSizeControl = has_subg_any ? VK_TRUE : VK_FALSE;
+    e13.computeFullSubgroups = has_subg_any ? VK_TRUE : VK_FALSE;
     VkPhysicalDeviceVulkan12Features e12 = {0};
     e12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    e12.pNext = has_13 ? (void *)&e13 : NULL;
-    e12.shaderFloat16 = has_fp16 ? VK_TRUE : VK_FALSE;
-    e12.vulkanMemoryModel = has_coop_f16 ? VK_TRUE : VK_FALSE;
+    e12.pNext = cap.has_13 ? (void *)&e13 : NULL;
+    e12.shaderFloat16 = cap.has_fp16 ? VK_TRUE : VK_FALSE;
+    e12.shaderInt8 = (cap.has_coop_i8 || cap.has_xmx_i8) ? VK_TRUE : VK_FALSE;
+    e12.vulkanMemoryModel = has_coop_any ? VK_TRUE : VK_FALSE;
     VkPhysicalDeviceVulkan11Features e11 = {0};
     e11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
     e11.pNext = &e12;
-    e11.storageBuffer16BitAccess = has_fp16 ? VK_TRUE : VK_FALSE;
+    e11.storageBuffer16BitAccess = cap.has_fp16 ? VK_TRUE : VK_FALSE;
 
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qci = {0};
     qci.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-    qci.queueFamilyIndex = qfam;
+    qci.queueFamilyIndex = cap.qfam;
     qci.queueCount = 1;
     qci.pQueuePriorities = &prio;
 
@@ -1067,7 +1350,7 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
     dci.pNext = &e11;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
-    if (has_coop_f16) {
+    if (has_coop_any) {
         dci.enabledExtensionCount = 1;
         dci.ppEnabledExtensionNames = exts;
     }
@@ -1083,36 +1366,44 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
         return -1;
     }
 
-    c->vkGetDeviceQueue(c->dev, qfam, 0, &c->queue);
+    c->vkGetDeviceQueue(c->dev, cap.qfam, 0, &c->queue);
     c->q_lock = pk_lock_new();
     if (!c->q_lock) {
         destroy_device_only(c);
         return -1;
     }
-    c->qfam = qfam;
-    c->api_version = p10.apiVersion;
-    c->dev_type = p10.deviceType;
-    c->device_id = p10.deviceID;
-    c->vendor_id = p10.vendorID;
-    c->subg_size = p11.subgroupSize ? p11.subgroupSize : 32u;
-    c->max_ssbo_range = p10.maxStorageBufferRange;
-    c->vram_bytes = vram;
-    c->dev_heap_idx = mp.memoryTypes[dev_mt].heapIndex;
-    c->is_unified = is_unified;
-    c->has_mem_budget = has_mem_budget;
-    c->dev_mem_type = dev_mt;
-    c->dev_mem_flags = mp.memoryTypes[dev_mt].propertyFlags;
-    c->host_mem_type = host_mt;
-    c->host_mem_flags = mp.memoryTypes[host_mt].propertyFlags;
-    c->has_dot4x8 = has_dot;
-    c->has_fp16 = has_fp16;
-    c->has_coop_f16 = has_coop_f16;
-    c->has_subg_ctrl = has_subg_ctrl;
+    c->qfam = cap.qfam;
+    c->api_version = cap.p10.apiVersion;
+    c->dev_type = cap.p10.deviceType;
+    c->device_id = cap.p10.deviceID;
+    c->vendor_id = cap.p10.vendorID;
+    c->subg_size = cap.subg_size;
+    c->max_ssbo_range = cap.p10.maxStorageBufferRange;
+    c->vram_bytes = cap.vram;
+    c->dev_heap_idx = cap.mp.memoryTypes[cap.dev_mt].heapIndex;
+    c->is_unified = cap.is_unified;
+    c->is_iris_xe = cap.is_unified && cap.p10.vendorID == 0x8086u && !cap.has_xmx_i8
+                 && strstr(cap.p10.deviceName, "Xe Graphics") != NULL;
+    c->has_mem_budget = cap.has_mem_budget;
+    c->dev_mem_type = cap.dev_mt;
+    c->dev_mem_flags = cap.mp.memoryTypes[cap.dev_mt].propertyFlags;
+    c->host_mem_type = cap.host_mt;
+    c->host_mem_flags = cap.mp.memoryTypes[cap.host_mt].propertyFlags;
+    c->small_uma_mb = cap.small_uma_mb;
+    c->has_dot4x8 = cap.has_dot;
+    c->has_fp16 = cap.has_fp16;
+    c->has_coop_f16 = cap.has_coop_f16;
+    c->has_coop_i8 = cap.has_coop_i8;
+    c->has_xmx_f16 = cap.has_xmx_f16;
+    c->has_xmx_i8 = cap.has_xmx_i8;
+    c->has_subg_ctrl = cap.has_subg_ctrl;
+    c->has_subg_ctrl_16 = cap.has_subg_ctrl_16;
+    c->has_subg_shuffle = cap.has_subg_shuffle;
 
     VkCommandPoolCreateInfo cpci = {0};
     cpci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     cpci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-    cpci.queueFamilyIndex = qfam;
+    cpci.queueFamilyIndex = cap.qfam;
     if (c->vkCreateCommandPool(c->dev, &cpci, NULL, &c->xfer_pool) != VK_SUCCESS) {
         destroy_device_only(c);
         return -1;
@@ -1177,11 +1468,12 @@ uint64_t pk_vk_avail_bytes(pk_vk_ctx *c) {
     return avail;
 }
 
-/* Probe a single tier on open device `c`: runs a 64x64x64 sanity/exactness check,
- * then (unless `sanity_only` is set for a table-verified unified GPU) times
- * 4096x1024 T=256. Returns measured GMAC/s (or 1.0 when `sanity_only` passes),
- * or 0.0 on failure. */
-static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only) {
+/* Probe a single tier on open device `c`: runs a correctness/exactness check
+ * (64x64x64, or 144x64x144 for INT8 WMMA so both interior L1-direct and edge
+ * paths are verified), then (unless `sanity_only` is set for a table-verified
+ * unified GPU) times 4096x1024 T=256. Returns measured GMAC/s (or 1.0 when
+ * `sanity_only` passes), or 0.0 on failure. */
+static double probe_tier(pk_vk_ctx *c, int tier, int t2_wmma, int *exact_out, int sanity_only) {
     if (exact_out) *exact_out = 0;
     if (c->lost) return 0.0;        /* an earlier tier failed */
 
@@ -1193,9 +1485,19 @@ static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only
         spv = pk_spv_gemm_w8a16_t1; spv_sz = sizeof pk_spv_gemm_w8a16_t1;
         nb = 4; req_subg = 32u;
     } else if (tier == PK_VK_TIER_2_Q8_DOT4X8) {
-        if (!c->has_dot4x8) return 0.0;
-        spv = pk_spv_gemm_q8_t2; spv_sz = sizeof pk_spv_gemm_q8_t2;
-        nb = 5; req_subg = 0;
+        if (t2_wmma == 1) {
+            if (!c->has_coop_i8) return 0.0;
+            spv = pk_spv_gemm_q8_t2_wmma; spv_sz = sizeof pk_spv_gemm_q8_t2_wmma;
+            nb = 5; req_subg = 32u;
+        } else if (t2_wmma == 2) {
+            if (!c->has_xmx_i8) return 0.0;
+            spv = pk_spv_gemm_q8_t2_xmx; spv_sz = sizeof pk_spv_gemm_q8_t2_xmx;
+            nb = 5; req_subg = 16u;
+        } else {
+            if (!c->has_dot4x8) return 0.0;
+            spv = pk_spv_gemm_q8_t2; spv_sz = sizeof pk_spv_gemm_q8_t2;
+            nb = 5; req_subg = 0;
+        }
     } else if (tier == PK_VK_TIER_3_W8A16) {
         if (!c->has_fp16) return 0.0;
         spv = pk_spv_gemm_w8a16_t3; spv_sz = sizeof pk_spv_gemm_w8a16_t3;
@@ -1208,9 +1510,12 @@ static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only
     if (pk_vk_pipe_create(c, &pipe, spv, spv_sz, nb, sizeof(pk_vk_pc_gemm), req_subg) != 0)
         return 0.0;
 
-    const uint32_t R = sanity_only ? 64u : 4096u;
-    const uint32_t K = sanity_only ? 64u : 1024u;
-    const uint32_t T = sanity_only ? 64u : 256u;
+    const uint32_t sR = t2_wmma ? 144u : 64u;
+    const uint32_t sK = 64u;
+    const uint32_t sT = t2_wmma ? 144u : 64u;
+    const uint32_t R = sanity_only ? sR : 4096u;
+    const uint32_t K = sanity_only ? sK : 1024u;
+    const uint32_t T = sanity_only ? sT : 256u;
     int is_fp16 = (tier != PK_VK_TIER_2_Q8_DOT4X8);
     pk_vk_buf bw = {0}, bf = {0}, ba = {0}, bad = {0}, bo = {0};
     int ok = 0;
@@ -1261,63 +1566,71 @@ static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only
         }
         c->vkUpdateDescriptorSets(c->dev, nb, wds, 0, NULL);
 
-        /* 64x64x64 correctness sanity check (also verifies Tier 2 bit-exactness!) */
-        const uint32_t sR = 64u, sK = 64u, sT = 64u;
-        int8_t   hw[64 * 64];
-        uint16_t hw16[64 * 64];
-        float    hws[64];
-        int8_t   haq[64 * 64];
-        float    had[64 * 2];
-        uint16_t ha16[64 * 64];
-        float    hout[64 * 64];
+        /* Correctness sanity check (also verifies Tier 2 bit-exactness!) */
+        int8_t   *hw   = malloc((size_t)sR * sK);
+        uint16_t *hw16 = is_fp16 ? malloc((size_t)sR * sK * sizeof(uint16_t)) : NULL;
+        float    *hws  = malloc((size_t)sR * sizeof(float));
+        int8_t   *haq  = malloc((size_t)sT * sK);
+        float    *had  = malloc((size_t)sT * 2u * sizeof(float));
+        uint16_t *ha16 = is_fp16 ? malloc((size_t)sT * sK * sizeof(uint16_t)) : NULL;
+        float    *hout = malloc((size_t)sT * sR * sizeof(float));
+        int sane = 0;
+        if (hw && hws && haq && had && hout && (!is_fp16 || (hw16 && ha16))) {
         uint32_t st = 0x12345678u;
         for (uint32_t i = 0; i < sR * sK; i++) { st = st * 1664525u + 1013904223u; hw[i] = (int8_t)((int)(st >> 24) - 128); }
         for (uint32_t i = 0; i < sR; i++) { st = st * 1664525u + 1013904223u; hws[i] = ((st & 0xffffu) / 65535.0f - 0.5f) * 0.02f; }
-        for (uint32_t r = 0; r < sR; r++) {
-            uint32_t p = r / 16u, l = r % 16u, sK4 = sK / 4u;
-            for (uint32_t k = 0; k < sK; k++) {
-                int8_t qv = hw[(p * sK4 + k / 4u) * 64u + l * 4u + (k % 4u)];
-                uint16_t fv = pk_f32_to_f16((float)qv * hws[r]);
-                if (tier == PK_VK_TIER_3_W8A16)
-                    hw16[k * sR + r] = fv;   /* Tier 3 uses transposed [K][R] */
-                else
-                    hw16[r * sK + k] = fv;   /* Tier 1 uses row-major [R][K] */
+        if (is_fp16) {
+            for (uint32_t r = 0; r < sR; r++) {
+                uint32_t p = r / 16u, l = r % 16u, sK4 = sK / 4u;
+                for (uint32_t k = 0; k < sK; k++) {
+                    int8_t qv = hw[(p * sK4 + k / 4u) * 64u + l * 4u + (k % 4u)];
+                    uint16_t fv = pk_f32_to_f16((float)qv * hws[r]);
+                    if (tier == PK_VK_TIER_3_W8A16)
+                        hw16[k * sR + r] = fv;   /* Tier 3 uses transposed [K][R] */
+                    else
+                        hw16[r * sK + k] = fv;   /* Tier 1 uses row-major [R][K] */
+                }
             }
         }
         for (uint32_t i = 0; i < sT * sK; i++) {
             st = st * 1664525u + 1013904223u;
             haq[i] = (int8_t)((int)(st >> 24) - 128);
-            ha16[i] = pk_f32_to_f16((float)haq[i] * 0.01f);
+            if (is_fp16) ha16[i] = pk_f32_to_f16((float)haq[i] * 0.01f);
         }
         for (uint32_t i = 0; i < sT * 2u; i++) { st = st * 1664525u + 1013904223u; had[i] = ((st & 0xffffu) / 65535.0f) * 0.05f; }
 
         int up;
         if (!is_fp16) {
-            up = pk_vk_buf_upload(c, &bw, hw, sizeof hw, 0) == 0
-              && pk_vk_buf_upload(c, &bf, hws, sizeof hws, 0) == 0
-              && pk_vk_buf_upload(c, &ba, haq, sizeof haq, 0) == 0
-              && pk_vk_buf_upload(c, &bad, had, sizeof had, 0) == 0;
+            up = pk_vk_buf_upload(c, &bw, hw, (VkDeviceSize)sR * sK, 0) == 0
+              && pk_vk_buf_upload(c, &bf, hws, (VkDeviceSize)sR * sizeof(float), 0) == 0
+              && pk_vk_buf_upload(c, &ba, haq, (VkDeviceSize)sT * sK, 0) == 0
+              && pk_vk_buf_upload(c, &bad, had, (VkDeviceSize)sT * 2u * sizeof(float), 0) == 0;
         } else {
-            up = pk_vk_buf_upload(c, &bw, hw16, sizeof hw16, 0) == 0
-              && pk_vk_buf_upload(c, &bf, hws, sizeof hws, 0) == 0
-              && pk_vk_buf_upload(c, &ba, ha16, sizeof ha16, 0) == 0;
+            up = pk_vk_buf_upload(c, &bw, hw16, (VkDeviceSize)sR * sK * sizeof(uint16_t), 0) == 0
+              && pk_vk_buf_upload(c, &bf, hws, (VkDeviceSize)sR * sizeof(float), 0) == 0
+              && pk_vk_buf_upload(c, &ba, ha16, (VkDeviceSize)sT * sK * sizeof(uint16_t), 0) == 0;
         }
 
-        int sane = 0;
         if (up) {
             pk_vk_pc_gemm pc = { sR, sK, sT, sR, 0, 0, 0, 0 };
+            pk_vk_grid sg = t2_wmma
+                ? (pk_vk_grid){ (sR + 127u) / 128u, (sT + 127u) / 128u }
+                : pk_vk_gemm_grid(&pipe, sR, sT);
             pk_lock_take(c->q_lock);
             c->vkResetCommandBuffer(c->xfer_cmd, 0);
             VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL,
                                             VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, NULL };
             c->vkBeginCommandBuffer(c->xfer_cmd, &bi);
-            pk_vk_cmd_gemm(c, c->xfer_cmd, &pipe, ds, &pc);
+            c->vkCmdBindPipeline(c->xfer_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pipe);
+            c->vkCmdBindDescriptorSets(c->xfer_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pl, 0, 1, &ds, 0, NULL);
+            c->vkCmdPushConstants(c->xfer_cmd, pipe.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+            c->vkCmdDispatch(c->xfer_cmd, sg.x, sg.y, 1u);
             pk_vk_barrier_compute_to_host(c, c->xfer_cmd);
             c->vkEndCommandBuffer(c->xfer_cmd);
             VkResult vr = pk_vk_submit_locked(c, c->xfer_cmd, c->xfer_fen);
             pk_lock_give(c->q_lock);
 
-            if (vr == VK_SUCCESS && pk_vk_buf_download(c, hout, &bo, sizeof hout, 0) == 0) {
+            if (vr == VK_SUCCESS && pk_vk_buf_download(c, hout, &bo, (VkDeviceSize)sT * sR * sizeof(float), 0) == 0) {
                 int bit_diffs = 0, bad_num = 0;
                 float max_err = 0.0f, max_ref = 1e-6f;
                 uint32_t sK4 = sK / 4u;
@@ -1332,7 +1645,7 @@ static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only
                                 for (uint32_t k = b * 32u; k < (b + 1u) * 32u; k++)
                                     s += (int32_t)hw[(p * sK4 + k / 4u) * 64u + l * 4u + (k % 4u)]
                                        * (int32_t)haq[t * sK + k];
-                                acc = fmaf((float)s, had[t * 2u + b], acc);
+                                acc = pk_fmaf((float)s, had[t * 2u + b], acc);
                             }
                             refv = acc * hws[r];
                         } else {
@@ -1360,6 +1673,8 @@ static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only
                 }
             }
         }
+        }
+        free(hw); free(hw16); free(hws); free(haq); free(had); free(ha16); free(hout);
 
         /* Timed 4096x1024 T=256 benchmark (skipped when `sanity_only` is set) */
         if (sane && sanity_only) {
@@ -1369,7 +1684,7 @@ static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only
             void *zeros = calloc(1, wsz);
             /* On a discrete device an upload uses the same command buffer
              * as the timing loop. A failed wait can leave it in flight. */
-            up = zeros
+            int up = zeros
               && pk_vk_buf_upload(c, &ba, zeros, (VkDeviceSize)T * K * (is_fp16 ? 2u : 1u), 0) == 0
               && pk_vk_buf_upload(c, &bw, zeros, (VkDeviceSize)wsz, 0) == 0
               && pk_vk_buf_upload(c, &bf, zeros, (VkDeviceSize)R * 4u, 0) == 0
@@ -1377,7 +1692,9 @@ static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only
             free(zeros);
 
             pk_vk_pc_gemm pc = { R, K, T, R, 0, 0, 0, 0 };
-            const pk_vk_grid grid = pk_vk_gemm_grid(&pipe, R, T);
+            const pk_vk_grid grid = t2_wmma
+                ? (pk_vk_grid){ (R + 127u) / 128u, (T + 127u) / 128u }
+                : pk_vk_gemm_grid(&pipe, R, T);
             double best = 1e30;
             int reps = 1;
             double p_start = pk_os_now();
@@ -1428,10 +1745,15 @@ static double probe_tier(pk_vk_ctx *c, int tier, int *exact_out, int sanity_only
     return gmac;
 }
 
-static const char *tier_label(int tier, int exact_t2) {
+static const char *tier_label(int tier, int exact_t2, int use_t2_wmma) {
     if (tier == PK_VK_TIER_1_W8A16) return "tier1-w8a16 (coop_matrix)";
-    if (tier == PK_VK_TIER_2_Q8_DOT4X8)
+    if (tier == PK_VK_TIER_2_Q8_DOT4X8) {
+        if (use_t2_wmma == 2)
+            return exact_t2 ? "tier2-q8 (xmx, exact)" : "tier2-q8 (xmx)";
+        if (use_t2_wmma == 1)
+            return exact_t2 ? "tier2-q8 (wmma, exact)" : "tier2-q8 (wmma)";
         return exact_t2 ? "tier2-q8 (dot4x8, exact)" : "tier2-q8 (dot4x8)";
+    }
     if (tier == PK_VK_TIER_3_W8A16) return "tier3-w8a16 (fp16)";
     return "";
 }
@@ -1453,6 +1775,8 @@ static int              g_probe_lost = 0;   /* the probe itself lost the device:
 static VkPhysicalDevice g_best_phys = NULL;
 static int              g_best_tier = PK_VK_TIER_NONE;
 static int              g_best_exact = 0;
+static int              g_best_wmma = 0;
+static uint32_t         g_small_uma_mb = 0;
 
 /* PIQUITO_GPU_TIER=1|2|3 and PIQUITO_GPU_DEV=N pin the tier and the device
  * for a measurement (core/env.c holds what each takes) */
@@ -1468,41 +1792,66 @@ static int env_want_tier(void) {
 static int env_want_dev(void) { return pk_env_int("PIQUITO_GPU_DEV", -1); }
 
 /* Unified-memory GPUs measured offline and verified against their host CPU in
- * gpu/CLIMB.md. On unified memory, package TDP sharing and overlapping GEMM
- * ratios make a runtime ratio threshold unreliable across runs (Strix Halo
- * 1.6-2.7x wins diarizer at 1.39x and loses Parakeet at 0.87x; under 200% CPU
- * load its iGPU throttles to ~1.05x). Verified devices run only the 64x64x64
- * mathematical correctness sanity check on their verified tier (~2 ms, skipping
- * both secondary tier probes and the CPU race) so the same machine always picks
- * the same tier, batch size, and backend regardless of transient load. Unlisted
- * unified GPUs auto-adopt the diarizer at >= 1.50x and keep Parakeet on CPU
- * (pk_asr_set_gpu(a, 2), piquito-c's --gpu, to put it there). */
+ * gpu/CLIMB.md. Table entries skip the startup timing race (~2 ms sanity check
+ * only) so known fast APUs and known slow iGPUs always get a deterministic
+ * verdict regardless of transient load.
+ *
+ * Unlisted unified GPUs are NOT locked out: any modern iGPU with Vulkan 1.4+,
+ * >= 1 GB dedicated UMA, and either hardware matrix cores (T1 coop_f16 or
+ * exact T2 WMMA at >= 1.50x CPU) or exact scalar dot4x8 (at >= 2.80x CPU)
+ * auto-adopts both diarizer and ASR on its own. Older Tier-3-only iGPUs and
+ * known slow chips (Adreno X1/X2) still short-circuit in pk_vk_asr_never()
+ * with zero timing overhead. */
 typedef struct {
     uint32_t    vendor_id;
     const char *name_sub;
     int         flags;
     int         pref_tier;
+    uint32_t    min_api;    /* 0 = any; else minimum Vulkan API (and >=1 GB UMA) for auto-adoption */
     double      ref_gmac;
     const char *climb_ref;
 } pk_vk_unified_dev;
 
 static const pk_vk_unified_dev k_unified_devs[] = {
-    { 0x10deu, "GB10",    PK_VK_U_DIAR | PK_VK_U_ASR, PK_VK_TIER_1_W8A16,    14000.0,
+    { 0x10deu, "GB10",    PK_VK_U_DIAR | PK_VK_U_ASR,                      PK_VK_TIER_1_W8A16,     0u, 14000.0,
       "gpu/CLIMB.md: DGX Spark GB10 (T1; diar 2.35x; ASR 1.12x 1m, 2.81x 87m)" },
-    { 0x10deu, "N1X",     PK_VK_U_DIAR | PK_VK_U_ASR, PK_VK_TIER_1_W8A16,    14800.0,
+    { 0x10deu, "N1X",     PK_VK_U_DIAR | PK_VK_U_ASR,                      PK_VK_TIER_1_W8A16,     0u, 14800.0,
       "gpu/CLIMB.md: RTX Spark N1X (T1; diar 2.87x; ASR 3.23x 1m)" },
-    { 0x1002u, "GFX1151", PK_VK_U_DIAR,               PK_VK_TIER_2_Q8_DOT4X8, 10500.0,
-      "gpu/CLIMB.md: Strix Halo GFX1151 (T2; diar 1.39x; ASR CPU)" },
-    { 0x1002u, "RENOIR",  PK_VK_U_DIAR,               PK_VK_TIER_3_W8A16,      840.0,
+    { 0x1002u, "GFX1151", PK_VK_U_DIAR | PK_VK_U_ASR | PK_VK_U_NEED_WMMA,  PK_VK_TIER_2_Q8_DOT4X8, 0u, 19500.0,
+      "gpu/CLIMB.md: Strix Halo GFX1151 (T2 WMMA; Parakeet 1.9x, Cohere 2B 2.2x, Qwen 2.2-2.5x)" },
+    { 0x1002u, "880M",    PK_VK_U_DIAR | PK_VK_U_ASR | PK_VK_U_NEED_WMMA,  PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 3600.0,
+      "gpu/CLIMB.md: Radeon 880M Win11 (T2 WMMA, Vk 1.4+, >=1 GB UMA; Parakeet 1.8-2.3x, Qwen 1.6-2.3x)" },
+    { 0x1002u, "780M",    PK_VK_U_DIAR | PK_VK_U_ASR | PK_VK_U_NEED_WMMA,  PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 2800.0,
+      "gpu/CLIMB.md: Radeon 780M Win11 (T2 WMMA, Vk 1.4+, >=1 GB UMA; Parakeet 2.1x, Cohere 2.0x, Qwen 1.6-2.7x)" },
+    { 0x1002u, "680M",    PK_VK_U_DIAR | PK_VK_U_ASR,                      PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 2150.0,
+      "gpu/CLIMB.md: Radeon 680M RDNA 2 (T2 dot4x8 exact, Vk 1.4+, >=1 GB UMA; Parakeet 2.5x, Cohere 2.2x, Qwen 1.8-2.8x)" },
+    { 0x1002u, "RENOIR",  PK_VK_U_DIAR,                                    PK_VK_TIER_3_W8A16,     0u,   840.0,
       "gpu/CLIMB.md: Vega 8 RENOIR (T3; diar 1.29x; ASR CPU)" },
-    /* Listed to stay on the CPU. Its timing sits either side of the 1.50x an
-     * unlisted GPU needs (0.67 to 1.5x in 20 probes on a 12900HK, 1.3 to 2.4x
-     * in 12 on an 1185G7), so the same laptop's diarizer ran on the GPU in
-     * some runs and the CPU in others, for 1.06 to 1.08x when it did. --gpu
-     * still takes it, on this tier. */
-    { 0x8086u, "Xe Graphics", 0,                      PK_VK_TIER_2_Q8_DOT4X8, 1500.0,
-      "gpu/CLIMB.md: Iris Xe (T2; diar 1.06-1.08x and ASR on the CPU, 2026-12-12)" },
+    /* Intel Iris Xe (Tiger/Alder/Raptor Lake, 80-96 EU): although Vulkan
+     * startup time does not pay off for very short files, most files are long
+     * enough where it matters (1.4-2.3x transcription speedup), so it was
+     * decided to default to the GPU when Vulkan 1.4+ and >=1 GB UMA are
+     * present. Table-listed so the choice stays deterministic rather than
+     * flipping across the timed probe threshold (diarizer also gains 1.06-1.09x). */
+    { 0x8086u, "Xe Graphics", PK_VK_U_DIAR | PK_VK_U_ASR,                  PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 1500.0,
+      "gpu/CLIMB.md: Iris Xe (T2 dot4x8 exact, Vk 1.4+, >=1 GB UMA; ASR 1.4-2.3x, diar 1.06-1.09x)" },
+    /* Snapdragon X1/X2 Adreno: inexact T2, 0.13x probe vs Oryon CPU, 2.5 s TDR;
+     * listed so pk_vk_asr_never() skips the ~0.5 s startup probe. --gpu still works. */
+    { 0x5143u, "X1-",     0,                                               PK_VK_TIER_2_Q8_DOT4X8, 0u,   251.0,
+      "gpu/CLIMB.md: Adreno X1-85 (T2 inexact, 0.12x probe; stays on CPU, 2026-12-03)" },
+    { 0x5143u, "X2-",     0,                                               PK_VK_TIER_2_Q8_DOT4X8, 0u,   386.0,
+      "gpu/CLIMB.md: Adreno X2-85 (T2 inexact, 0.13x probe, 2.5 s TDR; stays on CPU, 2026-12-03)" },
 };
+
+static const char *gate_fail_hint(int gate_fail) {
+    if (gate_fail == 3)
+        return "update graphics driver (Vulkan 1.4+) and UEFI UMA (4 GB+) for auto GPU";
+    if (gate_fail == 1)
+        return "update graphics driver (Vulkan 1.4+) for auto GPU";
+    if (gate_fail == 2)
+        return "raise UEFI UMA to 4 GB+ for auto GPU";
+    return NULL;
+}
 
 static const pk_vk_unified_dev *find_unified_dev(uint32_t vendor_id, const char *device_name) {
     for (size_t i = 0; i < sizeof k_unified_devs / sizeof k_unified_devs[0]; i++) {
@@ -1633,9 +1982,13 @@ static void run_probe_locked(void) {
     int      best_idx  = -1;
     int      best_tier = PK_VK_TIER_NONE;
     int      best_exact = 0;
+    int      best_wmma = 0;
     int      best_unified = 0;
     int      best_uflags = 0;
     int      best_verified = 0;
+    int      best_gate_fail = 0; /* bit0: old Vulkan API (< min_api), bit1: small UMA */
+    uint32_t best_api = 0;
+    uint32_t best_small_uma = 0;
     char     best_name[128] = "";
     char     best_drv[64]   = "";
 
@@ -1650,16 +2003,30 @@ static void run_probe_locked(void) {
         int    pick_t = PK_VK_TIER_NONE;
         double pick_g = 0.0;
         int    pick_ex = 0;
+        int    pick_wmma = 0;
         int    pick_ver = 0;
 
-        /* Fast path for table-verified unified GPUs: run only the 64x64x64
-         * mathematical correctness sanity check (~2 ms) on the verified tier. */
+        /* Fast path for table-verified unified GPUs: run only the mathematical
+         * correctness sanity check (~2 ms) on the verified tier. */
         if (!want_tier && ud && ud->pref_tier) {
             int ex = 0;
-            if (probe_tier(&g_ctx, ud->pref_tier, &ex, 1) > 0.0) {
+            if (probe_tier(&g_ctx, ud->pref_tier, 0, &ex, 1) > 0.0) {
                 pick_t = ud->pref_tier;
                 pick_g = ud->ref_gmac;
                 pick_ex = (ud->pref_tier == PK_VK_TIER_2_Q8_DOT4X8) ? ex : 0;
+                if (ud->pref_tier == PK_VK_TIER_2_Q8_DOT4X8 && g_ctx.has_coop_i8) {
+                    int ex_w = 0;
+                    if (probe_tier(&g_ctx, PK_VK_TIER_2_Q8_DOT4X8, 1, &ex_w, 1) > 0.0 && ex_w) {
+                        pick_wmma = 1;
+                        pick_ex = ex && ex_w;
+                    }
+                } else if (ud->pref_tier == PK_VK_TIER_2_Q8_DOT4X8 && g_ctx.has_xmx_i8) {
+                    int ex_w = 0;
+                    if (probe_tier(&g_ctx, PK_VK_TIER_2_Q8_DOT4X8, 2, &ex_w, 1) > 0.0 && ex_w) {
+                        pick_wmma = 2;
+                        pick_ex = ex && ex_w;
+                    }
+                }
                 pick_ver = 1;
             }
         }
@@ -1667,25 +2034,43 @@ static void run_probe_locked(void) {
         if (pick_t == PK_VK_TIER_NONE) {
             if (cpu_gmac <= 0.0)
                 cpu_gmac = pk_gpu_cpu_gmac();
-            double g1 = 0.0, g2 = 0.0, g3 = 0.0;
-            int ex2 = 0;
+            double g1 = 0.0, g2 = 0.0, g2w = 0.0, g3 = 0.0;
+            int ex2 = 0, ex2w = 0, use_w = 0;
             if (!want_tier || want_tier == PK_VK_TIER_1_W8A16)
-                g1 = probe_tier(&g_ctx, PK_VK_TIER_1_W8A16, NULL, 0);
-            if (!want_tier || want_tier == PK_VK_TIER_2_Q8_DOT4X8)
-                g2 = probe_tier(&g_ctx, PK_VK_TIER_2_Q8_DOT4X8, &ex2, 0);
+                g1 = probe_tier(&g_ctx, PK_VK_TIER_1_W8A16, 0, NULL, 0);
+            if (!want_tier || want_tier == PK_VK_TIER_2_Q8_DOT4X8) {
+                g2 = probe_tier(&g_ctx, PK_VK_TIER_2_Q8_DOT4X8, 0, &ex2, 0);
+                if (g_ctx.has_coop_i8) {
+                    g2w = probe_tier(&g_ctx, PK_VK_TIER_2_Q8_DOT4X8, 1, &ex2w, 0);
+                    if (g2w > g2 && ex2w) {
+                        g2 = g2w;
+                        ex2 = ex2 && ex2w;
+                        use_w = 1;
+                    }
+                }
+                if (g_ctx.has_xmx_i8) {
+                    int ex2x = 0;
+                    double g2x = probe_tier(&g_ctx, PK_VK_TIER_2_Q8_DOT4X8, 2, &ex2x, 0);
+                    if (g2x > g2 && ex2x) {
+                        g2 = g2x;
+                        ex2 = ex2 && ex2x;
+                        use_w = 2;
+                    }
+                }
+            }
             if (want_tier == PK_VK_TIER_3_W8A16 || (!want_tier && g1 <= 0.0 && g2 <= 0.0))
-                g3 = probe_tier(&g_ctx, PK_VK_TIER_3_W8A16, NULL, 0);
+                g3 = probe_tier(&g_ctx, PK_VK_TIER_3_W8A16, 0, NULL, 0);
 
             /* Pick Tier 1 whenever it is within 85% of Tier 2: NVIDIA Tensor Cores
              * measure 1.0-2.5x of Tier 2 and run faster end-to-end (B=4), whereas
-             * AMD RDNA 3/3.5 measures ~0.53x of Tier 2. The 0.85x deadband prevents
-             * clock jitter on unified Blackwell (GB10) from flipping tiers between runs. */
+             * AMD RDNA 3/3.5 measures ~0.27-0.53x of Tier 2. The 0.85x deadband
+             * prevents clock jitter on unified Blackwell (GB10) from flipping tiers. */
             if (g1 > 0.0 && (g2 <= 0.0 || g1 >= g2 * 0.85)) {
-                pick_t = PK_VK_TIER_1_W8A16; pick_g = g1; pick_ex = 0;
+                pick_t = PK_VK_TIER_1_W8A16; pick_g = g1; pick_ex = 0; pick_wmma = 0;
             } else if (g2 > 0.0) {
-                pick_t = PK_VK_TIER_2_Q8_DOT4X8; pick_g = g2; pick_ex = ex2;
+                pick_t = PK_VK_TIER_2_Q8_DOT4X8; pick_g = g2; pick_ex = ex2; pick_wmma = use_w;
             } else if (g3 > 0.0) {
-                pick_t = PK_VK_TIER_3_W8A16; pick_g = g3; pick_ex = 0;
+                pick_t = PK_VK_TIER_3_W8A16; pick_g = g3; pick_ex = 0; pick_wmma = 0;
             }
         }
 
@@ -1694,9 +2079,23 @@ static void run_probe_locked(void) {
             best_idx  = (int)i;
             best_tier = pick_t;
             best_exact = pick_ex;
+            best_wmma = pick_wmma;
             best_unified = g_ctx.is_unified;
-            best_uflags = g_ctx.is_unified ? (ud ? ud->flags : 0) : (PK_VK_U_DIAR | PK_VK_U_ASR);
+            best_uflags = g_ctx.is_unified ? (ud && pick_ver ? ud->flags : 0) : (PK_VK_U_DIAR | PK_VK_U_ASR);
+            best_gate_fail = 0;
+            if (g_ctx.is_unified && ud && pick_ver) {
+                if ((ud->flags & PK_VK_U_NEED_WMMA) && !pick_wmma)
+                    best_uflags &= ~PK_VK_U_ASR;
+                if (ud->min_api && p10.apiVersion < ud->min_api)
+                    best_gate_fail |= 1;
+                if (ud->min_api && g_ctx.small_uma_mb > 0)
+                    best_gate_fail |= 2;
+                if (best_gate_fail)
+                    best_uflags = 0;
+            }
             best_verified = pick_ver;
+            best_api = p10.apiVersion;
+            best_small_uma = g_ctx.small_uma_mb;
             snprintf(best_name, sizeof best_name, "%.127s", p10.deviceName);
             snprintf(best_drv, sizeof best_drv, "Vulkan %u.%u.%u (%s)",
                      VK_API_VERSION_MAJOR(p10.apiVersion),
@@ -1731,22 +2130,44 @@ static void run_probe_locked(void) {
     g_best_phys     = pds[best_idx];
     g_best_tier     = best_tier;
     g_best_exact    = best_exact;
+    g_best_wmma     = best_wmma;
+    g_small_uma_mb  = best_small_uma;
     g_ctx.pinned_tier = want_tier;
 
     snprintf(info->api,    sizeof info->api,    "vulkan");
     snprintf(info->device, sizeof info->device, "%s", best_name);
     snprintf(info->driver, sizeof info->driver, "%s", best_drv);
-    snprintf(info->tier,   sizeof info->tier,   "%s", tier_label(best_tier, best_exact));
+    snprintf(info->tier,   sizeof info->tier,   "%s", tier_label(best_tier, best_exact, best_wmma));
     info->gpu_gmac = best_gmac;
     info->cpu_gmac = cpu_gmac;
     info->exact    = best_exact;
 
     double ratio = cpu_gmac > 0.0 ? best_gmac / cpu_gmac : 0.0;
+    if (best_unified && !best_verified) {
+        int has_mat = (best_tier == PK_VK_TIER_1_W8A16)
+                   || (best_tier == PK_VK_TIER_2_Q8_DOT4X8 && best_wmma && best_exact);
+        int has_sc  = (best_tier == PK_VK_TIER_2_Q8_DOT4X8 && !best_wmma && best_exact);
+        int gf = 0;
+        if (has_mat || has_sc) {
+            if (best_api < VK_MAKE_API_VERSION(0, 1, 4, 0)) gf |= 1;
+            if (best_small_uma > 0) gf |= 2;
+        }
+        best_gate_fail = (has_mat || ratio >= PK_VK_ADOPT_RATIO_UNIFIED_ASR_SCALAR) ? gf : 0;
+        if (ratio >= PK_VK_ADOPT_RATIO_UNIFIED_DIAR)
+            best_uflags |= PK_VK_U_DIAR;
+        if (!gf) {
+            if (has_mat && ratio >= PK_VK_ADOPT_RATIO_UNIFIED_ASR_MAT)
+                best_uflags |= PK_VK_U_DIAR | PK_VK_U_ASR;
+            else if (has_sc && ratio >= PK_VK_ADOPT_RATIO_UNIFIED_ASR_SCALAR)
+                best_uflags |= PK_VK_U_DIAR | PK_VK_U_ASR;
+        }
+    }
     double adopt_floor = !best_unified ? PK_VK_ADOPT_RATIO_DISCRETE : PK_VK_ADOPT_RATIO_UNIFIED_DIAR;
     int adopt = (best_verified && best_uflags != 0) || ratio >= adopt_floor || want_tier != 0;
     if (adopt && (g_ctx.dev || open_physical_device(&g_ctx, pds[best_idx]) == 0)) {
         g_ctx.tier = best_tier;
         g_ctx.exact_t2 = best_exact;
+        g_ctx.use_t2_wmma = best_wmma;
         g_ctx.pinned_tier = want_tier;
         g_ctx.unified_flags = best_uflags;
         info->status = PK_GPU_ACTIVE;
@@ -1772,25 +2193,29 @@ static void run_probe_locked(void) {
         destroy_device_only(&g_ctx);
         g_ctx.unified_flags = 0;
         info->status = PK_GPU_REJECTED;
-        if (best_verified)          /* listed for neither the diarizer nor Parakeet: no timing was run */
-            snprintf(info->reason, sizeof info->reason, "measured no faster than the CPU");
-        else
+        const char *hint = gate_fail_hint(best_gate_fail);
+        if (best_verified) {        /* listed for neither the diarizer nor Parakeet: no timing was run */
+            snprintf(info->reason, sizeof info->reason, "%s",
+                     hint ? hint : "measured no faster than the CPU");
+        } else if (hint) {
+            snprintf(info->reason, sizeof info->reason,
+                     "GPU %.0f vs CPU %.0f GMAC/s (%.2fx < %.2fx; %s)",
+                     best_gmac, cpu_gmac, ratio, adopt_floor, hint);
+        } else {
             snprintf(info->reason, sizeof info->reason,
                      "GPU %.0f vs CPU %.0f GMAC/s (%.2fx < %.2fx)",
                      best_gmac, cpu_gmac, ratio, adopt_floor);
+        }
     }
 }
 
 /* Whether the list of GPUs alone says a transcriber left to choose stays
  * on the CPU: 1, with the reason in *out, where every GPU here shares the
- * CPU's memory and none is in k_unified_devs for Parakeet. pk_vk_asr_open
- * keeps Parakeet off such a GPU whatever a timing says, so it asks this
- * before the probe times anything: the timing was 0.10 s of test.wav's
- * 0.98 s on an Iris Xe laptop and 0.5 s of a run on an X2 Elite, for an
- * answer that could not change; the loader and the instance, which this
- * still opens, are 0.02 s and 0.17 s of those (gpu/CLIMB.md, 2026-12-03).
- * 0 where the probe has run already, a tier is pinned, or a GPU here
- * could take it. */
+ * CPU's memory and cannot pass the ASR auto-adoption gates (table entry with
+ * no PK_VK_U_ASR, legacy Tier-3-only iGPU without dot4x8/coop_f16, or a
+ * modern iGPU blocked by Vulkan < 1.4 or <= 512 MB UEFI UMA). Unlisted modern
+ * unified GPUs (Vulkan 1.4+, >= 1 GB UMA, dot4x8 or coop_f16) return 0 so
+ * run_probe_locked() times them against the CPU. */
 int pk_vk_asr_never(pk_gpu_info *out) {
     vk_lock();
     if (!g_probed) list_devices_locked();
@@ -1799,7 +2224,7 @@ int pk_vk_asr_never(pk_gpu_info *out) {
         const int want_dev = env_want_dev();
         VkPhysicalDeviceProperties first;
         memset(&first, 0, sizeof first);
-        int n = 0;
+        int n = 0, gate_fail = 0, first_kind = 0;
         never = 1;
         for (uint32_t i = 0; i < g_nd && never; i++) {
             if (want_dev >= 0 && (int)i != want_dev) continue;
@@ -1810,11 +2235,45 @@ int pk_vk_asr_never(pk_gpu_info *out) {
             g_ctx.vkGetPhysicalDeviceProperties(g_pds[i], &p10);
             g_ctx.vkGetPhysicalDeviceMemoryProperties(g_pds[i], &mp);
             uint32_t dev_mt, host_mt;
-            const pk_vk_unified_dev *ud = find_unified_dev(p10.vendorID, p10.deviceName);
-            if (!mem_types(&mp, p10.deviceType, &dev_mt, &host_mt) || (ud && (ud->flags & PK_VK_U_ASR)))
+            int unified = mem_types(&mp, p10.deviceType, &dev_mt, &host_mt);
+            if (!unified) {
                 never = 0;
-            else if (!n++)
+                break;
+            }
+            const pk_vk_unified_dev *ud = find_unified_dev(p10.vendorID, p10.deviceName);
+            int gf = 0, kind = 0; /* 0: listed no-ASR, 1: listed diar-only, 2: legacy T3-only */
+            if (ud) {
+                if (ud->min_api) {
+                    if (p10.apiVersion < ud->min_api) gf |= 1;
+                    if (detect_small_uma_mb(&mp, p10.deviceType, dev_mt) > 0) gf |= 2;
+                }
+                if ((ud->flags & PK_VK_U_ASR) && !gf) {
+                    never = 0;
+                    break;
+                }
+                if (!gf && (ud->flags & PK_VK_U_DIAR))
+                    kind = 1;
+            } else {
+                pk_vk_phys_caps cap;
+                query_phys_caps(&g_ctx, g_pds[i], &cap);
+                if (!cap.viable)
+                    continue;
+                if (cap.has_dot || cap.has_coop_f16 || cap.has_coop_i8 || cap.has_xmx_i8) {
+                    if (p10.apiVersion < VK_MAKE_API_VERSION(0, 1, 4, 0)) gf |= 1;
+                    if (cap.small_uma_mb > 0) gf |= 2;
+                    if (!gf) {
+                        never = 0;
+                        break;
+                    }
+                } else {
+                    kind = 2;
+                }
+            }
+            if (!n++) {
                 first = p10;
+                gate_fail = gf;
+                first_kind = kind;
+            }
         }
         if (!n) never = 0;
         if (never && out) {
@@ -1825,7 +2284,15 @@ int pk_vk_asr_never(pk_gpu_info *out) {
             snprintf(out->driver, sizeof out->driver, "Vulkan %u.%u.%u (unified)",
                      VK_API_VERSION_MAJOR(first.apiVersion), VK_API_VERSION_MINOR(first.apiVersion),
                      VK_API_VERSION_PATCH(first.apiVersion));
-            snprintf(out->reason, sizeof out->reason, "unified GPU not in verified ASR table");
+            const char *hint = gate_fail_hint(gate_fail);
+            if (hint)
+                snprintf(out->reason, sizeof out->reason, "%s", hint);
+            else if (first_kind == 1)
+                snprintf(out->reason, sizeof out->reason, "verified unified GPU; diarizer auto, ASR CPU");
+            else if (first_kind == 2)
+                snprintf(out->reason, sizeof out->reason, "unified GPU lacks int8 dot/matrix compute");
+            else
+                snprintf(out->reason, sizeof out->reason, "measured no faster than the CPU");
         }
     }
     vk_unlock();
@@ -1852,6 +2319,20 @@ void pk_vk_probe(pk_gpu_info *out) {
     run_probe_locked();
     pk_vk_context_info(&g_ctx, &g_ctx.info, out);
     vk_unlock();
+}
+
+size_t pk_vk_note(char *buf, size_t cap) {
+    if (!buf || !cap) return 0;
+    buf[0] = '\0';
+    vk_lock();
+    uint32_t mb = g_probed ? g_small_uma_mb : 0u;
+    vk_unlock();
+    if (!mb) return 0;
+    int n = snprintf(buf, cap,
+                     "dedicated UMA VRAM is %u MB (using shared GART memory; "
+                     "raising UEFI UMA to 4 GB+ improves GPU speed)",
+                     (unsigned)mb);
+    return n > 0 ? (size_t)n : 0;
 }
 
 /* A new device where the last was lost, for the next model that opens. A
@@ -1914,6 +2395,7 @@ pk_vk_ctx *pk_vk_acquire(int mode, pk_gpu_info *info_out) {
                    && open_physical_device(&g_ctx, g_best_phys) == 0) {
             g_ctx.tier = g_best_tier;
             g_ctx.exact_t2 = g_best_exact;
+            g_ctx.use_t2_wmma = g_best_wmma;
             g_ctx.pinned_tier = env_want_tier();
             ret = &g_ctx;
         }
@@ -1942,5 +2424,6 @@ void pk_vk_model_release(const pk_model *m) {
     pk_vk_parakeet_release(m);
     pk_vk_diar_release(m);
     pk_vk_cohere_release(m);
+    pk_vk_qwen_release(m);
     pk_vk_gigaam_release(m);
 }

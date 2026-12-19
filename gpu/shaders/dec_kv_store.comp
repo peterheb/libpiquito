@@ -1,0 +1,248 @@
+#version 450
+
+/* Per-head QK-RMSNorm + RoPE + qb=32 INT8 KV cache store (HD == 128).
+ *
+ * Modes:
+ *   mode == 0 (decode self-KV, Cohere & Qwen):
+ *     Reads slot = Meta[t], pos = Meta[32 + t] for t = gl_WorkGroupID.y.
+ *     Applies QK-RMSNorm + RoPE to Q and K, stores rotated Q back to Q,
+ *     quantizes rotated K and raw V (qb=32, 32 uints + 4 float scales) into
+ *     SK/SKS/SV/SVS at [slot, layer, kh, pos].
+ *     Dispatch: (QH + KH, n_run, 1), Block: (64, 1, 1).
+ *   mode == 1 (prefill self-KV, Qwen prefill/align):
+ *     Uses slot = slot_arg, pos = pos0 + t for t = gl_WorkGroupID.y < T.
+ *     Applies QK-RMSNorm + RoPE in-place to Q and K; if (flags & 1) != 0,
+ *     also quantizes rotated K and raw V into SK/SKS/SV/SVS at [slot, layer, kh, pos].
+ *     Dispatch: (QH + KH, P, 1), Block: (64, 1, 1).
+ *   mode == 2 (Cohere cross-KV pack):
+ *     Applies per-head cross.kn RMSNorm to K[t, h] (NO RoPE!), quantizes
+ *     normalized K and raw V into SK/SKS/SV/SVS at [slot_arg, layer, h, t]
+ *     for h = gl_WorkGroupID.x < KH (KH == QH for Cohere cross), t = gl_WorkGroupID.y < T.
+ *     Dispatch: (KH, A, 1), Block: (64, 1, 1).
+ */
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0)           buffer BufQ    { float Q[];    };
+layout(set = 0, binding = 1)           buffer BufK    { float K[];    };
+layout(set = 0, binding = 2) readonly  buffer BufV    { float V[];    };
+layout(set = 0, binding = 3)           buffer BufSK   { uint  SK[];   };
+layout(set = 0, binding = 4)           buffer BufSKS  { float SKS[];  };
+layout(set = 0, binding = 5)           buffer BufSV   { uint  SV[];   };
+layout(set = 0, binding = 6)           buffer BufSVS  { float SVS[];  };
+layout(set = 0, binding = 7) readonly  buffer BufF    { float F[];    };
+layout(set = 0, binding = 8) readonly  buffer BufCos  { float CosR[]; };
+layout(set = 0, binding = 9) readonly  buffer BufSin  { float SinR[]; };
+layout(set = 0, binding = 10) readonly buffer BufMeta { uint  Meta[]; };
+
+layout(push_constant) uniform PC {
+    uint  mode;
+    uint  T;
+    uint  slot_arg;
+    uint  layer;
+    uint  dec_layers;
+    uint  QH;
+    uint  KH;
+    uint  max_tokens;
+    uint  pos0;
+    uint  qn_off;
+    uint  kn_off;
+    uint  flags; /* mode 1: bit0 = store_kv */
+    float eps;
+};
+
+shared float s_red[64];
+shared uint  s_q[128];
+
+/* Quantize 128 floats held as (a = val[tid], b = val[tid+64]) across 64 threads
+ * into 4 qb=32 blocks: 32 packed uints at dst_q[cbase + 0..31] and 4 float
+ * scales at dst_s[sbase + 0..3]. Uses s_red[64] and s_q[128]. */
+void quant_128_k(float a, float b, uint tid, uint cbase, uint sbase) {
+    /* Wait for all subgroups to finish reading s_red[0] from RMSNorm before reusing s_red[]. */
+    barrier();
+    float min_amax = uintBitsToFloat(0x03000000u);
+    /* First half: 0..63 (block 0: tid 0..31, block 1: tid 32..63) */
+    bool bad_a = isnan(a) || isinf(a);
+    s_red[tid] = bad_a ? -1.0 : abs(a);
+    barrier();
+    uint b0 = tid & ~31u;
+    float amax = 0.0;
+    bool bad = false;
+    for (uint k = 0u; k < 32u; k++) {
+        float mk = s_red[b0 + k];
+        if (mk < 0.0) bad = true;
+        else amax = max(amax, mk);
+    }
+    int qa = 0;
+    float da = 0.0;
+    if (!bad && amax >= min_amax) {
+        da = amax / 127.0;
+        precise float id = 127.0 / amax;
+        qa = clamp(int(roundEven(a * id)), -127, 127);
+    }
+    s_q[tid] = uint(qa) & 0xFFu;
+    if ((tid & 31u) == 0u)
+        SKS[sbase + (tid >> 5u)] = da;
+    barrier();
+    if (tid < 16u) {
+        uint i = tid * 4u;
+        SK[cbase + tid] = s_q[i] | (s_q[i + 1u] << 8u) | (s_q[i + 2u] << 16u) | (s_q[i + 3u] << 24u);
+    }
+    barrier();
+
+    /* Second half: 64..127 (block 2: tid 0..31, block 3: tid 32..63) */
+    bool bad_b = isnan(b) || isinf(b);
+    s_red[tid] = bad_b ? -1.0 : abs(b);
+    barrier();
+    amax = 0.0; bad = false;
+    for (uint k = 0u; k < 32u; k++) {
+        float mk = s_red[b0 + k];
+        if (mk < 0.0) bad = true;
+        else amax = max(amax, mk);
+    }
+    int qb = 0;
+    float db = 0.0;
+    if (!bad && amax >= min_amax) {
+        db = amax / 127.0;
+        precise float id = 127.0 / amax;
+        qb = clamp(int(roundEven(b * id)), -127, 127);
+    }
+    s_q[tid] = uint(qb) & 0xFFu;
+    if ((tid & 31u) == 0u)
+        SKS[sbase + 2u + (tid >> 5u)] = db;
+    barrier();
+    if (tid < 16u) {
+        uint i = tid * 4u;
+        SK[cbase + 16u + tid] = s_q[i] | (s_q[i + 1u] << 8u) | (s_q[i + 2u] << 16u) | (s_q[i + 3u] << 24u);
+    }
+    barrier();
+}
+
+void quant_128_v(float a, float b, uint tid, uint cbase, uint sbase) {
+    float min_amax = uintBitsToFloat(0x03000000u);
+    bool bad_a = isnan(a) || isinf(a);
+    s_red[tid] = bad_a ? -1.0 : abs(a);
+    barrier();
+    uint b0 = tid & ~31u;
+    float amax = 0.0;
+    bool bad = false;
+    for (uint k = 0u; k < 32u; k++) {
+        float mk = s_red[b0 + k];
+        if (mk < 0.0) bad = true;
+        else amax = max(amax, mk);
+    }
+    int qa = 0;
+    float da = 0.0;
+    if (!bad && amax >= min_amax) {
+        da = amax / 127.0;
+        precise float id = 127.0 / amax;
+        qa = clamp(int(roundEven(a * id)), -127, 127);
+    }
+    s_q[tid] = uint(qa) & 0xFFu;
+    if ((tid & 31u) == 0u)
+        SVS[sbase + (tid >> 5u)] = da;
+    barrier();
+    if (tid < 16u) {
+        uint i = tid * 4u;
+        SV[cbase + tid] = s_q[i] | (s_q[i + 1u] << 8u) | (s_q[i + 2u] << 16u) | (s_q[i + 3u] << 24u);
+    }
+    barrier();
+
+    bool bad_b = isnan(b) || isinf(b);
+    s_red[tid] = bad_b ? -1.0 : abs(b);
+    barrier();
+    amax = 0.0; bad = false;
+    for (uint k = 0u; k < 32u; k++) {
+        float mk = s_red[b0 + k];
+        if (mk < 0.0) bad = true;
+        else amax = max(amax, mk);
+    }
+    int qb = 0;
+    float db = 0.0;
+    if (!bad && amax >= min_amax) {
+        db = amax / 127.0;
+        precise float id = 127.0 / amax;
+        qb = clamp(int(roundEven(b * id)), -127, 127);
+    }
+    s_q[tid] = uint(qb) & 0xFFu;
+    if ((tid & 31u) == 0u)
+        SVS[sbase + 2u + (tid >> 5u)] = db;
+    barrier();
+    if (tid < 16u) {
+        uint i = tid * 4u;
+        SV[cbase + 16u + tid] = s_q[i] | (s_q[i + 1u] << 8u) | (s_q[i + 2u] << 16u) | (s_q[i + 3u] << 24u);
+    }
+    barrier();
+}
+
+void main() {
+    uint wg_x = gl_WorkGroupID.x;
+    uint t    = gl_WorkGroupID.y;
+    uint tid  = gl_LocalInvocationID.x; /* 0..63 -> pair (tid, tid+64) */
+    if (t >= T) return;
+
+    if (mode == 2u) {
+        /* Cohere cross-KV pack: K[t, h, 0..127] (RMSNorm with kn_off, no RoPE) + V[t, h, 0..127] */
+        uint h = wg_x;
+        if (h >= KH) return;
+        uint base = (t * KH + h) * 128u;
+        float a = K[base + tid];
+        float b = K[base + tid + 64u];
+        s_red[tid] = a * a + b * b;
+        barrier();
+        for (uint s = 32u; s > 0u; s >>= 1u) {
+            if (tid < s) s_red[tid] += s_red[tid + s];
+            barrier();
+        }
+        precise float inv = 1.0 / sqrt(s_red[0] / 128.0 + eps);
+        a = a * inv * F[kn_off + tid];
+        b = b * inv * F[kn_off + tid + 64u];
+
+        uint tok_idx = (((slot_arg * dec_layers + layer) * KH + h) * max_tokens) + t;
+        quant_128_k(a, b, tid, tok_idx * 32u, tok_idx * 4u);
+        quant_128_v(V[base + tid], V[base + tid + 64u], tid, tok_idx * 32u, tok_idx * 4u);
+        return;
+    }
+
+    /* mode 0 (decode self-KV) or mode 1 (prefill self-KV) */
+    bool is_k = (wg_x >= QH);
+    uint h    = is_k ? (wg_x - QH) : wg_x;
+    uint base = is_k ? ((t * KH + h) * 128u) : ((t * QH + h) * 128u);
+
+    float a = is_k ? K[base + tid]       : Q[base + tid];
+    float b = is_k ? K[base + tid + 64u] : Q[base + tid + 64u];
+
+    s_red[tid] = a * a + b * b;
+    barrier();
+    for (uint s = 32u; s > 0u; s >>= 1u) {
+        if (tid < s) s_red[tid] += s_red[tid + s];
+        barrier();
+    }
+    precise float inv = 1.0 / sqrt(s_red[0] / 128.0 + eps);
+
+    uint noff = is_k ? kn_off : qn_off;
+    a = a * inv * F[noff + tid];
+    b = b * inv * F[noff + tid + 64u];
+
+    float c  = CosR[t * 64u + tid];
+    float s  = SinR[t * 64u + tid];
+    float ra = a * c - b * s;
+    float rb = b * c + a * s;
+
+    if (!is_k) {
+        Q[base + tid]       = ra;
+        Q[base + tid + 64u] = rb;
+        return;
+    }
+
+    if (mode == 1u) {
+        K[base + tid]       = ra;
+        K[base + tid + 64u] = rb;
+        if ((flags & 1u) == 0u) return;
+    }
+
+    uint slot = (mode == 0u) ? Meta[t]        : slot_arg;
+    uint pos  = (mode == 0u) ? Meta[32u + t]  : (pos0 + t);
+    uint tok_idx = (((slot * dec_layers + layer) * KH + h) * max_tokens) + pos;
+    quant_128_k(ra, rb, tid, tok_idx * 32u, tok_idx * 4u);
+    quant_128_v(V[base + tid], V[base + tid + 64u], tid, tok_idx * 32u, tok_idx * 4u);
+}

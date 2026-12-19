@@ -48,8 +48,9 @@ pointer into the file. It checks:
   below well inside 64 bits; the magic and the version; the declared size
   equal to the real one; the architecture, "parakeet-tdt", "sortformer"
   (a diarizer's), "redimnet2" (a speaker embedder's), "cohere-asr" (a
-  Cohere Transcribe 2 model's) or "gigaam-rnnt" (a GigaAM Multilingual RNN-T
-  model's), and the model's name each NUL-terminated within its field
+  Cohere Transcribe 2 model's), "qwen3-asr" (a Qwen3-ASR model's or its
+  forced aligner's) or "gigaam-rnnt" (a GigaAM Multilingual RNN-T model's),
+  and the model's name each NUL-terminated within its field
   and NUL-padded after; the reserved bytes zero; 1 to 256 params and 1 to
   4096 tensors.
 - **the layout**: the tables sit end to end in one fixed order - the params at
@@ -67,15 +68,18 @@ pointer into the file. It checks:
   and in a "cohere-asr" file 6 too, a byte piece, whose text is one byte
   and may be any; every other piece and the punctuation well-formed UTF-8 - no
   overlong form, no surrogate, nothing past U+10FFFF - and free of NUL, since
-  a transcript is a C string; the punctuation's length exactly what is left.
+  a transcript is a C string; but in a "qwen3-asr" file a piece of types 1
+  to 5 is bytes of any length and any value, a NUL among them, since
+  byte-level BPE cuts characters across tokens, and core/qwen.c takes a
+  piece by its length; the punctuation's length exactly what is left.
 - **the metadata**: whole strings, each terminated inside the table, in key and
   value pairs, no empty key, every string UTF-8; `pktito_min`, where there
   is one, a version of three numbers of three digits at most and no later
-  than the engine's own; and in a "cohere-asr" or "gigaam-rnnt" file `languages`,
-  `license`, `pktito_min` and a `source_sha256` of 64 hex digits, each there and
-  not empty.
+  than the engine's own; and in a "cohere-asr", "qwen3-asr" or "gigaam-rnnt"
+  file `languages`, `license`, `pktito_min` and a `source_sha256` of 64 hex
+  digits, each there and not empty.
 - **each tensor**: its name NUL-terminated within 48 bytes, NUL-padded, no name
-  twice; type f32 or q8, or in a "cohere-asr" file i32, a table; one or two dimensions, neither zero, a vector's second
+  twice; type f32 or q8, or in a "cohere-asr" file i32, a table, or bf16, or in a "qwen3-asr" file u32, its merges (tests/qwencheck.c holds a "qwen3-asr" file to these by name); one or two dimensions, neither zero, a vector's second
   one; the offset 64-byte aligned, at or past the data's start and inside the
   file; the byte count equal to the element count times the element size, the
   product formed in 64 bits from two 32-bit dimensions; both reserved words
@@ -130,7 +134,10 @@ Byte-valid is not model-valid. The binder then:
   a chunk - and the prompt's tokens, each a control piece inside the
   vocabulary; checks both rotations' frequencies against their theta as
   the diarizer's are; and takes the word times' heads and tables all
-  together or not at all. Each table is an i32 tensor of a fixed width and
+  together or not at all. The CTC head alone may be bf16, 16-row panels
+  with no second plane and no value whose exponent bits are all ones (an
+  infinity or a NaN); a bf16 tensor anywhere else is refused, since nothing
+  else widens one. Each table is an i32 tensor of a fixed width and
   a bounded length, and every value in it is checked where it is bound,
   because core/cohere_align.c follows them without looking: a piece's label
   inside the labels or -1, a merge's three pieces inside the vocabulary and

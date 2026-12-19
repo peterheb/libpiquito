@@ -88,6 +88,23 @@ static int named(void) {
     return ok;
 }
 
+/* ed_aligner on the rules' catalog: a recognizer that names an aligner
+ * has it, one that names none has none, and an aligner is never a
+ * language's transcriber. 1, or 0 having said which was wrong */
+static int aligners(void) {
+    const ed_model *asr = model("rules-aligned"), *al = model("rules-aligner"), *plain = model("rules-best-small");
+    const ed_device d = { .system = "linux" };
+    int ok = asr && al && plain && al->task == ED_ALIGN
+             && ed_aligner(ed_rules_catalog, ed_rules_n_models, asr) == al
+             && !ed_aligner(ed_rules_catalog, ed_rules_n_models, plain)
+             && !ed_aligner(ed_rules_catalog, ed_rules_n_models, al);
+    for (int i = 0; ok && al->languages && al->languages[i]; i++)
+        ok = ed_best(ed_rules_catalog, ed_rules_n_models, &al->languages[i], 1, &d, NULL).model != al;
+    if (!ok)
+        printf("editioncheck: FAIL - the rules' aligner: not rules-aligned's, or another's, or a transcriber\n");
+    return ok;
+}
+
 /* line's tab-separated fields, in place: how many */
 static int fields(char *line, char *f[MAX_COLS]) {
     int n = 0;
@@ -165,8 +182,10 @@ static int best(const char *path, const ed_model *catalog, int n) {
 int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--best"))
         return best(argv[2], ed_catalog, ed_n_models);
-    if (argc == 3 && !strcmp(argv[1], "--best-rules"))
-        return best(argv[2], ed_rules_catalog, ed_rules_n_models);
+    if (argc == 3 && !strcmp(argv[1], "--best-rules")) {
+        const int rc = best(argv[2], ed_rules_catalog, ed_rules_n_models);
+        return rc ? rc : !aligners();
+    }
     FILE *in = argc == 2 ? fopen(argv[1], "r") : NULL;
     if (!in) {
         fprintf(stderr, "usage: editioncheck tests/editions.tsv | --best tests/best.tsv | --best-rules tests/best-rules.tsv\n");

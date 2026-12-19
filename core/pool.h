@@ -54,12 +54,16 @@ void pk_pool_aside_active(pk_pool *p, void (*fn)(void *), void *arg);
 
 /* A lock for what several threads take turns at: a recording's reads in a
  * run of lanes (core/transcribe.c). NULL if memory runs out; with no
- * threads (PK_NO_THREADS), a lock that does nothing. */
+ * threads (PK_NO_THREADS), a lock that does nothing. pk_lock_wait sleeps
+ * until another thread calls pk_lock_wake (releasing the lock while asleep
+ * and retaking it before returning), for producer-consumer handoff. */
 typedef struct pk_lock pk_lock;
 
 pk_lock *pk_lock_new(void);
 void     pk_lock_take(pk_lock *l);
 void     pk_lock_give(pk_lock *l);
+void     pk_lock_wait(pk_lock *l);
+void     pk_lock_wake(pk_lock *l);
 void     pk_lock_free(pk_lock *l);
 
 #endif /* PK_POOL_H */

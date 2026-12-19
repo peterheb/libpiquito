@@ -328,6 +328,7 @@ typedef struct pk_steps {
     size_t given;
     pk_ftok **ct;
     long *cn;
+    char (*cl)[16];             /* each chunk's language as its model said it, "" for none said */
     /* Of a recording still being read, whose retries wait for its end
      * (late): the tokens of each chunk that may have one, as the seam left
      * them, kn[i] of them (-1: none kept), and the frames of its head */
@@ -422,9 +423,13 @@ static int jobs(run *r, size_t i) {
     int64_t *kh = realloc(r->khead, cap * sizeof *kh);
     if (kh)
         r->khead = kh;
-    if (!ct || !kt || !cn || !kn || !kh)
+    char (*cl)[16] = realloc(r->cl, cap * sizeof *cl);
+    if (cl)
+        r->cl = cl;
+    if (!ct || !kt || !cn || !kn || !kh || !cl)
         return -1;
     for (size_t q = r->jcap; q < cap; q++) {
+        r->cl[q][0] = 0;
         r->ct[q] = r->kt[q] = NULL;
         r->cn[q] = r->kn[q] = -1;
         r->khead[q] = 0;
@@ -938,18 +943,15 @@ static int advance(run *r) {
  * run through pk_vad_probs_on as one call over all of x would take it: the
  * same bits, since its stream keeps the last frame's context between
  * calls. */
-long pk_asr_vad(pk_asr *a, const pk_audio *x, float *probs) {
+long pk_vad_audio(pk_vad *v, pk_pool *pool, const pk_audio *x, float *probs) {
     if (x->n < 0)
         return -1;
     const size_t n = (size_t)x->n;
     const size_t frames = (n + PK_VAD_SAMPLES - 1) / PK_VAD_SAMPLES, whole = n / PK_VAD_SAMPLES;
     if (n == 0)
         return 0;
-    if (!a->vad && !(a->vad = pk_vad_new(a->m)))
-        return -1;
-    pk_vad *v = a->vad;
     pk_vad_reset(v);
-    const size_t run = pk_vad_run_frames(a->pool) < whole ? pk_vad_run_frames(a->pool) : whole;
+    const size_t run = pk_vad_run_frames(pool) < whole ? pk_vad_run_frames(pool) : whole;
     float *buf = malloc((run ? run : 1) * PK_VAD_SAMPLES * sizeof *buf);
     if (!buf)
         return -1;
@@ -959,7 +961,7 @@ long pk_asr_vad(pk_asr *a, const pk_audio *x, float *probs) {
         if (pk_audio_read(x, (int64_t)(f * PK_VAD_SAMPLES), buf, k * PK_VAD_SAMPLES))
             rc = -1;
         else
-            pk_vad_probs_on(v, a->pool, buf, k, probs + f);
+            pk_vad_probs_on(v, pool, buf, k, probs + f);
     }
     if (rc >= 0 && whole < frames) {
         float last[PK_VAD_SAMPLES] = { 0 };
@@ -970,6 +972,12 @@ long pk_asr_vad(pk_asr *a, const pk_audio *x, float *probs) {
     }
     free(buf);
     return rc;
+}
+
+long pk_asr_vad(pk_asr *a, const pk_audio *x, float *probs) {
+    if (x->n < 0 || (!a->vad && !(a->vad = pk_vad_new(a->m))))
+        return -1;
+    return pk_vad_audio(a->vad, a->pool, x, probs);
 }
 
 long pk_asr_speech(pk_asr *a, const pk_audio *x, const pk_seg_params *p, pk_seg *out, size_t cap) {
@@ -1271,15 +1279,17 @@ int pk_steps_job(pk_steps *r, pk_job *j) {
     return 0;
 }
 
-static int steps_put(pk_steps *r, const pk_job *j, const pk_ftok *toks, long count);
+static int steps_put(pk_steps *r, const pk_job *j, const pk_ftok *toks, long count, const char *said);
 
 int pk_steps_put(pk_steps *r, const pk_job *j, const pk_heard *heard) {
     if (!heard || pk_heard_ftoks(r->m, heard, &r->in))
-        return steps_put(r, j, NULL, -1);
-    return steps_put(r, j, r->in.ft, heard->n_toks);
+        return steps_put(r, j, NULL, -1, NULL);
+    return steps_put(r, j, r->in.ft, heard->n_toks, heard->language);
 }
 
-static int steps_put(pk_steps *r, const pk_job *j, const pk_ftok *toks, long count) {
+/* said: the language the chunk's model said it heard, or NULL; kept for
+ * the chunk's heard where none was asked */
+static int steps_put(pk_steps *r, const pk_job *j, const pk_ftok *toks, long count, const char *said) {
     if (r->failed || count < 0)
         return fail(r);
     if (j->retry) {
@@ -1297,6 +1307,7 @@ static int steps_put(pk_steps *r, const pk_job *j, const pk_ftok *toks, long cou
         if (j->at.start != win.start || j->at.end != win.end)
             return fail(r);
         r->cn[i] = count;
+        snprintf(r->cl[i], sizeof r->cl[i], "%s", said && count > 0 ? said : "");
         if (i == r->at) {           /* the chunk due: taken from toks, not kept */
             if (take_chunk(r, toks, count))
                 return fail(r);
@@ -1334,7 +1345,8 @@ static int chunk_out(run *r, pk_chunk_out *out) {
         return -1;
     out->speech = b > a ? r->spo : NULL;
     out->n_speech = b - a;
-    return pk_heard_of(r->m, r->language[0] ? r->language : NULL, r->t, (long)r->n, &r->hb, &out->heard);
+    const char *said = r->at < r->jcap && r->cl[r->at][0] ? r->cl[r->at] : NULL;
+    return pk_heard_of(r->m, r->language[0] ? r->language : said, r->t, (long)r->n, &r->hb, &out->heard);
 }
 
 int pk_steps_take(pk_steps *r, pk_chunk_out *out) {
@@ -1360,6 +1372,7 @@ void pk_steps_free(pk_steps *r) {
     pk_hbuf_free(&r->in);
     free(r->ct);
     free(r->cn);
+    free(r->cl);
     free(r->kt);
     free(r->kn);
     free(r->khead);
@@ -1398,7 +1411,7 @@ static int each(void *arg, size_t i, const pk_ftok *toks, long nt, float *spare)
     pk_chunk_out out;
     int rc;
     chunk(w->r, i, &c, &chunk_job.at);
-    if (steps_put(w->r, &chunk_job, toks, nt))
+    if (steps_put(w->r, &chunk_job, toks, nt, pk_heard_language(w->a, nt)))
         return -1;
     while ((rc = pk_steps_job(w->r, &j)) == 1) {    /* chunk i's retries: every chunk is out */
         const size_t len = (size_t)(j.at.end - j.at.start);
@@ -1406,7 +1419,7 @@ static int each(void *arg, size_t i, const pk_ftok *toks, long nt, float *spare)
             return -1;
         const pk_ftok *rt = NULL;
         const long more = pk_retry_run(w->a, w->r->buf, len, spare, &rt);
-        if (more < 0 || steps_put(w->r, &j, rt, more))
+        if (more < 0 || steps_put(w->r, &j, rt, more, NULL))
             return -1;
     }
     if (rc < 0 || pk_steps_take(w->r, &out) != 1)

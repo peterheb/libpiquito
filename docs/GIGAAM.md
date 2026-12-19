@@ -467,6 +467,23 @@ encoder (frontend, Stacks 0–2, language FiLM, and LateFusion) while keeping th
     (runs cleanly when forced with `--gpu`). All three machines pass 3/3
     byte-identical `--json` stability runs and `tests/lostcheck` (4 synthetic
     device losses -> 3 reopens -> fallback to Vulkan or CPU).
+- **After merging `main` (2026-12-19, branch `gigaam-1.1`, DGX Spark GB10)**:
+  main's CUDA `layernorm` (`gpu/cuda/enc_ops.cu`) takes widths over 1024 and
+  up to 2048 in one pass over registers, so stack 1's RMSNorm (D 1280) sums
+  in another order and CUDA's encoder output moved. With that path turned
+  off, the merged tree gives the earlier CUDA transcripts byte for byte.
+  Vulkan's did not move: T1 and T2 give the earlier `--json` bytes on
+  `test.wav`, the 20 Russian clips and `long300`'s 12 recordings. CUDA
+  against the CPU, before and after:
+  - `PIQUITO_GPU_CHECK=1` on `test.wav`: mean cosine `0.99960–0.99970`
+    before, `0.99964–0.99966` after, 0 non-finite, the CPU's words both
+    times.
+  - The 20 Russian clips (`--language ru`): the CPU's text on 18 before, 19
+    after.
+  - `long300` (12 LibriSpeech recordings, 7,070 words): 11 words from the
+    CPU's before, 17 after.
+  - Two runs give the same bytes. `tests/cucheck` passes 225/225 and
+    `tests/vkcheck` 196, Qwen's kernels included.
 
 Measured on quiet machines via `piquito-c bench` (best of 5,
 `gigaam-multilingual-v2.pkf`, 2026-12-18):

@@ -17,7 +17,7 @@ and phone are built on the same library.
 make                        # piquito-c, with every CPU backend of this machine's family
 ./piquito-c models           # the commands that fetch the models this machine runs
 curl -fL --create-dirs -o models/cohere-transcribe-2.0-nano.pkf \
-    https://models.piquito.net/964822bbf938/cohere-transcribe-2.0-nano.pkf
+    https://models.piquito.net/b8c39da4045a/cohere-transcribe-2.0-nano.pkf
 ./piquito-c talk.wav         # the transcript, a sentence a line
 ```
 
@@ -64,8 +64,8 @@ piquito-c.exe then runs from cmd or PowerShell. Neither shell expands
 
 | model                       | languages                                                    | size           |
 | --------------------------- | ------------------------------------------------------------ | -------------- |
-| Cohere Transcribe 2 nano    | 14, Chinese, Japanese, Korean and Arabic among them          | 502 MB         |
-| Cohere Transcribe 2 (2B)    | the same 14, larger and more accurate than nano              | 2,225 MB       |
+| Cohere Transcribe 2 nano    | 14, Chinese, Japanese, Korean and Arabic among them          | 479 MB         |
+| Cohere Transcribe 2 (2B)    | the same 14, larger and more accurate than nano              | 2,186 MB       |
 | Parakeet Ultra              | 24 European languages                                        | 648 MB         |
 | Parakeet TDT 0.6B v2 and v3 | English (v2), or 24 European languages (v3); still supported | 624 and 648 MB |
 | Nemotron 3 Diarization      | who speaks when, up to 8 speakers                            | 100 MB         |
@@ -117,6 +117,13 @@ Rust and Node.
   rules and the subtitle method.
 - [models.json](models.json): every model file, its source and licence,
   and the hardware each edition runs on.
+
+## Contributing
+
+Much of Piquito's code is written with AI coding tools, but the product is
+designed and curated by people. We welcome careful contributions in the
+spirit of the product: please read the
+[contributor guidelines](CONTRIBUTING.md) first.
 
 ## License
 

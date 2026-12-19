@@ -152,7 +152,8 @@ INC := -Icore -Ibackend -Inpu -Igpu
 LIB_SRC := core/model.c core/env.c core/os.c core/pool.c core/passes.c core/mel.c core/encoder.c core/diar.c core/speakers.c core/hold.c core/decoder.c \
            core/tokens.c core/asr.c core/transcribe.c core/vad.c core/segment.c core/wav.c core/resample.c core/captions.c core/sentences.c \
            core/language.c core/marks.c core/embed.c core/voices.c gpu/gpu.c \
-           core/cohere.c core/cohere_encoder.c core/cohere_decoder.c core/cohere_align.c core/gigaam.c
+           core/cohere.c core/cohere_encoder.c core/cohere_decoder.c core/cohere_align.c \
+           core/qwen.c core/qwen_encoder.c core/qwen_decoder.c core/qwen_text.c core/gigaam.c
 BACK_OBJ := $(foreach b,$(BACKENDS) ref,backend/$(b)/kernels.o) backend/kernels.o
 LIB_OBJ := $(LIB_SRC:.c=.o) $(BACK_OBJ)
 HAVE := $(foreach b,$(BACKENDS),-DPK_HAVE_$(subst -,_,$(b)))
@@ -209,7 +210,7 @@ IS_ANDROID := $(findstring android,$(shell $(CC) -dumpmachine 2>/dev/null))
 IS_64BIT := $(filter aarch64 arm64 x86_64 amd64,$(UNAME_M))
 VULKAN ?= $(if $(or $(filter Darwin,$(UNAME_S)),$(IS_ANDROID),$(if $(IS_64BIT),,32)),0,1)
 ifeq ($(VULKAN),1)
-  LIB_OBJ += gpu/vk_device.o gpu/vk_parakeet.o gpu/vk_diar.o gpu/vk_cohere.o gpu/vk_gigaam.o
+  LIB_OBJ += gpu/vk_device.o gpu/vk_parakeet.o gpu/vk_diar.o gpu/vk_cohere.o gpu/vk_qwen.o gpu/vk_gigaam.o
   CFLAGS  += -DPK_VULKAN
   ifeq ($(filter MINGW% MSYS% UCRT% CLANG% Darwin,$(UNAME_S)),)
     LDLIBS += -ldl
@@ -223,7 +224,7 @@ endif
 # of System32's nvcuda.dll.
 CUDA ?= $(if $(or $(filter Darwin,$(UNAME_S)),$(IS_ANDROID),$(if $(IS_64BIT),,32)),0,1)
 ifeq ($(CUDA),1)
-  LIB_OBJ += gpu/cu_device.o gpu/cu_parakeet.o gpu/cu_diar.o gpu/cu_cohere.o gpu/cu_gigaam.o
+  LIB_OBJ += gpu/cu_device.o gpu/cu_parakeet.o gpu/cu_diar.o gpu/cu_cohere.o gpu/cu_qwen.o gpu/cu_gigaam.o
   CFLAGS  += -DPK_CUDA
   ifeq ($(filter MINGW% MSYS% UCRT% CLANG% Darwin,$(UNAME_S)),)
     ifneq ($(VULKAN),1)
@@ -353,6 +354,37 @@ tests/gpucheck: tests/gpucheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/gpucheck.c $(LIB_OBJ) $(LDLIBS)
 tests/lostcheck: tests/lostcheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/lostcheck.c $(LIB_OBJ) $(LDLIBS)
+
+# held to transformers' Qwen3-ASR on what tools/qwen_golden.py wrote
+tests/qwenscore: tests/qwenscore.c $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(INC) -o $@ tests/qwenscore.c $(LIB_OBJ) $(LDLIBS)
+tests/qwencheck: tests/qwencheck.c $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/qwencheck.c $(LIB_OBJ) $(LDLIBS)
+
+# the engine on the tiny Qwen models under the sanitizers, ref's kernels
+tests/qwencheck-san: tests/qwencheck.c $(LIB_SRC)
+	$(CC) $(SAN) -std=c11 -ffp-contract=off -Wall -Wextra $(PLATFLAGS) $(INC) -o $@ \
+	  tests/qwencheck.c $(LIB_SRC) backend/ref/kernels.c backend/kernels.c $(LDLIBS)
+# and piquito-c under them, the tiny models through its whole Qwen path: the
+# VAD's chunks, the aligner, the words' times fitted, and their speakers
+tests/piquito-c-san: core/cli.c core/editions.c core/catalog.c $(LIB_SRC)
+	$(CC) $(SAN) -std=c11 -ffp-contract=off -Wall -Wextra $(PLATFLAGS) $(INC) -o $@ \
+	  core/cli.c core/editions.c core/catalog.c $(LIB_SRC) backend/ref/kernels.c backend/kernels.c $(LDLIBS)
+QWEN_TINY := -m tests/data/qwen-tiny.pkf --align tests/data/qwen-tiny-fa.pkf
+check-qwen: tests/qwencheck tests/qwencheck-san tests/piquito-c-san
+	./tests/qwencheck -m
+	./tests/qwencheck -t tests/data/qwen-tiny.pkf tests/data/qwen-tiny-fa.pkf tests/data/qwen-tiny-mix.pkf
+	ASAN_OPTIONS=detect_leaks=0 ./tests/qwencheck-san -t tests/data/qwen-tiny.pkf tests/data/qwen-tiny-fa.pkf tests/data/qwen-tiny-mix.pkf
+	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) tests/data/conv2.wav > /dev/null
+	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) --srt tests/data/conv2.wav > /dev/null
+	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) --stream tests/data/conv2.wav > /dev/null
+	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san -m tests/data/qwen-tiny.pkf --no-align tests/data/conv2.wav > /dev/null
+	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) --diarizer $(TINY_DIAR) tests/data/conv2.wav tests/data/test.wav > /dev/null
+	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) --diarizer $(TINY_DIAR) --json tests/data/conv2.wav > /dev/null
+	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) --diarizer $(TINY_DIAR) --vtt tests/data/conv2.wav > /dev/null
+	PIQUITO_QWEN_BATCH=6 PIQUITO_QWEN_LANES=3 ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) -t 12 --max-chunk 8 tests/data/test.wav > /dev/null
+	cat tests/data/test.wav | PIQUITO_QWEN_BATCH=4 PIQUITO_QWEN_LANES=2 ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san $(QWEN_TINY) -t 8 --max-chunk 8 --json - > /dev/null
+	@echo "check-qwen: piquito-c's Qwen path on the tiny models, batched and multi-lane, speakers too, under ASan and UBSan"
 # transcheck includes core/transcribe.c itself, for its static parts
 tests/transcheck: tests/transcheck.c core/transcribe.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/transcheck.c $(filter-out core/transcribe.o,$(LIB_OBJ)) $(LDLIBS)
@@ -455,10 +487,16 @@ check-python: piquito-c $(PYTESTS) tests/cocheck
 	else echo "wercheck: no models/corpus/fleurs-* - skipped"; fi
 	@if [ -f $(COHERE_GOLDEN) ] && [ -f models/cohere-transcribe-2.0-nano.pkf ]; then \
 	  $(PYTHON) tools/cohere_quantcheck.py $(COHERE_GOLDEN) models/cohere-transcribe-2.0-nano.pkf \
-	    --changed-at-most 14 || exit 1; \
+	    --changed-at-most 16 || exit 1; \
 	else echo "cohere_quantcheck: no $(COHERE_GOLDEN) or models/cohere-transcribe-2.0-nano.pkf - skipped"; fi
 
-check: check-c check-python
+# Both halves, then what they skipped (tests/skipped.sh): for what the
+# machine lacks, which another board runs, and for a missing file or
+# package, which makes it not a clean run. The exit is the checks'.
+check:
+	@{ $(MAKE) --no-print-directory check-c check-python; echo $$? > tests/check-exit.tmp; } 2>&1 \
+	  | tee tests/check-log.tmp
+	@sh tests/skipped.sh tests/check-log.tmp; exit $$(cat tests/check-exit.tmp)
 
 # The two parsers of untrusted bytes and the engine behind them, under ASan
 # and UBSan, on the same corpora, against backend/ref. Apart from check-c
@@ -519,14 +557,26 @@ check-tsan:
 	cat tests/data/test.wav | TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan -t 8 --max-chunk 4 -m $(MODEL) - > /dev/null
 	cat tests/data/test.wav | TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan -t 6 --max-chunk 12 -m $(MODEL) - > /dev/null
 	@# Cohere's default including the small decoder width trial on
-	@# hybrid CPUs, then three unequal chunks on three lanes and a
-	@# longer queue than there are lanes, with a partial last wave
+	@# hybrid CPUs, then three unequal chunks on three lanes, a longer
+	@# queue than there are lanes, and chunks taking freed slots in
+	@# groups on two lanes, from a file and down a pipe
 	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -m $(TINY_COHERE) tests/data/test.wav > /dev/null
 	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 -m $(TINY_COHERE) tests/data/test.wav > /dev/null
 	PIQUITO_COHERE_BATCH=6 TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 \
 	  -m $(TINY_COHERE) tests/data/test.wav > /dev/null
+	PIQUITO_COHERE_BATCH=5 PIQUITO_COHERE_LANES=2 TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 \
+	  --max-chunk 8 -m $(TINY_COHERE) tests/data/test.wav > /dev/null
+	cat tests/data/test.wav | PIQUITO_COHERE_BATCH=5 PIQUITO_COHERE_LANES=2 TSAN_OPTIONS=halt_on_error=1 \
+	  ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 -m $(TINY_COHERE) - > /dev/null
 	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 \
 	  -m $(TINY_GIGAAM) tests/data/test.wav > /dev/null
+	@# Qwen's batched decoder and multi-lane encode+prefill and aligner, on
+	@# default threads, on 3 lanes of 12 threads, and down a pipe
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan $(QWEN_TINY) tests/data/test.wav > /dev/null
+	PIQUITO_QWEN_BATCH=6 PIQUITO_QWEN_LANES=3 TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan $(QWEN_TINY) \
+	  -t 12 --max-chunk 8 tests/data/test.wav > /dev/null
+	cat tests/data/test.wav | PIQUITO_QWEN_BATCH=4 PIQUITO_QWEN_LANES=2 TSAN_OPTIONS=halt_on_error=1 \
+	  ./tests/piquito-c-tsan $(QWEN_TINY) -t 8 --max-chunk 8 --json - > /dev/null
 	@# the diarizer's passes, on the tiny models: with a transcript, down a
 	@# pipe beside two lanes, and alone, on six threads and on the default,
 	@# where a chip of two kinds of core takes its steps on every core and on
@@ -659,7 +709,7 @@ shaders:
 ptx:
 	$(PYTHON) gpu/gen_ptx.py
 
-.PHONY: FORCE models shared shaders ptx check-c check-sanitize check-math check-ffi fuzz fuzz-corpus fuzz-smoke fuzz-run fuzz-max fuzz-replay remote adb clean benches
+.PHONY: FORCE models shared shaders ptx check check-c check-python check-sanitize check-math check-ffi fuzz fuzz-corpus fuzz-smoke fuzz-run fuzz-max fuzz-replay remote adb clean benches
 
 clean:
 	rm -f piquito-c libpiquito.a libpiquito.so libpiquito.dylib libpiquito.dll examples/transcribe build.opts

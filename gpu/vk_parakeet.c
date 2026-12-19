@@ -448,6 +448,7 @@ struct pk_vk_asr {
     VkDescriptorSet ds_gludw;
     VkDescriptorSet ds_pos;
     VkDescriptorSet ds_relattn;
+    VkDescriptorSet ds_relattn_wmma;
 
     /* seconds one layer took a frame, in the last submission that held
      * layers; 0 before the first (part_layers) */
@@ -562,10 +563,12 @@ static int ensure_ws(pk_vk_asr *g, uint32_t T0, uint32_t B) {
     if ((size_t)Ttot * F > s1_f)      s1_f = (size_t)Ttot * F;
     if ((size_t)Ttot * 2u * D > s1_f) s1_f = (size_t)Ttot * 2u * D;
     size_t s2_f = (size_t)T2 * F2 * C;
-    size_t act_elems = (size_t)T2 * F2 * C;
-    if ((size_t)Ttot * F > act_elems)   act_elems = (size_t)Ttot * F;
-    if ((size_t)T3 * F3 * C > act_elems) act_elems = (size_t)T3 * F3 * C;
-    if ((size_t)Ttot * D > act_elems)   act_elems = (size_t)Ttot * D;
+    size_t act_elems = (size_t)((T2 * F2 + 127u) & ~127u) * C;
+    if ((size_t)((Ttot + 127u) & ~127u) * F > act_elems)   act_elems = (size_t)((Ttot + 127u) & ~127u) * F;
+    if ((size_t)((T3 * F3 + 127u) & ~127u) * C > act_elems) act_elems = (size_t)((T3 * F3 + 127u) & ~127u) * C;
+    if ((size_t)((T3 + 127u) & ~127u) * F3 * C > act_elems) act_elems = (size_t)((T3 + 127u) & ~127u) * F3 * C;
+    if ((size_t)((Ttot + 127u) & ~127u) * D > act_elems)   act_elems = (size_t)((Ttot + 127u) & ~127u) * D;
+    size_t ape_elems = (size_t)((Rpos + 127u) & ~127u) * D;
 
     const size_t act_bpe = (tier == PK_VK_TIER_2_Q8_DOT4X8) ? 1u : 2u;
     const VkFlags ssbo = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
@@ -585,8 +588,8 @@ static int ensure_ws(pk_vk_asr *g, uint32_t T0, uint32_t B) {
     ok &= pk_vk_buf_alloc(c, &g->b_p,    (VkDeviceSize)Rpos * D * 4u, ssbo, 0) == 0;
     ok &= pk_vk_buf_alloc(c, &g->b_act_u, (VkDeviceSize)act_elems * act_bpe, ssbo, 0) == 0;
     ok &= pk_vk_buf_alloc(c, &g->b_act_d, (VkDeviceSize)((act_elems / 32u) + 16u) * 4u, ssbo, 0) == 0;
-    ok &= pk_vk_buf_alloc(c, &g->b_ape_u, (VkDeviceSize)Rpos * D * act_bpe, ssbo, 0) == 0;
-    ok &= pk_vk_buf_alloc(c, &g->b_ape_d, (VkDeviceSize)((Rpos * (D / 32u)) + 16u) * 4u, ssbo, 0) == 0;
+    ok &= pk_vk_buf_alloc(c, &g->b_ape_u, (VkDeviceSize)ape_elems * act_bpe, ssbo, 0) == 0;
+    ok &= pk_vk_buf_alloc(c, &g->b_ape_d, (VkDeviceSize)((ape_elems / 32u) + 16u) * 4u, ssbo, 0) == 0;
 
     if (!ok) {
         free_ws(g);
@@ -631,6 +634,8 @@ static int ensure_ws(pk_vk_asr *g, uint32_t T0, uint32_t B) {
     g->ds_gludw    = alloc_ds(c, g->dp, c->pipes.conv_glu_dw.dsl);
     g->ds_pos      = alloc_ds(c, g->dp, c->pipes.pos_emb.dsl);
     g->ds_relattn  = alloc_ds(c, g->dp, c->pipes.rel_attn.dsl);
+    g->ds_relattn_wmma = ((m->n_heads ? D / m->n_heads : 0u) == 128u && c->pipes.rel_attn_wmma.pipe)
+                       ? alloc_ds(c, g->dp, c->pipes.rel_attn_wmma.dsl) : 0;
     if (!g->ds_ln_x || !g->ds_qcast_s2 || !g->ds_qcast_s1 || !g->ds_qcast_o || !g->ds_qcast_pe
         || !g->ds_conv_0 || !g->ds_conv_1 || !g->ds_gludw || !g->ds_pos || !g->ds_relattn) {
         free_ws(g);
@@ -657,6 +662,11 @@ static int ensure_ws(pk_vk_asr *g, uint32_t T0, uint32_t B) {
       pk_vk_write_ds(c, g->ds_pos, 2, b); }
     { VkBuffer b[6] = { g->b_q.buf, g->b_k.buf, g->b_v.buf, g->b_p.buf, g->am->f_buf.buf, g->b_o.buf };
       pk_vk_write_ds(c, g->ds_relattn, 6, b); }
+    if (g->ds_relattn_wmma) {
+        VkBuffer b[8] = { g->b_q.buf, g->b_k.buf, g->b_v.buf, g->b_p.buf,
+                          g->am->f_buf.buf, g->b_o.buf, g->b_act_u.buf, g->b_act_d.buf };
+        pk_vk_write_ds(c, g->ds_relattn_wmma, 8, b);
+    }
 
     g->cap_T0 = cap;
     g->cap_B  = cap_b;
@@ -668,7 +678,8 @@ static int ensure_ws(pk_vk_asr *g, uint32_t T0, uint32_t B) {
 static void cmd_gemm(pk_vk_ctx *c, VkCommandBuffer cmd, const pk_vk_pipe *gp,
                      VkDescriptorSet ds, const vk_mat *w, uint32_t T,
                      uint32_t bias_off, uint32_t flags) {
-    pk_vk_pc_gemm pc = { w->R, w->K, T, w->R, w->w_off, w->ws_off, bias_off, flags };
+    pk_vk_pc_gemm pc = { w->R, w->K, T, w->R, w->w_off, w->ws_off, bias_off,
+                         flags | (gp == &c->pipes.gemm_t2 ? 32u : 0u) };
     pk_vk_cmd_gemm(c, cmd, gp, ds, &pc);
 }
 
@@ -771,17 +782,18 @@ pk_vk_asr *pk_vk_asr_open(const pk_model *m, int mode, pk_gpu_info *info_out) {
         return NULL;
     }
 
-    /* Per-model auto-adoption: on unified iGPUs, only devices verified for ASR
-     * in k_unified_devs (gpu/vk_device.c, backed by gpu/CLIMB.md) auto-adopt
-     * Parakeet; unlisted unified GPUs stay on CPU for Parakeet and still
-     * accelerate the smaller Nemotron diarizer. */
+    /* Per-model auto-adoption: unified iGPUs auto-adopt ASR when either
+     * table-verified in k_unified_devs or passing the Vulkan 1.4+ / >=1 GB UMA
+     * / speedup gates in gpu/vk_device.c; others stay on CPU for ASR while
+     * still accelerating the smaller Nemotron diarizer when faster. */
     if (mode == PK_GPU_MODE_AUTO && !c->pinned_tier && c->is_unified
         && !(c->unified_flags & PK_VK_U_ASR)) {
         if (info_out) {
             *info_out = gi;
             info_out->status = PK_GPU_REJECTED;
-            snprintf(info_out->reason, sizeof info_out->reason,
-                     "unified GPU not in verified ASR table");
+            if (!info_out->reason[0])
+                snprintf(info_out->reason, sizeof info_out->reason,
+                         "unified GPU below ASR auto-adoption threshold");
         }
         return NULL;
     }
@@ -799,7 +811,7 @@ pk_vk_asr *pk_vk_asr_open(const pk_model *m, int mode, pk_gpu_info *info_out) {
         if (!c->pinned_tier && tier != PK_VK_TIER_2_Q8_DOT4X8 && c->has_dot4x8
             && we + headroom <= cap_vram) {
             tier = PK_VK_TIER_2_Q8_DOT4X8;
-            snprintf(gi.tier, sizeof gi.tier, "%s", c->exact_t2 ? "tier2-q8 (dot4x8, exact)" : "tier2-q8 (dot4x8)");
+            snprintf(gi.tier, sizeof gi.tier, "%s", pk_vk_t2_label(c));
             gi.exact = c->exact_t2;
         } else {
             if (info_out) {
@@ -826,7 +838,7 @@ pk_vk_asr *pk_vk_asr_open(const pk_model *m, int mode, pk_gpu_info *info_out) {
     if (!am && !c->pinned_tier && tier != PK_VK_TIER_2_Q8_DOT4X8 && c->has_dot4x8) {
         /* OOM on FP16 upload — retry with compact Tier 2 PK_Q8 */
         tier = PK_VK_TIER_2_Q8_DOT4X8;
-        snprintf(gi.tier, sizeof gi.tier, "%s", c->exact_t2 ? "tier2-q8 (dot4x8, exact)" : "tier2-q8 (dot4x8)");
+        snprintf(gi.tier, sizeof gi.tier, "%s", pk_vk_t2_label(c));
         gi.exact = c->exact_t2;
         if (pk_vk_ensure_model_pipes(c, PK_VK_PIPES_ASR, tier) == 0)
             am = get_asr_model(c, m, tier);
@@ -1033,17 +1045,35 @@ int pk_vk_asr_encode_batch(pk_vk_asr *g, uint32_t B, const float *const *feats,
         pk_vk_barrier_compute(c, cmd);
 
         {
-            const pk_vk_pipe *ap = &c->pipes.rel_attn;
-            pk_vk_pc_relattn pc = { T3_max, D, H, dk, L->bias_u, L->bias_v, scale,
-                                    T3_lens[0], T3_lens[1], T3_lens[2], T3_lens[3] };
-            c->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ap->pipe);
-            c->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ap->pl, 0, 1, &g->ds_relattn, 0, NULL);
-            c->vkCmdPushConstants(cmd, ap->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
-            c->vkCmdDispatch(cmd, H, (T3_max + 31u) / 32u, B);
+            if (dk == 128u && c->pipes.rel_attn_wmma.pipe && g->ds_relattn_wmma
+                && (L->bias_u & 3u) == 0u && (L->bias_v & 3u) == 0u) {
+                const pk_vk_pipe *ap = &c->pipes.rel_attn_wmma;
+                const uint32_t q8_out = (tier == PK_VK_TIER_2_Q8_DOT4X8) ? 1u : 0u;
+                pk_vk_pc_relattn_wmma pc = { T3_max, D, H, dk, L->bias_u, L->bias_v, scale,
+                                             T3_lens[0], T3_lens[1], T3_lens[2], T3_lens[3], q8_out };
+                c->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ap->pipe);
+                c->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ap->pl, 0, 1, &g->ds_relattn_wmma, 0, NULL);
+                c->vkCmdPushConstants(cmd, ap->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+                const uint32_t bq = c->pipes.rel_attn_bq ? c->pipes.rel_attn_bq : 64u;
+                c->vkCmdDispatch(cmd, H, (T3_max + bq - 1u) / bq, B);
+                pk_vk_barrier_compute(c, cmd);
+                if (!q8_out) {
+                    cmd_qcast(c, cmd, g->ds_qcast_o, Ttot, D, q_mode, 0u);
+                    pk_vk_barrier_compute(c, cmd);
+                }
+            } else {
+                const pk_vk_pipe *ap = &c->pipes.rel_attn;
+                pk_vk_pc_relattn pc = { T3_max, D, H, dk, L->bias_u, L->bias_v, scale,
+                                        T3_lens[0], T3_lens[1], T3_lens[2], T3_lens[3] };
+                c->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ap->pipe);
+                c->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ap->pl, 0, 1, &g->ds_relattn, 0, NULL);
+                c->vkCmdPushConstants(cmd, ap->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+                c->vkCmdDispatch(cmd, H, (T3_max + 31u) / 32u, B);
+                pk_vk_barrier_compute(c, cmd);
+                cmd_qcast(c, cmd, g->ds_qcast_o, Ttot, D, q_mode, 0u);
+                pk_vk_barrier_compute(c, cmd);
+            }
         }
-        pk_vk_barrier_compute(c, cmd);
-        cmd_qcast(c, cmd, g->ds_qcast_o, Ttot, D, q_mode, 0u);
-        pk_vk_barrier_compute(c, cmd);
         cmd_gemm(c, cmd, gp, g->ds_gemm_act[L->o.buf_idx][OUT_X], &L->o, Ttot, 0u, 2u);
         pk_vk_barrier_compute(c, cmd);
 
@@ -1091,7 +1121,7 @@ int pk_vk_asr_encode_batch(pk_vk_asr *g, uint32_t B, const float *const *feats,
     }
 
     const VkDeviceSize total_out_bytes = (VkDeviceSize)Ttot * D * sizeof(float);
-    if (!g->b_x.mapped) {
+    if (!pk_vk_buf_readable(c, &g->b_x)) {
         pk_vk_barrier_compute_to_xfer(c, cmd);
         VkBufferCopy reg = { 0, 0, total_out_bytes };
         c->vkCmdCopyBuffer(cmd, g->b_x.buf, g->b_out.buf, 1, &reg);
@@ -1107,7 +1137,7 @@ int pk_vk_asr_encode_batch(pk_vk_asr *g, uint32_t B, const float *const *feats,
                 longest * 1000.0);
     }
 
-    pk_vk_buf *rd = g->b_x.mapped ? &g->b_x : &g->b_out;
+    pk_vk_buf *rd = pk_vk_buf_readable(c, &g->b_x) ? &g->b_x : &g->b_out;
     if (!rd->coherent && c->vkInvalidateMappedMemoryRanges) {
         VkMappedMemoryRange r = { VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, NULL, rd->mem, 0, VK_WHOLE_SIZE };
         c->vkInvalidateMappedMemoryRanges(c->dev, 1, &r);

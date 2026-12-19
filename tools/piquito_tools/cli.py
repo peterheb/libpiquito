@@ -88,7 +88,7 @@ def main(argv=None):
         default="",
         metavar="CLASSES",
         help="classes of matrices kept float32, with 2: in two int8 planes, or with 8: "
-        "in int8 (all are but align): "
+        "in int8 (all are but align, kept bfloat16): "
         "sub,ff,att,atto,conv,bridge,self,cross,mlp,head,embed,align",
     )
     ga = sub.add_parser(
@@ -138,6 +138,25 @@ def main(argv=None):
         help="Nemotron-3-Diarization.nemo or diar_streaming_sortformer_4spk-v2.nemo",
     )
     d.add_argument("wav", nargs="+")
+    q = sub.add_parser(
+        "qwen", help="convert a Qwen3-ASR or Qwen3-ForcedAligner checkpoint to a .pkf"
+    )
+    q.add_argument("src", help="the checkpoint's directory")
+    q.add_argument(
+        "vad", help="silero_vad.onnx, or - for none (the aligner needs none)"
+    )
+    q.add_argument("dst")
+    q.add_argument(
+        "--f32",
+        default="",
+        help="classes of matrix to keep float32, comma-separated: "
+        "conv,enc,qkv,att,mlp,lm,embed, or a regular expression over tensor names; "
+        "2: in front keeps two int8 planes instead (not conv, lm or embed)",
+    )
+    qt = sub.add_parser("qwen-tiny", help="write tiny Qwen .pkfs for the C checks")
+    qt.add_argument("asr")
+    qt.add_argument("fa")
+    qt.add_argument("mixed", nargs="?", help="and one of float32 and int8 side by side")
     a = ap.parse_args(argv)
 
     if a.cmd == "convert":
@@ -167,6 +186,14 @@ def main(argv=None):
         from . import gigaam
 
         gigaam.convert(a.src, a.vad, a.dst, [c for c in a.f32.split(",") if c])
+    elif a.cmd == "qwen":
+        from . import qwen
+
+        qwen.convert(a.src, a.vad, a.dst, [k for k in a.f32.split(",") if k])
+    elif a.cmd == "qwen-tiny":
+        from . import qwen_tiny
+
+        qwen_tiny.write(a.asr, a.fa, a.mixed)
     elif a.cmd == "tiny":
         from . import tiny
 

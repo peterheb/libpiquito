@@ -512,6 +512,19 @@ int pk_os_cores_but_slowest(void) {
     return pk_os_cores();
 }
 
+uint64_t pk_os_memory(void) {
+#ifdef __APPLE__
+    uint64_t mem = 0;
+    size_t len = sizeof mem;
+    return sysctlbyname("hw.memsize", &mem, &len, NULL, 0) == 0 ? mem : 0;
+#elif defined(_SC_PHYS_PAGES) && defined(_SC_PAGESIZE)
+    const long pages = sysconf(_SC_PHYS_PAGES), sz = sysconf(_SC_PAGESIZE);
+    return pages > 0 && sz > 0 ? (uint64_t)pages * (uint64_t)sz : 0;
+#else
+    return 0;
+#endif
+}
+
 #if defined(__linux__) && !defined(PK_NO_THREADS)
 typedef struct {
     int (*fn)(void *, int, int);
@@ -755,6 +768,12 @@ int pk_os_cores(void) { return cores(0, NULL, 0); }
 int pk_os_fast_cores(void) { return cores(1, NULL, 0); }
 int pk_os_cores_but_slowest(void) { return cores(2, NULL, 0); }
 
+uint64_t pk_os_memory(void) {
+    MEMORYSTATUSEX st;
+    st.dwLength = sizeof st;
+    return GlobalMemoryStatusEx(&st) ? (uint64_t)st.ullTotalPhys : 0;
+}
+
 typedef struct {
     int (*fn)(void *, int, int);
     void *arg;
@@ -916,6 +935,7 @@ FILE *pk_os_temp(void) { return tmpfile(); }
 int pk_os_cores(void) { return 1; }
 int pk_os_fast_cores(void) { return 1; }
 int pk_os_cores_but_slowest(void) { return 1; }
+uint64_t pk_os_memory(void) { return 0; }
 int pk_os_on_fast_cores(int (*fn)(void *, int, int), void *arg) { return fn(arg, 0, 1); }
 
 double pk_os_now(void) {

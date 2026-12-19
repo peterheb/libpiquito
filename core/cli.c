@@ -37,6 +37,7 @@
 #include "qnn.h"
 #endif
 #include "editions.h"
+#include "gpu.h"
 #include "kernels.h"
 #include "os.h"
 #include "resample.h"
@@ -196,6 +197,10 @@ static const char *usage_options =
     "      --json          the transcript as JSON (piquito/1): sentences, words,\n"
     "                      captions, and chunks with their tokens\n"
     "      --srt, --vtt    subtitles\n"
+    "      --context TEXT  Qwen: words to expect in the audio\n"
+    "      --align FILE    Qwen: the forced aligner's .pkf, for word times (default:\n"
+    "                      qwen3-fa-0.6b.pkf beside the model, or in models/)\n"
+    "      --no-align      Qwen: the text alone, no word times\n"
     "      --stream        transcribe FILE as it arrives, a line per pause\n"
     "      --pause MS      with --stream, the pause that ends a line (1000)\n"
     "      --cosine        with embed, each later file's cosine with the first's\n"
@@ -226,7 +231,9 @@ typedef struct {
     int nin, threads, json, subs, verbose, stream, fast, no_retry, no_context, no_hold, all;   /* subs: SUBS_SRT or SUBS_VTT */
     int speakers, dev;               /* dev: 0, piquito-c's choice, or DEV_CPU, DEV_GPU, DEV_NPU */
     int cosine;
-    const char *language;            /* --language's code, for a Cohere model */
+    const char *language;            /* --language's code, for a model that is told one */
+    const char *context, *align;     /* --context's words to expect; --align's forced aligner */
+    int no_align;                    /* --no-align */
     int clean;                       /* --clean */
     double max_chunk, pause_ms, at, seconds;
 } opts;
@@ -357,6 +364,9 @@ static void parse(int argc, char **argv, opts *o) {
         else if (!strcmp(a, "-t") || !strcmp(a, "--threads")) { o->threads = (int)num(a, v, 1, 256); i++; }
         else if (!strcmp(a, "--max-chunk")) { o->max_chunk = num(a, v, 1, 3600); i++; }
         else if (!strcmp(a, "--pause")) { o->pause_ms = num(a, v, 32, 10000); i++; }
+        else if (!strcmp(a, "--context")) { if (!v) die("%s wants text", a); o->context = v; i++; }
+        else if (!strcmp(a, "--align")) { if (!v) die("%s wants a file", a); o->align = v; i++; }
+        else if (!strcmp(a, "--no-align")) o->no_align = 1;
         else if (!strcmp(a, "--json")) o->json = 1;
         else if (!strcmp(a, "--srt")) o->subs = SUBS_SRT;
         else if (!strcmp(a, "--vtt")) o->subs = SUBS_VTT;
@@ -766,6 +776,31 @@ static void gpu_held(const opts *o, int on, const pk_gpu_info *gi) {
     fprintf(stderr, "piquito-c: --gpu: %s: the CPU ran the rest\n", gi->reason[0] ? gi->reason : "the GPU stopped");
 }
 
+/* Qwen's forced aligner where --align names none: QW_ALIGNER beside the
+ * model's file, else in ./models, else models/ beside piquito-c. Its words'
+ * times are what a transcript's words, captions and speakers are built
+ * from, as Parakeet's tokens' are, so a Qwen run takes it unasked
+ * (pk_asr_use_aligner, in asr_new); --no-align is the text alone. */
+#define QW_ALIGNER "qwen3-fa-0.6b.pkf"
+static const char *find_aligner(const char *argv0, char *out, size_t cap) {
+    const char *slash = last_slash(model_path);
+    snprintf(out, cap, "%.*s%s", slash ? (int)(slash - model_path + 1) : 0, model_path, QW_ALIGNER);
+    for (int d = 0; d < 2 && file_size(out) < 0; d++) {
+        char dir[4096];
+        models_dir(d, argv0, dir, sizeof dir);
+        snprintf(out, cap, "%s%s", dir, QW_ALIGNER);
+    }
+    if (file_size(out) < 0)
+        die("%s's words are timed by Qwen's forced aligner, and there is no %s beside it or in models/: "
+            "--align FILE names one (docs/QWEN.md makes it), --no-align gives the text alone",
+            model_path, QW_ALIGNER);
+    return out;
+}
+
+/* The aligner's model for a recognizer whose words' times are one's
+ * (pk_model_caps: word_times 2), loaded once by main, or NULL */
+static pk_model *g_aligner;
+
 static void asr_device(pk_asr *a, const opts *o, const pk_model *m, int encodes) {
     pk_asr_set_fast_mode(a, o->fast);
     char err[512], here[4608];
@@ -831,6 +866,9 @@ static pk_asr *asr_new(const opts *o, const pk_model *m, int encodes) {
     pk_asr *a = pk_asr_new(m, o->threads);
     if (!a)
         die("out of memory");
+    char why[256];
+    if (g_aligner && pk_asr_use_aligner(a, g_aligner, why, sizeof why))
+        die("%s", why);
     opening.asr = a;
     asr_device(a, o, m, encodes);
     opening.asr = NULL;
@@ -1091,7 +1129,8 @@ static double max_chunk_of(const opts *o, const pk_model *m) {
 
 /* --language and --clean, as the library is asked them */
 static pk_ask ask_of(const opts *o) {
-    return (pk_ask){ language_unasked ? NULL : o->language, NULL, o->clean ? PK_STYLE_CLEAN : PK_STYLE_DEFAULT };
+    return (pk_ask){ language_unasked ? NULL : o->language, o->context,
+                     o->clean ? PK_STYLE_CLEAN : PK_STYLE_DEFAULT };
 }
 
 /* What pk_asr_transcribe is asked for m: the model's own, less what the
@@ -2126,10 +2165,10 @@ static void json_doc(const opts *o, chunk_out *p, const pk_asr *a, const char *p
     else
         sb_printf(&b, "null");
     /* what every time is a multiple of, and whose they are: the
-     * recognizer's own, until one takes an aligner's */
+     * recognizer's own, or an aligner's (g_aligner) */
     sb_printf(&b, ",\n  \"times\": {\"step\": ");
     sb_time(&b, mc.time_step_s);
-    sb_printf(&b, ", \"from\": %s}", mc.word_times ? "\"recognizer\"" : "null");
+    sb_printf(&b, ", \"from\": %s}", mc.word_times == 1 ? "\"recognizer\"" : mc.word_times == 2 && g_aligner ? "\"aligner\"" : "null");
     if (p->dm)                       /* a diarizer ran: its speakers, none where no one said a word */
         json_speakers(&b, p->heard, p->others);
     /* a list of nothing is [] */
@@ -2354,6 +2393,16 @@ static int transcribe(const opts *o, pk_model *m, const pk_model *dm) {
         fprintf(stderr, "piquito-c: %.1f s of audio: transcribed in %.2f s with its VAD (%.1fx "
                 "real time)%s, %s, %d threads%s%s\n", audio_s, asr_s, asr_s > 0 ? audio_s / asr_s : 0.0, who,
                 pk_backend(), pk_asr_threads(a), (o->fast && !on_gpu && !npu_name) ? ", fast mode" : "", on);
+        if (on_gpu && !strcmp(gi.api, "vulkan")) {
+            char note[256];
+            if (pk_gpu_note(note, sizeof note))
+                fprintf(stderr, "piquito-c: note: %s\n", note);
+        }
+        double qm, qe, qp, qg, qa;
+        size_t qt;
+        if (pk_asr_qwen_times(a, &qm, &qe, &qp, &qg, &qt, &qa))
+            fprintf(stderr, "piquito-c: stages: mel %.3f, encoder %.3f, prefill %.3f, tokens %.3f s (%zu, %.2f ms a token), align %.3f\n",
+                    qm, qe, qp, qg, qt, qt ? 1e3 * qg / (double)qt : 0.0, qa);
     }
     pk_gpu_info agi;
     gpu_held(o, pk_asr_gpu(a, &agi), &agi);
@@ -2623,13 +2672,30 @@ static int bench(const opts *o, pk_model *m) {
     double best = 1e30;
     long ntok = 0;
     const pk_ask ask = ask_of(o);
+    double qm0, qe0, qp0, qg0, qa0, qm1, qe1, qp1, qg1, qa1;
+    double bqm = 0, bqe = 0, bqp = 0, bqg = 0, bqa = 0;
+    size_t qt0 = 0, qt1 = 0, bqt = 0;
+    int is_qwen = 0;
     for (int rep = 0; rep < 5; rep++) {
+        is_qwen = pk_asr_qwen_times(a, &qm0, &qe0, &qp0, &qg0, &qt0, &qa0);
         double t0 = pk_os_now();
         ntok = 0;
         if (pk_asr_run_chunks(a, &x, c, nc, &ask, count_tokens, &ntok))
             run_failed(m);
         double dt = pk_os_now() - t0;
-        best = dt < best ? dt : best;
+        if (is_qwen)
+            pk_asr_qwen_times(a, &qm1, &qe1, &qp1, &qg1, &qt1, &qa1);
+        if (dt < best) {
+            best = dt;
+            if (is_qwen) {
+                bqm = qm1 - qm0;
+                bqe = qe1 - qe0;
+                bqp = qp1 - qp0;
+                bqg = qg1 - qg0;
+                bqt = qt1 - qt0;
+                bqa = qa1 - qa0;
+            }
+        }
     }
     double audio = (double)n / rate;
 #ifdef PK_PROFILE
@@ -2649,12 +2715,20 @@ static int bench(const opts *o, pk_model *m) {
     else if (pk_asr_gpu(a, &gi)) {
         on_gpu = 1;
         printf("gpu       %s (%s, %s; %s)\n", gi.device, gi.driver, gi.tier, gi.reason);
+        if (!strcmp(gi.api, "vulkan")) {
+            char note[256];
+            if (pk_gpu_note(note, sizeof note))
+                printf("note      %s\n", note);
+        }
     }
     if (o->fast && !on_gpu && !npu_name)
         printf("mode      fast: the encoder's activations in blocks of 64\n");
     printf("compiler  %s\n", pk_compiler());
     printf("audio     %.1f s in %zu chunk%s, %ld tokens\n", audio, nc, nc == 1 ? "" : "s", ntok);
     printf("best of 5 %.3f s  %.1fx real time  (VAD %.3f s more)\n", best, audio / best, vad_s);
+    if (is_qwen)
+        printf("stages    mel %.3f, encoder %.3f, prefill %.3f, tokens %.3f s (%zu, %.2f ms a token), align %.3f\n",
+               bqm, bqe, bqp, bqg, bqt, bqt ? 1e3 * bqg / (double)bqt : 0.0, bqa);
     if (rs_s > 0)
         printf("resample  %u Hz to %d, best of 5 %.1f ms\n", (unsigned)from, rate, rs_s * 1e3);
     free(c);
@@ -2696,8 +2770,14 @@ static int bench_diar(const opts *o, const pk_model *dm) {
     printf("model     %s\n", pk_model_name(dm));
     printf("backend   %s, %d threads\n", pk_backend(), pk_diar_threads(dz));
     pk_gpu_info gi;
-    if (pk_diar_gpu(dz, &gi))
+    if (pk_diar_gpu(dz, &gi)) {
         printf("gpu       %s (%s, %s; %s)\n", gi.device, gi.driver, gi.tier, gi.reason);
+        if (!strcmp(gi.api, "vulkan")) {
+            char note[256];
+            if (pk_gpu_note(note, sizeof note))
+                printf("note      %s\n", note);
+        }
+    }
     printf("compiler  %s\n", pk_compiler());
     printf("audio     %.1f s, %zu rows of %d speakers\n", audio, rb.n, pk_model_speakers(dm));
     printf("best of 5 %.3f s  %.1fx real time\n", best, audio / best);
@@ -2961,11 +3041,13 @@ static int models(const opts *o, const char *argv0) {
         const ed_model *m = &ed_catalog[i];
         if (o->all) {
             printf("\n%s, %s%s", m->name, m->about, m->task == ED_DIARIZE ? "; a diarizer"
-                   : m->task == ED_EMBED ? "; a speaker embedder" : "");
+                   : m->task == ED_EMBED ? "; a speaker embedder" : m->task == ED_ALIGN ? "; a forced aligner" : "");
             caveats(m->status == ED_PREVIEW, m->needs, "-m names it");
             printf("\n  by %s", m->by);
             if (m->released)
                 printf(", released %s", m->released);
+            if (m->word_times_from)
+                printf("; its word times from %s", m->word_times_from);
             printf("\n");
             /* what it was measured at, a language a line */
             for (int k = 0; k < m->n_measured; k++) {
@@ -3133,6 +3215,17 @@ static int info(pk_model *m) {
     pk_model_describe(m, &mi);
     pk_model_caps_get(m, &mc);
     printf("model     %s, %.1f MB\n", pk_model_name(m), mi.file_bytes / 1e6);
+    pk_model_caps caps;
+    pk_model_caps_get(m, &caps);
+    if (!strcmp(caps.family, "qwen3-asr")) {
+        const char *k, *v;
+        printf("engine    Qwen3-ASR%s; %u mel bands at %u Hz\n", caps.task == PK_TASK_ALIGN ? " forced aligner" : "",
+               mi.n_mels, mi.sample_rate);
+        printf("backend   %s, %d threads by default\n", pk_backend(), pk_os_cores());
+        for (int i = 0; pk_model_meta_at(m, i, &k, &v) == 0; i++)
+            printf("  %-16s %s\n", k, v);
+        return 0;
+    }
     if (emb) {
         /* the embedder: the CPU's path alone, on its default threads (pk_embed_new) */
         printf("embedder  a speaker embedding of %d from %u mel bands at %u Hz\n", emb, mi.n_mels, mi.sample_rate);
@@ -3174,6 +3267,11 @@ static int info(pk_model *m) {
             printf("gpu       %s — not used (%s)\n", gi.device, gi.reason);
         else
             printf("gpu       none (%s)\n", gi.reason);
+        if (!strcmp(gi.api, "vulkan")) {
+            char note[256];
+            if (pk_gpu_note(note, sizeof note))
+                printf("note      %s\n", note);
+        }
     }
     printf("compiler  %s\n", pk_compiler());
     const char *k, *v;
@@ -3346,8 +3444,12 @@ static int cohere(const opts *o, pk_model *m) {
         printf("backend   %s, %d threads\n", pk_backend(), pk_cohere_threads(c));
         if (enc_name)
             printf("encoder   %s (%s)\n", enc_kind, enc_name);
-        else if (on_gpu)
+        else if (on_gpu) {
             printf("encoder   %s (%s, %s)\n", gi.device, gi.api, gi.tier);
+            char note[256];
+            if (pk_gpu_note(note, sizeof note))
+                printf("note      %s\n", note);
+        }
         printf("audio     %.2f s, %zu chunks of %.2f s in all, %zu tokens\n", audio, out.chunks, out.audio,
                out.tokens);
         printf("time      %.3f s, best of 3: %.1fx real time\n", best, audio / best);
@@ -3450,14 +3552,34 @@ int main(int argc, char **argv) {
             /* what the model cannot do is said, not passed over */
             pk_model_caps caps;
             pk_model_caps_get(m, &caps);
+            if (caps.task == PK_TASK_ALIGN)
+                bad("%s is a forced aligner's model, which times a recognizer's words: --align takes it", model_path);
             const pk_ask ask = ask_of(&o);
             char why[256];
             if (pk_asr_check(m, &ask, why, sizeof why))
                 bad("%s", why);
-            if (o.subs && !caps.word_times)
-                bad("%s has no times for its words: --srt and --vtt need them", pk_model_name(m));
+            /* a recognizer whose words' times are an aligner's takes one
+             * unasked, the transcript's words, captions and speakers being
+             * built from them */
+            static char found[4608];
+            if ((o.align || o.no_align) && caps.word_times != 2)
+                bad("%s is for a recognizer whose words an aligner times; %s is not one",
+                    o.align ? "--align" : "--no-align", pk_model_name(m));
+            if (o.align && o.no_align)
+                bad("--align and --no-align: one of them");
+            if (caps.word_times == 2 && !o.no_align) {
+                char err[512];
+                const char *path = o.align ? o.align : find_aligner(argv[0], found, sizeof found);
+                if (!(g_aligner = pk_model_load(path, err, sizeof err)))
+                    die("%s", err);
+            }
+            if ((o.subs || dm) && (!caps.word_times || (caps.word_times == 2 && !g_aligner)))
+                bad("%s has no times for its words%s: --srt, --vtt and --speakers need them", pk_model_name(m),
+                    caps.word_times ? " with --no-align" : "");
             if (o.stream && !caps.streams)
                 bad("%s does not hear a recording as it arrives: --stream is not for it", pk_model_name(m));
+            if (caps.word_times == 2 && (o.dev == DEV_NPU || o.npu))
+                bad("%s has no NPU encoder: with --cpu, --gpu or no device named", pk_model_name(m));
             if (caps.max_chunk_s > 0 && o.max_chunk > caps.max_chunk_s)
                 bad("--max-chunk %g: %s hears %g s at most", o.max_chunk, pk_model_name(m), caps.max_chunk_s);
             rc = !strcmp(o.cmd, "bench") ? bench(&o, m)

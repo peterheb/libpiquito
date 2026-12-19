@@ -19,6 +19,7 @@
  */
 #include "asr.h"
 #include "cohere.h"
+#include "qwen.h"
 #include "model.h"
 #include "pkf.h"
 
@@ -74,6 +75,8 @@ static void put_text(writer *w, const char *s, size_t n) {
 size_t pk_ftext(const pk_model *m, const pk_ftok *t, size_t n, char *out, size_t cap) {
     if (m->co)                              /* byte pieces, and no NeMo in it */
         return co_text(m, t, sizeof *t, n, out, cap);
+    if (m->qwen)                            /* raw bytes, a character across pieces */
+        return qw_tok_text(m, t, n, out, cap);
     writer w = { out, cap, 0, 0, m };
     int consumed = 0;
     for (size_t i = 0; i < n; i++) {
@@ -125,6 +128,8 @@ const char *pk_piece(const pk_model *m, int32_t id, size_t *len) {
 size_t pk_fwords(const pk_model *m, const pk_ftok *t, size_t n, pk_fword *out) {
     if (m->co)
         return co_tok_words(m, t, n, out);
+    if (m->qwen)
+        return qw_tok_words(m, t, n, out);
     size_t k = 0;
     for (size_t i = 0; i < n; i++) {
         size_t len;

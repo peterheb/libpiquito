@@ -223,6 +223,11 @@ static int load_modules(pk_cu_ctx *c) {
         K(dec_gemm_q8_mma), K(dec_gemm_q8_qkv_mma), K(dec_gemm_q8_pair_mma),
         K(dec_self_kv_store), K(dec_self_attn), K(dec_cross_kv_pack), K(dec_cross_attn_q8),
         K(dec_argmax),
+        K(qw_embed_prompt), K(qw_prefill_kv_store), K(qw_dec_self_kv_store),
+        K(qw_prefill_attn_tf32_dk128),
+        K(qw_dec_self_attn_g2), K(qw_dec_self_attn_reduce), K(qw_gather_rows), K(qw_argmax_strided),
+        K(qw_conv0_gelu_q8), K(qw_im2col_copy_q8), K(qw_im2col_q8), K(qw_enc_add_pos),
+        K(qw_enc_attn_tf32_dk64),
         K(ga_fe_conv), K(ga_rope_table), K(ga_qkv_rope), K(ga_attn), K(ga_conv), K(ga_post),
 #undef K
     };
@@ -910,8 +915,12 @@ static void run_probe_body_locked(void) {
     info->exact    = 0;
 
     /* a CPU that could not be measured wins no race: only a listed GPU, or
-     * one asked for, is taken without one */
+     * one asked for, is taken without one. Every sm_80+ CUDA GPU has Tensor
+     * Cores, so unlisted unified GPUs that clear PK_CU_ADOPT_RATIO_UNIFIED_ASR
+     * auto-adopt both diarizer and ASR. */
     double ratio = cpu_gmac > 0.0 ? best_gmac / cpu_gmac : 0.0;
+    if (best_unif && !best_uflag && ratio >= PK_CU_ADOPT_RATIO_UNIFIED_ASR)
+        best_uflag = PK_CU_U_DIAR | PK_CU_U_ASR;
     double floor = !best_unif ? PK_CU_ADOPT_RATIO_DISCRETE : PK_CU_ADOPT_RATIO_UNIFIED_DIAR;
     int adopt = (best_uflag != 0 && best_unif) || ratio >= floor || want_tier != 0;
 
@@ -1055,5 +1064,6 @@ void pk_cu_model_release(const pk_model *m) {
     pk_cu_parakeet_release(m);
     pk_cu_diar_release(m);
     pk_cu_cohere_release(m);
+    pk_cu_qwen_release(m);
     pk_cu_gigaam_release(m);
 }

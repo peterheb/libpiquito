@@ -88,6 +88,36 @@ def _grid(a):
     return np.round(np.asarray(a, np.float64) * 64) / 64
 
 
+def vad_tensors(rng):
+    """Silero VAD's 16 kHz shapes, random weights, its exact window and
+    twiddles: [(name, float64 array)], for this file and tiny Qwen's
+    (qwen_tiny), whose CLI runs cut a recording at its segments too."""
+    out = []
+
+    def f32(name, arr):
+        out.append((name, np.asarray(arr, np.float64)))
+
+    n = 256
+    f32("vad.stft.window", 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(n) / n))
+    j = np.arange(n // 2)
+    f32("vad.fft.cos", np.cos(2 * np.pi * j / n))
+    f32("vad.fft.sin", np.sin(2 * np.pi * j / n))
+    for i, (cin, cout) in enumerate([(129, 128), (128, 64), (64, 64), (64, 128)]):
+        f32(
+            "vad.conv%d.w" % (i + 1),
+            _grid(rng.standard_normal((3 * cin, cout)) / np.sqrt(3 * cin)),
+        )
+        f32("vad.conv%d.b" % (i + 1), _grid(0.1 * rng.standard_normal(cout)))
+    f32("vad.lstm.wx", _grid(rng.standard_normal((128, 512)) / np.sqrt(128)))
+    f32("vad.lstm.wh", _grid(rng.standard_normal((128, 512)) / np.sqrt(128)))
+    f32("vad.lstm.b", _grid(0.1 * rng.standard_normal(512)))
+    f32("vad.head.w", _grid(rng.standard_normal(128) / np.sqrt(128)))
+    # a head that leans to speech, so that a long recording has segments for
+    # the CLI to cut into chunks
+    f32("vad.head.b", np.array([2.0]))
+    return out
+
+
 def tensors(rng):
     """[(name, type, dims, array)] in file order."""
     a = dict(ARCH)
@@ -181,25 +211,8 @@ def tensors(rng):
         np.concatenate([_grid(0.1 * rng.standard_normal(rows)), np.zeros(pad)]),
     )
 
-    # Silero VAD's 16 kHz shapes, random weights, its exact window and twiddles
-    n = 256
-    f32("vad.stft.window", 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(n) / n))
-    j = np.arange(n // 2)
-    f32("vad.fft.cos", np.cos(2 * np.pi * j / n))
-    f32("vad.fft.sin", np.sin(2 * np.pi * j / n))
-    for i, (cin, cout) in enumerate([(129, 128), (128, 64), (64, 64), (64, 128)]):
-        f32(
-            "vad.conv%d.w" % (i + 1),
-            _grid(rng.standard_normal((3 * cin, cout)) / np.sqrt(3 * cin)),
-        )
-        f32("vad.conv%d.b" % (i + 1), _grid(0.1 * rng.standard_normal(cout)))
-    f32("vad.lstm.wx", _grid(rng.standard_normal((128, 512)) / np.sqrt(128)))
-    f32("vad.lstm.wh", _grid(rng.standard_normal((128, 512)) / np.sqrt(128)))
-    f32("vad.lstm.b", _grid(0.1 * rng.standard_normal(512)))
-    f32("vad.head.w", _grid(rng.standard_normal(128) / np.sqrt(128)))
-    # a head that leans to speech, so that a long recording has segments for
-    # the CLI to cut into chunks
-    f32("vad.head.b", np.array([2.0]))
+    for name, arr in vad_tensors(rng):
+        f32(name, arr)
     return out
 
 
@@ -715,7 +728,7 @@ def write_cohere(path):
         {"max_length": 32},
         pc,
         atok,
-        ("8:align",),
+        (),
     )
     ts = L.out + [
         t for t in tensors(np.random.default_rng(SEED)) if t[0].startswith("vad.")

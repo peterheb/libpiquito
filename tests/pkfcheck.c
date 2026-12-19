@@ -590,7 +590,10 @@ static void descriptor_cases(void) {
     CORRUPT("bytes after a tensor name", dsc(c, 7)->name[PK_NAME - 1] = 'x');
     CORRUPT("a tensor twice", memcpy(dsc(c, 8)->name, dsc(c, 7)->name, PK_NAME));
     CORRUPT("type 2", dsc(c, 7)->type = 2);        /* a Cohere file's tables', which tensor 7 is not */
-    CORRUPT("type 3", dsc(c, 7)->type = 3);
+    CORRUPT("type 3", dsc(c, 7)->type = 3);        /* bf16, the CTC head's, with float32's bytes */
+    /* and with bf16's: a type outside a Cohere file, in one not the CTC head's */
+    CORRUPT("bf16 for a float32 tensor", (dsc(c, 7)->type = PK_BF16, dsc(c, 7)->bytes /= 2));
+    CORRUPT("type 4", dsc(c, 7)->type = 4);
     CORRUPT("type huge", dsc(c, 7)->type = 0xFFFFFFFFu);
     CORRUPT("ndim 0", dsc(c, 7)->ndim = 0);
     CORRUPT("ndim 3", dsc(c, 7)->ndim = 3);
@@ -2488,6 +2491,91 @@ static void cohere_meaning_cases(void) {
         expect(what, c, n, 0);
         free(c);
     }
+    /* the CTC head is bfloat16 (core/pkf.h, PK_BF16): one that is not
+     * finite, one with a second plane, and bfloat16 where float32 panels
+     * or int8 are wanted are refused; the same head as float32 panels, as
+     * files had it before, loads and hears the same to the bit */
+    const int ctc = find_tensor(&g_m, "align.ctc");
+    g_cases++;
+    if (g_m.t[ctc].type != PK_BF16)
+        FAIL("the tiny Cohere model's CTC head is not bf16");
+    else {
+        static const uint16_t nonfinite[] = { 0x7FC0, 0x7F80, 0xFF80 };   /* NaN, +inf, -inf */
+        for (size_t i = 0; i < 3; i++) {
+            size_t n;
+            unsigned char *c = fresh(&n);
+            memcpy(c + dsc(c, ctc)->offset + 2 * (37 + 1000 * i), &nonfinite[i], 2);
+            char what[64];
+            snprintf(what, sizeof what, "bf16 %04x in align.ctc", (unsigned)nonfinite[i]);
+            expect(what, c, n, 0);
+            free(c);
+        }
+        e = g_m;
+        tensor lo = g_m.t[ctc];
+        strcpy(lo.name, "align.ctc.lo");
+        lo.type = PK_Q8;
+        lo.bytes = (size_t)lo.d0 * lo.d1;
+        unsigned char *zero = calloc(2 * lo.bytes, 1);
+        lo.data = zero;
+        e.t[e.nt++] = lo;
+        expect_model("a bf16 CTC head with a second plane", &e, 0);
+        e = g_m;
+        const int enc = find_tensor(&e, "align.enc");
+        e.t[enc].type = PK_BF16;
+        e.t[enc].bytes /= 2;
+        expect_model("align.enc in bf16", &e, 0);
+        e = g_m;
+        const int gate = find_tensor(&e, "l0.ff1.gate");
+        e.t[gate].type = PK_BF16;
+        e.t[gate].data = zero;
+        e.t[gate].bytes = 2 * (size_t)e.t[gate].d0 * e.t[gate].d1;
+        if (e.t[gate].bytes <= 2 * lo.bytes)
+            expect_model("an int8 matrix in bf16", &e, 0);
+        free(zero);
+
+        e = g_m;
+        const size_t ne = (size_t)g_m.t[ctc].d0 * g_m.t[ctc].d1;
+        float *w = malloc(ne * sizeof *w);
+        for (size_t k = 0; k < ne; k++) {
+            uint16_t b;
+            memcpy(&b, g_m.t[ctc].data + 2 * k, 2);
+            const uint32_t u = (uint32_t)b << 16;
+            memcpy(w + k, &u, 4);
+        }
+        e.t[ctc].type = PK_F32;
+        e.t[ctc].data = (const unsigned char *)w;
+        e.t[ctc].bytes = ne * sizeof *w;
+        size_t n32, n16;
+        unsigned char *f32 = build(&e, &n32), *f16 = build(&g_m, &n16);
+        char err[256] = "";
+        pk_model *m32 = pk_model_from_bytes(f32, n32, err, sizeof err);
+        pk_model *m16 = m32 ? pk_model_from_bytes(f16, n16, err, sizeof err) : NULL;
+        g_cases++;
+        if (!m16)
+            FAIL("the CTC head as float32 panels or as bf16: %s", err);
+        else {
+            pk_asr *a32 = pk_asr_new(m32, 3), *a16 = pk_asr_new(m16, 2);
+            float *y = audio(4 * 16000);
+            pk_heard h32, h16;
+            int same = a32 && a16 && pk_asr_run(a32, y, 4 * 16000, NULL, &h32) >= 0
+                       && pk_asr_run(a16, y, 4 * 16000, NULL, &h16) >= 0 && h32.n_toks == h16.n_toks
+                       && h32.n_toks > 0;
+            for (long i = 0; same && i < h32.n_toks; i++)
+                same = h32.toks[i].id == h16.toks[i].id && h32.toks[i].start == h16.toks[i].start
+                       && h32.toks[i].end == h16.toks[i].end;
+            if (!same)
+                FAIL("the CTC head as float32 panels hears other than as bf16");
+            free(y);
+            pk_asr_free(a32);
+            pk_asr_free(a16);
+        }
+        pk_model_free(m32);
+        pk_model_free(m16);
+        free(f32);
+        free(f16);
+        free(w);
+    }
+
     CORRUPT("a rotation that is not theta's", poke(c, find_tensor(&g_m, "enc.rope"), 1, 0.5f));
     CORRUPT("a decoder's rotation that is not theta's", poke(c, find_tensor(&g_m, "dec.rope"), 3, 0.25f));
 
@@ -2653,9 +2741,12 @@ static void cohere_engine_cases(const pk_model *m, int deep) {
             pk_cohere_align(c, &o, ids, (size_t)n, &want, NULL);
         g_cases++;
         int differ = !a || pk_asr_run(a, y, 4 * 16000, NULL, &got) != n;
+        /* a frame's samples the model's own: a flipped hop_length that
+         * still loads makes them other than 160 */
+        const int32_t step = pk_model_step(m);
         for (long i = 0; !differ && want && i < n; i++)
-            differ = got.toks[i].id != want[i].id || got.toks[i].start != 160 * want[i].frame
-                     || got.toks[i].end != 160 * (want[i].frame + want[i].dur);
+            differ = got.toks[i].id != want[i].id || got.toks[i].start != step * want[i].frame
+                     || got.toks[i].end != step * (want[i].frame + want[i].dur);
         if (differ)
             FAIL("pk_asr_run and the engine differ");
         if (!differ)

@@ -174,9 +174,9 @@ else {
     "test.wav: Cohere nano's document is ref's, every word and time"
     cmd /c "tests\cocheck.exe $nano --words < tests\data\cocheck.in > tests\c.out"
     if ($LASTEXITCODE -or -not (same tests\c.out tests\data\cocheck.words)) {
-        "cocheck: FAIL - nano's Chinese and Japanese words differ from tests\data\cocheck.words"; exit 1
+        "cocheck: FAIL - nano's words differ from tests\data\cocheck.words"; exit 1
     }
-    "cocheck: Chinese and Japanese tokens make whole words, their marks with them"
+    "cocheck: Chinese and Japanese tokens make whole words, their marks with them, and a lone mark none"
     Remove-Item tests\c.out
 }
 

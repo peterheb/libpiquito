@@ -388,6 +388,13 @@ static void k_rmsnorm(float *out, size_t os, const float *x, size_t xs, uint32_t
     }
 }
 
+static void k_bf16_f32(float *out, const uint16_t *w, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        const uint32_t u = (uint32_t)w[i] << 16;
+        memcpy(out + i, &u, sizeof u);
+    }
+}
+
 static const char *const needs[] = { NULL };
 
 const pk_kernels pk_kernels_ref = {
@@ -414,4 +421,5 @@ const pk_kernels pk_kernels_ref = {
     .gelu_tanh = k_gelu_tanh,
     .tanh = k_tanh,
     .rmsnorm = k_rmsnorm,
+    .bf16_f32 = k_bf16_f32,
 };

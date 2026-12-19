@@ -1,0 +1,85 @@
+#version 450
+
+/* Token embedding lookup (PK_Q8 or FP32) + RoPE cos/sin table for decode & prefill:
+ *   mode == 0 (decode step):
+ *     tok = Meta[16 + t], p = Meta[32 + t]
+ *   mode == 1 (prompt prefill / align with optional audio splice):
+ *     if AIdx[t] != 0xFFFFFFFFu -> copy Audio[AIdx[t], 0..H-1]
+ *     else -> lookup tok = Meta[t]
+ *     p = pos0 + t
+ *
+ * Dispatch: (N, 1, 1), Block: (256, 1, 1).
+ */
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer BufW     { uint  W[];     };
+layout(set = 0, binding = 1) readonly  buffer BufF     { float F[];     };
+layout(set = 0, binding = 2) readonly  buffer BufMeta  { uint  Meta[];  };
+layout(set = 0, binding = 3) readonly  buffer BufAIdx  { uint  AIdx[];  };
+layout(set = 0, binding = 4) readonly  buffer BufAudio { float Audio[]; };
+layout(set = 0, binding = 5)           buffer BufOutH  { float OutH[];  };
+layout(set = 0, binding = 6)           buffer BufCos   { float OutCos[];};
+layout(set = 0, binding = 7)           buffer BufSin   { float OutSin[];};
+
+layout(push_constant) uniform PC {
+    uint N;
+    uint H;
+    uint HD;
+    uint pos0;
+    uint emb_w_off;
+    uint emb_ws_off;
+    uint rope_off;
+    uint flags; /* bit0 = is_f32, bit1 = mode_prompt */
+};
+
+void main() {
+    uint t   = gl_WorkGroupID.x;
+    uint tid = gl_LocalInvocationID.x;
+    if (t >= N) return;
+
+    bool is_f32    = (flags & 1u) != 0u;
+    bool is_prompt = (flags & 2u) != 0u;
+    uint h2        = HD >> 1u;
+    uint p         = is_prompt ? (pos0 + t) : Meta[32u + t];
+    uint aidx      = is_prompt ? AIdx[t] : 0xFFFFFFFFu;
+
+    if (aidx != 0xFFFFFFFFu) {
+        uint dst = t * H;
+        uint src = aidx * H;
+        for (uint i = tid; i < H; i += 256u)
+            OutH[dst + i] = Audio[src + i];
+    } else {
+        uint tok = is_prompt ? Meta[t] : Meta[16u + t];
+        if (!is_f32) {
+            uint H4    = H >> 2u;
+            uint panel = tok >> 4u;
+            uint rloc  = tok & 15u;
+            float sc   = F[emb_ws_off + tok];
+            uint pbase = emb_w_off + panel * H4 * 16u + rloc;
+            uint ob0   = t * H;
+            for (uint g = tid; g < H4; g += 256u) {
+                uint pk = W[pbase + g * 16u];
+                int q0 = bitfieldExtract(int(pk),  0, 8);
+                int q1 = bitfieldExtract(int(pk),  8, 8);
+                int q2 = bitfieldExtract(int(pk), 16, 8);
+                int q3 = bitfieldExtract(int(pk), 24, 8);
+                uint ob = ob0 + g * 4u;
+                OutH[ob + 0u] = float(q0) * sc;
+                OutH[ob + 1u] = float(q1) * sc;
+                OutH[ob + 2u] = float(q2) * sc;
+                OutH[ob + 3u] = float(q3) * sc;
+            }
+        } else {
+            uint dst = t * H;
+            uint src = emb_ws_off + tok * H;
+            for (uint i = tid; i < H; i += 256u)
+                OutH[dst + i] = F[src + i];
+        }
+    }
+
+    if (tid < h2) {
+        float ang = float(p) * F[rope_off + tid];
+        OutSin[t * h2 + tid] = sin(ang);
+        OutCos[t * h2 + tid] = cos(ang);
+    }
+}

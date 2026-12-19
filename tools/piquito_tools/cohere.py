@@ -12,7 +12,8 @@ says (docs/COHERE.md):
     class float32 in pk_k_gemm_f32's panels, or with "2:class" two int8
     planes, the second the first's rounding error (about 14 bits a weight
     through the same kernel). Which of them a release holds is a
-    measurement, tools/cohere_quantcheck.py's;
+    measurement, tools/cohere_quantcheck.py's. The alignment's CTC head is
+    the checkpoint's own bfloat16, in the same panels (PK_BF16);
   - the folds are exact in float64 and rounded once: the convolution
     module's BatchNorm into its depthwise convolution, and the Conformer's
     0.5 on each feed-forward into its last matrix and bias;
@@ -73,9 +74,10 @@ class Layout:
         self.out = []
         # Every matrix int8 (docs/COHERE.md, "The quantization") but the
         # alignment's CTC head: in int8 it moves 109 of 2239 Japanese words
-        # by an 80 ms frame or more where float32 moves 20, for 34 MB
-        # ("Word times", 2026-12-07)
-        self.mode = {"align": "f"}
+        # by an 80 ms frame or more where float32 moves 20 ("Word times",
+        # 2026-12-07). It is kept as the checkpoint has it, bfloat16, whose
+        # float32 would be the same numbers and 23 MB of zeros in nano
+        self.mode = {"align": "h"}
         for c in f32:
             how = c[0] if c[:2] in ("2:", "8:") else "f"
             c = c[2:] if how != "f" else c
@@ -104,6 +106,13 @@ class Layout:
         mode = self.mode.get(cls, "8")
         if mode == "f":
             self.out.append((name, pkf.F32, m.shape, panels_f32(m)))
+            return
+        if mode == "h":
+            try:
+                h = pkf.f32_bf16(panels_f32(m))
+            except ValueError as e:
+                raise ValueError("%s: %s" % (name, e)) from None
+            self.out.append((name, pkf.BF16, m.shape, h))
             return
         self.q8(name, m)
         if mode == "2":
