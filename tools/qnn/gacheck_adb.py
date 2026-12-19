@@ -17,6 +17,8 @@ Set in the environment:
   GA_HOST_ROOT   the corpus's folder here, and
   GA_PHONE_ROOT  its copy's on the phone, swapped in the recordings' paths
   GA_LOCAL       this machine's gacheck (default: tests/gacheck)
+  GA_PHONE_ENV   assignments for the phone's gacheck, such as
+                 PIQUITO_QNN_SIGMOID=tanh for a graph built so
 
 The recordings' paths go to the phone and come back swapped, so the
 harness sees its own. A call's lines go over as a file, and its output
@@ -62,7 +64,7 @@ def remote(args):
     finally:
         os.unlink(tmp)
     cmd = (
-        f"cd {pdir} && . ./env.sh && ./gacheck {' '.join(out)} "
+        f"cd {pdir} && . ./env.sh && {os.environ.get('GA_PHONE_ENV', '')} ./gacheck {' '.join(out)} "
         f"< ga.in > ga.out 2> ga.err; echo $?"
     )
     rc = subprocess.run(

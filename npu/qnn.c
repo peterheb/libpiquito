@@ -1834,8 +1834,8 @@ static size_t head_size(const pk_qnn *e) {
 
 static void cache_key(const pk_qnn *e, const pk_model *m, char *key, size_t n) {
     const char *src = pk_model_meta(m, "source_sha256"), *conv = pk_model_meta(m, "converter");
-    /* GigaAM's graph with the HTP's own sigmoid (PIQUITO_QNN_SIGMOID,
-     * for measuring) is another graph */
+    /* GigaAM's graph with another sigmoid's form than the default's
+     * (PIQUITO_QNN_SIGMOID, ga_form) is another graph */
     const char *sig = e->is_gigaam ? ga_form_name(ga_form()) : "";
     if (src && conv) {
         snprintf(key, n, "%s %s %u %u%s", src, conv, e->T0, e->layers, sig);

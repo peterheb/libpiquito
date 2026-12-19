@@ -1174,15 +1174,20 @@ _Static_assert(sizeof(graph_head) == 616, "the graph file's header");
 
 /* the header of m's graph for T0 frames, compiled for chip: its key the
  * model's checkpoint and converter from its metadata, else digest, its
- * data's SHA-256 */
+ * data's SHA-256. GigaAM's (docs/MEMORY_SAFETY.md) has a magic of its own
+ * and its five inputs: the features, the masks at 10, 20 and 40 ms, and
+ * the language's vectors */
 static void graph_write(graph_head *h, const pk_model *m, const uint8_t digest[32], uint32_t T0,
                         const char *chip) {
     const uint32_t T1 = (T0 + 1) / 2, T2 = (T1 + 1) / 2, T3 = (T2 + 1) / 2;
     const uint32_t shape[6][4] = { { 1, T0, m->n_mels, 1 }, { 1, T1, 1, 1 }, { 1, T2, 1, 1 },
                                    { T3, 1 },               { 1, 1, T3 },    { T3, m->d_model } };
-    static const uint32_t rank[6] = { 4, 4, 4, 2, 3, 2 };
+    const uint32_t ga_shape[6][4] = { { 1, T0, m->n_mels, 1 }, { 1, T0, 1, 1 },
+                                      { 1, T1, 1, 1 },         { T2, 1 },
+                                      { 1, m->ga ? pk_gigaam_cond_len(m) : 0 }, { T2, m->d_model } };
+    static const uint32_t rank[6] = { 4, 4, 4, 2, 3, 2 }, ga_rank[6] = { 4, 4, 4, 2, 2, 2 };
     memset(h, 0, sizeof *h);
-    strcpy(h->magic, "pktito-qnn-graph 2");
+    strcpy(h->magic, m->ga ? "pktito-qnn-gigaam 1" : "pktito-qnn-graph 2");
     const char *src = pk_model_meta(m, "source_sha256"), *conv = pk_model_meta(m, "converter");
     if (src && conv) {
         snprintf(h->key, sizeof h->key, "%s %s %u %u", src, conv, T0, m->n_layers);
@@ -1198,8 +1203,8 @@ static void graph_write(graph_head *h, const pk_model *m, const uint8_t digest[3
     for (int k = 0; k < 6; k++) {
         snprintf(h->names[k], sizeof h->names[k], "t%d", k < 5 ? k : 5522);
         h->id[k] = k < 5 ? (uint32_t)k + 1 : 3398;
-        h->rank[k] = rank[k];
-        memcpy(h->dims[k], shape[k], sizeof shape[k]);
+        h->rank[k] = m->ga ? ga_rank[k] : rank[k];
+        memcpy(h->dims[k], m->ga ? ga_shape[k] : shape[k], sizeof shape[k]);
     }
     h->bytes = GRAPH_BIN;
 }
@@ -1260,8 +1265,18 @@ static void graph_cases(void) {
     for (size_t i = 0; i < sizeof h0.magic; i++)
         GRAPH("the magic a bit off", chip, h.magic[i] ^= 1);
     GRAPH("graph 1's magic", chip, h.magic[17] = '1');
+    /* a Parakeet graph for a GigaAM model, and GigaAM's for Parakeet's */
+    GRAPH("the other recognizer's magic", chip,
+          memset(h.magic, 0, sizeof h.magic);
+          strcpy(h.magic, m->ga ? "pktito-qnn-graph 2" : "pktito-qnn-gigaam 1"));
     for (size_t i = 0; i < sizeof h0.key; i++)
         GRAPH("the key a bit off", chip, h.key[i] ^= 1);
+    /* GigaAM's graph with another sigmoid's form (PIQUITO_QNN_SIGMOID,
+     * npu/qnn.c) is another graph, and its key says so */
+    if (m->ga) {
+        GRAPH("a GigaAM graph of another sigmoid's form", chip,
+              strncat(h.key, " native", sizeof h.key - strlen(h.key) - 1));
+    }
     graph_write(&h, m, g_m.digest, 3000, chip);
     expect_graph("a graph for 3000 frames, read for 3072", m, 0, chip, &h, sizeof h, size, 0);
     expect_graph("a graph for 3000 frames, read for 3000", m, 3000, chip, &h, sizeof h, size, 1);
