@@ -789,6 +789,12 @@ Checks on the M4 Pro (`make ANE=1`, `gigaam-f3072.mlmodelc`):
   keeps an encoder tensor or drops one of the 48 (each refused), and the slim
   file's language input being as long as the whole file's.
 
+On the Galaxy S24 Ultra (`make QNN=1`, the `sm8650` graph), the slim file
+opens the graph compiled from the whole file, keyed by the checkpoint and
+conversion both name, and gives the whole file's lines byte for byte on the
+same 1,397 recordings; it refuses the other three as here. `examples/check.sh`
+with the graph as `ENCODER` passes with either file.
+
 ### Why GigaAM does NOT need continuous-batching decoding (and how accelerators fit)
 
 The stage table makes the architectural contrast with Cohere Transcribe 2 and
@@ -819,7 +825,7 @@ rather than Cohere's continuous-batching decoder:
    `gpu/vk_gigaam.c`) asynchronously overlapped with parallel CPU RNN-T decoding
    of the previous batch — reaching `716.5x RT` on GB10 CUDA and `184.9x RT` on
    Arc Pro B50 Vulkan with zero decoder bottleneck and no KV-cache memory growth.
-3. **NPU (Apple's Neural Engine working now; Qualcomm QNN not yet)**:
+3. **NPU (Apple's Neural Engine and Qualcomm's Hexagon, working now)**:
    `tools/ane/gigaam_encoder.py` writes the encoder as a Core ML program of
    three functions, one a stack, at one length (3072 feature frames, 30.72 s;
    a shorter chunk padded and masked), with the `.pkf`'s int8 weights and fp16
@@ -836,6 +842,27 @@ rather than Cohere's continuous-batching decoder:
    the CPU's `131.4x`, `155.7x` against `132.4x` on `test.wav`; alone, a
    recording under about 25 s is encoded sooner by the M4 Pro's CPU than by a
    30.72 s call. `tools/ane/CLIMB.md` (2026-12-19) has the measurements.
+   On a Snapdragon, `npu/qnn.c` builds the same program as a QNN graph
+   (`make QNN=1`, `piquito-c --encoder gigaam-multilingual-v2-sm8650.qnn`):
+   one length, the language an input, int8 weights and fp16 activations,
+   and every sigmoid as `(1 + tanh(x / 2)) / 2`, since the HTP's own sigmoid
+   is biased as Core ML's is. On the Galaxy S24 Ultra a 30.72 s chunk takes
+   217 ms. Over the 1,400 recordings it changes 49 transcripts against the
+   CPU's (WER `4.83%`, the CPU's own; `dlogp -0.00051`), is as far from
+   float32 as the CPU's int8 (70 changed against 68, `dlogp -0.00117`
+   against `-0.00165`), and gives the same tokens run to run. AliceBench
+   runs at `100.9x RT` on a cool phone and `90x` on a warm one, against the
+   phone's CPU's `13.8x`, 108 words in 26,985 from the CPU's. Two calls in
+   flight (`ga_qnn_chunks`, each chunk's search beside the next chunk's
+   call) take a quarter off a run: one at a time took 157-160 s. The slim
+   file opens the same graph and gives the whole file's bytes. Graphs are
+   compiled for the five chips the other models' `qnn-*` editions cover
+   (`sm8650`, `sm8750`, `sm8850`, `x1e80100`, `sc8480xp`), and four have run
+   on their chips: AliceBench at `131.6x` on the S25 Ultra (its CPU
+   `17.4x`), `169.4x` on the X2 Elite (`34.9x`) and `77.0x` on the X Elite
+   (`41.2x`), each about as far from the CPU's words as the S24 (105 to 115
+   words in 26,985). `tools/qnn/CLIMB.md` (2026-12-19) has the
+   measurements.
 4. **Native dual-mode stateful streaming**: Unlike Parakeet and Cohere, GigaAM's
    exact same weights support causal streaming with **160 / 320 / 640 ms**
    future context (cached attention K/V + causal Conv2d / ConvNeXt / depthwise
@@ -856,11 +883,16 @@ rather than Cohere's continuous-batching decoder:
    `piquito-c --encoder gigaam-f3072.mlmodelc`, built by
    `tools/ane/gigaam_encoder.py`, measured by `tools/ane/gigaam_anecheck.py`;
    item 3 above). It also runs in the iOS app on an iPhone 16e, at 146x on a
-   10.7-minute chapter against the CPU's 38x ("On an iPhone 16e"). Still
-   left: Qualcomm QNN (`npu/qnn.c`), and `coreml` and `qnn-*` editions in
-   `models.json`. Both take the slim file, `gigaam-multilingual-v2-slim.pkf`
-   (17.0 MB; "The slim file for the NPU editions"), in place of the whole
-   792 MB `.pkf`. (CUDA `gpu/cu_gigaam.c` and Vulkan `gpu/vk_gigaam.c` are
+   10.7-minute chapter against the CPU's 38x ("On an iPhone 16e").
+   Qualcomm's Hexagon is done too (`make QNN=1`, `npu/qnn.c`, measured
+   through `tools/qnn/gacheck_adb.py`; item 3 above): `100.9x` on
+   AliceBench on the S24 against its CPU's `13.8x`, with graphs compiled
+   for `sm8650`, `sm8750`, `sm8850`, `x1e80100` and `sc8480xp`, all but the
+   S26's run on their chips. Still left: `coreml` and `qnn-*` editions in
+   `models.json`, and the `sm8850` graph on an S26. Both
+   editions take the slim file, `gigaam-multilingual-v2-slim.pkf` (17.0
+   MB; "The slim file for the NPU editions"), in place of the whole 792 MB
+   `.pkf`. (CUDA `gpu/cu_gigaam.c` and Vulkan `gpu/vk_gigaam.c` are
    complete.)
 4. **Catalog (`models.json`, `core/editions.h`)**: With GigaAM among the
    catalog models, `ed_best` on the everyday rates of an internal set of
