@@ -26,7 +26,7 @@
 # lacking. pl,sv,cs: cs-a and cs-b list two each, and cs-a has the first.
 # de,cs: no model lists both, so German's, lacking Czech. it: three models
 # of one size and no units or speeds: the later released, a model with no
-# date before any with one. et: the smaller model withholds it; fi: it
+# date before any with one, and why says none of it (accurate). et: the smaller model withholds it; fi: it
 # does not. ja: the preview and the too-new model are never chosen. uk: no
 # model lists it. Both test suites read this file.
 languages	system	os	qnn	cores	gpu	memory	model	why	units	bolts	lacks
@@ -57,7 +57,7 @@ pl,sv	linux	0.0	-	16	-	-	rules-best-cs-a	only	0	1	sv
 sv,pl	linux	0.0	-	16	-	-	rules-best-cs-b	only	0	1	pl
 pl,sv,cs	linux	0.0	-	16	-	-	rules-best-cs-a	only	0	1	sv
 de,cs	linux	0.0	-	16	-	-	rules-best-same	runs_well	4	3	cs
-it	linux	0.0	-	16	-	-	rules-best-dated	smaller	0	1	-
+it	linux	0.0	-	16	-	-	rules-best-dated	accurate	0	1	-
 et	linux	0.0	-	16	-	-	rules-best-et	only	0	1	-
 fi	linux	0.0	-	16	-	-	rules-best-withholds	only	0	1	-
 ja	linux	0.0	-	16	-	-	rules-best-ja	only	0	1	-

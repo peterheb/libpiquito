@@ -288,7 +288,8 @@ ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, in
             best = c;
     /* and why: the only one; one more accurate left out as slow; else what
      * set it before the closest of the others kept: one as accurate and as
-     * fast, one as accurate, or none */
+     * fast and larger, one as accurate and slower, or none (one alike but
+     * for its release, same_size, says nothing) */
     int slow_better = 0, level = 0, level_slower = 0;
     for (int i = 0; count > 1 && i < n; i++) {
         if (&catalog[i] == best.m || !candidate_of(&catalog[i], languages, n_languages, want, d, can_run, &c))
@@ -296,9 +297,9 @@ ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, in
         const int a = accuracy(c.m, best.m, languages, n_languages, want);
         if (any_well && c.bolts < ED_RUNS_WELL)
             slow_better |= a > 0;
-        else if (!a && c.bolts == best.bolts)
+        else if (!a && c.bolts == best.bolts && !same_size(c.bytes, best.bytes))
             level = 1;
-        else if (!a)
+        else if (!a && c.bolts < best.bolts)
             level_slower = 1;
     }
     const int why = count == 1     ? ED_WHY_ONLY

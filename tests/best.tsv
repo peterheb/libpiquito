@@ -158,10 +158,10 @@ vi	macos	26.0	-	12	-	16	cohere-transcribe-2.0-nano	faster	5	3	-
 vi	android	36.0	57,75,8,1,0	8	-	-	cohere-transcribe-2.0-nano	faster	5	3	-
 vi	linux	0.0	-	32	-	-	cohere-transcribe-2.0-nano	accurate	5	3	-
 vi	linux	0.0	-	4	-	-	cohere-transcribe-2.0-nano	smaller	5	1	-
-uk	macos	26.0	-	12	-	16	parakeet-ultra	smaller	5	3	-
-uk	android	36.0	57,75,8,1,0	8	-	-	parakeet-ultra	smaller	5	3	-
-uk	linux	0.0	-	32	-	-	parakeet-ultra	smaller	5	2	-
-uk	linux	0.0	-	4	-	-	parakeet-ultra	smaller	5	1	-
+uk	macos	26.0	-	12	-	16	parakeet-ultra	accurate	5	3	-
+uk	android	36.0	57,75,8,1,0	8	-	-	parakeet-ultra	accurate	5	3	-
+uk	linux	0.0	-	32	-	-	parakeet-ultra	accurate	5	2	-
+uk	linux	0.0	-	4	-	-	parakeet-ultra	accurate	5	1	-
 cs	macos	26.0	-	12	-	16	parakeet-ultra	accurate	5	3	-
 cs	android	36.0	57,75,8,1,0	8	-	-	parakeet-ultra	accurate	5	3	-
 cs	linux	0.0	-	32	-	-	parakeet-ultra	accurate	5	2	-

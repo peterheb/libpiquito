@@ -157,8 +157,9 @@ int ed_may(const ed_model *m, const ed_edition *e, int named);
 const ed_edition *ed_choose(const ed_model *m, const ed_device *d, int (*can_run)(const ed_edition *), int named);
 
 /* Downloads closer than this, as a fraction of the smaller, are one size to
- * ed_best, which then takes the later released: Parakeet Ultra and v3 are
- * 128 bytes apart (models.json), too little to choose between them by. */
+ * ed_best, which then takes the later released: Parakeet Ultra's download
+ * is 256 bytes larger than v3's on the CPU and 3,653 smaller on Core ML
+ * (models.json), too little to choose between them by. */
 #define ED_SAME_SIZE 0.01
 
 /* A model's speed on a device as bolts: 3 at ED_BOLT_3 times real time or
@@ -194,7 +195,9 @@ int ed_units(const ed_model *m, const char *language);
  * well; ED_WHY_ACCURATE, it is the most accurate of those that run well
  * (of all, where none does); ED_WHY_FASTER, it is as accurate as another
  * and faster; ED_WHY_SMALLER, it is as accurate and as fast as another
- * and the smaller download, or one size and the later released. */
+ * and the smaller download. One the same size (ED_SAME_SIZE), behind it
+ * only by its release, sets none of these: Parakeet Ultra's CPU download is
+ * 256 bytes larger than v3's, and "the smaller" would be false of it. */
 enum { ED_WHY_ONLY, ED_WHY_RUNS_WELL, ED_WHY_ACCURATE, ED_WHY_FASTER, ED_WHY_SMALLER };
 
 /* What ed_best recommends: the model, NULL where no model d may run is
