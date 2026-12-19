@@ -77,7 +77,9 @@ def remote(args):
         [adb, "exec-out", f"cat {pdir}/ga.err"], check=True, capture_output=True
     ).stdout.decode("utf-8", "replace")
     sys.stdout.write(got.replace(phone, host))
-    sys.stderr.write("".join(ln for ln in err.splitlines(True) if "LIBNATIVE" not in ln))
+    sys.stderr.write(
+        "".join(ln for ln in err.splitlines(True) if "LIBNATIVE" not in ln)
+    )
     return int(rc.splitlines()[-1]) if rc else 1
 
 
@@ -85,7 +87,9 @@ def main():
     args = sys.argv[1:]
     if "--encoder" in args:
         sys.exit(remote(args))
-    local = os.environ.get("GA_LOCAL", os.path.join(HERE, "..", "..", "tests", "gacheck"))
+    local = os.environ.get(
+        "GA_LOCAL", os.path.join(HERE, "..", "..", "tests", "gacheck")
+    )
     os.execv(local, [local] + args)
 
 

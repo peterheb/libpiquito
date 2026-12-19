@@ -16,8 +16,9 @@
  * would.
  *
  * Not here, each refused where it is read by what reads it: PIQUITO_KERNELS
- * (backend/kernels.c, a backend's name), PIQUITO_QNN_TARGET and
- * PIQUITO_QNN_LAYERS (npu/qnn.c, which need the chip and the model). */
+ * (backend/kernels.c, a backend's name), PIQUITO_QNN_TARGET,
+ * PIQUITO_QNN_LAYERS and PIQUITO_QNN_SIGMOID (npu/qnn.c, which need the
+ * chip and the model). */
 static const struct {
     const char *name;
     int lo, hi;
@@ -40,6 +41,7 @@ static const struct {
     { "PIQUITO_QWEN_BATCH", 1, 16, NULL, "the chunks decoded together, 1 to 16" },
     { "PIQUITO_QWEN_LANES", 1, 4, NULL, "the chunks encoded or aligned together on CPU, 1 to 4" },
     { "PIQUITO_QNN_CHECK", 1, 1, NULL, "1" },
+    { "PIQUITO_QNN_INFLIGHT", 1, 2, NULL, "the NPU's calls in flight for GigaAM, 1 or 2" },
     { "PIQUITO_QNN_LOG", 1, 5, NULL, "a level of QNN's log, 1 (errors) to 5 (debug)" },
     { "PIQUITO_QNN_PROFILE", 1, 1, "optrace", "1 or optrace" },
 };
