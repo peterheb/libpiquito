@@ -638,33 +638,38 @@ static int bind_layer(pk_file *f, pk_model *m, uint32_t i, pk_layer *L) {
 static int all_used(pk_file *f);
 static int bind_tail(pk_file *f, pk_model *m);
 
+/* A slim file (piquito-tools slim): the model with its encoder's tensors
+ * left out - Parakeet's subsampling and layers, 612 MB of a v2 file's 624;
+ * Cohere's the same; GigaAM's frontend, stacks and layers but for the
+ * language's weights - for an encoder that brings its own weights: a Core
+ * ML model's (tools/ane/), given to a transcriber with pk_asr_use_ane, or
+ * the NPU's graph compiled ahead of time, read from pk_asr_use_qnn's cache.
+ * The param's name is the Neural Engine's, whose encoder came first; the
+ * file is the same for both. Each binder then binds none of the encoder's
+ * tensors, and one that holds any of them anyway is refused by all_used,
+ * as holding what is not the model's. A build with neither accelerator
+ * runs no slim file, and says so by name, where otherwise the first
+ * encoder tensor it lacks would be all it said. 0, or -1 with why. */
+static int bind_slim(pk_file *f, pk_model *m) {
+    pk_param q;
+    if (!param(f, "encoder_coreml", &q))
+        return 0;
+#if defined(PK_ANE) || defined(PK_QNN)
+    if (q.kind != PK_PARAM_U32 || q.v.u != 1)
+        return fail(f->err, f->errlen, "param encoder_coreml is not 1");
+    m->encoder_coreml = 1;
+    return 0;
+#else
+    (void)m;
+    return fail(f->err, f->errlen,
+                "a slim model file, whose encoder is an NPU's: it loads in a build with ANE=1 or QNN=1");
+#endif
+}
+
 /* A recognizer's file, "parakeet-tdt" */
 static int bind_tdt(pk_file *f, pk_model *m) {
-    if (bind_params(f, m))
+    if (bind_params(f, m) || bind_slim(f, m))
         return -1;
-#if defined(PK_ANE) || defined(PK_QNN)
-    /* A slim file (piquito-tools slim): the model with its encoder's tensors
-     * left out - the subsampling and the layers, 612 MB of a v2 file's 624 -
-     * for an encoder that brings its own weights: a Core ML model's
-     * (tools/ane/encoder.py), given to a transcriber with pk_asr_use_ane, or
-     * the NPU's graph compiled ahead of time, read from pk_asr_use_qnn's
-     * cache. The param's name is the Neural Engine's, whose encoder came first;
-     * the file is the same for both. One that holds any of the encoder's
-     * tensors anyway is refused below, as holding what is not the model's. */
-    pk_param q;
-    if (param(f, "encoder_coreml", &q)) {
-        if (q.kind != PK_PARAM_U32 || q.v.u != 1)
-            return fail(f->err, f->errlen, "param encoder_coreml is not 1");
-        m->encoder_coreml = 1;
-    }
-#else
-    /* A build with neither runs no slim file, and says so by name, where
-     * otherwise the first encoder tensor it lacks would be all it said */
-    pk_param q;
-    if (param(f, "encoder_coreml", &q))
-        return fail(f->err, f->errlen,
-                    "a slim model file, whose encoder is an NPU's: it loads in a build with ANE=1 or QNN=1");
-#endif
     const uint32_t C = m->sub_channels, D = m->d_model, P = m->pred_hidden, J = m->joint_hidden;
     if (bind_mel(f, m) || f32t(f, "pos.freq", D / 2, 1, &m->pos_freq)
         || check_pos_freq(f, m->pos_freq, D / 2))
@@ -1467,19 +1472,8 @@ static int bind_cohere(pk_file *f, pk_model *m) {
         || tokp(f, m, "tok_clean", &w->tok_clean) || tokp(f, m, "tok_unklang", &w->tok_unklang))
         return -1;
 
-#if defined(PK_ANE) || defined(PK_QNN)
-    pk_param q;
-    if (param(f, "encoder_coreml", &q)) {
-        if (q.kind != PK_PARAM_U32 || q.v.u != 1)
-            return fail(f->err, f->errlen, "param encoder_coreml is not 1");
-        m->encoder_coreml = 1;
-    }
-#else
-    pk_param q;
-    if (param(f, "encoder_coreml", &q))
-        return fail(f->err, f->errlen,
-                    "a slim model file, whose encoder is an NPU's: it loads in a build with ANE=1 or QNN=1");
-#endif
+    if (bind_slim(f, m))
+        return -1;
 
     if (bind_mel(f, m) || bind_vad(f, &m->vad)
         || (!m->encoder_coreml
@@ -1791,8 +1785,15 @@ static int bind_gigaam(pk_file *f, pk_model *m) {
         || u32p(f, "pred_hidden", 32, 4096, &m->pred_hidden)
         || u32p(f, "pred_layers", 1, 1, &m->pred_layers)
         || u32p(f, "joint_hidden", 32, 4096, &m->joint_hidden)
-        || u32p(f, "max_symbols", 1, 100, &m->max_symbols))
+        || u32p(f, "max_symbols", 1, 100, &m->max_symbols)
+        || bind_slim(f, m))
         return -1;
+    /* A slim file's encoder is an NPU's (bind_slim), which takes the
+     * features and the language's vectors (pk_gigaam_cond_len): it keeps
+     * what makes those - the filterbank, each FiLM layer's weights, the
+     * language table and the fusion's language columns and bias - and the
+     * VAD, the decoder, the joint and the vocabulary, 17 MB of 792. */
+    const int enc = !m->encoder_coreml;
     const uint32_t D = m->d_model, V = m->vocab, P = m->pred_hidden, J = m->joint_hidden;
     const uint32_t F2 = (m->n_mels - 3) / 2 + 1, F3 = (F2 - 3) / 2 + 1;
     const uint32_t fe_in = F3 * w->fe_c3;
@@ -1884,15 +1885,16 @@ static int bind_gigaam(pk_file *f, pk_model *m) {
     }
 
     /* Frontend tensors */
-    if (f32t(f, "fe.c1.w", w->fe_c1, 9, &w->fe_c1_w) || f32t(f, "fe.c1.b", w->fe_c1, 1, &w->fe_c1_b)
-        || f32t(f, "fe.c2.w", w->fe_c2, 9 * w->fe_c1, &w->fe_c2_w) || f32t(f, "fe.c2.b", w->fe_c2, 1, &w->fe_c2_b)
-        || f32t(f, "fe.c3.w", w->fe_c3, 9 * w->fe_c2, &w->fe_c3_w) || f32t(f, "fe.c3.b", w->fe_c3, 1, &w->fe_c3_b)
-        || f32t(f, "fe.dw.w", w->fe_c3, 9, &w->fe_dw_w) || f32t(f, "fe.dw.b", w->fe_c3, 1, &w->fe_dw_b)
-        || matt(f, "fe.pw1.w", 3 * w->fe_c3, w->fe_c3, &w->fe_pw1) || f32t(f, "fe.pw1.b", 3 * w->fe_c3, 1, &w->fe_pw1_b)
-        || matt(f, "fe.pw2.w", w->fe_c3, 3 * w->fe_c3, &w->fe_pw2) || f32t(f, "fe.pw2.b", w->fe_c3, 1, &w->fe_pw2_b)
-        || matt(f, "fe.out.w", D, fe_in, &w->fe_out) || f32t(f, "fe.out.b", D, 1, &w->fe_out_b)
-        || f32t(f, "enc.rope", w->q_dim / 2, 1, &w->rope)
-        || check_rope(f, w->rope, w->q_dim / 2, w->rope_theta))
+    if (enc
+        && (f32t(f, "fe.c1.w", w->fe_c1, 9, &w->fe_c1_w) || f32t(f, "fe.c1.b", w->fe_c1, 1, &w->fe_c1_b)
+            || f32t(f, "fe.c2.w", w->fe_c2, 9 * w->fe_c1, &w->fe_c2_w) || f32t(f, "fe.c2.b", w->fe_c2, 1, &w->fe_c2_b)
+            || f32t(f, "fe.c3.w", w->fe_c3, 9 * w->fe_c2, &w->fe_c3_w) || f32t(f, "fe.c3.b", w->fe_c3, 1, &w->fe_c3_b)
+            || f32t(f, "fe.dw.w", w->fe_c3, 9, &w->fe_dw_w) || f32t(f, "fe.dw.b", w->fe_c3, 1, &w->fe_dw_b)
+            || matt(f, "fe.pw1.w", 3 * w->fe_c3, w->fe_c3, &w->fe_pw1) || f32t(f, "fe.pw1.b", 3 * w->fe_c3, 1, &w->fe_pw1_b)
+            || matt(f, "fe.pw2.w", w->fe_c3, 3 * w->fe_c3, &w->fe_pw2) || f32t(f, "fe.pw2.b", w->fe_c3, 1, &w->fe_pw2_b)
+            || matt(f, "fe.out.w", D, fe_in, &w->fe_out) || f32t(f, "fe.out.b", D, 1, &w->fe_out_b)
+            || f32t(f, "enc.rope", w->q_dim / 2, 1, &w->rope)
+            || check_rope(f, w->rope, w->q_dim / 2, w->rope_theta)))
         return -1;
 
     w->layers = calloc(total_layers, sizeof *w->layers);
@@ -1903,29 +1905,31 @@ static int bind_gigaam(pk_file *f, pk_model *m) {
         pk_ga_stack *st = &w->stacks[s];
         const uint32_t Ds = st->dim, Fs = st->ff_dim, Ks = st->kernel, in_d = st->ds * D;
 #define SN(suf) (snprintf(n, sizeof n, "s%u." suf, (unsigned)s), n)
-        if (matt(f, SN("proj"), Ds, in_d, &st->proj)
-            || matt(f, SN("proj_t"), in_d, Ds, &st->proj_t)
-            || f32t(f, SN("in_scale"), 1, 1, &st->in_scale)
-            || f32t(f, SN("res_scale"), st->layers + 1, 1, &st->res_scale))
+        if (enc
+            && (matt(f, SN("proj"), Ds, in_d, &st->proj)
+                || matt(f, SN("proj_t"), in_d, Ds, &st->proj_t)
+                || f32t(f, SN("in_scale"), 1, 1, &st->in_scale)
+                || f32t(f, SN("res_scale"), st->layers + 1, 1, &st->res_scale)))
             return -1;
 #undef SN
         for (uint32_t l = 0; l < st->layers; l++) {
             const uint32_t gi = st->layer0 + l;
             pk_ga_layer *ly = &w->layers[gi];
 #define LN(suf) (snprintf(n, sizeof n, "l%u." suf, (unsigned)gi), n)
-            if (matt(f, LN("ff1.up"), Fs, Ds, &ly->ff1_up) || f32t(f, LN("ff1.up.b"), Fs, 1, &ly->ff1_up_b)
-                || matt(f, LN("ff1.dn"), Ds, Fs, &ly->ff1_dn) || f32t(f, LN("ff1.dn.b"), Ds, 1, &ly->ff1_dn_b)
-                || f32t(f, LN("att.norm"), Ds, 1, &ly->att_n)
-                || matt(f, LN("att.qk"), 2 * Ds, Ds, &ly->att_qk) || f32t(f, LN("att.qk.b"), 2 * Ds, 1, &ly->att_qk_b)
-                || matt(f, LN("att.vg"), 3 * Ds, Ds, &ly->att_vg) || f32t(f, LN("att.vg.b"), 3 * Ds, 1, &ly->att_vg_b)
-                || matt(f, LN("att.o"), Ds, Ds, &ly->att_o) || f32t(f, LN("att.o.b"), Ds, 1, &ly->att_o_b)
-                || matt(f, LN("conv.in"), 2 * Ds, Ds, &ly->conv_in) || f32t(f, LN("conv.in.b"), 2 * Ds, 1, &ly->conv_in_b)
-                || f32t(f, LN("conv.dw"), Ds, Ks, &ly->conv_dw) || f32t(f, LN("conv.dw.b"), Ds, 1, &ly->conv_dw_b)
-                || f32t(f, LN("conv.wm"), Ds, 1, &ly->conv_wm)
-                || matt(f, LN("conv.out"), Ds, Ds, &ly->conv_out) || f32t(f, LN("conv.out.b"), Ds, 1, &ly->conv_out_b)
-                || matt(f, LN("ff2.up"), Fs, Ds, &ly->ff2_up) || f32t(f, LN("ff2.up.b"), Fs, 1, &ly->ff2_up_b)
-                || matt(f, LN("ff2.dn"), Ds, Fs, &ly->ff2_dn) || f32t(f, LN("ff2.dn.b"), Ds, 1, &ly->ff2_dn_b)
-                || f32t(f, LN("norm"), Ds, 1, &ly->norm))
+            if (enc
+                && (matt(f, LN("ff1.up"), Fs, Ds, &ly->ff1_up) || f32t(f, LN("ff1.up.b"), Fs, 1, &ly->ff1_up_b)
+                    || matt(f, LN("ff1.dn"), Ds, Fs, &ly->ff1_dn) || f32t(f, LN("ff1.dn.b"), Ds, 1, &ly->ff1_dn_b)
+                    || f32t(f, LN("att.norm"), Ds, 1, &ly->att_n)
+                    || matt(f, LN("att.qk"), 2 * Ds, Ds, &ly->att_qk) || f32t(f, LN("att.qk.b"), 2 * Ds, 1, &ly->att_qk_b)
+                    || matt(f, LN("att.vg"), 3 * Ds, Ds, &ly->att_vg) || f32t(f, LN("att.vg.b"), 3 * Ds, 1, &ly->att_vg_b)
+                    || matt(f, LN("att.o"), Ds, Ds, &ly->att_o) || f32t(f, LN("att.o.b"), Ds, 1, &ly->att_o_b)
+                    || matt(f, LN("conv.in"), 2 * Ds, Ds, &ly->conv_in) || f32t(f, LN("conv.in.b"), 2 * Ds, 1, &ly->conv_in_b)
+                    || f32t(f, LN("conv.dw"), Ds, Ks, &ly->conv_dw) || f32t(f, LN("conv.dw.b"), Ds, 1, &ly->conv_dw_b)
+                    || f32t(f, LN("conv.wm"), Ds, 1, &ly->conv_wm)
+                    || matt(f, LN("conv.out"), Ds, Ds, &ly->conv_out) || f32t(f, LN("conv.out.b"), Ds, 1, &ly->conv_out_b)
+                    || matt(f, LN("ff2.up"), Fs, Ds, &ly->ff2_up) || f32t(f, LN("ff2.up.b"), Fs, 1, &ly->ff2_up_b)
+                    || matt(f, LN("ff2.dn"), Ds, Fs, &ly->ff2_dn) || f32t(f, LN("ff2.dn.b"), Ds, 1, &ly->ff2_dn_b)
+                    || f32t(f, LN("norm"), Ds, 1, &ly->norm)))
                 return -1;
             if ((w->film_mask >> gi) & 1u) {
                 if (f32t(f, LN("film.w"), 2 * Ds, w->lang_dim, &ly->film_w)
@@ -1936,18 +1940,19 @@ static int bind_gigaam(pk_file *f, pk_model *m) {
         }
     }
 
-    if (f32t(f, "enc.out_norm", 2, 1, &w->out_norm))
+    if (enc && f32t(f, "enc.out_norm", 2, 1, &w->out_norm))
         return -1;
-    if (w->out_norm[1] == 0.0f && !isfinite(w->out_norm[0]))
+    if (enc && w->out_norm[1] == 0.0f && !isfinite(w->out_norm[0]))
         return fail(f->err, f->errlen, "enc.out_norm is not finite");
     if (w->n_langs > 0 && f32t(f, "lang.embed", w->n_langs + 1, w->lang_dim, &w->lang_embed))
         return -1;
     if (w->fusion_hidden > 0) {
-        if (matt(f, "fusion.w0_x", w->fusion_hidden, D, &w->fusion_w0_x)
-            || f32t(f, "fusion.w0_l", w->fusion_hidden, w->lang_dim, &w->fusion_w0_l)
+        if (f32t(f, "fusion.w0_l", w->fusion_hidden, w->lang_dim, &w->fusion_w0_l)
             || f32t(f, "fusion.b0", w->fusion_hidden, 1, &w->fusion_b0)
-            || matt(f, "fusion.w1", D, w->fusion_hidden, &w->fusion_w1)
-            || f32t(f, "fusion.b1", D, 1, &w->fusion_b1))
+            || (enc
+                && (matt(f, "fusion.w0_x", w->fusion_hidden, D, &w->fusion_w0_x)
+                    || matt(f, "fusion.w1", D, w->fusion_hidden, &w->fusion_w1)
+                    || f32t(f, "fusion.b1", D, 1, &w->fusion_b1))))
             return -1;
     }
 

@@ -131,10 +131,11 @@ lower RAM):
   - Fast mode (`--fast`, `a8b64`): bit-identical (`sha256=6c27744d714427b4`,
     31,076 bytes) across `neon-sme -t 12`, `neon-sme -t 1`, `neon-i8mm -t 12`,
     and `ref -t 12`.
-- **Memory safety**: `tests/data/tiny-gigaam.pkf` passes all **23,161**
-  `pkfcheck` cases (8 valid, 2,261 truncated, 154 corrupt, 240 semantic, 82
+- **Memory safety**: `tests/data/tiny-gigaam.pkf` passes all **23,190**
+  `pkfcheck` cases (8 valid, 2,261 truncated, 156 corrupt, 267 semantic, 82
   engine including hostile overflow weights, NaN/Inf/extreme samples, odd/even
-  lengths, and auto/explicit languages, plus 20,416 bit-flip cases) under both
+  lengths, and auto/explicit languages, plus 20,416 bit-flip cases; 23,192
+  with ANE=1, whose slim file loads and runs nothing) under both
   `make check-c` and ASan + UBSan (`make check-sanitize`).
 
 ## Quantization study: single-plane int8 everywhere
@@ -513,7 +514,7 @@ These runs used the iOS app's debug bench (`-bench KEY FILE`,
 The app was a scratch build of the app's `main` (a2987f8) with this branch
 vendored (3728f64). GigaAM was added to that build's catalog with two
 editions: a CPU edition, and a Core ML edition that is the whole `.pkf` plus
-`gigaam-f3072.mlmodelc`, because `bind_gigaam` takes no slim file. Two small
+`gigaam-f3072.mlmodelc`, because `bind_gigaam` took no slim file then. Two small
 scratch changes to the bench went with it: a `-cpu` switch that runs the
 whole `.pkf` on the CPU when an encoder is also in place, and peak memory
 read from `task_info` over the launch. Each run was one launch, with 30-45 s
@@ -554,7 +555,56 @@ editions as shipped:
   loads stays mostly unread: 148-264 MB resident, because its CPU encoder
   weights are never touched. Its cost is on disk: the 792 MB file sits beside
   the 773 MB encoder (a 701 MB download as `.mlmodelc.aar`), where Ultra's
-  slim file is 35 MB.
+  slim file is 35 MB. GigaAM's slim file, made since, is 17.0 MB ("The
+  slim file for the NPU editions").
+
+### The slim file for the NPU editions (2026-12-19)
+
+`piquito-tools slim gigaam-multilingual-v2.pkf gigaam-multilingual-v2-slim.pkf`
+writes the model without its encoder, as Parakeet's and Cohere's NPU editions
+have it: 17,009,604 bytes, 48 of the 890 tensors, sha256
+`cc3c87df5788bdbd5857213f280171ef19dc13c76674caf3fda77d15ca0384ba`, from the
+int8 file (`dbf74ea2…`). An NPU's encoder takes the features and the
+language's vectors (`cond`: each FiLM layer's gamma and beta and the fusion's
+bias), so the slim file keeps what the CPU still runs and what it makes those
+vectors from:
+
+| Kept                                              | Tensors |        MB |
+| ------------------------------------------------- | ------: | --------: |
+| Mel filterbank and window                         |       2 |      0.04 |
+| FiLM weights of layers 3, 7, 11, 15, 19 and 23    |      12 |      7.13 |
+| Language table (`lang.embed`)                     |       1 |      0.01 |
+| Fusion's language columns and bias (`w0_l`, `b0`) |       2 |      1.06 |
+| RNN-T prediction network (`dec.*`)                |       6 |      5.99 |
+| Joint                                             |       9 |      1.76 |
+| Silero VAD                                        |      16 |      0.97 |
+| **All**                                           |  **48** | **16.96** |
+
+Every param, the vocabulary and the metadata are the whole file's byte for
+byte, with `encoder_coreml 1` added. The frontend, the stacks' projections and
+scales, every layer's weights but FiLM's, the rotation, the output norm and
+the fusion's other matrices are left out. The param is the one Parakeet's and
+Cohere's slim files carry, so the same file serves a Core ML encoder and a
+QNN graph; both find their model by the checkpoint and conversion it names
+(`source_sha256`, `converter`).
+
+Checks on the M4 Pro (`make ANE=1`, `gigaam-f3072.mlmodelc`):
+
+- `tests/gacheck` over the 1,400 recordings: the whole file gives the Neural
+  Engine's tokens as before (path-free md5 `0e3699f0…`). The slim file gives
+  the whole file's lines byte for byte on the 1,397 recordings of 30.72 s or
+  less. The other three (32.5, 34.6 and 40.0 s) are longer than the encoder
+  takes: the whole file encodes them on the CPU, and the slim file, which
+  has no CPU encoder, refuses them ("run failed"), as a slim Parakeet file
+  does. A transcription's chunks are 30 s at most, so it never meets that:
+  `piquito-c --json` on `test.wav` and on a `long300` recording gives the
+  whole file's bytes but for the model's id.
+- Given no encoder, a slim file runs nothing: `pk_asr_run` returns -1,
+  `tests/gacheck` stops with "run failed", `piquito-c` says the file runs
+  only on an NPU, and a build without ANE=1 or QNN=1 refuses it at load.
+  `tests/pkfcheck` holds these on the tiny model, along with a slim file that
+  keeps an encoder tensor or drops one of the 48 (each refused), and the slim
+  file's language input being as long as the whole file's.
 
 ### Why GigaAM does NOT need continuous-batching decoding (and how accelerators fit)
 
@@ -630,11 +680,11 @@ rather than Cohere's continuous-batching decoder:
    `tools/ane/gigaam_encoder.py`, measured by `tools/ane/gigaam_anecheck.py`;
    item 3 above). It also runs in the iOS app on an iPhone 16e, at 146x on a
    10.7-minute chapter against the CPU's 38x ("On an iPhone 16e"). Still
-   left: Qualcomm QNN (`npu/qnn.c`); a `coreml` edition in `models.json`; and
-   a slim GigaAM `.pkf`, which `core/model.c`'s `bind_gigaam` does not take
-   yet. Without the slim file, the Neural Engine's edition also needs the
-   whole 792 MB `.pkf`, of which it reads 148-264 MB. (CUDA
-   `gpu/cu_gigaam.c` and Vulkan `gpu/vk_gigaam.c` are complete.)
+   left: Qualcomm QNN (`npu/qnn.c`), and `coreml` and `qnn-*` editions in
+   `models.json`. Both take the slim file, `gigaam-multilingual-v2-slim.pkf`
+   (17.0 MB; "The slim file for the NPU editions"), in place of the whole
+   792 MB `.pkf`. (CUDA `gpu/cu_gigaam.c` and Vulkan `gpu/vk_gigaam.c` are
+   complete.)
 4. **Catalog (`models.json`, `core/editions.h`)**: With GigaAM among the
    catalog models, `ed_best` on the everyday rates of an internal set of
    everyday recordings (2026-12-19) recommends it for the 11 CIS languages it

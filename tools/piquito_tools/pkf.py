@@ -201,29 +201,51 @@ def write(path, arch, name, params, tensors, vocab, meta):
     return size
 
 
-def is_encoder(name):
+def is_encoder(name, arch="parakeet-tdt"):
     """A tensor of the encoder's: the subsampling's, or a layer's (l0. to
-    l23. in Parakeet)"""
-    head = name.split(".", 1)[0]
-    return head == "sub" or (head[:1] == "l" and head[1:].isdigit())
+    l23. in Parakeet and Cohere Transcribe 2).
+
+    GigaAM's encoder (tools/ane/gigaam_encoder.py, core/gigaam.c) takes the
+    features and the language's vectors and gives the frames the joint reads:
+    its frontend (fe.), the stacks' projections and scales (s0. to s2.),
+    every layer but its FiLM weights, the rotation, the output norm, and the
+    late fusion but for its language columns and bias. The FiLM weights,
+    fusion.w0_l and fusion.b0 stay with the language table: the CPU makes the
+    language's vectors from them (update_lang_vectors), which an NPU's
+    encoder takes as its input cond."""
+    head, _, rest = name.partition(".")
+    layer = head[:1] == "l" and head[1:].isdigit()
+    if arch == "gigaam-rnnt":
+        stack = head[:1] == "s" and head[1:].isdigit()
+        fusion = name.startswith(("fusion.w0_x", "fusion.w1", "fusion.b1"))
+        return (
+            head in ("fe", "enc")
+            or stack
+            or fusion
+            or (layer and not rest.startswith("film."))
+        )
+    return head == "sub" or layer
 
 
 def slim(src, dst):
     """src's model without its encoder, for an accelerator's that brings its
-    own weights: the ane fork's Core ML model (tools/ane/encoder.py), or
-    the NPU's graph compiled from src ahead of time (npu/qnn.h). The param
-    encoder_coreml says so, and every other param, table, tensor and
-    metadata pair is src's, byte for byte, so that a transcript is the full
-    file's with the same encoder, and the NPU's graph of src is found by
-    the checkpoint and conversion they both name. Returns dst's size."""
+    own weights: a Core ML model (tools/ane/encoder.py, cohere_encoder.py,
+    gigaam_encoder.py), or the NPU's graph compiled from src ahead of time
+    (npu/qnn.h). The param encoder_coreml says so, whichever encoder it is,
+    and every other param, table, tensor and metadata pair is src's, byte
+    for byte, so that a transcript is the full file's with the same encoder,
+    and the NPU's graph of src is found by the checkpoint and conversion
+    they both name. Returns dst's size."""
     f = File(src)
     if "encoder_coreml" in f.params:
         raise ValueError("%s is slim already" % src)
+    if f.arch not in ("parakeet-tdt", "cohere-asr", "gigaam-rnnt"):
+        raise ValueError("%s: a %s model has no slim file" % (src, f.arch))
     params = list(f.params.items()) + [("encoder_coreml", 1)]
     tensors = [
         (name, typ, list(dims[:ndim]), f.raw(name))
         for name, (typ, ndim, dims, off, nbytes) in f.descs.items()
-        if not is_encoder(name)
+        if not is_encoder(name, f.arch)
     ]
     vocab = vocab_blob(f.pieces, f.types, f.punct)
     b = f.buf

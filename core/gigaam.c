@@ -1238,6 +1238,10 @@ static int dec_emit(pk_gigaam *g, uint32_t k, uint32_t t) {
 long pk_gigaam_encode_cpu(pk_gigaam *g, const float *feat, uint32_t T0, float *x_out) {
     if (!T0)
         return 0;
+    /* a slim file's encoder is an NPU's alone (core/model.c, bind_slim):
+     * with none given, or a chunk longer than it takes, nothing encodes */
+    if (!pk_model_has_encoder(g->m))
+        return -1;
     const double t1 = pk_os_now();
     const long T2 = ga_frontend(g, feat, T0);
     g->times.frontend += pk_os_now() - t1;

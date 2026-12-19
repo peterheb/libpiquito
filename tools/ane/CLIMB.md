@@ -1223,3 +1223,41 @@ the later checks here did.
 QNN; a device run (an iPhone's app given the .mlmodelc, iOS 18, its first
 load timed as above); a coreml edition in models.json; a slim GigaAM .pkf,
 which core/model.c's bind_gigaam does not take yet; and the second length.
+
+# 2026-12-19 - GigaAM's slim file
+
+## A GigaAM .pkf without its encoder (kept)
+
+`piquito-tools slim` (pkf.py's is_encoder for "gigaam-rnnt") leaves out
+the encoder gigaam_encoder.py puts in the Core ML program: the frontend,
+the three stacks' projections and scales, every layer's weights but its
+FiLM's, the rotation, the output norm and the fusion's matrices but its
+language columns and bias. What stays is what the CPU still runs and what
+it makes the program's cond input from (core/gigaam.c, update_lang_vectors
+and fill_cond): the filterbank, the six FiLM layers' weights, the language
+table, fusion.w0_l and fusion.b0, the VAD, the RNN-T decoder and joint, the
+vocabulary, every param and the metadata, byte for byte, with
+encoder_coreml 1. 17,009,604 bytes, 48 of the 890 tensors, sha256
+cc3c87df5788bdbd5857213f280171ef19dc13c76674caf3fda77d15ca0384ba, from
+the int8 file (791,869,252 bytes, dbf74ea2...). bind_gigaam binds it in a
+build with ANE=1 or QNN=1 (core/model.c, bind_slim), and a CPU encode of
+it returns -1 (pk_gigaam_encode_cpu), where the whole file would fall back
+to the CPU.
+
+tests/gacheck over the 1,400 with gigaam-f3072.mlmodelc (M4 Pro, ANE=1):
+
+| file  | recordings                    | path-free md5 of the lines  | time   |
+| ----- | ----------------------------- | --------------------------- | ------ |
+| whole | all 1,400                     | 0e3699f0... (as before)     | 3:10.7 |
+| whole | the 1,397 of 30.72 s or less  | 4745d388...                 |        |
+| slim  | the 1,397 of 30.72 s or less  | 4745d388..., the same bytes | 3:08.2 |
+| slim  | the 3 longer (32.5 to 40.0 s) | refused: "run failed"       |        |
+
+The whole file's lines for the three longer ones are the CPU's (the
+program takes 3,072 frames); the slim file has no CPU encoder to give them.
+piquito-c's chunks are 30 s at most, so a transcription never meets that:
+`--json --encoder` on test.wav and on long300's 1089-134686.wav gives the
+whole file's bytes but for the model's id, its digest. Without an encoder
+the slim file runs nothing: pk_asr_run -1 (tests/pkfcheck, the tiny
+model), gacheck "run failed", piquito-c "a slim model file, which runs only
+on an NPU", and a build without ANE=1 or QNN=1 refuses it at load.

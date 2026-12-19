@@ -165,8 +165,13 @@ Byte-valid is not model-valid. The binder then:
   encoder_coreml, u32 1 and nothing else, as a slim file's (`piquito-tools
 slim`), whose encoder is a Core ML model's or the NPU's compiled graph:
   then binds none of the encoder's tensors and, as for any tensor it did not
-  bind, refuses a file holding one. A build with neither refuses a file
-  with the param, as a slim file it cannot run, before binding a tensor.
+  bind, refuses a file holding one. Parakeet's and Cohere's encoder is the
+  subsampling and the layers; GigaAM's is the frontend, the stacks, every
+  layer but its FiLM weights, the rotation, the output norm and the fusion
+  but for its language columns and bias, which a slim GigaAM file keeps with
+  the language table to make the NPU's language input. A build with neither
+  refuses a file with the param, as a slim file it cannot run, before
+  binding a tensor.
 
 A refused file is refused at load, with a message, never on the first
 recording. A format change extends `pk_pkf_validate` and tests/pkfcheck.c in
@@ -335,7 +340,11 @@ Multilingual RNN-T model's: each of its params out of range or out of step
 with the stacks, FiLM mask, language count, or rotary frequencies, every
 tensor dropped or resized, weights whose arithmetic overflows run, hostile
 samples, odd and even subsampled lengths, auto and explicit languages, and
-multi-threaded and `--fast` runs bit-exact with one thread.
+multi-threaded and `--fast` runs bit-exact with one thread; and its slim
+file, as the tiny model's: loaded with ANE=1 or QNN=1 and running nothing
+without an encoder, refused without either, refused with an encoder tensor
+added back or another tensor dropped, and its language input as long as
+the whole file's.
 tests/wavcheck.c runs every prefix of a valid WAV, each field of fmt wrong,
 the widest legal frame and maximum 32- and 64-bit declared lengths, every
 layout read from frames here and there against a front to back read, a seek

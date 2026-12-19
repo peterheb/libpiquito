@@ -1,4 +1,4 @@
-"""piquito-tools convert | tiny | info | ref | diar"""
+"""piquito-tools convert | cohere | gigaam | qwen | qwen-tiny | tiny | info | slim | ref | diar"""
 
 import argparse
 import sys
@@ -123,6 +123,13 @@ def main(argv=None):
     t.add_argument("dst")
     i = sub.add_parser("info", help="a .pkf's metadata, params and tensors")
     i.add_argument("file")
+    s = sub.add_parser(
+        "slim",
+        help="a .pkf without its encoder, for an NPU's: a Core ML model "
+        "(tools/ane/), or the graph QNN compiles ahead of time (npu/qnn.h)",
+    )
+    s.add_argument("file")
+    s.add_argument("dst")
     r = sub.add_parser("ref", help="transcribe a 16 kHz WAV with the float64 reference")
     r.add_argument(
         "model", help="a .nemo (the checkpoint itself) or a .pkf (its rounded weights)"
@@ -229,6 +236,11 @@ def main(argv=None):
             "%d tensors, %.1f MB; vocabulary of %d, punctuation %r"
             % (len(f.descs), total / 1e6, len(f.pieces), f.punct)
         )
+    elif a.cmd == "slim":
+        from . import pkf
+
+        size = pkf.slim(a.file, a.dst)
+        print("%s: %d bytes" % (a.dst, size))
     elif a.cmd == "ref":
         from . import reference, spm
 

@@ -1012,11 +1012,21 @@ static void diar_meaning_cases(void) {
     }
 }
 
-/* 1 if name is an encoder's tensor: the subsampling's, or a layer's */
+/* 1 if name is an encoder's tensor, as tools/piquito_tools/pkf.py's
+ * is_encoder has it: the subsampling's, or a layer's; in GigaAM's, the
+ * frontend's, the stacks', a layer's but for its FiLM weights, the
+ * rotation, the output norm, and the fusion's but for its language columns
+ * and bias, which make the language's vectors an NPU's encoder takes */
 static int encoder_tensor(const char *name) {
     const size_t head = strcspn(name, ".");
-    return (head == 3 && !strncmp(name, "sub", 3))
-        || (head > 1 && name[0] == 'l' && strspn(name + 1, "0123456789") == head - 1);
+    const int layer = head > 1 && name[0] == 'l' && strspn(name + 1, "0123456789") == head - 1;
+    if (g_gigaam) {
+        const int stack = head > 1 && name[0] == 's' && strspn(name + 1, "0123456789") == head - 1;
+        return (head == 2 && !strncmp(name, "fe", 2)) || (head == 3 && !strncmp(name, "enc", 3)) || stack
+            || !strncmp(name, "fusion.w0_x", 11) || !strncmp(name, "fusion.w1", 9)
+            || !strncmp(name, "fusion.b1", 9) || (layer && strncmp(name + head, ".film.", 6));
+    }
+    return (head == 3 && !strncmp(name, "sub", 3)) || layer;
 }
 
 /* The slim file (piquito-tools slim): the tiny model without its encoder's
@@ -1026,7 +1036,8 @@ static int encoder_tensor(const char *name) {
  * graph's file is refused before QNN's libraries are looked for. A build
  * with neither refuses the file, saying it is a slim one. Every build
  * refuses the param with another value or kind, and a slim file that
- * holds an encoder's tensor or lacks another of the model's. */
+ * holds an encoder's tensor or lacks another of the model's: in GigaAM's,
+ * the weights the language's vectors are made of among them. */
 static void slim_cases(void) {
     model s = g_m;
     s.nt = 0;
@@ -1071,6 +1082,18 @@ static void slim_cases(void) {
         g_cases++;
         if (!full || !pk_model_has_encoder(full))
             FAIL("the tiny model: no encoder of its own");
+        /* GigaAM's NPU encoder takes the language's vectors, which the slim
+         * file makes as the full one does */
+        if (g_gigaam && full) {
+            p = build(&s, &n);
+            pk_model *sm = pk_model_from_bytes(p, n, err, sizeof err);
+            g_cases++;
+            if (!sm || !pk_gigaam_cond_len(sm) || pk_gigaam_cond_len(sm) != pk_gigaam_cond_len(full))
+                FAIL("a slim file: its language input %u long, the full file's %u",
+                     sm ? (unsigned)pk_gigaam_cond_len(sm) : 0, (unsigned)pk_gigaam_cond_len(full));
+            pk_model_free(sm);
+            free(p);
+        }
         pk_model_free(full);
     }
 #else
@@ -1107,22 +1130,28 @@ static void slim_cases(void) {
     e.p[e.np - 1].kind = PK_PARAM_F32;
     e.p[e.np - 1].v.f = 1;
     expect_model("encoder_coreml a float", &e, 0);
-    static const char *keep[] = { "l1.att.k", "l1.att.k.scale", "sub.conv0.b" };
-    for (size_t i = 0; i < sizeof keep / sizeof keep[0]; i++) {
+    static const char *keep_tdt[] = { "l1.att.k", "l1.att.k.scale", "sub.conv0.b", NULL };
+    static const char *keep_ga[] = { "fe.c1.w", "fe.out.w.scale", "s0.proj", "s1.res_scale", "l0.att.qk",
+                                     "l1.ff2.dn.scale", "enc.rope", "enc.out_norm", "fusion.w0_x",
+                                     "fusion.w1", "fusion.b1", NULL };
+    for (const char **k = g_gigaam ? keep_ga : keep_tdt; *k; k++) {
         e = s;
-        e.t[e.nt++] = g_m.t[find_tensor(&g_m, keep[i])];
+        e.t[e.nt++] = g_m.t[find_tensor(&g_m, *k)];
         char what[96];
-        snprintf(what, sizeof what, "a slim file with %s", keep[i]);
+        snprintf(what, sizeof what, "a slim file with %s", *k);
         expect_model(what, &e, 0);
     }
-    static const char *drop[] = { "dec.embed", "joint.out.w", "pos.freq", "mel.fb", "vad.lstm.b" };
-    for (size_t i = 0; i < sizeof drop / sizeof drop[0]; i++) {
+    static const char *drop_tdt[] = { "dec.embed", "joint.out.w", "pos.freq", "mel.fb", "vad.lstm.b", NULL };
+    static const char *drop_ga[] = { "dec.embed", "dec.l0.wh", "joint.out.w", "mel.fb", "mel.window",
+                                     "vad.lstm.b", "lang.embed", "l0.film.w", "l2.film.b", "fusion.w0_l",
+                                     "fusion.b0", NULL };
+    for (const char **d = g_gigaam ? drop_ga : drop_tdt; *d; d++) {
         e = s;
-        int k = find_tensor(&e, drop[i]);
+        int k = find_tensor(&e, *d);
         memmove(&e.t[k], &e.t[k + 1], (size_t)(e.nt - k - 1) * sizeof e.t[0]);
         e.nt--;
         char what[96];
-        snprintf(what, sizeof what, "a slim file without %s", drop[i]);
+        snprintf(what, sizeof what, "a slim file without %s", *d);
         expect_model(what, &e, 0);
     }
 }
@@ -3227,6 +3256,7 @@ int main(int argc, char **argv) {
         cohere_meaning_cases();
     } else if (g_gigaam) {
         gigaam_meaning_cases();
+        slim_cases();
     } else if (g_embed) {
         embed_meaning_cases();
     } else if (g_diar) {
