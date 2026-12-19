@@ -370,15 +370,22 @@ mean WER over an internal set of everyday recordings in all 21 languages
 | GigaAM's own long-form recipe: split at pauses of 0.7 s past 30 s only    |     11.16% |
 | Split at pauses of 0.7 s everywhere, context only at shorter cuts         |     11.41% |
 | `--max-chunk 15`                                                          |     11.75% |
+| No retry (`--no-retry`)                                                   |     11.69% |
 | Retry by Parakeet's rule or Cohere's 4 s rule                             |     11.13% |
 | Both retry rules, a wordless stretch re-heard in pieces cut at its pauses |     11.11% |
 
-None buys more than 0.04 points, and each trades gains on some recordings
-for losses of about the same size on others: 15 s chunks fix the splice
-above but cost GigaAM context everywhere else, and splitting at short pauses
-cuts recordings of 30 s or less that GigaAM's own code hears whole. The
-default is kept with no GigaAM-specific rule. The re-hearing variants'
-engine change is not in the tree.
+No chunking or retry rule buys more than 0.04 points over the default, and
+each trades gains on some recordings for losses of about the same size on
+others: 15 s chunks fix the splice above but cost GigaAM context everywhere
+else, and splitting at short pauses cuts recordings of 30 s or less that
+GigaAM's own code hears whole. The re-hearing variants' engine change is not
+in the tree.
+
+The retry itself earns its place: run back to back on the same set, it costs
+2% more time in all (up to 29% on the hardest conversation) and removes 0.54
+points of the mean, nearly all on conversation, meetings and accented
+speech, where GigaAM drops the most. The default is kept with no
+GigaAM-specific rule.
 
 ## Speed, memory, stage breakdown, and batching architecture
 
