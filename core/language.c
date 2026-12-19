@@ -10,8 +10,10 @@
  * margin, is the transcript's; too few words, or no clear winner, is no
  * answer, and the English rules stay off as they were.
  *
- * Five more are told by their writing alone (by_script, below), which the
- * 25 are not: all of those are Latin, Greek or Cyrillic.
+ * Seven more are told by their writing alone (by_script, below), which the
+ * 25 are not: all of those are Latin, Greek or Cyrillic. Nine more of
+ * GigaAM's, Latin or Cyrillic, are told by the letters of their alphabets
+ * (by_letters): before the commonest words, which they are not counted in.
  *
  * Integers throughout, so a transcript has the same language on every
  * machine. tests/langcheck.c has the measurements that set LANG_MIN_WORDS
@@ -180,12 +182,13 @@ static int winner(const int64_t *score, size_t words, int64_t margin) {
     return (int)best;
 }
 
-/* A language told by its writing alone, of those Cohere Transcribe writes
- * and the 25 do not: Japanese by its kana, Chinese by Chinese characters
- * with none, Korean by Hangul, Arabic by its letters, and Vietnamese by
- * the vowels no other of them writes (ơ ư and the ones with a tone mark,
- * U+1EA0 to U+1EF9), in a fifth of its words at the least. NULL for any
- * other text, or fewer than LANG_MIN_WORDS of the letters that tell.
+/* A language told by its writing alone, of those Cohere Transcribe and
+ * GigaAM write and the 25 do not: Japanese by its kana, Chinese by Chinese
+ * characters with none, Korean by Hangul, Arabic by its letters, Georgian
+ * and Armenian by theirs, and Vietnamese by the vowels no other of them
+ * writes (ơ ư and the ones with a tone mark, U+1EA0 to U+1EF9), in a fifth
+ * of its words at the least. NULL for any other text, or fewer than
+ * LANG_MIN_WORDS of the letters that tell.
  *
  * Of the 707 transcripts of FLEURS's dev sets in the five, 703 are told
  * and none wrongly (a Chinese one and three Vietnamese of a few words are
@@ -193,9 +196,11 @@ static int winner(const int64_t *score, size_t words, int64_t margin) {
  * (tests/langcheck --scripts, 2026-12-08). In Cohere nano's transcripts
  * of 60 recordings a language, the Vietnamese vowels are in 29% of a
  * recording's words at the least (52% at the median), and kana are 43% to
- * 82% of a Japanese recording's kana and Chinese characters. */
+ * 82% of a Japanese recording's kana and Chinese characters. GigaAM's 60
+ * transcripts of FLEURS's Georgian and 60 of its Armenian are all told
+ * (tests/langcheck --guess, 2026-12-19). */
 static const char *by_script(const pk_tword *w, size_t n) {
-    size_t kana = 0, han = 0, hangul = 0, arabic = 0, other = 0, viet = 0, words = 0;
+    size_t kana = 0, han = 0, hangul = 0, arabic = 0, georgian = 0, armenian = 0, other = 0, viet = 0, words = 0;
     for (size_t i = 0; i < n; i++) {
         const unsigned char *s = (const unsigned char *)(w[i].text ? w[i].text : "");
         size_t len, left = strlen((const char *)s);
@@ -211,6 +216,13 @@ static const char *by_script(const pk_tword *w, size_t n) {
                 hangul++;
             else if ((c >= 0x620 && c <= 0x64A) || (c >= 0x671 && c <= 0x6D3))
                 arabic++;
+            else if ((c >= 0x10A0 && c <= 0x10FF && c != 0x10FB) || (c >= 0x1C90 && c <= 0x1CBF)
+                     || (c >= 0x2D00 && c <= 0x2D2F))
+                georgian++;                     /* Mkhedruli, Mtavruli, the old scripts */
+            else if ((c >= 0x531 && c <= 0x556) || (c >= 0x560 && c <= 0x588))
+                armenian++;                     /* its capitals and small letters */
+            else if (c >= 0x530 && c <= 0x58F)
+                ;                               /* its marks: ։ ՝ ՞ and the others */
             else if (c >= 0x80 || ((c | 32) >= 'a' && (c | 32) <= 'z')) {
                 if (!punct(c))
                     other++, letters++;
@@ -220,10 +232,14 @@ static const char *by_script(const pk_tword *w, size_t n) {
         words += letters > 0;
         viet += tone;
     }
-    const size_t cjk = kana + han;
-    if (cjk + hangul + arabic > other) {
-        if (cjk + hangul + arabic < LANG_MIN_WORDS)
+    const size_t cjk = kana + han, script = cjk + hangul + arabic + georgian + armenian;
+    if (script > other) {
+        if (script < LANG_MIN_WORDS)
             return NULL;
+        if (georgian > cjk + hangul + arabic + armenian)
+            return "ka";
+        if (armenian > cjk + hangul + arabic + georgian)
+            return "hy";
         if (hangul >= cjk && hangul >= arabic)
             return "ko";
         if (arabic >= cjk)
@@ -233,8 +249,192 @@ static const char *by_script(const pk_tword *w, size_t n) {
     return words >= LANG_MIN_WORDS && 5 * viet >= words ? "vi" : NULL;
 }
 
+/* Nine of GigaAM's languages, which the 25 are not, by the letters of
+ * their alphabets: each one's letters past ASCII, those of them that tell
+ * it, and for Uzbek its o' and g'. Kazakh, Kyrgyz, Tatar and Bashkir write
+ * Russian's letters and more, Belarusian and Tajik Russian's less a few
+ * and more; Azerbaijani, Turkmen and Uzbek ASCII's and more. A text is a
+ * language's when two of its words at least, and a twentieth, hold a
+ * letter that tells it, and the words holding a letter it does not write
+ * are a sixth as many at the most; of the languages that pass, the one
+ * with the fewest letters, as a Kyrgyz text, whose ң ө ү Kazakh, Tatar and
+ * Bashkir write too, passes for all four; two as few are no answer.
+ * Belarusian's і is Ukrainian's too, so a Belarusian text needs a word
+ * with ў, ы or э, which Ukrainian does not write, and Turkmen's ý is
+ * Czech's and Slovak's, so ň and ş tell it alone: else short Ukrainian
+ * and Slovak texts passed (5 and 2 of the 25's held-out texts of 10
+ * words). Azerbaijani is told by ə alone, which Turkish does not write. A
+ * sixth and not a tenth, because GigaAM's Uzbek drifts into Tajik's
+ * Cyrillic now and then: 10 of the 629 words of its transcript of the 60
+ * recordings run together, which a tenth left no answer.
+ *
+ * Of the nine's 1,062 sentences in the references of GigaAM's 1,400
+ * recordings (FLEURS's dev and Common Voice's), 742 are told by their
+ * letters and none wrongly; of their texts of 20 words 800 of 861, and of
+ * 50 words 338 of 342. Of GigaAM's transcripts of the 540 recordings, one
+ * sentence each, 311 are told, and one wrongly: a Bashkir sentence of 11
+ * words whose letters are all Tatar's too; of them as texts of 20 words
+ * 336 of 365, and of 50 words 143 of 145, none wrongly. Of the 25's
+ * held-out transcripts as texts of 10, 20 and 50 words none is, so each is
+ * called what it was before, and none of GigaAM's in its other ten
+ * languages (tests/langcheck --guess, 2026-12-19). In those texts none of
+ * the 25 writes ў ғ җ ҙ қ ҡ ң ҫ ү ұ ҳ ҷ һ ә ӣ ө ӯ ə ı ğ, and Uzbek's o' and g'
+ * are in 11.5% of its words and 0.15% of any of the 25's at the most. The
+ * rest of the nine's texts go on to the commonest words, which call 10 of
+ * the 540 one of the 25 (Uzbek Romanian 6 times), where they called 91. */
+#define TELL_MIN   2            /* words with a letter that tells, at the least */
+#define TELL_SHARE 20           /* and a twentieth of the text's */
+#define MISFIT     6            /* words with a letter it does not write: a sixth of those at the most */
+
+typedef struct {
+    const char    *code;
+    int            russian;     /* Russian's 33 letters, but those of lacks */
+    const uint32_t lacks[4];
+    const uint32_t more[10];    /* its letters past ASCII and Russian's, small */
+    const uint32_t tells[10];   /* those that tell it */
+    const uint32_t needs[4];    /* one word at least holds one of these */
+    int            apostrophe;  /* o' and g' tell it */
+} alphabet;
+
+static const alphabet ALPHABETS[] = {
+    { "be", 1, { 0x438, 0x449, 0x44A }, { 0x456, 0x45E }, { 0x456, 0x45E }, { 0x45E, 0x44B, 0x44D }, 0 },
+    { "kk", 1, { 0 }, { 0x456, 0x493, 0x49B, 0x4A3, 0x4AF, 0x4B1, 0x4BB, 0x4D9, 0x4E9 },
+      { 0x493, 0x49B, 0x4A3, 0x4AF, 0x4B1, 0x4BB, 0x4D9, 0x4E9 }, { 0 }, 0 },
+    { "ky", 1, { 0 }, { 0x4A3, 0x4AF, 0x4E9 }, { 0x4A3, 0x4AF, 0x4E9 }, { 0 }, 0 },
+    { "tt", 1, { 0 }, { 0x497, 0x4A3, 0x4AF, 0x4BB, 0x4D9, 0x4E9 }, { 0x497, 0x4A3, 0x4AF, 0x4BB, 0x4D9, 0x4E9 },
+      { 0 }, 0 },
+    { "ba", 1, { 0 }, { 0x493, 0x499, 0x4A1, 0x4A3, 0x4AB, 0x4AF, 0x4BB, 0x4D9, 0x4E9 },
+      { 0x493, 0x499, 0x4A1, 0x4A3, 0x4AB, 0x4AF, 0x4BB, 0x4D9, 0x4E9 }, { 0 }, 0 },
+    { "tg", 1, { 0x446, 0x449, 0x44B, 0x44C }, { 0x493, 0x49B, 0x4B3, 0x4B7, 0x4E3, 0x4EF },
+      { 0x493, 0x49B, 0x4B3, 0x4B7, 0x4E3, 0x4EF }, { 0 }, 0 },
+    { "az", 0, { 0 }, { 0xE7, 0xF6, 0xFC, 0x11F, 0x131, 0x15F, 0x259 }, { 0x259 }, { 0 }, 0 },
+    { "tk", 0, { 0 }, { 0xE4, 0xE7, 0xF6, 0xFC, 0xFD, 0x148, 0x15F, 0x17E }, { 0x148, 0x15F }, { 0 }, 0 },
+    { "uz", 0, { 0 }, { 0 }, { 0 }, { 0 }, 1 },
+};
+/* be  и щ ъ out, і ў in; ў ы э needed     tg  ц щ ы ь out, ғ қ ҳ ҷ ӣ ӯ in
+ * kk  і ғ қ ң ү ұ һ ә ө, і no tell         az  ç ö ü ğ ı ş ə, ə the tell
+ * ky  ң ү ө                                tk  ä ç ö ü ý ň ş ž, ň ş the tells
+ * tt  җ ң ү һ ә ө                          uz  ASCII's, with o' and g'
+ * ba  ғ ҙ ҡ ң ҫ ү һ ә ө */
+#define ALPHABETS_N (sizeof ALPHABETS / sizeof *ALPHABETS)
+
+/* whether c is among the first cap of set, which ends at a 0 */
+static int among(const uint32_t *set, size_t cap, uint32_t c) {
+    for (size_t k = 0; k < cap && set[k]; k++)
+        if (set[k] == c)
+            return 1;
+    return 0;
+}
+
+#define AMONG(set, c) among(set, sizeof set / sizeof *set, c)
+
+/* the letters of a's alphabet past ASCII */
+static size_t letters_of(const alphabet *a) {
+    size_t n = a->russian ? 33 : 0;
+    for (size_t k = 0; k < sizeof a->lacks / sizeof *a->lacks && a->lacks[k]; k++)
+        n--;
+    for (size_t k = 0; k < sizeof a->more / sizeof *a->more && a->more[k]; k++)
+        n++;
+    return n;
+}
+
+/* whether a writes c, a small letter past ASCII */
+static int writes(const alphabet *a, uint32_t c) {
+    if (a->russian && ((c >= 0x430 && c <= 0x44F) || c == 0x451) && !AMONG(a->lacks, c))
+        return 1;
+    return AMONG(a->more, c);
+}
+
+/* c small, for the nine's letters too: fold's, and Cyrillic's further
+ * pairs, Ə and İ */
+static uint32_t small(uint32_t c) {
+    if (((c >= 0x492 && c <= 0x4BF) || (c >= 0x4D0 && c <= 0x4FF)) && c % 2 == 0)
+        return c + 1;
+    if (c == 0x18F)
+        return 0x259;
+    if (c == 0x130)
+        return 'i';
+    return fold(c);
+}
+
+/* a letter of a word: ASCII's, and past it whatever is no punctuation,
+ * modifier, combining mark or symbol */
+static int letter(uint32_t c) {
+    if (c < 0x80)
+        return (c | 32) >= 'a' && (c | 32) <= 'z';
+    return c >= 0xC0 && c != 0xD7 && c != 0xF7 && !(c >= 0x2B0 && c <= 0x36F) && !(c >= 0x2000 && c <= 0x2BFF)
+           && !punct(c);
+}
+
+/* the apostrophes Uzbek's o' and g' are written with: ' ʻ ʼ ‘ ’ ` */
+static int apostrophe(uint32_t c) {
+    return c == '\'' || c == 0x2BB || c == 0x2BC || c == 0x2018 || c == 0x2019 || c == '`';
+}
+
+static const char *by_letters(const pk_tword *w, size_t n) {
+    size_t words = 0, tell[ALPHABETS_N] = { 0 }, misfit[ALPHABETS_N] = { 0 }, need[ALPHABETS_N] = { 0 };
+    for (size_t i = 0; i < n; i++) {
+        const unsigned char *s = (const unsigned char *)(w[i].text ? w[i].text : "");
+        size_t len, left = strlen((const char *)s);
+        int letters = 0, uz = 0, s_next = 0;
+        unsigned told = 0, odd = 0, needed = 0;     /* a bit a language */
+        uint32_t c1 = 0, c2 = 0;                    /* the two before */
+        for (; left; s += len, left -= len) {
+            const uint32_t c = small(utf8(s, left, &len));
+            const int is = letter(c);
+            uz |= s_next && is;                     /* o's: a letter after the s */
+            s_next = 0;
+            if (is && (c2 == 'o' || c2 == 'g') && apostrophe(c1)) {
+                if (c == 's')                       /* English's dog's, not Uzbek's */
+                    s_next = 1;
+                else
+                    uz = 1;
+            }
+            c2 = c1, c1 = c;
+            if (!is)
+                continue;
+            letters++;
+            if (c < 0x80)
+                continue;
+            for (size_t l = 0; l < ALPHABETS_N; l++) {
+                const alphabet *a = &ALPHABETS[l];
+                told |= (unsigned)AMONG(a->tells, c) << l;
+                needed |= (unsigned)AMONG(a->needs, c) << l;
+                odd |= (unsigned)!writes(a, c) << l;
+            }
+        }
+        if (!letters)
+            continue;
+        words++;
+        for (size_t l = 0; l < ALPHABETS_N; l++) {
+            tell[l] += (told >> l & 1) || (ALPHABETS[l].apostrophe && uz);
+            misfit[l] += odd >> l & 1;
+            need[l] += needed >> l & 1;
+        }
+    }
+    if (words < LANG_MIN_WORDS)
+        return NULL;
+    const char *best = NULL;
+    size_t fewest = 0;
+    int tie = 0;
+    for (size_t l = 0; l < ALPHABETS_N; l++) {
+        const alphabet *a = &ALPHABETS[l];
+        if (tell[l] < TELL_MIN || tell[l] * TELL_SHARE < words || misfit[l] * MISFIT > tell[l]
+            || (a->needs[0] && !need[l]))
+            continue;
+        const size_t size = letters_of(a);
+        if (!best || size < fewest)
+            best = a->code, fewest = size, tie = 0;
+        else if (size == fewest)
+            tie = 1;
+    }
+    return tie ? NULL : best;
+}
+
 const char *pk_language_guess(const pk_tword *w, size_t n) {
     const char *told = by_script(w, n);
+    if (!told)
+        told = by_letters(w, n);
     if (told)
         return told;
     int64_t score[LANG_N];

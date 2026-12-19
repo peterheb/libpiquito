@@ -31,7 +31,7 @@
  *                                 transcribes them, each chunk's decoder
  *                                 beside the next one's encoder
  *   captions     pk_captions      words with times to a subtitle track's cues
- *   language     pk_language_guess  which of 25 languages words are in
+ *   language     pk_language_guess  which of 41 languages words are in
  *   sentences    pk_sentences     words to the sentences a transcript reads in
  *   marks        pk_marks         where the model likely failed: speech with
  *                                 no words, too few words, a phrase looping
@@ -782,9 +782,11 @@ long pk_captions(const pk_tword *w, size_t n, const int32_t *speaker, const char
 /* The language of n words, as its two-letter code: one of the 25 Parakeet's
  * multilingual model writes (bg cs da de el en es et fi fr hr hu it lt lv
  * mt nl pl pt ro ru sk sl sv uk), the language their commonest words are
- * commonest in, or one told by its writing alone (ar ja ko vi zh), which
- * Cohere Transcribe writes too (core/language.c). NULL for words too few,
- * or no language ahead by enough. Only the words' text is read. */
+ * commonest in; one told by its writing alone (ar ja ko vi zh, which
+ * Cohere Transcribe writes too, and GigaAM's hy ka); or one of GigaAM's
+ * told by the letters of its alphabet (az ba be kk ky tg tk tt uz)
+ * (core/language.c). NULL for words too few, or no language ahead by
+ * enough. Only the words' text is read. */
 const char *pk_language_guess(const pk_tword *w, size_t n);
 
 /* ---------------------------------------------------------------- marks --- */

@@ -17,15 +17,20 @@
  *
  * Both read the words' letters and times, not a language's list of
  * abbreviations, so they hold in each alphabet the models write with
- * capitals (Latin with Vietnamese's letters, Greek, Cyrillic), all of
- * whose letters have a case and whose words have vowels. German's
+ * capitals (Latin with Vietnamese's and Azerbaijani's letters, Greek,
+ * Cyrillic with the letters of GigaAM's Cyrillic languages, Armenian), all
+ * of whose letters have a case and whose words have vowels. German's
  * ordinals, and the small m of "mister" and "misses" that the models write
  * at a sentence's start in English, are the only rules of one language's.
+ * Armenian ends a sentence with ։, and GigaAM writes a colon after an
+ * Armenian word for it more often: 49 of its 60 transcripts of FLEURS's
+ * Armenian end in one and 11 in ։, and the 3 colons inside them after an
+ * Armenian word end sentences too (2026-12-19). ՝ is Armenian's comma.
  *
  * Text with no capitals has neither exception: a sentence ends at 。 ？ ！
  * in Japanese and Chinese (a word there is a character or a few, with the
- * marks that close it: core/cohere_align.c), at . ? ! in Korean, at . ؟ in
- * Arabic, wherever the model wrote one.
+ * marks that close it: core/cohere_align.c), at . ? ! in Korean and
+ * Georgian, at . ؟ in Arabic, wherever the model wrote one.
  *
  * The times are TDT's. A sentence's period is given the pause after it, up
  * to its 4 frames, so it is the period's duration that says a sentence
@@ -77,8 +82,9 @@ static uint32_t utf8(const char **s, const char *end) {
 }
 
 /* c's case in the alphabets the models write - Latin's blocks as far as
- * their 25 languages use them, Greek's and Cyrillic's: 1 a capital, -1 a
- * small letter, 0 neither (a digit, a mark, another script) */
+ * their languages use them, Greek's, Cyrillic's and Armenian's: 1 a
+ * capital, -1 a small letter, 0 neither (a digit, a mark, another script,
+ * Georgian, which has none) */
 static int letter_case(uint32_t c) {
     if (c >= 'A' && c <= 'Z')
         return 1;
@@ -96,6 +102,10 @@ static int letter_case(uint32_t c) {
     }
     if (c >= 0x218 && c <= 0x21B)                           /* Ș ș Ț ț */
         return c & 1 ? -1 : 1;
+    if (c == 0x18F)                                         /* Azerbaijani's Ə ə */
+        return 1;
+    if (c == 0x259)
+        return -1;
     if (c == 0x386 || (c >= 0x388 && c <= 0x38F && c != 0x38B && c != 0x38D)
         || (c >= 0x391 && c <= 0x3AB && c != 0x3A2))
         return 1;
@@ -105,6 +115,16 @@ static int letter_case(uint32_t c) {
         return c <= 0x42F ? 1 : -1;
     if (c >= 0x490 && c <= 0x4BF)                           /* Ґ ґ and their block's pairs */
         return c & 1 ? -1 : 1;
+    if (c == 0x4C0 || c == 0x4CF)                           /* Ӏ and its small ӏ, */
+        return c == 0x4C0 ? 1 : -1;
+    if (c >= 0x4C1 && c <= 0x4CE)                           /* the pairs between, capitals odd, */
+        return c & 1 ? 1 : -1;
+    if (c >= 0x4D0 && c <= 0x4FF)                           /* and Ә ә Ӣ ӣ Ө ө Ӯ ӯ's pairs even */
+        return c & 1 ? -1 : 1;
+    if (c >= 0x531 && c <= 0x556)                           /* Armenian */
+        return 1;
+    if (c >= 0x560 && c <= 0x588)
+        return -1;
     if (c == 0x1A0 || c == 0x1AF)                           /* Vietnamese's Ơ Ư, */
         return 1;
     if (c == 0x1A1 || c == 0x1B0)
@@ -132,11 +152,18 @@ static uint32_t fold(uint32_t c) {
         return c + 63;
     if (c == 0x178)
         return 0xFF;
+    if (c == 0x18F)
+        return 0x259;
+    if (c == 0x4C0)
+        return 0x4CF;
+    if (c >= 0x531 && c <= 0x556)
+        return c + 48;
     return c + 1;               /* İ to ı, the rest pairs */
 }
 
 /* The vowels of the models' alphabets, in lower case: Bulgarian's ъ among
- * them, the vowel of "път" and "сън" */
+ * them, the vowel of "път" and "сън"; Azerbaijani's ə, Kazakh's, Tatar's,
+ * Bashkir's and Tajik's ә ө ү ұ ӣ ӯ, and Armenian's ա ե է ը ի ո օ and և */
 static const uint32_t VOWELS[] = {
     'a', 'e', 'i', 'o', 'u', 'y',
     0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE8, 0xE9, 0xEA, 0xEB, 0xEC, 0xED, 0xEE, 0xEF,
@@ -146,6 +173,8 @@ static const uint32_t VOWELS[] = {
     0x390, 0x3AC, 0x3AD, 0x3AE, 0x3AF, 0x3B0, 0x3B1, 0x3B5, 0x3B7, 0x3B9, 0x3BF, 0x3C5, 0x3C9,
     0x3CA, 0x3CB, 0x3CC, 0x3CD, 0x3CE,
     0x430, 0x435, 0x438, 0x43E, 0x443, 0x44A, 0x44B, 0x44D, 0x44E, 0x44F, 0x451, 0x454, 0x456, 0x457,
+    0x259, 0x4AF, 0x4B1, 0x4D9, 0x4E3, 0x4E9, 0x4EF,
+    0x561, 0x565, 0x567, 0x568, 0x56B, 0x578, 0x585, 0x587,
 };
 
 static int vowel(uint32_t c) {
@@ -175,20 +204,23 @@ static int opener(uint32_t c) {
 }
 
 /* what ends a sentence where . ? ! do not: Japanese's and Chinese's 。 and
- * its full-width forms, Arabic's ؟ and ۔ */
-static int full_stop(uint32_t c) { return c == 0x3002 || c == 0xFF0E || c == 0x6D4; }
+ * its full-width forms, Arabic's ؟ and ۔, Armenian's ։ */
+static int full_stop(uint32_t c) { return c == 0x3002 || c == 0xFF0E || c == 0x6D4 || c == 0x589; }
 static int full_query(uint32_t c) { return c == 0xFF1F || c == 0xFF01 || c == 0x61F; }
 
-/* and what ends a part of one: 、 ， ； ： and Arabic's ، ؛ */
+/* and what ends a part of one: 、 ， ； ： Arabic's ، ؛ and Armenian's ՝ */
 static int full_part(uint32_t c) {
-    return c == 0x3001 || c == 0xFF0C || c == 0xFF1B || c == 0xFF1A || c == 0x60C || c == 0x61B;
+    return c == 0x3001 || c == 0xFF0C || c == 0xFF1B || c == 0xFF1A || c == 0x60C || c == 0x61B || c == 0x55D;
 }
+
+/* Armenian's other marks: ՚ ՛ ՜ ՞ ՟, written on a word's letters, and ֊ */
+static int armenian_mark(uint32_t c) { return (c >= 0x55A && c <= 0x55F) || c == 0x58A; }
 
 /* punctuation of the kinds the models write, which a piece may be alone */
 static int punct(uint32_t c) {
     return (c < 0x80 && c > ' ' && !(c >= '0' && c <= '9') && !(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z'))
            || closer(c) || opener(c) || c == 0x2026 || c == 0x2013 || c == 0x2014 || c == 0xB7
-           || c == 0x37E || full_stop(c) || full_query(c) || full_part(c)
+           || c == 0x37E || full_stop(c) || full_query(c) || full_part(c) || armenian_mark(c)
            || c == 0x30FB || c == 0xFF5E || c == 0x2025;   /* ・ ～ ‥ */
 }
 
@@ -269,6 +301,16 @@ static void marks(const uint32_t *c, size_t nc, int english, word *w) {
     if (full_stop(last)) {          /* no abbreviation is written with one */
         w->mark = '.';
         return;
+    }
+    if (last == ':') {              /* after an Armenian word, and its closers: its ։ */
+        size_t k = e - 1;
+        while (k > o && closer(c[k - 1]))
+            k--;
+        if (k > o && letter_case(c[k - 1]) && c[k - 1] >= 0x531 && c[k - 1] <= 0x588) {
+            w->mark = '.';
+            w->part = 0;
+            return;
+        }
     }
     if (last != '.')
         return;

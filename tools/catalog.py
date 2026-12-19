@@ -128,13 +128,17 @@ def version(v):
 
 def languages_core():
     """the language codes core/ knows: core/langwords.h's PK_LANG_CODES,
-    told by their words, and those core/language.c tells by their script
-    (ko, ar, ja, zh, vi)"""
+    told by their words, those core/language.c tells by their script (ko,
+    ar, ja, zh, vi, ka, hy), and those its ALPHABETS tell by their letters
+    (be, kk, ky, tt, ba, tg, az, tk, uz)"""
     h = (TOP / "core" / "langwords.h").read_text(encoding="utf-8")
     table = re.search(r"PK_LANG_CODES\[\] = \{([^}]*)\}", h)
     c = (TOP / "core" / "language.c").read_text(encoding="utf-8")
-    return set(re.findall(r'"([a-z]+)"', table.group(1))) | set(
-        re.findall(r'(?:return|\?|:) "([a-z]{2})"', c)
+    alphabets = re.search(r"ALPHABETS\[\] = \{(.*?)\n\};", c, re.S)
+    return (
+        set(re.findall(r'"([a-z]+)"', table.group(1)))
+        | set(re.findall(r'(?:return|\?|:) "([a-z]{2})"', c))
+        | set(re.findall(r'\{ "([a-z]{2})",', alphabets.group(1)))
     )
 
 
@@ -226,7 +230,9 @@ def check(d, src, langs):
         if not m.get("about"):
             fail(f"{name}: no about")
         if "languages" in m and (not m["languages"] or set(m["languages"]) - langs):
-            fail(f"{name}: languages {m['languages']!r}, not core/langwords.h's")
+            fail(
+                f"{name}: languages {m['languages']!r}, not those core/language.c knows"
+            )
         withheld = m.get("withheld", {})
         if not isinstance(withheld, dict) or set(withheld) - set(
             m.get("languages", [])

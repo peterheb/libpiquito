@@ -50,9 +50,9 @@ lower RAM):
   ~1.8x slower than Parakeet Ultra on CPU (~2x encoder MACs/s); drops stretches
   of speech after a change of speaker inside one window, the same stretches
   GigaAM's own PyTorch code drops, which Piquito's retry recovers in part and
-  no chunking rule measured recovers better; and `core/language.c` +
-  `core/sentences.c` need additions for the 11 new CIS languages before
-  merging to `main`.
+  no chunking rule measured recovers better. `core/language.c` tells its 11
+  CIS languages, and `core/sentences.c` reads their letters and Armenian's
+  full stops ("Language and sentences in the CIS languages").
 
 ## The model, beside Parakeet and Cohere
 
@@ -237,19 +237,19 @@ and `tools/piquito_tools/wer.py`'s normalizer (2026-12-18).
 
 ### Russian, CIS-state languages, and Romanian (FLEURS dev, 60 clips each)
 
-| Language                   | Words | GigaAM `auto` | GigaAM `--language` | GigaAM `--fast` | Parakeet Ultra | Parakeet v3 | `core/language.c` guess (`auto`)          |
-| -------------------------- | ----: | ------------: | ------------------: | --------------: | -------------: | ----------: | ----------------------------------------- |
-| Russian (`ru`, strict `ё`) | 1,074 |     **3.82%** |               4.10% |           4.00% |          4.84% |       5.87% | `ru` 46, `null` 14                        |
-| Russian (`ru`, `ё`=`е`)    | 1,074 |     **2.89%** |               3.17% |           3.07% |          4.28% |       5.40% | —                                         |
-| Romanian (`ro`)            | 1,322 |         3.48% |           **3.33%** |       **3.33%** |          9.91% |      12.56% | `ro` 57, `null` 3                         |
-| Armenian (`hy`)            | 1,080 |     **3.80%** |               3.89% |       **3.80%** |      105.17%\* |           — | `null` 60                                 |
-| Belarusian (`be`)          | 1,199 |         4.50% |           **4.42%** |       **4.42%** |              — |           — | `uk` 38, `null` 21, `bg` 1                |
-| Uzbek (`uz`)               |   974 |         5.75% |           **5.65%** |       **5.65%** |       96.69%\* |           — | `null` 43, `ro` 16, `da` 1                |
-| Azerbaijani (`az`)         | 1,078 |     **6.03%** |               6.22% |           6.12% |              — |           — | `null` 48, `es` 7, `hu` 3, `mt` 1, `en` 1 |
-| Georgian (`ka`)            |   981 |         7.03% |           **6.93%** |           7.03% |      115.09%\* |           — | `null` 60                                 |
-| Kazakh (`kk`)              |   896 |     **7.48%** |               7.92% |           7.92% |       98.40%\* |           — | `null` 58, `bg` 1, `en` 1                 |
-| Kyrgyz (`ky`)              |   938 |     **8.96%** |               9.38% |           9.38% |              — |           — | `null` 52, `bg` 4, `ru` 4                 |
-| Tajik (`tg`)               | 1,286 |     **9.18%** |               9.64% |           9.33% |              — |           — | `null` 53, `ru` 5, `bg` 2                 |
+| Language                   | Words | GigaAM `auto` | GigaAM `--language` | GigaAM `--fast` | Parakeet Ultra | Parakeet v3 | `core/language.c` guess (`auto`)   |
+| -------------------------- | ----: | ------------: | ------------------: | --------------: | -------------: | ----------: | ---------------------------------- |
+| Russian (`ru`, strict `ё`) | 1,074 |     **3.82%** |               4.10% |           4.00% |          4.84% |       5.87% | `ru` 46, `null` 14                 |
+| Russian (`ru`, `ё`=`е`)    | 1,074 |     **2.89%** |               3.17% |           3.07% |          4.28% |       5.40% | —                                  |
+| Romanian (`ro`)            | 1,322 |         3.48% |           **3.33%** |       **3.33%** |          9.91% |      12.56% | `ro` 57, `null` 3                  |
+| Armenian (`hy`)            | 1,080 |     **3.80%** |               3.89% |       **3.80%** |      105.17%\* |           — | `hy` 60                            |
+| Belarusian (`be`)          | 1,199 |         4.50% |           **4.42%** |       **4.42%** |              — |           — | `be` 54, `null` 6                  |
+| Uzbek (`uz`)               |   974 |         5.75% |           **5.65%** |       **5.65%** |       96.69%\* |           — | `uz` 31, `null` 22, `ro` 6, `da` 1 |
+| Azerbaijani (`az`)         | 1,078 |     **6.03%** |               6.22% |           6.12% |              — |           — | `az` 57, `null` 3                  |
+| Georgian (`ka`)            |   981 |         7.03% |           **6.93%** |           7.03% |      115.09%\* |           — | `ka` 60                            |
+| Kazakh (`kk`)              |   896 |     **7.48%** |               7.92% |           7.92% |       98.40%\* |           — | `kk` 52, `null` 8                  |
+| Kyrgyz (`ky`)              |   938 |     **8.96%** |               9.38% |           9.38% |              — |           — | `ky` 33, `null` 24, `bg` 2, `ru` 1 |
+| Tajik (`tg`)               | 1,286 |     **9.18%** |               9.64% |           9.33% |              — |           — | `tg` 53, `null` 7                  |
 
 \* Spot-checked on the first 20 clips of each set to confirm Parakeet Ultra has
 no coverage of these languages. Bashkir (`ba`), Tatar (`tt`), and Turkmen (`tk`)
@@ -299,6 +299,74 @@ Told the wrong language (first 30 clips of each set, int8 `.pkf`), GigaAM
 
 Apps can safely leave `--language` unset by default, passing it only when the
 user explicitly selects a language.
+
+### Language and sentences in the CIS languages (2026-12-19)
+
+`pk_language_guess` (`core/language.c`) tells Armenian and Georgian by their
+scripts, like Korean and Arabic, and Belarusian, Kazakh, Kyrgyz, Tatar,
+Bashkir, Tajik, Azerbaijani, Turkmen and Uzbek by the letters of their
+alphabets that the 25 European languages do not write (Uzbek by its `o'`
+and `g'`), before the commonest words are counted. A text is a language's
+when two of its words, and a twentieth of them, hold a letter that tells it,
+and few hold a letter it does not write; among those that pass, the language
+with the fewest letters wins, since a Kyrgyz text, for example, passes for
+Kazakh, Tatar and Bashkir too. The guess column above counts each recording
+alone, one sentence of about 10 to 20 words, where the rule needs two words
+with such a letter. On longer texts it does better, and so does it on the
+references (`tests/langcheck --guess`):
+
+| Texts                                                 | Told by their letters | Wrongly                     |
+| ----------------------------------------------------- | --------------------: | --------------------------- |
+| GigaAM's transcripts, 540 recordings in the nine      |                   311 | 1 (`ba` as `tt`)            |
+| the same as texts of 20 words                         |            336 of 365 | 0                           |
+| the same as texts of 50 words                         |            143 of 145 | 0                           |
+| the references, 1,062 sentences                       |                   742 | 0                           |
+| the references as texts of 20 words                   |            800 of 861 | 0                           |
+| the 25's held-out FLEURS texts of 10, 20 and 50 words |                     — | 0: each is called as before |
+| GigaAM's transcripts in its other 10 languages        |                     — | 0                           |
+
+Texts that the letters do not tell go on to the commonest words. Those words
+call 10 of the 540 recordings one of the 25 languages, 6 of them Uzbek as
+Romanian, where they called 91. With each set's 60 recordings run together
+into one file (1 s apart, `piquito-c --cpu --json`), all 21 sets are called
+their language, where 11 were called another language or none.
+
+`pk_sentences` (`core/sentences.c`) now knows these letters' cases and vowels:
+Azerbaijani `Ə ə`, Cyrillic `U+04C0..U+04FF` (`Ә Ө Ӣ Ӯ` and the rest), Armenian
+capitals and small letters, and `ә ө ү ұ ӣ ӯ ə` and Armenian's seven vowels as
+vowels. Before, a sentence starting with `Ө` or `Ə` read as starting with a
+small letter, so the sentence before it did not end. Armenian ends a sentence
+with `։`. GigaAM also writes a colon after an Armenian word for it: 49 of its
+60 FLEURS Armenian transcripts, each recording alone, end in a colon and 11 in
+`։`. Run together, it writes `։`, 28 times, and no colon. `՝` is Armenian's
+comma. Georgian has no capitals, so it ends at every period, as Korean does.
+Neither rule reads an abbreviation list, and no list was added.
+
+What moved:
+
+- **Armenian, each recording alone:** 60 sentences became 65. The 5 recordings
+  that hold two sentences are now split (2 at `։`, 3 at a colon), every one
+  correctly.
+- **Armenian, run together:** 16 more sentence ends, all at `։`. There are 19
+  fewer 30 s breaks, which the run-on sentences had needed.
+- **Azerbaijani:** a sentence now ends before `Ə`, once alone and twice run
+  together.
+- **Bashkir, run together:** a sentence now ends before `Ө`, once.
+- **Every other set:** the sentences are the same in the other eight CIS
+  sets, alone and run together. GigaAM's other ten languages, English's 200
+  among them, were run together only, and their JSON is byte for byte as
+  before.
+- **Marks:** where a set run together was called one of the 25 and is now
+  called its own language (`kk`, `ky`, `uz`), `pk_marks` reads its speech
+  rate as the lowest, as for every language `core/marks.c` has no rate for.
+  6 stretches marked sparse in the three are now shorter or marked as a gap
+  alone.
+
+With the recordings run together, GigaAM sometimes joins a sentence's last
+word to the next sentence's first, with no space (`ойлайды.Бұған`). It does
+so in every language but English: 0 to 10 times in a set of 60 recordings,
+and never in English's 200. `pk_sentences` ends no sentence inside a word,
+so those sentences run on.
 
 ### Silence, noise, and short clips
 
@@ -662,19 +730,13 @@ rather than Cohere's continuous-batching decoder:
 
 ## What a merge to `main` still needs
 
-1. **Text language detection (`core/language.c`, `core/langwords.h`)**:
-   Currently only covers Parakeet's 25 European languages + Cohere's 5 script
-   languages. In `auto` mode, Georgian (`ka`) and Armenian (`hy`) return `null`
-   (trivial `by_script()` additions via Unicode blocks `U+10A0..U+10FF` and
-   `U+0530..U+058F`), while Belarusian (`be`) is misclassified as `uk` on 38/60
-   clips and Uzbek (`uz`) as `ro` on 16/60 clips. Add distinctive Cyrillic/Latin
-   characters and FLEURS word lists for the 9 remaining CIS languages (`kk`,
-   `ky`, `uz`, `be`, `az`, `tg`, `ba`, `tt`, `tk`).
-2. **Sentence splitting (`core/sentences.c`)**: Extend `letter_case()` to cover
-   Cyrillic Extended (`U+04C0..U+04FF`, e.g. `Ө ө`, `Ә ә`, `Ӯ ӯ`), Azerbaijani
-   `Ə ə` (`U+018F`/`U+0259`), and Armenian (`U+0531..U+0586`); recognize
-   Armenian full stop `։` (`U+0589`) and sentence-final `:` in Armenian text
-   (GigaAM writes both on FLEURS `hy`).
+1. **Text language detection (`core/language.c`)**: done. All 11 CIS
+   languages are told ("Language and sentences in the CIS languages"), and
+   `tools/catalog.py` takes them in `models.json`. GigaAM's 21 languages
+   are all ones that core knows.
+2. **Sentence splitting (`core/sentences.c`)**: done, in the same section.
+   GigaAM's joined words at a sentence's end (`ойлайды.Бұған`) are still
+   open.
 3. **NPU encoders**: Apple's Neural Engine is done (`make ANE=1`,
    `piquito-c --encoder gigaam-f3072.mlmodelc`, built by
    `tools/ane/gigaam_encoder.py`, measured by `tools/ane/gigaam_anecheck.py`;

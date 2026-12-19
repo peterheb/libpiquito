@@ -714,7 +714,16 @@ or more is called English by mistake, and English is found 99.6% of the
 time at 20 words and always from 50 (`tests/langcheck --eval`). Japanese,
 Chinese, Korean, Arabic and Vietnamese are told by their writing: 703 of
 FLEURS's 707 dev transcripts in the five, none wrongly
-(`tests/langcheck --scripts`).
+(`tests/langcheck --scripts`). So are GigaAM's Armenian and Georgian, and
+nine more of its languages by the letters of their alphabets that the 25
+do not write, before the commonest words are counted: Belarusian, Kazakh,
+Kyrgyz, Tatar, Bashkir, Tajik, Azerbaijani, Turkmen and Uzbek (by its o'
+and g'). Of GigaAM's transcripts of 540 recordings in the nine, a sentence
+each, 311 are told and one wrongly, a Bashkir sentence whose letters are
+all Tatar's too, and as texts of 50 words 143 of 145; the 25's held-out
+texts are each called what they were before (`tests/langcheck --guess`).
+Its 1,400 recordings, each language's run together, are each called their
+language, where 11 of the 21 were called another or nothing.
 
 The track is the library's `pk_captions`, which the apps' subtitles come
 from too. piquito-c gives it the language `--language` told the model, else
@@ -749,12 +758,22 @@ with v2 and 130 of the LibriVox set's 4,848; read against the texts, 5 of
 the 324 ends they take out with v2 and v3 were sentences' ends.
 
 Neither rule reads a list of one language's abbreviations, so both hold in
-Latin, Greek and Cyrillic. German's ordinals, and the small m of "mister"
-and "misses" that the models write at an English sentence's start, are the
-only rules of one language, and `lang` NULL leaves them off. Writing with no
-capitals has neither exception: a sentence ends at 。 ？ ！ in Japanese and
-Chinese, at . ? ! in Korean and at . ؟ in Arabic; Vietnamese's vowels with
-tone marks are vowels and have a case. A sentence longer than 30 s is broken
+Latin, Greek, Cyrillic and Armenian, with the letters GigaAM's languages
+add: Azerbaijani's Ə, Cyrillic's Ә Ө Ӣ Ӯ and the rest of U+04C0 to U+04FF,
+and Armenian's capitals, with their vowels. German's ordinals, and the small
+m of "mister" and "misses" that the models write at an English sentence's
+start, are the only rules of one language, and `lang` NULL leaves them off.
+Armenian ends a sentence with ։, or with a colon after an Armenian word,
+which GigaAM writes for it in 49 of its 60 FLEURS Armenian transcripts.
+Writing with no capitals has neither exception: a sentence ends at 。 ？ ！ in
+Japanese and Chinese, at . ? ! in Korean and Georgian and at . ؟ in Arabic;
+Vietnamese's vowels with tone marks are vowels and have a case. On GigaAM's
+1,400 recordings, each set run together and the CIS sets' recordings each
+alone too, the sentences change only in Armenian (5 recordings of 60 now two
+sentences each, all right; run together, 16 ends more at ։), Azerbaijani
+and Bashkir (an end before Ə or Ө, three in all), and are as before in the
+other 18 sets (docs/GIGAAM.md, "Language and sentences in the CIS
+languages"). A sentence longer than 30 s is broken
 after the last comma, semicolon, colon or dash that leaves a first part of
 10 to 20 s, else at the longest pause there, and is flagged
 `PK_SENTENCE_LONG`.
