@@ -551,10 +551,15 @@ rather than Cohere's continuous-batching decoder:
 3. **NPU encoders**: Add `tools/ane/` / `npu/qnn.c` support for Apple ANE and
    Qualcomm QNN parity with Parakeet and Cohere (CUDA `gpu/cu_gigaam.c` and
    Vulkan `gpu/vk_gigaam.c` are complete).
-4. **Catalog (`models.json`, `core/editions.h`)**: Place `gigaam-multilingual-v2`
-   as the recommended recognizer for `ru`, `ro`, and the 11 CIS languages on
-   devices with >= 2 GB RAM (`~971 MB` peak RSS), keeping Parakeet Ultra for
-   `uk` and low-RAM European devices and Cohere nano for English/EU/CJK/Arabic.
+4. **Catalog (`models.json`, `core/editions.h`)**: The recommendation rule,
+   applied to an internal set of everyday recordings with GigaAM among the
+   catalog models (2026-12-19), picks it for `ru`, `pl` and `ro` on every
+   device class and for the 11 CIS languages it alone covers; Parakeet Ultra
+   keeps `uk` and Cohere nano English. Its everyday rates there: `ru` 3.59%
+   (Ultra 5.94%), `pl` 5.10%, `ro` 4.61% (one read set only), and 5.4-13.8%
+   in the CIS languages; it is within 2.1 points of the best model in `de`,
+   `fr`, `es`, `it` and `pt`, 3.6 behind in English and 5.5 in Dutch.
+   Peak RSS is `~971 MB`, so devices with >= 2 GB RAM.
 5. **Optional native streaming API**: Expose GigaAM's cached 160/320/640 ms
    Zapformer streaming mode through `pk_stream` for true sub-second live
    transcription.
