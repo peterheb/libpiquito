@@ -805,6 +805,16 @@ rather than Cohere's continuous-batching decoder:
    GigaAM's 5.10%), and every other language keeps its recommendation. Its
    dots: 5 in `ru`, `ro`, `pl`, `de` and `fr`, 4 in `es`, `it` and `pt`, 3 in
    English and 2 in Dutch. Peak RSS is `~971 MB`, so devices with >= 2 GB RAM.
+   The catalog lists 20 of its 21 languages, all but Dutch (`nl`): on
+   broadcast and conversational Dutch it writes parliamentary speaker labels
+   no one said, real ministers' names among them ("De voorzitter:",
+   "Minister Van Gennip:"; 56 of 157 broadcast clips, 39 of 70
+   conversational), and on broadcast it makes 19.09% errors against Ultra's
+   8.45%, last of the five models. An ordinary error costs a word; an
+   invented name puts words in a real person's mouth, so a ranking that
+   lists it last is not enough. These rates and dots predate the retry-join
+   fix above and the broadcast cells rebuilt on 2026-12-19, and are
+   refreshed when those are scored.
 5. **Optional native streaming API**: Expose GigaAM's cached 160/320/640 ms
    Zapformer streaming mode through `pk_stream` for true sub-second live
    transcription.
