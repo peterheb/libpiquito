@@ -620,7 +620,7 @@ const ed_model ed_rules_catalog[] = {
         .languages = languages17,
         .everyday = everyday17,
         .n_everyday = 1,
-        .speed = { 0, 0, 10.0, 10.0, 10.0, 10.0 },
+        .speed = { 0, 0, 18.0, 18.0, 18.0, 18.0 },
     },
     {
         .name = "rules-best-slow-b",

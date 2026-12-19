@@ -157,13 +157,19 @@ int ed_class(const ed_edition *e, const ed_device *d) {
         return ED_CPU_PHONE;
     if (d->gpu)
         return ED_GPU;
+    if (d->arm && strcmp(d->system, "macos") && !d->qnn[0])
+        return ED_CPU_SMALL;
     return d->cores <= 0 || d->cores >= ED_SMALL_CORES ? ED_CPU_COMPUTER : ED_CPU_SMALL;
 }
 
-int ed_bolts(const ed_model *m, const ed_edition *e, const ed_device *d) {
+double ed_speed(const ed_model *m, const ed_edition *e, const ed_device *d) {
     if (e->kind != ED_CPU && e->fast_memory && d->memory && d->memory < e->fast_memory)
-        return 1;
-    const double x = m->speed[ed_class(e, d)];
+        return 0;
+    return m->speed[ed_class(e, d)];
+}
+
+int ed_bolts(const ed_model *m, const ed_edition *e, const ed_device *d) {
+    const double x = ed_speed(m, e, d);
     return x >= ED_BOLT_3 ? 3 : x >= ED_BOLT_2 ? 2 : 1;
 }
 
@@ -181,11 +187,12 @@ static int newer(const char *a, const char *b) {
 }
 
 /* a candidate of ed_best's: a model, the edition d runs it from, that
- * edition's download, and its bolts here */
+ * edition's download, and its speed and bolts here */
 typedef struct {
     const ed_model *m;
     const ed_edition *e;
     uint64_t bytes;
+    double x;
     int bolts;
 } candidate;
 
@@ -208,7 +215,7 @@ static int candidate_of(const ed_model *m, const char *const *languages, int n_l
     const ed_edition *e = ed_choose(m, d, can_run, 0);
     if (!e || covers(m, languages, n_languages) != want)
         return 0;
-    *c = (candidate){ m, e, download(e), ed_bolts(m, e, d) };
+    *c = (candidate){ m, e, download(e), ed_speed(m, e, d), ed_bolts(m, e, d) };
     return 1;
 }
 
@@ -237,15 +244,18 @@ static int same_size(uint64_t a, uint64_t b) {
     return (double)(hi - lo) <= ED_SAME_SIZE * (double)lo;
 }
 
-/* Whether c comes before b in ed_best's order once both run well, or
- * neither: the more accurate, then the more bolts, then the smaller
- * download, then, one size, the later released. 1, or 0 where b stays */
+/* Whether c comes before b in ed_best's order: where both run well, the
+ * more accurate, then the more bolts; where neither does (well 0), the
+ * faster, then the more accurate; then the smaller download, then, one
+ * size, the later released. 1, or 0 where b stays */
 static int before(const candidate *c, const candidate *b, const char *const *languages, int n_languages,
-                  unsigned want) {
+                  unsigned want, int well) {
     const int a = accuracy(c->m, b->m, languages, n_languages, want);
+    if (!well && c->x != b->x)
+        return c->x > b->x;
     if (a)
         return a > 0;
-    if (c->bolts != b->bolts)
+    if (well && c->bolts != b->bolts)
         return c->bolts > b->bolts;
     if (!same_size(c->bytes, b->bytes))
         return c->bytes < b->bytes;
@@ -275,7 +285,8 @@ ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, in
     if (!want_count)
         return pick;
     /* of those that cover it, the ones that run well here, or all where
-     * none does; of those the first in before's order */
+     * none does; of those the first in before's order, which where none
+     * runs well puts the fastest first */
     candidate c, best = { 0 };
     int any_well = 0, count = 0;
     for (int i = 0; i < n; i++)
@@ -284,26 +295,29 @@ ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, in
     for (int i = 0; i < n; i++)
         if (candidate_of(&catalog[i], languages, n_languages, want, d, can_run, &c)
             && (!any_well || c.bolts >= ED_RUNS_WELL)
-            && (!best.m || before(&c, &best, languages, n_languages, want)))
+            && (!best.m || before(&c, &best, languages, n_languages, want, any_well)))
             best = c;
-    /* and why: the only one; one more accurate left out as slow; else what
-     * set it before the closest of the others kept: one as accurate and as
-     * fast and larger, one as accurate and slower, or none (one alike but
-     * for its release, same_size, says nothing) */
+    /* and why: the only one; one more accurate and slower, left out as
+     * slow or, where none runs well, behind it; else what set it before the
+     * closest of the others: one as accurate and as fast and larger, one as
+     * accurate and slower (left out as slow, or kept), or none (one alike
+     * but for its release, same_size, says nothing). Speed is bolts where
+     * some run well, and the times real time where none does. */
     int slow_better = 0, level = 0, level_slower = 0;
     for (int i = 0; count > 1 && i < n; i++) {
         if (&catalog[i] == best.m || !candidate_of(&catalog[i], languages, n_languages, want, d, can_run, &c))
             continue;
         const int a = accuracy(c.m, best.m, languages, n_languages, want);
-        if (any_well && c.bolts < ED_RUNS_WELL)
-            slow_better |= a > 0;
-        else if (!a && c.bolts == best.bolts && !same_size(c.bytes, best.bytes))
+        const int slower = any_well ? c.bolts < best.bolts : c.x < best.x;
+        if (a > 0)
+            slow_better = 1;
+        else if (!a && !slower && !same_size(c.bytes, best.bytes))
             level = 1;
-        else if (!a && c.bolts < best.bolts)
+        else if (!a && slower)
             level_slower = 1;
     }
     const int why = count == 1     ? ED_WHY_ONLY
-                    : slow_better  ? ED_WHY_RUNS_WELL
+                    : slow_better  ? (any_well ? ED_WHY_RUNS_WELL : ED_WHY_FASTEST)
                     : level        ? ED_WHY_SMALLER
                     : level_slower ? ED_WHY_FASTER
                                    : ED_WHY_ACCURATE;
@@ -355,6 +369,9 @@ void ed_this_device(ed_device *d, int (*qnn_chip)(char *chip, unsigned cap)) {
     char v[PROP_VALUE_MAX];
     if (__system_property_get("ro.build.version.sdk", v) > 0)
         d->os[0] = atoi(v);
+#endif
+#if defined(__aarch64__) || defined(_M_ARM64)
+    d->arm = 1;
 #endif
 #ifdef _WIN32
     SYSTEM_INFO si;

@@ -815,22 +815,22 @@
       },
       "speed": {
         "gpu": {
-          "x": 10,
+          "x": 18,
           "on": "a made-up device",
           "from": "a made-up bench"
         },
         "cpu-computer": {
-          "x": 10,
+          "x": 18,
           "on": "a made-up device",
           "from": "a made-up bench"
         },
         "cpu-small": {
-          "x": 10,
+          "x": 18,
           "on": "a made-up device",
           "from": "a made-up bench"
         },
         "cpu-phone": {
-          "x": 10,
+          "x": 18,
           "on": "a made-up device",
           "from": "a made-up bench"
         }

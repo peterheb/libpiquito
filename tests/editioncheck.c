@@ -120,10 +120,10 @@ static int fields(char *line, char *f[MAX_COLS]) {
     return n;
 }
 
-/* a device from a table's system, os, qnn, cores ("-" not known), gpu
- * ("gpu" or "-") and memory in GiB ("-" not known): 1, or 0 having said
- * what was wrong */
-static int device_of(char *const f[6], const char *path, ed_device *d) {
+/* a device from a table's system, os, qnn, cores ("-" not known), arm
+ * ("arm" for an Arm CPU, or "-"), gpu ("gpu" or "-") and memory in GiB ("-"
+ * not known): 1, or 0 having said what was wrong */
+static int device_of(char *const f[7], const char *path, ed_device *d) {
     memset(d, 0, sizeof *d);
     snprintf(d->system, sizeof d->system, "%s", f[0]);
     if (sscanf(f[1], "%d.%d", &d->os[0], &d->os[1]) != 2) {
@@ -132,15 +132,16 @@ static int device_of(char *const f[6], const char *path, ed_device *d) {
     }
     snprintf(d->qnn, sizeof d->qnn, "%s", strcmp(f[2], "-") ? f[2] : "");
     d->cores = strcmp(f[3], "-") ? atoi(f[3]) : 0;
-    d->gpu = !strcmp(f[4], "gpu");
-    d->memory = strcmp(f[5], "-") ? atoi(f[5]) : 0;
+    d->arm = !strcmp(f[4], "arm");
+    d->gpu = !strcmp(f[5], "gpu");
+    d->memory = strcmp(f[6], "-") ? atoi(f[6]) : 0;
     return 1;
 }
 
-static const char *const WHY[] = { "only", "runs_well", "accurate", "faster", "smaller" };
+static const char *const WHY[] = { "only", "runs_well", "accurate", "faster", "smaller", "fastest" };
 
 /* a table of languages (comma-separated, the first the one spoken most),
- * the device (device_of's six), then what ed_best gives over catalog's n
+ * the device (device_of's seven), then what ed_best gives over catalog's n
  * models: the model, why, its units in the first language and its bolts
  * there, and the languages it lacks ("-" for none of each). 0, 1 having
  * said which rows were wrong, or 2 */
@@ -151,7 +152,7 @@ static int best(const char *path, const ed_model *catalog, int n) {
     while (in && fgets(line, sizeof line, in)) {
         if (line[0] == '#' || line[0] == '\n')
             continue;
-        if (fields(line, f) != 12) {
+        if (fields(line, f) != 13) {
             fprintf(stderr, "editioncheck: %s: a line of the wrong width: %s\n", path, f[0]);
             return 2;
         }
@@ -179,12 +180,12 @@ static int best(const char *path, const ed_model *catalog, int n) {
         rows++;
         int same = 1;
         for (int c = 0; c < 5; c++)
-            same &= !strcmp(got[c], f[7 + c]);
+            same &= !strcmp(got[c], f[8 + c]);
         if (!same) {
-            printf("editioncheck: FAIL - %s on %s %s (qnn %s, cores %s, %s, memory %s): %s %s %s %s lacking %s, not "
-                   "%s %s %s %s lacking %s\n",
-                   f[0], f[1], f[2], f[3], f[4], f[5], f[6], got[0], got[1], got[2], got[3], got[4], f[7], f[8], f[9],
-                   f[10], f[11]);
+            printf("editioncheck: FAIL - %s on %s %s (qnn %s, cores %s, %s, %s, memory %s): %s %s %s %s lacking %s, "
+                   "not %s %s %s %s lacking %s\n",
+                   f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], got[0], got[1], got[2], got[3], got[4], f[8], f[9],
+                   f[10], f[11], f[12]);
             bad++;
         }
     }
@@ -199,7 +200,7 @@ static int best(const char *path, const ed_model *catalog, int n) {
     return bad ? 1 : 0;
 }
 
-/* a table of devices (a name, then device_of's six) and each model's bolts
+/* a table of devices (a name, then device_of's seven) and each model's bolts
  * on it from the edition it runs (ed_bolts, ed_choose), "-" for a model it
  * runs nothing of unasked: 0, 1 having said which were wrong, or 2 */
 static int bolts(const char *path) {
@@ -212,7 +213,7 @@ static int bolts(const char *path) {
         if (!nh) {
             memcpy(head, line, sizeof head);
             nh = fields(head, h);
-            for (int c = 7; c < nh; c++)
+            for (int c = 8; c < nh; c++)
                 if (!ed_find(h[c])) {
                     fprintf(stderr, "editioncheck: %s: no model %s in models.json\n", path, h[c]);
                     return 2;
@@ -225,7 +226,7 @@ static int bolts(const char *path) {
             return 2;
         }
         rows++;
-        for (int c = 7; c < nh; c++) {
+        for (int c = 8; c < nh; c++) {
             const ed_model *m = ed_find(h[c]);
             const ed_edition *e = ed_choose(m, &d, NULL, 0);
             char got[8] = "-";

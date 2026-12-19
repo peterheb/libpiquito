@@ -751,13 +751,34 @@ CPU. AliceBench 1.0.0's S24 row for Ultra, 17.9x, started at 77 C, after
 the 2B's 21 minutes. The catalog's speeds for a phone's CPU take the
 cool-start figures, as nano's 43.6x is (models.json's `speed`).
 
+### The files' metadata (2026-12-19)
+
+The first files (`piquito-tools 1.0.0-rc.1 ddca376`) had no `card`, which
+tools/catalog.py holds to a model's `source`, and said `pktito_min` 1.0.0,
+where only 1.1.0 runs GigaAM. `piquito-tools gigaam` now writes the card
+(5606f2a), and the files were made again from the same checkpoint and
+Silero VAD by `piquito-tools 1.1.0-beta.1 c922692`: the whole file
+791,869,316 bytes (`ae2028051a40…`), the slim file 17,009,668
+(`9da9e4b45109…`). Their 890 and 48 tensors, params and vocabulary are
+the first files' byte for byte (the header's data digest `5b94e2fc…` is
+unchanged); only the metadata grew. `tests/gacheck` over the 1,400
+recordings gives the CPU's lines as before (path-free md5 `dac5a841…`) and,
+with `gigaam-f3072.mlmodelc`, the Neural Engine's (`0e3699f0…`); the slim
+file gives the whole file's lines on the 1,397 of 30.72 s or less
+(`4745d388…`). The Core ML encoder needs nothing new: Core ML matches it to
+the file by `source_sha256`, the checkpoint's, which is unchanged. A QNN
+graph is keyed by `source_sha256` and `converter` together (npu/qnn.c,
+cache_key), so graphs compiled from the first file are the graphs of
+another model to these, and are compiled again from them.
+
 ### The slim file for the NPU editions (2026-12-19)
 
 `piquito-tools slim gigaam-multilingual-v2.pkf gigaam-multilingual-v2-slim.pkf`
 writes the model without its encoder, as Parakeet's and Cohere's NPU editions
-have it: 17,009,604 bytes, 48 of the 890 tensors, sha256
-`cc3c87df5788bdbd5857213f280171ef19dc13c76674caf3fda77d15ca0384ba`, from the
-int8 file (`dbf74ea2…`). An NPU's encoder takes the features and the
+have it: 48 of the 890 tensors, 17,009,668 bytes, sha256
+`9da9e4b45109ce409089283aa1d6b5f14995c6e8a4fcc8227d4e65f492f4774e`, from the
+int8 file (791,869,316 bytes, `ae2028051a40…`), both as reconverted on
+2026-12-19 ("The files' metadata", below). An NPU's encoder takes the features and the
 language's vectors (`cond`: each FiLM layer's gamma and beta and the fusion's
 bias), so the slim file keeps what the CPU still runs and what it makes those
 vectors from:
@@ -881,12 +902,16 @@ rather than Cohere's continuous-batching decoder:
    everyday rates of an internal set of everyday recordings (2026-12-19)
    recommends it for the 11 CIS languages it alone covers, on every
    device, and for `ru` (3.58%; Ultra 5.83%, 4 units) and `ro` (4.42%;
-   Ultra 9.18%, 3 units) wherever it runs well: Core ML (146x on the 16e),
-   a GPU, a computer's CPU (22.6x on an i9-10850K). Phones that run it on
-   their CPU (13.8x on the S24, below) keep Ultra, which their QNN runs at
-   146x; a QNN edition would change that. In Portuguese it has 4 units to
-   nano's 3 and is recommended where the 2B is slow (a computer's CPU, a 6 GB
-   iPhone). Its units: 5 in `de`, `fr`, `ru`, `ro` and its CIS languages,
+   Ultra 9.18%, 3 units) where it runs well: Core ML (146x on the 16e) and
+   a GPU. Elsewhere those get Ultra: a computer's CPU, where the class's
+   floor, a Surface Pro 8, is estimated at 17.9x for GigaAM from its speed
+   against Ultra's on an i9-12900HK (an i9-10850K runs it at 22.6x, and the
+   Surface is still to be measured); phones that run it on their CPU (13.8x
+   on the S24, below), where their QNN runs Ultra at 146x, which a QNN
+   edition of GigaAM would change; and small computers, where neither runs
+   well and Ultra is the faster. In Portuguese it has 4 units to nano's 3
+   and is recommended where the 2B is slow and it is not (a 6 GB iPhone's
+   Core ML). Its units: 5 in `de`, `fr`, `ru`, `ro` and its CIS languages,
    4 in `en`, `es`, `it` and `pt`, 3 in `pl`. Peak RSS is `~971 MB`, so
    devices with >= 2 GB RAM. The catalog lists 20 of its 21 languages, all
    but Dutch (`nl`): on broadcast and conversational Dutch it writes
@@ -898,11 +923,9 @@ rather than Cohere's continuous-batching decoder:
    ranking that lists it last is not enough. These rates and units predate
    the retry's two fixes above (word starts and copies) and the broadcast
    cells rebuilt on 2026-12-19, and are refreshed when those are scored.
-   Two things remain for the
-   files: the `.pkf`'s metadata has no `card` (tools/catalog.py checks it
-   against `source` once the file is in `models/`), and says `pktito_min`
-   1.0.0 where 1.1.0 loads it; the converter's fix changes the bytes, so
-   the catalog's SHA-256 changes with it.
+   The files carry their card and `pktito_min` 1.1.0 ("The files'
+   metadata"), and the catalog names the vendor as the model card does,
+   ai-sage, the Hugging Face organization it is published under.
 5. **Optional native streaming API**: Expose GigaAM's cached 160/320/640 ms
    Zapformer streaming mode through `pk_stream` for true sub-second live
    transcription.

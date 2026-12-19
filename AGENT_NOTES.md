@@ -321,7 +321,8 @@ measured in the edition's class, models.json's `speed`), then the most
 accurate by units, which count only the part of a model's gap to the best
 that an internal set of everyday recordings is sure of (models.json's
 `meter`, written by that set's tools/everyday.py), then the fastest, then
-the smaller download. It replaced, in 1.1, a rule of the smallest download
+the smaller download; where none runs well, the fastest, then the most
+accurate. It replaced, in 1.1, a rule of the smallest download
 stepped up for 1.5 fewer errors in 100 where a larger model ran fast,
 whose German list showed nano recommended at 4 dots above three 5-dot
 models; tests/best.tsv has its answer on each device.

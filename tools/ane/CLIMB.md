@@ -1261,3 +1261,32 @@ whole file's bytes but for the model's id, its digest. Without an encoder
 the slim file runs nothing: pk_asr_run -1 (tests/pkfcheck, the tiny
 model), gacheck "run failed", piquito-c "a slim model file, which runs only
 on an NPU", and a build without ANE=1 or QNN=1 refuses it at load.
+
+# 2026-12-19 - GigaAM's files reconverted for their metadata
+
+## The same tensors, a card and pktito_min 1.1.0 (kept)
+
+`piquito-tools gigaam` at feat/ranking c922692 (piquito-tools 1.1.0-beta.1)
+names the model's card in the file and writes pktito_min 1.1.0;
+tools/catalog.py asks a file for both. The reconverted whole file is
+791,869,316 bytes (ae2028051a40...) and the slim one 17,009,668
+(9da9e4b45109...). Every tensor is byte for byte the old file's (890 in
+the whole, 48 in the slim), and so are the params and the vocabulary; the
+header's data digest, 5b94e2fc..., is unchanged. Only the metadata moved:
+card added, converter, converted and pktito_min.
+
+The Core ML encoder is matched to a file by its metadata's source_sha256,
+the checkpoint's, which did not change, so gigaam-f3072.mlmodelc needs
+nothing. A QNN graph's cache key (npu/qnn.c) holds the converter's string
+as well, so QNN's graphs are compiled again against the new files.
+
+tests/gacheck over the 1,400 on the new whole file (M4 Pro, ANE=1):
+
+| run                                     | path-free md5           | time   |
+| --------------------------------------- | ----------------------- | ------ |
+| CPU, all 1,400                          | dac5a841... (as before) | 4:08.8 |
+| gigaam-f3072.mlmodelc, all 1,400        | 0e3699f0... (as before) | 3:14.4 |
+| slim + mlmodelc, the 1,397 of ≤ 30.72 s | 4745d388... (as before) |        |
+
+The ANE run shared the board with another agent's batch of piquito-c
+(400 to 560% CPU), so its time is not a measurement.

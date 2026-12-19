@@ -359,8 +359,8 @@
           "from": "AliceBench 1.0.1, 2026-12-17"
         },
         "cpu-small": {
-          "x": 1.8,
-          "on": "a Raspberry Pi 3B+",
+          "x": 21.7,
+          "on": "a Raspberry Pi 5 (Cortex-A76, 4 cores)",
           "from": "AliceBench 1.0.0, 2026-12-15"
         },
         "cpu-phone": {
@@ -784,7 +784,7 @@
         },
         "cpu-small": {
           "x": 5.3,
-          "on": "a Raspberry Pi 5 (a 3B+ cannot hold it)",
+          "on": "a Raspberry Pi 5 (Cortex-A76, 4 cores)",
           "from": "AliceBench 1.0.0, 2026-12-15"
         },
         "cpu-phone": {
@@ -1199,8 +1199,8 @@
           "from": "AliceBench 1.0.0, 2026-12-15"
         },
         "cpu-small": {
-          "x": 1.1,
-          "on": "a Raspberry Pi 3B+",
+          "x": 15.8,
+          "on": "a Raspberry Pi 5 (Cortex-A76, 4 cores)",
           "from": "AliceBench 1.0.0, 2026-12-15"
         },
         "cpu-phone": {
@@ -1340,7 +1340,7 @@
       "withheld": {
         "nl": "on broadcast and conversational Dutch of an internal set of everyday recordings it writes speaker labels no one said, real ministers' names among them (56 of 157 broadcast clips, 39 of 70 conversational), and makes 19.09% errors on broadcast against Ultra's 8.45%, last of the five models"
       },
-      "by": "SaluteDevices",
+      "by": "ai-sage",
       "license": "MIT",
       "license_url": "https://opensource.org/license/mit",
       "source": "https://huggingface.co/ai-sage/GigaAM-Multilingual-v2",
@@ -1366,10 +1366,10 @@
           },
           "model": {
             "file": "gigaam-multilingual-v2.pkf",
-            "bytes": 791869252,
-            "sha256": "dbf74ea23093cfefdd6a3559372136944775f3ae9e5e37840d1a0e2ca5792911",
+            "bytes": 791869316,
+            "sha256": "ae2028051a40ce09cef5fa558fa3a382b0a7919a2335ecec6a2e3dc43d40ad32",
             "made": {
-              "by": "piquito-tools gigaam, from ai-sage/GigaAM-Multilingual-v2 c9d7aee and Silero VAD; the file names its converter piquito-tools 1.0.0-rc.1 ddca376"
+              "by": "piquito-tools gigaam, from ai-sage/GigaAM-Multilingual-v2 c9d7aee and Silero VAD; the file names its converter piquito-tools 1.1.0-beta.1 c922692"
             }
           }
         },
@@ -1383,8 +1383,8 @@
           },
           "model": {
             "file": "gigaam-multilingual-v2-slim.pkf",
-            "bytes": 17009604,
-            "sha256": "cc3c87df5788bdbd5857213f280171ef19dc13c76674caf3fda77d15ca0384ba",
+            "bytes": 17009668,
+            "sha256": "9da9e4b45109ce409089283aa1d6b5f14995c6e8a4fcc8227d4e65f492f4774e",
             "made": {
               "by": "piquito-tools slim, from the CPU edition's file"
             }
@@ -1416,13 +1416,12 @@
           "from": "test.wav, docs/GIGAAM.md, 2026-12-18"
         },
         "cpu-computer": {
-          "x": 22.6,
-          "on": "an i9-10850K (20 logical CPUs, 10 threads run)",
-          "from": "test.wav, docs/GIGAAM.md, 2026-12-18"
+          "x": 17.9,
+          "estimated": "Parakeet Ultra's 51.8x on a Surface Pro 8 times 0.345, GigaAM's speed against Ultra's on an i9-12900HK's CPU (25.9x on test.wav, docs/GIGAAM.md; Ultra 75.0x on AliceBench 1.0.0), until the Surface is measured; an i9-10850K runs it at 22.6x"
         },
         "cpu-small": {
           "x": 8.5,
-          "estimated": "Parakeet Ultra's 15.8x on a Raspberry Pi 5 times 0.54, GigaAM's speed against Ultra's on the CPUs of an iPhone 16e (47.3x and 87.6x) and a Galaxy S24 Ultra (13.8x and 25.4x); a Pi 3B+'s 905 MB cannot hold it (971 MB at its peak)"
+          "estimated": "Parakeet Ultra's 15.8x on a Raspberry Pi 5 times 0.54, GigaAM's speed against Ultra's on the CPUs of an iPhone 16e (47.3x and 87.6x) and a Galaxy S24 Ultra (13.8x and 25.4x)"
         },
         "cpu-phone": {
           "x": 13.8,
@@ -1773,7 +1772,7 @@
           "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder with a smaller vocabulary (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
         },
         "cpu-small": {
-          "x": 1.1,
+          "x": 15.8,
           "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder with a smaller vocabulary (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
         },
         "cpu-phone": {
@@ -2126,7 +2125,7 @@
           "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
         },
         "cpu-small": {
-          "x": 1.1,
+          "x": 15.8,
           "estimated": "Parakeet Ultra's: the same 0.6B FastConformer encoder and decoder (on the M4 Pro's CPU v3 196.5x, Ultra 196.8x, docs/GIGAAM.md)"
         },
         "cpu-phone": {
