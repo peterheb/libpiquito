@@ -24,16 +24,20 @@
 static uint32_t min32(uint32_t a, uint32_t b) { return a < b ? a : b; }
 static uint32_t up16(uint32_t x) { return (x + 15u) & ~15u; }
 
+/* bytes of memory, 64-byte aligned, or NULL, as co_alloc: Windows's C
+ * library has no posix_memalign, and Android's has aligned_alloc only from
+ * API 28 (tests/adb.sh builds for 24) */
+#ifdef _WIN32
+#include <malloc.h>
+static void *ga_alloc(size_t bytes) { return _aligned_malloc(bytes ? ((bytes + 63) & ~(size_t)63) : 64, 64); }
+static void ga_free(void *p) { _aligned_free(p); }
+#else
 static void *ga_alloc(size_t bytes) {
-    if (!bytes)
-        bytes = 64;
     void *p = NULL;
-    if (posix_memalign(&p, 64, bytes) != 0)
-        return NULL;
-    return p;
+    return posix_memalign(&p, 64, bytes ? bytes : 64) ? NULL : p;
 }
-
 static void ga_free(void *p) { free(p); }
+#endif
 
 static int ga_grow(void **p, size_t *cap, size_t bytes) {
     if (bytes <= *cap)
