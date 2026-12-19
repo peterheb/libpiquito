@@ -468,8 +468,9 @@ a stretch's last where the stretch came first: `ойлайды.Бұған`,
 `Gracias,Pues`, `нәрсәдәБеләкле`. Parakeet's first piece carries its space,
 so it never showed there.
 
-It was the port's doing, not the model's. Five clips of a Mexican broadcast
-debate show it in the cell's text (`Gracias,Gracias,`, `GraciY bueno`). On
+It was the port's doing, not the model's. Five broadcast recordings in an
+internal set of everyday recordings show it (`Gracias,Gracias,`, `GraciY
+bueno`). On
 them GigaAM's own PyTorch code (float32, each clip whole, `auto`),
 `tests/gacheck` and `piquito-c --no-retry` give the same text, with none of
 it. Over the 21 sets run together with the retry off, the only mark between
@@ -487,12 +488,12 @@ gave before.
 | GigaAM, `piquito-c --cpu`                                  | Words glued |              WER |
 | ---------------------------------------------------------- | ----------: | ---------------: |
 | 20 FLEURS and Common Voice sets run together, 20,986 words |    179 to 0 | 31.70% to 30.42% |
-| `es-broadcast`, 160 clips, 7,000 words                     |     35 to 0 |   9.74% to 8.97% |
+| Spanish broadcast speech in the internal set, 7,000 words  |     35 to 0 |   9.74% to 8.97% |
 
 In the sets run together, 84 of the 179 words split at a sentence's mark,
 every sentence end run on, so 785 sentences became 832. The other 95 split
 between two letters. English's set gives byte-identical JSON. With the
-retry off, the sets are at 39.76% and the broadcast cell at 13.20%.
+retry off, the sets are at 39.76% and the broadcast speech at 13.20%.
 Parakeet Ultra and v3 (nine FLEURS sets and `ls200`) and Cohere 2 nano and
 2B (seven FLEURS sets and `ls200`) give byte-identical JSON.
 
@@ -504,6 +505,72 @@ more (`Gracias, Gracias,`). In FLEURS Spanish run together it writes
 "Gracias" 5 times with the retry and once without, and the texts have none.
 A chunk with no words is cut in two at its quietest 300 ms, which in one
 clip fell inside a word (`Graci Y bueno`).
+
+### A stretch heard again ends before the chunk's next word (2026-12-19)
+
+With the words apart, a repeat showed where the glue had hidden it:
+`Weil man Weil man`, `Señora Pres Señora Presidenta`, `Monsieur le
+Président, Monsieur le Président,`. It was the retry's doing again. A
+stretch ends where the chunk's next word starts, as the model wrote it, and
+GigaAM writes the first word after a pause late. Against Parakeet Ultra's
+times for the same words, with the retry off, such a word starts 0.16 s
+late at the median and 0.48 s at the 95th percentile over the FLEURS sets
+run together (341 words after a pause of 0.5 s or more), and 0.04 s and
+0.40 s over conversation, meetings and parliament speech in the internal
+set (658 words; 0.50 s at the 99th). Inside speech the median is 0.04 s.
+So the stretch holds the start of the word's sound, and heard on its own
+writes it again, or its start. In one German conversation Ultra puts "weil
+man" at 0.64 s, the chunk writes it at 1.00 s, and the stretch before it, 0
+to 1.00 s, writes it at 0.68 s. GigaAM's own PyTorch code gives the same:
+the chunk (0 to 1.904 s) is `Weil man eigentlich` and the stretch alone
+`Weil man`, and so for a Spanish and a French parliament speech (`Señora
+Presidenta, la Presidencia…` and `Señora Pres`; `Monsieur le Président,
+Madame…` and `Monsieur le Président,`). Each window's text is the model's;
+the copy comes from splicing one into the other.
+
+A GigaAM stretch's last words, up to four, now go where they are the
+chunk's words from the stretch's end, the last whole or its first three
+letters or more (`Pres` of `Presidenta`, `Мно` of `Много`), and the first of
+them starts within 0.5 s of the chunk's copy, the lag's 95th percentile
+on FLEURS and its 99th on the internal set. Further off, the words were said twice: "Lange her. - Lange her?"
+(two speakers, 0.68 s apart), "il faut les. Il faut les" (0.96 s). A
+stretch's decode that ends in a lone space is read to its last word, and a
+stretch left with none of its own words is charged to the retry's budget,
+as one that gave none.
+
+Over the part of the internal set where GigaAM's retry changes the text
+(6,519 recordings, 179,776 words), with `piquito-c --cpu`:
+
+|                                                      | Retry off |              Retry on |            Now |
+| ---------------------------------------------------- | --------: | --------------------: | -------------: |
+| Errors                                               |    30,996 |                28,496 |         28,465 |
+| WER                                                  |    17.24% |                15.85% |         15.83% |
+| Stretches ending in a copy of the chunk's next words |         - |                    56 |             12 |
+| 20 FLEURS and Common Voice sets run together, WER    |    39.76% | 30.42% (6,383 errors) | 30.41% (6,382) |
+
+The text of 58 recordings changed: 25 have fewer errors, 27 the same (most
+of them a "yeah" the scoring leaves out), 6 more. Two of those 6 lose a word
+said twice inside 0.5 s ("c'est ça, c'est ça", "dan dan"); in the other 4
+the copy was not said, but lined up against a word the reference has. In
+the sets run together 4 copies go (`месца. месца`, `რომ რომ`), and English's
+set is byte-identical. `pk_asr_run`, `pk_asr_run_chunks` and `tests/gacheck`
+are untouched (CPU `dac5a841…`, Neural Engine `0e3699f0…`).
+
+Of the 12 copies left, 9 start further than 0.5 s before the chunk's: 3 of
+them said twice, 6 not (three at 0.52 to 0.56 s, three at 0.92 to 2.88 s).
+The other 3 are a copy that ends in a piece of another word (`Señora
+Presidenta, se | Señora Presidenta, la`), a word written and then its start
+(`Voorzitter, voorz | Voorzitter,`, where one copy goes), and a number the
+chunk writes with a percent sign (`26. | 26%`).
+
+Parakeet Ultra and Cohere 2 nano were run with the retry on and off over
+the internal set's conversation, meetings and two of its parliament groups
+(536 recordings). Of the 83 stretches Ultra's retry added words at, 2 end in
+the chunk's next words, `destacar | destacar el buen estado` (said once) and
+`hij uh hij kan | hij kan op` (said twice); nano's retry added words at 3,
+none a copy. Their stretches stay whole: their JSON on the sets run together
+(nine FLEURS sets and `ls200` for Ultra, seven and `ls200` for nano) is
+byte-identical.
 
 ## Speed, memory, stage breakdown, and batching architecture
 
@@ -828,7 +895,10 @@ rather than Cohere's continuous-batching decoder:
    clips, 39 of 70 conversational), and on broadcast it makes 19.09% errors
    against Ultra's 8.45%, last of the five models. An ordinary error costs
    a word; an invented name puts words in a real person's mouth, so a
-   ranking that lists it last is not enough. Two things remain for the
+   ranking that lists it last is not enough. These rates and units predate
+   the retry's two fixes above (word starts and copies) and the broadcast
+   cells rebuilt on 2026-12-19, and are refreshed when those are scored.
+   Two things remain for the
    files: the `.pkf`'s metadata has no `card` (tools/catalog.py checks it
    against `source` once the file is in `models/`), and says `pktito_min`
    1.0.0 where 1.1.0 loads it; the converter's fix changes the bytes, so

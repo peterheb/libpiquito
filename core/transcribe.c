@@ -129,6 +129,28 @@
  * long300, and 5-10 dB babble, and once across 5.5 h of plain 2B
  * (en-meetings-0001, 18.90% to 18.88%; 2026-12-11). */
 #define CO_RETRY_SPEECH_S 4.0
+/* A stretch ends where the chunk's next word starts as the model wrote it,
+ * and GigaAM writes the first word after a pause late: against Parakeet
+ * Ultra's times, 0.16 s at the median and 0.48 s at the 95th percentile over
+ * the FLEURS sets run together, 0.40 s at the 95th and 0.50 s at the 99th
+ * over conversation and parliament speech (docs/GIGAAM.md), where inside
+ * speech the median is 0.04 s. So a stretch before such a word holds the
+ * start of its sound, and heard on its own writes it again, or its start
+ * ("Weil man | Weil man eigentlich", "Señora Pres | Señora Presidenta"), as
+ * GigaAM's PyTorch code does on the stretch alone. A GigaAM stretch's last
+ * words, up to RETRY_SAME_WORDS of them, go where they are the chunk's words
+ * from the stretch's end, the last whole or its first EDGE_LETTERS letters
+ * or more, and the first starts within RETRY_SAME_S of the chunk's copy;
+ * further off it was said twice ("Lange her. - Lange her?", 0.68 s apart).
+ * Over the 6,519 recordings of an internal set of everyday recordings where
+ * GigaAM's retry changes the text, such copies went from 56 to 12 and errors
+ * from 28,496 to 28,465 (30,996 with no retry): of 58 recordings changed, 25
+ * have fewer errors and 6 more, 2 of those a word said twice. Over 536 of
+ * the set's recordings Ultra's retry wrote such a copy at 2 of the 83
+ * stretches it added words at, one of them said twice, and Cohere 2 nano's
+ * at none of its 3: theirs stay whole. */
+#define RETRY_SAME_WORDS 4
+#define RETRY_SAME_S     0.5
 
 /* The pause a chunk may be cut in, as Silero's min_silence_ms for the
  * segments the chunks are cut between: two of its 32 ms frames, 64 ms.
@@ -350,6 +372,7 @@ typedef struct pk_steps {
     int out, retried;
     pk_ftok *t;                  /* the chunk's tokens, n of them, its retries' among them */
     size_t n, tcap;
+    size_t own;                  /* of t, the chunk's own: those before its stretches' */
     /* of each of t, 1 where a word starts whatever its piece: the first
      * token of the chunk's own and of each stretch heard again, which
      * GigaAM writes with no space of its own (pk_heard_of) */
@@ -634,9 +657,16 @@ static int same_letters(const pk_model *m, const pk_ftok *a, int na, const pk_ft
     return k[0] && k[0] == k[1] && !memcmp(l[0], l[1], k[0] * sizeof l[0][0]);
 }
 
-/* Whether na tokens a are the end of nb tokens b and shorter, case and
- * punctuation aside, of EDGE_LETTERS letters or more */
-static int end_of(const pk_model *m, const pk_ftok *a, int na, const pk_ftok *b, int nb) {
+/* Whether n tokens t have a letter, the space before a word and punctuation
+ * left out: they have the same letters as themselves */
+static int any_letter(const pk_model *m, const pk_ftok *t, int n) {
+    return same_letters(m, t, n, t, n, 0);
+}
+
+/* Whether na tokens a are the end of nb tokens b, or with `start` its
+ * start, and shorter, case and punctuation aside, of EDGE_LETTERS letters
+ * or more */
+static int part_of(const pk_model *m, const pk_ftok *a, int na, const pk_ftok *b, int nb, int start) {
     uint32_t l[2][48];
     size_t k[2] = { 0, 0 };
     for (int side = 0; side < 2; side++)
@@ -651,7 +681,8 @@ static int end_of(const pk_model *m, const pk_ftok *a, int na, const pk_ftok *b,
                     l[side][k[side]++] = lower(c);
             }
         }
-    return k[0] >= EDGE_LETTERS && k[0] < k[1] && !memcmp(l[0], l[1] + (k[1] - k[0]), k[0] * sizeof l[0][0]);
+    return k[0] >= EDGE_LETTERS && k[0] < k[1]
+           && !memcmp(l[0], l[1] + (start ? 0 : k[1] - k[0]), k[0] * sizeof l[0][0]);
 }
 
 /* qn of the last chunk's tokens past its cut, from r->seam + q0, to r->t
@@ -745,7 +776,7 @@ static size_t cut_word(run *r, const pk_seg *ch, size_t n, int64_t *head) {
     if (ch->start != r->edge_cut || !gap_piece(r, ch) || !pk_fwords(m, r->t, n, r->w))
         return n;
     const pk_fword *w = &r->w[0];
-    if (w->start >= EDGE_FRAMES || !end_of(m, r->t + w->tok, w->ntok, r->edge, r->nedge))
+    if (w->start >= EDGE_FRAMES || !part_of(m, r->t + w->tok, w->ntok, r->edge, r->nedge, 0))
         return n;
     const size_t drop = (size_t)(w->tok + w->ntok);
     *head = (int64_t)w->end;
@@ -872,7 +903,7 @@ static int take_chunk(run *r, const pk_ftok *toks, long nt) {
     }
     if (nst < 0)
         return -1;
-    r->n = n;
+    r->n = r->own = n;
     starts(r);
     r->nst = nst;
     r->k = 0;
@@ -911,16 +942,57 @@ static void finish(run *r) {
     r->state = DONE;
 }
 
+/* Of a GigaAM stretch heard again from frame f0 to f1, toks[0, count), the
+ * tokens before its last words where those are the words the chunk writes
+ * from f1, the last of them whole or its start, and start within
+ * RETRY_SAME_S before them (RETRY_SAME_WORDS): their count, or -1 if
+ * memory runs out */
+static long before_same(run *r, const pk_ftok *toks, long count, int32_t f0, int32_t f1) {
+    const pk_model *m = r->m;
+    if (!m->ga || count <= 0 || !r->own)
+        return count;
+    const int64_t spf = llround(pk_model_frame_seconds(m) * pk_model_rate(m));
+    const int64_t near = (int64_t)(RETRY_SAME_S * pk_model_rate(m));
+    if (grow((void **)&r->w, &r->wcap, (size_t)count + r->own + 2, sizeof *r->w))
+        return -1;
+    size_t ns = pk_fwords(m, toks, (size_t)count, r->w);
+    const pk_fword *cw = r->w + ns;
+    const size_t nc = pk_fwords(m, r->t, r->own, r->w + ns);
+    /* a stretch's decode may end in a space with no word after it */
+    while (ns && !any_letter(m, toks + r->w[ns - 1].tok, r->w[ns - 1].ntok))
+        ns--;
+    size_t j = 0;               /* the chunk's word at the stretch's end */
+    while (j < nc && cw[j].start != f1)
+        j++;
+    for (size_t k = RETRY_SAME_WORDS; k > 0; k--) {
+        if (k > ns || j + k > nc)
+            continue;
+        size_t i = 0;
+        for (; i < k; i++) {
+            const pk_fword *a = &r->w[ns - k + i], *b = &cw[j + i];
+            const pk_ftok *ta = toks + a->tok, *tb = r->t + b->tok;
+            if (!same_letters(m, ta, a->ntok, tb, b->ntok, 0)
+                && (i + 1 < k || !part_of(m, ta, a->ntok, tb, b->ntok, 1)))
+                break;
+        }
+        if (i == k && ((int64_t)f1 - (f0 + r->w[ns - k].start)) * spf <= near)
+            return r->w[ns - k].tok;
+    }
+    return count;
+}
+
 /* A stretch heard again, at: its count tokens into the chunk's, their
- * frames from the chunk's start, and the stretch charged to the budget if
- * it gave none. 0, or -1 if memory runs out. */
+ * frames from the chunk's start, less the words the chunk writes after it
+ * (before_same), and the stretch charged to the budget if it gave none.
+ * 0, or -1 if memory runs out. */
 static int heard_again(run *r, const pk_seg *at, const pk_ftok *toks, long count) {
-    if (grow((void **)&r->t, &r->tcap, r->n + (size_t)count, sizeof *r->t)
+    const int32_t f0 = r->st[r->k][0], f1 = r->st[r->k][1];
+    count = before_same(r, toks, count, f0, f1);
+    if (count < 0 || grow((void **)&r->t, &r->tcap, r->n + (size_t)count, sizeof *r->t)
         || grow((void **)&r->ws, &r->wscap, r->n + (size_t)count, 1))
         return -1;
     if (count == 0)
         r->budget -= at->end - at->start;
-    const int32_t f0 = r->st[r->k][0], f1 = r->st[r->k][1];
     for (long q = 0; q < count; q++) {
         pk_ftok v = toks[q];
         v.frame += f0;
@@ -1503,7 +1575,7 @@ static int late(own *w) {
         r->cw = r->win[i];
         if (n)
             memcpy(r->t, r->kt[i], n * sizeof *r->t);
-        r->n = n;
+        r->n = r->own = n;
         r->first = r->kfirst[i];
         starts(r);
         r->k = 0;

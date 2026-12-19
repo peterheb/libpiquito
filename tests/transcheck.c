@@ -805,6 +805,75 @@ int main(int argc, char **argv) {
                       "word starts: a closing mark at one stays with the word before it");
                 pk_hbuf_free(&hb);
             }
+            /* a GigaAM stretch heard again that ends with the words the chunk
+             * writes from the stretch's end, starting within RETRY_SAME_S
+             * before them, as "Weil man | Weil man eigentlich" and "Señora
+             * Pres | Señora Presidenta": those go. The pieces are v2's, its
+             * model's copy marked as GigaAM's standing in. */
+            char bthere[16];
+            snprintf(bthere, sizeof bthere, "%sthere", sp);
+            const int32_t there = piece(m, bthere);
+            CHECK(there >= 0, "same words: the model has the test's pieces");
+            pk_model gm = *m;
+            static char ga_mark;
+            gm.ga = (pk_gigaamw *)(void *)&ga_mark;
+            sr.m = &gm;
+            if (sr.ws && sr.st && there >= 0) {
+                const pk_ftok own[3] = { { the, 0, 1 }, { was, 20, 1 }, { no, 22, 1 } };
+                const pk_seg at = { ch.start + 3 * spf, ch.start + 20 * spf };
+                struct {
+                    pk_ftok t[3];
+                    int n;
+                    size_t kept;
+                    const char *what;
+                } c[] = {
+                    { { { The, 10, 1 }, { was, 12, 1 }, { no, 14, 1 } }, 3, 1, "same words: the chunk's next two go" },
+                    { { { The, 10, 1 }, { was, 12, 1 } }, 2, 1, "same words: the chunk's next goes" },
+                    { { { The, 10, 1 }, { no, 12, 1 } }, 2, 2, "same words: another word stays" },
+                    { { { was, 10, 1 }, { The, 12, 1 } }, 2, 2, "same words: the chunk's word, not last, stays" },
+                    /* 17 of GigaAM's 40 ms frames before it, 0.68 s */
+                    { { { was, 0, 1 } }, 1, 1, "same words: a copy starting further before the chunk's stays" },
+                };
+                for (size_t q = 0; q < sizeof c / sizeof c[0]; q++) {
+                    memcpy(sr.t, own, sizeof own);
+                    sr.n = sr.own = 3, sr.first = 0;
+                    starts(&sr);
+                    sr.st[0][0] = 3, sr.st[0][1] = 20, sr.k = 0;
+                    const int64_t budget = sr.budget;
+                    CHECK(!heard_again(&sr, &at, c[q].t, c[q].n) && sr.n == 3 + c[q].kept
+                              && sr.t[3].id == c[q].t[0].id && sr.budget == budget,
+                          c[q].what);
+                }
+                /* the start of the chunk's next word, of EDGE_LETTERS letters
+                 * or more: "the" of "there" */
+                const pk_ftok own2[2] = { { the, 0, 1 }, { there, 20, 1 } };
+                const pk_ftok cut[2] = { { was, 10, 1 }, { the, 12, 1 } };
+                memcpy(sr.t, own2, sizeof own2);
+                sr.n = sr.own = 2, sr.k = 0;
+                CHECK(!heard_again(&sr, &at, cut, 2) && sr.n == 3 && sr.t[2].id == was,
+                      "same words: the start of the chunk's next word goes");
+                /* a stretch's decode that ends in a space with no word after it */
+                const int32_t space = piece(m, sp);
+                CHECK(space >= 0, "same words: the model has a space of its own");
+                const pk_ftok spaced[3] = { { was, 10, 1 }, { the, 12, 1 }, { space, 13, 1 } };
+                memcpy(sr.t, own2, sizeof own2);
+                sr.n = sr.own = 2, sr.k = 0;
+                CHECK(space >= 0 && !heard_again(&sr, &at, spaced, 3) && sr.n == 3 && sr.t[2].id == was,
+                      "same words: past a space that ends the stretch");
+                /* all of a stretch the chunk's: heard for nothing */
+                const pk_ftok all[1] = { { there, 12, 1 } };
+                memcpy(sr.t, own2, sizeof own2);
+                sr.n = sr.own = 2, sr.k = 0, sr.budget = 1000 * spf;
+                CHECK(!heard_again(&sr, &at, all, 1) && sr.n == 2 && sr.budget == 1000 * spf - 17 * spf,
+                      "same words: a stretch with none of its own is charged to the budget");
+                sr.budget = 0;
+                /* Parakeet's stretches stay whole */
+                sr.m = m;
+                memcpy(sr.t, own, sizeof own);
+                sr.n = sr.own = 3, sr.k = 0;
+                CHECK(!heard_again(&sr, &at, c[0].t, c[0].n) && sr.n == 6, "same words: Parakeet's stay");
+            }
+            sr.m = m;
             free(sr.ws);
             free(sr.st);
             sr.ws = NULL, sr.st = NULL, sr.n = 0;
