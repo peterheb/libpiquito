@@ -760,6 +760,54 @@ int main(int argc, char **argv) {
             sr.cs = NULL, sr.ncs = 0, sr.nedge = 0;
             pk_lock_free(sr.lock);
             sr.lock = NULL;
+            /* the word starts of a chunk spliced from stretches heard apart:
+             * the chunk's own first token where the seam puts it, and a
+             * stretch heard again, its first token a word's start after the
+             * sort, and the text a space before it where its piece has none,
+             * as GigaAM writes a stretch's first ("Gracias,Pues"); a mark
+             * that closes the word before it stays with it */
+            sr.ws = malloc(8 + SEAM_TOKS);
+            sr.st = malloc(8 * sizeof *sr.st);
+            CHECK(sr.ws && sr.st, "word starts: memory");
+            if (sr.ws && sr.st && nd >= 0 && stop >= 0) {
+                sr.ntail = 0, sr.nseam = 2;
+                sr.seam[0] = (pk_ftok){ was, 0, 1 };
+                sr.seam[1] = (pk_ftok){ no, 0, 1 };
+                sr.seam_at[0] = ch.start + 2 * spf;
+                sr.seam_at[1] = ch.start + 5 * spf;
+                sr.t[0] = (pk_ftok){ no, 5, 1 };
+                sr.first = 0, head = 0;
+                k = seam(&sr, &ch, 1, &head);
+                CHECK(k == 2 && sr.t[0].id == was && sr.t[1].id == no && sr.first == 1,
+                      "word starts: the chunk's first token after the last chunk's words the seam puts before it");
+                sr.t[0] = (pk_ftok){ the, 0, 1 };
+                sr.t[1] = (pk_ftok){ no, 10, 1 };
+                sr.n = 2, sr.first = 0;
+                starts(&sr);
+                sr.st[0][0] = 3, sr.st[0][1] = 9, sr.k = 0;
+                const pk_ftok again[2] = { { nd, 0, 1 }, { stop, 1, 1 } };
+                const pk_seg at = { ch.start + 3 * spf, ch.start + 9 * spf };
+                CHECK(!heard_again(&sr, &at, again, 2), "word starts: heard again");
+                finish(&sr);
+                CHECK(sr.n == 4 && sr.t[1].id == nd && sr.ws[0] && sr.ws[1] && !sr.ws[2] && !sr.ws[3],
+                      "word starts: the chunk's first token and the stretch's, sorted with them");
+                pk_hbuf hb = { 0 };
+                pk_heard h;
+                CHECK(!pk_heard_of(m, "en", sr.t, 4, sr.ws, &hb, &h) && h.n_words == 3 && h.text
+                          && !strcmp(h.text, "the and. no"),
+                      "word starts: the stretch's first word apart, with a space before it");
+                CHECK(!pk_heard_of(m, "en", sr.t, 4, NULL, &hb, &h) && h.n_words == 2 && h.text
+                          && !strcmp(h.text, "theand. no"),
+                      "word starts: none given, the low level's words");
+                sr.ws[2] = 1;
+                CHECK(!pk_heard_of(m, "en", sr.t, 4, sr.ws, &hb, &h) && h.n_words == 3 && h.text
+                          && !strcmp(h.text, "the and. no"),
+                      "word starts: a closing mark at one stays with the word before it");
+                pk_hbuf_free(&hb);
+            }
+            free(sr.ws);
+            free(sr.st);
+            sr.ws = NULL, sr.st = NULL, sr.n = 0;
             /* the retry's level: speech between two words in a chunk 6 dB
              * under the recording's, 0.6 dB under the chunk's and then 4.5 */
             pk_seg speech = { ch.start, ch.start + 250 * spf };

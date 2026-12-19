@@ -67,8 +67,13 @@ typedef struct {
     size_t cap;
 } pk_hbuf;
 
-/* n tokens as what was heard, in b: 0, or -1 if memory runs out */
-int  pk_heard_of(const pk_model *m, const char *language, const pk_ftok *t, long n, pk_hbuf *b, pk_heard *out);
+/* n tokens as what was heard, in b: 0, or -1 if memory runs out. starts:
+ * NULL, or for each token 1 where a word starts whatever its piece, the
+ * first token of each stretch heard on its own that the tokens were spliced
+ * from (core/transcribe.c's chunk and its retries), and the text has a
+ * space before it */
+int  pk_heard_of(const pk_model *m, const char *language, const pk_ftok *t, long n, const unsigned char *starts,
+                 pk_hbuf *b, pk_heard *out);
 /* A heard's tokens back in steps, in b->ft: 0, or -1 */
 int  pk_heard_ftoks(const pk_model *m, const pk_heard *h, pk_hbuf *b);
 void pk_hbuf_free(pk_hbuf *b);

@@ -72,7 +72,22 @@ static void put_text(writer *w, const char *s, size_t n) {
     }
 }
 
-size_t pk_ftext(const pk_model *m, const pk_ftok *t, size_t n, char *out, size_t cap) {
+/* Whether starts says a word starts at token i though its piece starts
+ * none: the first token of a stretch heard on its own and spliced into
+ * another's (pk_heard_of), unless it is a mark that closes what comes before
+ * it. GigaAM writes its space as a piece of its own between words and none
+ * before a stretch's first, so a stretch heard again by the retry ran into
+ * the word before it ("Gracias,Pues", "ойлайды.Бұған"); Parakeet's first
+ * piece carries its space. */
+static int spliced(const pk_model *m, const pk_ftok *t, const unsigned char *starts, size_t i) {
+    size_t len;
+    const char *s = pk_piece(m, t[i].id, &len);
+    return starts && starts[i] && !(len >= 3 && !memcmp(s, SPACE, 3)) && pk_punct_piece(s, len) != 1;
+}
+
+/* pk_ftext, with a space before each token starts has a word start at */
+static size_t ftext(const pk_model *m, const pk_ftok *t, size_t n, const unsigned char *starts, char *out,
+                    size_t cap) {
     if (m->co)                              /* byte pieces, and no NeMo in it */
         return co_text(m, t, sizeof *t, n, out, cap);
     if (m->qwen)                            /* raw bytes, a character across pieces */
@@ -94,6 +109,8 @@ size_t pk_ftext(const pk_model *m, const pk_ftok *t, size_t n, char *out, size_t
             put_text(&w, UNK, sizeof UNK - 1);
             continue;
         }
+        if (w.len && spliced(m, t, starts, i))
+            put_char(&w, " ", 1);
         if (bos && len >= 3 && !memcmp(s, SPACE, 3)) {
             s += 3;
             len -= 3;
@@ -116,6 +133,10 @@ size_t pk_ftext(const pk_model *m, const pk_ftok *t, size_t n, char *out, size_t
     return w.len;
 }
 
+size_t pk_ftext(const pk_model *m, const pk_ftok *t, size_t n, char *out, size_t cap) {
+    return ftext(m, t, n, NULL, out, cap);
+}
+
 const char *pk_piece(const pk_model *m, int32_t id, size_t *len) {
     if (id < 0 || (uint32_t)id >= m->n_pieces) {
         *len = 0;
@@ -125,7 +146,8 @@ const char *pk_piece(const pk_model *m, int32_t id, size_t *len) {
     return m->piece_text + m->piece_off[id];
 }
 
-size_t pk_fwords(const pk_model *m, const pk_ftok *t, size_t n, pk_fword *out) {
+/* pk_fwords, with a word started at each token starts has one at */
+static size_t fwords(const pk_model *m, const pk_ftok *t, size_t n, const unsigned char *starts, pk_fword *out) {
     if (m->co)
         return co_tok_words(m, t, n, out);
     if (m->qwen)
@@ -134,8 +156,7 @@ size_t pk_fwords(const pk_model *m, const pk_ftok *t, size_t n, pk_fword *out) {
     for (size_t i = 0; i < n; i++) {
         size_t len;
         const char *s = pk_piece(m, t[i].id, &len);
-        int starts = len >= 3 && !memcmp(s, SPACE, 3);
-        if (k == 0 || starts) {
+        if (k == 0 || (len >= 3 && !memcmp(s, SPACE, 3)) || spliced(m, t, starts, i)) {
             out[k].tok = (int32_t)i;
             out[k].ntok = 0;
             out[k].start = t[i].frame;
@@ -145,6 +166,10 @@ size_t pk_fwords(const pk_model *m, const pk_ftok *t, size_t n, pk_fword *out) {
         out[k - 1].end = t[i].frame + t[i].dur;
     }
     return k;
+}
+
+size_t pk_fwords(const pk_model *m, const pk_ftok *t, size_t n, pk_fword *out) {
+    return fwords(m, t, n, NULL, out);
 }
 
 /* ------------------------------------------------------------ what was heard --- */
@@ -184,9 +209,9 @@ static int room(pk_hbuf *b, size_t n) {
 }
 
 /* The tokens' text in b->text, grown to hold it: its length, or -1 */
-static long text_of(const pk_model *m, const pk_ftok *t, size_t n, pk_hbuf *b) {
+static long text_of(const pk_model *m, const pk_ftok *t, size_t n, const unsigned char *starts, pk_hbuf *b) {
     for (;;) {
-        const size_t len = b->text_cap ? pk_ftext(m, t, n, b->text, b->text_cap) : 64;
+        const size_t len = b->text_cap ? ftext(m, t, n, starts, b->text, b->text_cap) : 64;
         if (len < b->text_cap)
             return (long)len;
         size_t cap = b->text_cap ? b->text_cap : 256;
@@ -201,17 +226,18 @@ static long text_of(const pk_model *m, const pk_ftok *t, size_t n, pk_hbuf *b) {
     }
 }
 
-int pk_heard_of(const pk_model *m, const char *language, const pk_ftok *t, long n, pk_hbuf *b, pk_heard *out) {
+int pk_heard_of(const pk_model *m, const char *language, const pk_ftok *t, long n, const unsigned char *starts,
+                pk_hbuf *b, pk_heard *out) {
     const int32_t step = pk_model_step(m);
     const size_t N = n > 0 ? (size_t)n : 0;
     if (room(b, N + 1))
         return -1;
-    const long len = text_of(m, t, N, b);
+    const long len = text_of(m, t, N, starts, b);
     if (len < 0)
         return -1;
     for (size_t i = 0; i < N; i++)
         b->t[i] = (pk_tok){ t[i].id, t[i].frame * step, (t[i].frame + t[i].dur) * step };
-    const size_t nw = N ? pk_fwords(m, t, N, b->fw) : 0;
+    const size_t nw = N ? fwords(m, t, N, starts, b->fw) : 0;
     /* each word's text is the tokens' text again, found in the stretch's
      * past the spaces between words; where it is not (a word of marks
      * alone that the text has no room for), the word has none */

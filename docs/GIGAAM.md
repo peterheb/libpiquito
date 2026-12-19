@@ -362,11 +362,11 @@ What moved:
   6 stretches marked sparse in the three are now shorter or marked as a gap
   alone.
 
-With the recordings run together, GigaAM sometimes joins a sentence's last
-word to the next sentence's first, with no space (`ойлайды.Бұған`). It does
-so in every language but English: 0 to 10 times in a set of 60 recordings,
-and never in English's 200. `pk_sentences` ends no sentence inside a word,
-so those sentences run on.
+With the recordings run together, the transcript ran a sentence's last word
+into the next sentence's first with no space (`ойлайды.Бұған`), 84 times in
+the 20 sets other than English. `pk_sentences` ends no sentence inside a
+word, so those sentences ran on. That was Piquito's retry, not GigaAM, and
+it is fixed there ("A stretch heard again starts a word").
 
 ### Silence, noise, and short clips
 
@@ -456,6 +456,54 @@ The retry itself earns its place: run back to back on the same set, it costs
 points of the mean, nearly all on conversation, meetings and accented
 speech, where GigaAM drops the most. The default is kept with no
 GigaAM-specific rule.
+
+### A stretch heard again starts a word (2026-12-19)
+
+GigaAM writes SentencePiece's space as a piece of its own (`▁`, a
+user-defined piece) before every word but the first of whatever it hears.
+The retry hears a stretch on its own and sorts its tokens into the chunk's
+by frame, and a word started only at a piece with a space. So a stretch's
+first word ran into the word before it, and the chunk's own first word into
+a stretch's last where the stretch came first: `ойлайды.Бұған`,
+`Gracias,Pues`, `нәрсәдәБеләкле`. Parakeet's first piece carries its space,
+so it never showed there.
+
+It was the port's doing, not the model's. Five clips of a Mexican broadcast
+debate show it in the cell's text (`Gracias,Gracias,`, `GraciY bueno`). On
+them GigaAM's own PyTorch code (float32, each clip whole, `auto`),
+`tests/gacheck` and `piquito-c --no-retry` give the same text, with none of
+it. Over the 21 sets run together with the retry off, the only mark between
+two letters is Kyrgyz's `ж.б.`.
+
+The high level now starts a word at the first token of the chunk's own
+transcript and of each stretch heard again, whatever its piece, with a
+space before it in the text. The exception is a mark that closes the word
+before it. `pk_heard_of` takes those starts, which are kept beside the
+chunk's tokens through the seam and the sort. The tokens are untouched, and
+the low level passes no starts. So `pk_asr_run`, `pk_asr_run_chunks` and
+`tests/gacheck` (CPU `dac5a841…`, Neural Engine `0e3699f0…`) give what they
+gave before.
+
+| GigaAM, `piquito-c --cpu`                                  | Words glued |              WER |
+| ---------------------------------------------------------- | ----------: | ---------------: |
+| 20 FLEURS and Common Voice sets run together, 20,986 words |    179 to 0 | 31.70% to 30.42% |
+| `es-broadcast`, 160 clips, 7,000 words                     |     35 to 0 |   9.74% to 8.97% |
+
+In the sets run together, 84 of the 179 words split at a sentence's mark,
+every sentence end run on, so 785 sentences became 832. The other 95 split
+between two letters. English's set gives byte-identical JSON. With the
+retry off, the sets are at 39.76% and the broadcast cell at 13.20%.
+Parakeet Ultra and v3 (nine FLEURS sets and `ls200`) and Cohere 2 nano and
+2B (seven FLEURS sets and `ls200`) give byte-identical JSON.
+
+The retry still repeats one thing the model does: GigaAM writes "Gracias"
+for some speech it does not hear. For three whole broadcast clips it writes
+only `Gracias,`, in PyTorch as in C, and drops all their speech; none of
+them says "gracias". The retry, hearing that speech again, writes it once
+more (`Gracias, Gracias,`). In FLEURS Spanish run together it writes
+"Gracias" 5 times with the retry and once without, and the texts have none.
+A chunk with no words is cut in two at its quietest 300 ms, which in one
+clip fell inside a word (`Graci Y bueno`).
 
 ## Speed, memory, stage breakdown, and batching architecture
 
@@ -735,8 +783,8 @@ rather than Cohere's continuous-batching decoder:
    `tools/catalog.py` takes them in `models.json`. GigaAM's 21 languages
    are all ones that core knows.
 2. **Sentence splitting (`core/sentences.c`)**: done, in the same section.
-   GigaAM's joined words at a sentence's end (`ойлайды.Бұған`) are still
-   open.
+   The words run together at a sentence's end (`ойлайды.Бұған`) were the
+   retry's, and are fixed ("A stretch heard again starts a word").
 3. **NPU encoders**: Apple's Neural Engine is done (`make ANE=1`,
    `piquito-c --encoder gigaam-f3072.mlmodelc`, built by
    `tools/ane/gigaam_encoder.py`, measured by `tools/ane/gigaam_anecheck.py`;

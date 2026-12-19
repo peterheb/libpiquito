@@ -596,6 +596,17 @@ more words and v3 181, WER against the book from 2.55% to 2.18% and from
 it changed no transcript (`tests/wercheck.py --retry`). core/transcribe.c's
 comments carry the same measurements.
 
+A stretch heard again is a transcript of its own. Its first token starts a
+word whatever its piece, with a space before it in the text, and so does
+the chunk's own first token, unless it is a mark that closes the word
+before it. GigaAM writes its space as a piece before every word but the
+first of what it hears, so a stretch's first word ran into the word before
+it (`Gracias,Pues`, `ойлайды.Бұған`). Over GigaAM's 20 FLEURS and Common
+Voice sets run together (not English) that split 179 words, and WER fell
+from 31.70% to 30.42%. Parakeet's and Cohere's first pieces carry their
+space, and their JSON is as before (docs/GIGAAM.md, "A stretch heard again
+starts a word").
+
 Cohere Transcribe 2 drops speech where the recording changes language
 inside a chunk, 4 to 11 s at a time, and that speech can be far under the
 recording's level, so for Cohere a stretch of 4 s or more of Silero's

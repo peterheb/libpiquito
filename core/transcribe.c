@@ -335,7 +335,8 @@ typedef struct pk_steps {
     pk_ftok **kt;
     long *kn;
     int64_t *khead;
-    size_t jcap;                /* chunks ct, cn, kt, kn and khead have room for */
+    long *kfirst;               /* and where its own first token is in kt (first) */
+    size_t jcap;                /* chunks ct, cn, kt, kn, khead and kfirst have room for */
     int late;                   /* the retries wait */
     int maybe;                  /* the chunk the seam is at may have one */
     /* the chunk the seam is at, those before it taken: waiting for its
@@ -349,6 +350,12 @@ typedef struct pk_steps {
     int out, retried;
     pk_ftok *t;                  /* the chunk's tokens, n of them, its retries' among them */
     size_t n, tcap;
+    /* of each of t, 1 where a word starts whatever its piece: the first
+     * token of the chunk's own and of each stretch heard again, which
+     * GigaAM writes with no space of its own (pk_heard_of) */
+    unsigned char *ws;
+    size_t wscap;
+    long first;                 /* where the chunk's own first token is in t, or -1 where it went */
     pk_fword *w;
     size_t wcap;
     int32_t (*st)[2];           /* the stretches to hear again, in frames */
@@ -423,16 +430,20 @@ static int jobs(run *r, size_t i) {
     int64_t *kh = realloc(r->khead, cap * sizeof *kh);
     if (kh)
         r->khead = kh;
+    long *kf = realloc(r->kfirst, cap * sizeof *kf);
+    if (kf)
+        r->kfirst = kf;
     char (*cl)[16] = realloc(r->cl, cap * sizeof *cl);
     if (cl)
         r->cl = cl;
-    if (!ct || !kt || !cn || !kn || !kh || !cl)
+    if (!ct || !kt || !cn || !kn || !kh || !kf || !cl)
         return -1;
     for (size_t q = r->jcap; q < cap; q++) {
         r->cl[q][0] = 0;
         r->ct[q] = r->kt[q] = NULL;
         r->cn[q] = r->kn[q] = -1;
         r->khead[q] = 0;
+        r->kfirst[q] = -1;
     }
     r->jcap = cap;
     return 0;
@@ -675,14 +686,17 @@ static size_t seam(run *r, const pk_seg *ch, size_t n, int64_t *head) {
                 ka++;
             while (qa < qn && !punct(m, r->seam[q0 + qa].id))
                 qa++;
-            if (ka && qa && !same_letters(m, r->t + k0, ka, r->seam + q0, qa, 1)) {
+            const int recased = ka && qa && !same_letters(m, r->t + k0, ka, r->seam + q0, qa, 1);
+            if (recased) {
                 memmove(r->t + k0 + (size_t)qa, r->t + k0 + (size_t)ka, (n - k0 - (size_t)ka) * sizeof *r->t);
                 n = n - (size_t)ka + (size_t)qa;
                 put(r, ch, k0, q0, qa, spf);
             }
-            /* and the last chunk's words before it, for this one's */
+            /* and the last chunk's words before it, for this one's: the
+             * chunk's own first token, where it stays, after them */
             if (*head < r->w[j].start)
                 *head = r->w[j].start;
+            r->first = j == 0 && !recased && r->first == 0 ? q0 : -1;
             memmove(r->t + q0, r->t + k0, (n - k0) * sizeof *r->t);
             n = n - k0 + (size_t)q0;
             put(r, ch, 0, 0, q0, spf);
@@ -706,6 +720,7 @@ static size_t repeat(run *r, const pk_seg *ch, size_t n) {
         return n;
     const size_t drop = (size_t)(w->tok + w->ntok);
     memmove(r->t, r->t + drop, (n - drop) * sizeof *r->t);
+    r->first = -1;
     return n - drop;
 }
 
@@ -735,7 +750,16 @@ static size_t cut_word(run *r, const pk_seg *ch, size_t n, int64_t *head) {
     const size_t drop = (size_t)(w->tok + w->ntok);
     *head = (int64_t)w->end;
     memmove(r->t, r->t + drop, (n - drop) * sizeof *r->t);
+    r->first = -1;
     return n - drop;
+}
+
+/* The word starts of the chunk's own n tokens: its first, where it stays */
+static void starts(run *r) {
+    if (r->n)
+        memset(r->ws, 0, r->n);
+    if (r->first >= 0 && (size_t)r->first < r->n)
+        r->ws[r->first] = 1;
 }
 
 /* Chunk at's tokens toks[0, nt): into r->t the words that start before its
@@ -748,6 +772,7 @@ static int take_chunk(run *r, const pk_ftok *toks, long nt) {
     const int64_t spf = llround(pk_model_frame_seconds(m) * pk_model_rate(m));
     size_t stcap = r->stcap;
     if (grow((void **)&r->t, &r->tcap, (size_t)nt + 1 + SEAM_TOKS, sizeof *r->t)
+        || grow((void **)&r->ws, &r->wscap, (size_t)nt + 1 + SEAM_TOKS, 1)
         || grow((void **)&r->w, &r->wcap, (size_t)nt + 1, sizeof *r->w)
         || grow((void **)&r->st, &stcap, (size_t)nt + 2, sizeof *r->st))
         return -1;
@@ -792,6 +817,7 @@ static int take_chunk(run *r, const pk_ftok *toks, long nt) {
         tail_end = ch->start + (int64_t)last->end * spf;
     }
     int64_t head = 0;           /* frames the last chunk's words cover */
+    r->first = n ? 0 : -1;      /* the words kept start with its first */
     if (r->nedge && n)
         n = cut_word(r, ch, n, &head);
     r->nedge = 0;
@@ -840,12 +866,14 @@ static int take_chunk(run *r, const pk_ftok *toks, long nt) {
                 memcpy(r->kt[r->at], r->t, n * sizeof *r->t);
             r->kn[r->at] = (long)n;
             r->khead[r->at] = head;
+            r->kfirst[r->at] = r->first;
             r->maybe = 1;
         }
     }
     if (nst < 0)
         return -1;
     r->n = n;
+    starts(r);
     r->nst = nst;
     r->k = 0;
     r->retried = 0;
@@ -874,10 +902,11 @@ static int stretch(run *r, pk_seg *at) {
 static void finish(run *r) {
     for (size_t j = 1; j < r->n; j++) {
         const pk_ftok v = r->t[j];
+        const unsigned char ws = r->ws[j];
         size_t q = j;
         for (; q > 0 && r->t[q - 1].frame > v.frame; q--)
-            r->t[q] = r->t[q - 1];
-        r->t[q] = v;
+            r->t[q] = r->t[q - 1], r->ws[q] = r->ws[q - 1];
+        r->t[q] = v, r->ws[q] = ws;
     }
     r->state = DONE;
 }
@@ -886,7 +915,8 @@ static void finish(run *r) {
  * frames from the chunk's start, and the stretch charged to the budget if
  * it gave none. 0, or -1 if memory runs out. */
 static int heard_again(run *r, const pk_seg *at, const pk_ftok *toks, long count) {
-    if (grow((void **)&r->t, &r->tcap, r->n + (size_t)count, sizeof *r->t))
+    if (grow((void **)&r->t, &r->tcap, r->n + (size_t)count, sizeof *r->t)
+        || grow((void **)&r->ws, &r->wscap, r->n + (size_t)count, 1))
         return -1;
     if (count == 0)
         r->budget -= at->end - at->start;
@@ -901,6 +931,7 @@ static int heard_again(run *r, const pk_seg *at, const pk_ftok *toks, long count
             v.frame = f1 - 1;
             v.dur = 0;
         }
+        r->ws[r->n] = q == 0;
         r->t[r->n++] = v;
     }
     r->retried++;
@@ -1346,7 +1377,7 @@ static int chunk_out(run *r, pk_chunk_out *out) {
     out->speech = b > a ? r->spo : NULL;
     out->n_speech = b - a;
     const char *said = r->at < r->jcap && r->cl[r->at][0] ? r->cl[r->at] : NULL;
-    return pk_heard_of(r->m, r->language[0] ? r->language : said, r->t, (long)r->n, &r->hb, &out->heard);
+    return pk_heard_of(r->m, r->language[0] ? r->language : said, r->t, (long)r->n, r->ws, &r->hb, &out->heard);
 }
 
 int pk_steps_take(pk_steps *r, pk_chunk_out *out) {
@@ -1376,6 +1407,7 @@ void pk_steps_free(pk_steps *r) {
     free(r->kt);
     free(r->kn);
     free(r->khead);
+    free(r->kfirst);
     free(r->c);
     free(r->win);
     free(r->sp);
@@ -1384,6 +1416,7 @@ void pk_steps_free(pk_steps *r) {
     free(r->vx);
     free(r->vp);
     free(r->t);
+    free(r->ws);
     free(r->w);
     free(r->st);
     free(r->text);
@@ -1458,7 +1491,8 @@ static int late(own *w) {
             continue;
         const size_t n = (size_t)r->kn[i];
         size_t stcap = r->stcap;
-        if (grow((void **)&r->t, &r->tcap, n + 1, sizeof *r->t) || grow((void **)&r->w, &r->wcap, n + 1, sizeof *r->w)
+        if (grow((void **)&r->t, &r->tcap, n + 1, sizeof *r->t) || grow((void **)&r->ws, &r->wscap, n + 1, 1)
+            || grow((void **)&r->w, &r->wcap, n + 1, sizeof *r->w)
             || grow((void **)&r->st, &stcap, n + 2, sizeof *r->st)) {
             rc = -1;
             break;
@@ -1470,6 +1504,8 @@ static int late(own *w) {
         if (n)
             memcpy(r->t, r->kt[i], n * sizeof *r->t);
         r->n = n;
+        r->first = r->kfirst[i];
+        starts(r);
         r->k = 0;
         r->retried = 0;
         r->maybe = 0;

@@ -318,8 +318,10 @@ typedef struct {
  * the last of its tokens with a letter or a digit ends: start <= said <=
  * end, and the time past it is what the model gave the marks that close
  * it. A word is tokens [tok, tok + ntok): for Parakeet NeMo's words, a
- * word starting at a piece with SentencePiece's space; in text written
- * without spaces, a character or a few. */
+ * word starting at a piece with SentencePiece's space (and in
+ * pk_asr_transcribe's, at the first token of a stretch heard on its own,
+ * which GigaAM writes with none); in text written without spaces, a
+ * character or a few. */
 typedef struct {
     int32_t text, len;
     int32_t start, end, said;

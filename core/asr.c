@@ -699,7 +699,7 @@ long pk_asr_run(pk_asr *a, const float *x, size_t n, const pk_ask *ask, pk_heard
     if (n > INT32_MAX || pk_asr_set_ask(a, ask))
         return -1;
     const long nt = pk_asr_run_f(a, x, n, &t);
-    if (nt < 0 || pk_heard_of(a->m, pk_heard_language(a, nt), t, nt, &a->heard, out))
+    if (nt < 0 || pk_heard_of(a->m, pk_heard_language(a, nt), t, nt, NULL, &a->heard, out))
         return -1;
     return nt;
 }
@@ -1953,7 +1953,7 @@ static int plain(void *arg, size_t i, const pk_ftok *t, long nt, float *spare) {
     plain_each *p = arg;
     p->done += p->c[i].end - p->c[i].start;
     pk_chunk_out out = { i, p->n, p->c[i], { 0 }, 0, p->done, p->total, 0, NULL, 0 };
-    if (pk_heard_of(p->m, pk_heard_language(p->a, nt), t, nt, &p->a->heard, &out.heard))
+    if (pk_heard_of(p->m, pk_heard_language(p->a, nt), t, nt, NULL, &p->a->heard, &out.heard))
         return -1;
     return p->fn(p->arg, &out) ? 1 : 0;
 }

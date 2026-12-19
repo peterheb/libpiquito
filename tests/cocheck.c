@@ -129,7 +129,7 @@ int main(int argc, char **argv) {
         long n = 0;
         for (char *t = strtok(line, " \t\n"); t && n < 4096; t = strtok(NULL, " \t\n"), n++)
             ft[n] = (pk_ftok){ (int32_t)strtol(t, NULL, 10), (int32_t)n, 1 };
-        if (pk_heard_of(m, NULL, ft, n, &hb, &h) || pk_twords(&h, 0, 16000, texts, sizeof texts, tw) > sizeof texts) {
+        if (pk_heard_of(m, NULL, ft, n, NULL, &hb, &h) || pk_twords(&h, 0, 16000, texts, sizeof texts, tw) > sizeof texts) {
             fprintf(stderr, "cocheck: out of memory, or a line too long\n");
             return 1;
         }
