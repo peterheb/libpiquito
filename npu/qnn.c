@@ -1142,12 +1142,13 @@ static int make_cohere_graph(pk_qnn *e, const pk_model *m, char *err, size_t err
  *    with the mask over its sum, [1][T] [T][D]: the sum of a 27 s
  *    recording's frames reaches 8,929 (tools/ane/CLIMB.md, 2026-12-19),
  *    where fp16's steps are 8, and the weights here sum to 1.
- * Every sigmoid is y / (1 + exp(-x)), as the Neural Engine's is, with the
- * -1 in the matrix that makes x: the HTP's own sigmoid is off by a bias
- * that the feed-forwards' 3,840 to 4,096 hidden units add up, as Core ML's
- * is (tools/qnn/CLIMB.md, 2026-12-19). PIQUITO_QNN_SIGMOID=native and
- * =tanh (sigmoid(x) = (1 + tanh(x / 2)) / 2, the halves in the matrices
- * around it) build the others, for measuring. */
+ * Every sigmoid is (1 + tanh(x / 2)) / 2, the halves in the matrices
+ * around it: the HTP's own sigmoid is off by a bias that the
+ * feed-forwards' 3,840 to 4,096 hidden units add up, as Core ML's is, and
+ * its tanh is not; y / (1 + exp(-x)), the Neural Engine's form, costs a
+ * quarter more (270 ms a call against 217 on the S24; tools/qnn/CLIMB.md,
+ * 2026-12-19). PIQUITO_QNN_SIGMOID=exp and =native
+ * build the others, for measuring. */
 
 typedef struct {
     val m40, m80;                /* the frames' masks, [T2][1] and [T3][1] */
@@ -1175,18 +1176,19 @@ static ga_swish ga_fold(const float k[4]) {
     return (ga_swish){ (float)alpha, (float)beta, (float)(a / alpha), (float)(bb - a * beta / alpha) };
 }
 
-/* How the graph computes a sigmoid (PIQUITO_QNN_SIGMOID): y / (1 + exp(-x))
- * (exp, the default); the HTP's own (native); or (1 + tanh(x / 2)) / 2
- * (tanh). Each takes its input from the matrix before it scaled by
- * ga_pre's factor, so that the -1 or the half costs no op of its own. */
+/* How the graph computes a sigmoid (PIQUITO_QNN_SIGMOID): (1 + tanh(x / 2))
+ * / 2 (tanh, the default); y / (1 + exp(-x)) (exp); or the HTP's own
+ * (native). Each takes its input from the matrix before it scaled by
+ * ga_pre's factor, so that the half or the -1 costs no op of its own. */
 enum { GA_EXP, GA_NATIVE, GA_TANH };
 
 static int ga_form(void) {
     const char *s = getenv("PIQUITO_QNN_SIGMOID");
-    return !s || !*s || !strcmp(s, "exp") ? GA_EXP : !strcmp(s, "native") ? GA_NATIVE : !strcmp(s, "tanh") ? GA_TANH : -1;
+    return !s || !*s || !strcmp(s, "tanh") ? GA_TANH : !strcmp(s, "exp") ? GA_EXP : !strcmp(s, "native") ? GA_NATIVE : -1;
 }
 
-static const char *ga_form_name(int f) { return f == GA_NATIVE ? " native" : f == GA_TANH ? " tanh" : ""; }
+/* the form's word in a graph's key: none for the default's */
+static const char *ga_form_name(int f) { return f == GA_NATIVE ? " native" : f == GA_EXP ? " exp" : ""; }
 
 /* what a gate's or a swish's input is made times: -x for exp, x/2 for tanh */
 static float ga_pre(const ga_common *c) { return c->form == GA_EXP ? -1.0f : c->form == GA_TANH ? 0.5f : 1.0f; }
