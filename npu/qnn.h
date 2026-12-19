@@ -51,6 +51,17 @@ uint32_t pk_qnn_encode(pk_qnn *e, const float *feat, uint32_t T0, float *x);
  * when non-NULL. */
 uint32_t pk_qnn_encode_taps(pk_qnn *e, const float *feat, uint32_t T0, float *x, float *hc, float *hb);
 
+/* The length of the language input GigaAM's graph takes (pk_gigaam_cond:
+ * its FiLM layers' gamma and beta and its late fusion's bias); 0 for
+ * another model's */
+uint32_t pk_qnn_cond_len(const pk_qnn *e);
+
+/* pk_qnn_encode for GigaAM, whose graph takes cond [pk_qnn_cond_len] as
+ * well (pk_qnn_encode gives 0 for it, and the CPU runs): x [Te][d_model],
+ * Te its 40 ms frames (T0 halved twice, rounding up), which it returns;
+ * 0 if QNN failed. Another model's is pk_qnn_encode's. */
+uint32_t pk_qnn_encode_cond(pk_qnn *e, const float *feat, uint32_t T0, const float *cond, float *x);
+
 /* The chip QNN runs on, in PIQUITO_QNN_TARGET's words, into out
  * (pk_qnn_chip): 0, or -1 where QNN finds no NPU, and why in err */
 int pk_qnn_target(char *out, size_t n, char *err, size_t errlen);

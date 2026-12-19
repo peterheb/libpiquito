@@ -16,6 +16,12 @@
 #ifdef PK_ANE
 #include "ane.h"
 #endif
+#ifdef PK_QNN
+#include "qnn.h"
+#endif
+#if defined(PK_ANE) || defined(PK_QNN)
+#define GA_NPU 1                 /* an NPU's encoder may stand in for the CPU's */
+#endif
 
 #define GA_ATT_BLOCK 16
 #define GA_TUNE_AT   2
@@ -196,10 +202,11 @@ struct pk_gigaam {
     size_t aq_cap, ad_cap;
     pk_packed packed;
 
-#ifdef PK_ANE
-    /* the encoder on the Neural Engine (pk_gigaam_set_ane), its language
-     * input, and its frames out */
+#ifdef GA_NPU
+    /* the encoder on the Neural Engine (pk_gigaam_set_ane) or the Hexagon
+     * NPU (pk_gigaam_set_qnn), its language input, and its frames out */
     struct pk_ane *ane;
+    struct pk_qnn *qnn;
     float *cond;         /* [pk_gigaam_cond_len] */
     float *ane_x;        /* [T2][D] */
     size_t ane_x_cap;
@@ -247,11 +254,12 @@ uint32_t pk_gigaam_cond_len(const pk_model *m) {
     return n + w->fusion_hidden;
 }
 
-#ifdef PK_ANE
-/* The Neural Engine's language input: each FiLM layer's gamma and beta in
- * layer order, then the fusion's bias, the language's columns folded in -
- * the vectors update_lang_vectors computed, in the order
- * tools/ane/gigaam_encoder.py's cond_layout gives the program */
+#ifdef GA_NPU
+/* An NPU's language input: each FiLM layer's gamma and beta in layer
+ * order, then the fusion's bias, the language's columns folded in - the
+ * vectors update_lang_vectors computed, in the order
+ * tools/ane/gigaam_encoder.py's cond_layout gives the program and
+ * npu/qnn.c's make_gigaam_graph the graph */
 static void fill_cond(pk_gigaam *g) {
     const pk_gigaamw *w = g->w;
     if (!g->cond)
@@ -302,7 +310,7 @@ static void update_lang_vectors(pk_gigaam *g) {
             g->fusion_b0[r] = acc + w->fusion_b0[r];
         }
     }
-#ifdef PK_ANE
+#ifdef GA_NPU
     fill_cond(g);
 #endif
 }
@@ -333,7 +341,23 @@ int pk_gigaam_set_ane(pk_gigaam *g, struct pk_ane *e) {
     return 0;
 }
 
-const float *pk_gigaam_cond(const pk_gigaam *g) { return g->ane ? g->cond : NULL; }
+#endif
+
+#ifdef PK_QNN
+int pk_gigaam_set_qnn(pk_gigaam *g, struct pk_qnn *e) {
+    const uint32_t n = pk_gigaam_cond_len(g->m);
+    if (e && pk_qnn_cond_len(e) != n)
+        return -1;
+    if (e && n && !g->cond && !(g->cond = malloc(n * sizeof *g->cond)))
+        return -1;
+    g->qnn = e;
+    fill_cond(g);
+    return 0;
+}
+#endif
+
+#ifdef GA_NPU
+const float *pk_gigaam_cond(const pk_gigaam *g) { return g->ane || g->qnn ? g->cond : NULL; }
 #endif
 
 pk_gigaam *pk_gigaam_new(const pk_model *m, int threads) {
@@ -402,7 +426,7 @@ void pk_gigaam_free(pk_gigaam *g) {
     }
     free(g->film_gb);
     ga_free(g->fusion_b0);
-#ifdef PK_ANE
+#ifdef GA_NPU
     free(g->cond);
     ga_free(g->ane_x);
 #endif
@@ -1274,10 +1298,24 @@ static int ga_proj_enc(pk_gigaam *g, const float *enc, uint32_t T) {
     return 0;
 }
 
-/* feat's encoder frames in *enc: the Neural Engine's where it was given
- * one that takes T0 frames, else, or where its call fails, the CPU's, as
- * core/encoder.c falls back for Parakeet */
+/* feat's encoder frames in *enc: the Neural Engine's or the Hexagon NPU's
+ * where it was given one that takes T0 frames, else, or where its call
+ * fails, the CPU's, as core/encoder.c falls back for Parakeet */
 static long ga_encode_feat(pk_gigaam *g, const float *feat, uint32_t T0, const float **enc) {
+#ifdef PK_QNN
+    if (g->qnn && T0 <= pk_qnn_frames(g->qnn)) {
+        const uint32_t T2 = pk_gigaam_enc_frames(T0);
+        if (ga_grow((void **)&g->ane_x, &g->ane_x_cap, (size_t)T2 * g->m->d_model * sizeof(float)))
+            return -1;
+        const double t0 = pk_os_now();
+        const uint32_t Te = pk_qnn_encode_cond(g->qnn, feat, T0, g->cond, g->ane_x);
+        g->times.npu += pk_os_now() - t0;
+        if (Te) {
+            *enc = g->ane_x;
+            return (long)Te;
+        }
+    }
+#endif
 #ifdef PK_ANE
     if (g->ane && T0 <= pk_ane_frames(g->ane)) {
         const uint32_t T2 = pk_gigaam_enc_frames(T0);

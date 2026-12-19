@@ -1,9 +1,12 @@
 /* Drive GigaAM Multilingual v2 directly from C for parity and quantization
- * measurements (tools/gigaam_quantcheck.py), and, built with ANE=1 and
- * given a Neural Engine's encoder, for its distance from the CPU's
+ * measurements (tools/gigaam_quantcheck.py), and, built with ANE=1 or
+ * QNN=1 and given an NPU's encoder, for its distance from the CPU's
  * (tools/ane/gigaam_anecheck.py):
  *
- *   tests/gacheck [--fast] [--threads N] [--times] [--encoder ENC.mlmodelc] model.pkf
+ *   tests/gacheck [--fast] [--threads N] [--times] [--encoder ENC.mlmodelc|ENC.qnn] model.pkf
+ *
+ * ENC.qnn is a QNN graph's file (npu/qnn.c), compiled and written there
+ * where it isn't yet.
  *
  * Reads tab-separated lines on stdin:
  *   run\tWAV\tLANG           -> prints: WAV\tids_csv\tframes_csv\tTEXT
@@ -22,6 +25,9 @@
 #include "wav.h"
 #ifdef PK_ANE
 #include "ane.h"
+#endif
+#ifdef PK_QNN
+#include "qnn.h"
 #endif
 
 #include <math.h>
@@ -106,8 +112,8 @@ static size_t parse_ref(char *s, pk_ftok **out) {
     return n;
 }
 
-/* the encoder's output for one recording on the Neural Engine and on the
- * CPU, and how far apart: enc's line */
+/* the encoder's output for one recording on the NPU and on the CPU, and
+ * how far apart: enc's line */
 static int enc_line(pk_gigaam *g, const pk_model *m, const char *wav, const float *pcm, size_t ns) {
     const long T0 = pk_gigaam_mel(g, pcm, ns, NULL);
     if (T0 <= 0)
@@ -163,12 +169,20 @@ int main(int argc, char **argv) {
             mpath = argv[i];
     }
     if (!mpath) {
-        fprintf(stderr, "usage: gacheck [--fast] [--threads N] [--times] [--encoder ENC.mlmodelc] model.pkf\n");
+        fprintf(stderr, "usage: gacheck [--fast] [--threads N] [--times] [--encoder ENC.mlmodelc|ENC.qnn] model.pkf\n");
         return 2;
     }
+    const size_t el = enc ? strlen(enc) : 0;
+    const int qnn_enc = el > 4 && !strcmp(enc + el - 4, ".qnn");
 #ifndef PK_ANE
-    if (enc) {
+    if (enc && !qnn_enc) {
         fprintf(stderr, "gacheck: --encoder: built without ANE=1\n");
+        return 2;
+    }
+#endif
+#ifndef PK_QNN
+    if (qnn_enc) {
+        fprintf(stderr, "gacheck: --encoder: built without QNN=1\n");
         return 2;
     }
 #endif
@@ -185,9 +199,19 @@ int main(int argc, char **argv) {
         return 1;
     }
     pk_gigaam_set_fast_mode(g, fast);
+#ifdef PK_QNN
+    pk_qnn *qnn = NULL;
+    if (qnn_enc) {
+        qnn = pk_qnn_open(m, 0, enc, err, sizeof err);
+        if (!qnn || pk_gigaam_set_qnn(g, qnn)) {
+            fprintf(stderr, "gacheck: %s: %s\n", enc, qnn ? "its language input is not this model's" : err);
+            return 1;
+        }
+    }
+#endif
 #ifdef PK_ANE
     pk_ane *ane = NULL;
-    if (enc) {
+    if (enc && !qnn_enc) {
         ane = pk_ane_open(enc, m, err, sizeof err);
         if (!ane || pk_gigaam_set_ane(g, ane)) {
             fprintf(stderr, "gacheck: %s: %s\n", enc, ane ? "its language input is not this model's" : err);
@@ -283,6 +307,9 @@ int main(int argc, char **argv) {
     pk_gigaam_free(g);
 #ifdef PK_ANE
     pk_ane_free(ane);
+#endif
+#ifdef PK_QNN
+    pk_qnn_free(qnn);
 #endif
     pk_model_free(m);
     return 0;
