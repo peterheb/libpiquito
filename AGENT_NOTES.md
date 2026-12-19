@@ -607,6 +607,21 @@ from 31.70% to 30.42%. Parakeet's and Cohere's first pieces carry their
 space, and their JSON is as before (docs/GIGAAM.md, "A stretch heard again
 starts a word").
 
+A stretch ends where the chunk's next word starts as the model wrote it,
+and GigaAM writes the first word after a pause late: against Parakeet
+Ultra's times, 0.48 s at the 95th percentile over FLEURS and 0.50 s at the
+99th over conversation and parliament speech, where inside speech the
+median is 0.04 s. So a GigaAM stretch holds the start of that word's sound
+and wrote it again (`Weil man | Weil man eigentlich`, `Señora Pres | Señora
+Presidenta`). Its last words, up to four, go where they are the chunk's
+words from the stretch's end, the last whole or its first three letters or
+more, starting within 0.5 s of the chunk's copy; further off, the words
+were said twice. Over 6,519 everyday recordings where GigaAM's retry changes
+the text, such copies went from 56 to 12 and WER from 15.85% to 15.83%
+(17.24% with no retry). Ultra's retry wrote such a copy at 2 of 83
+stretches and nano's at none of 3, so theirs stay whole (docs/GIGAAM.md, "A
+stretch heard again ends before the chunk's next word").
+
 Cohere Transcribe 2 drops speech where the recording changes language
 inside a chunk, 4 to 11 s at a time, and that speech can be far under the
 recording's level, so for Cohere a stretch of 4 s or more of Silero's
