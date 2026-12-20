@@ -343,13 +343,15 @@ the chunk and in order; a recording's chunks on three threads and on one,
 the same tokens and times; and on tests/data/tiny-gigaam.pkf, a GigaAM
 Multilingual RNN-T model's: each of its params out of range or out of step
 with the stacks, FiLM mask, language count, or rotary frequencies, every
-tensor dropped or resized, weights whose arithmetic overflows run, hostile
-samples, odd and even subsampled lengths, auto and explicit languages, and
-multi-threaded and `--fast` runs bit-exact with one thread; and its slim
-file, as the tiny model's: loaded with ANE=1 or QNN=1 and running nothing
-without an encoder, refused without either, refused with an encoder tensor
-added back or another tensor dropped, and its language input as long as
-the whole file's.
+tensor dropped or resized, a frontend whose first convolution is wider than
+its second (run, where under the sanitizers the second's patches wrote past
+a scratch sized for the third's), weights whose arithmetic overflows run,
+hostile samples, odd and even subsampled lengths, auto and explicit
+languages, and multi-threaded and `--fast` runs bit-exact with one thread;
+and its slim file, as the tiny model's: loaded with ANE=1 or QNN=1 and
+running nothing without an encoder, refused without either, refused with
+an encoder tensor added back or another tensor dropped, and its language
+input as long as the whole file's.
 tests/wavcheck.c runs every prefix of a valid WAV, each field of fmt wrong,
 the widest legal frame and maximum 32- and 64-bit declared lengths, every
 layout read from frames here and there against a front to back read, a seek
