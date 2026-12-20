@@ -117,17 +117,17 @@
 /* Cohere Transcribe 2 (core/cohere.c) writes each chunk in one language and
  * drops 4.3 to 11.4 s of the minority language when a recording switches
  * mid-chunk. Those drops fail Parakeet's level gate when the spliced speech
- * is louder (en-long-0000 with Arabic or Greek: -10 to -13 dB vs recording
- * mean, -20 dB vs chunk; alice-02 with Arabic: -22 dB), while Parakeet's
- * 1 and 2 s rules duplicate words around Cohere's aligner gaps (AliceBench
- * nano 1.24% to 1.26%, +5 errors; long40 5 dB 3-speaker babble 5.59% to
- * 6.90%, +90 errors). A per-chunk floor of 4 s of Silero speech with no
+ * is louder (a long English recording of an internal set with Arabic or
+ * Greek: -10 to -13 dB vs recording mean, -20 dB vs chunk; alice-02 with
+ * Arabic: -22 dB), while Parakeet's 1 and 2 s rules duplicate words around
+ * Cohere's aligner gaps (AliceBench nano 1.24% to 1.26%, +5 errors; long40
+ * 5 dB 3-speaker babble 5.59% to 6.90%, +90 errors). A per-chunk floor of 4 s of Silero speech with no
  * energy gate (still bounded by RETRY_SHARE) recovers all 7 nano and 4 2B
  * pk_marks splice gaps (whose chunk-local spans start at 4.79 s) plus the
  * 4.27-4.45 s drops, while firing 0 times across 5.5 h of plain nano audio
- * (en-long, en-meetings, en-podcasts, en-songs, AliceBench 12 ch), long40,
- * long300, and 5-10 dB babble, and once across 5.5 h of plain 2B
- * (en-meetings-0001, 18.90% to 18.88%; 2026-12-11). */
+ * (an internal set's long English recordings, meetings, podcasts and songs,
+ * AliceBench 12 ch), long40, long300, and 5-10 dB babble, and once across
+ * 5.5 h of plain 2B (one of the meetings, 18.90% to 18.88%; 2026-12-11). */
 #define CO_RETRY_SPEECH_S 4.0
 /* A stretch ends where the chunk's next word starts as the model wrote it,
  * and GigaAM writes the first word after a pause late: against Parakeet

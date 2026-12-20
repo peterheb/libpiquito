@@ -5937,8 +5937,8 @@ per block.
 On test.wav itself the balanced 2B result was 1.488× against
 stock and 0.981× against the pool alone. The times of the latter
 two overlapped in all six blocks. These times include startup. On M4 Pro also compared the
-six natural recordings of two to five chunks in PickBench
-Medium. Six paired blocks each, stock then this build twice
+six natural recordings of two to five chunks in an internal set
+of everyday recordings. Six paired blocks each, stock then this build twice
 then stock or the reverse assignment. Nano ran at 1.295× and
 2B at 1.198×. Both won all 36 blocks and used less total CPU
 time. On the full set, 939 model and recording pairs across
@@ -6108,7 +6108,7 @@ run fewer than six streams by its second step. The large decoder
 comparison counts streams and the small one counts chunks. If
 neither compares widths, a multi-lane encoder leaves the decoder
 using the whole pool. On a Linux GB10 a 601.85 s recording in
-PickBench Lite started with eight streams for one step, then five
+an internal set of everyday recordings started with eight streams for one step, then five
 for 66. Test the smaller group on the live stream count while
 the large comparison has no pair under way. Keep any decision
 already made and check a recording which stays large as well.
