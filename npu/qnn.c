@@ -44,6 +44,7 @@
 #include <dlfcn.h>
 #endif
 #include <math.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -74,6 +75,13 @@
 typedef Qnn_ErrorHandle_t (*get_providers_fn)(const QnnInterface_t ***, uint32_t *);
 
 struct pk_qnn {
+    /* One call at a time on the graph and its buffers (in, out, buf, x)
+     * and its clock vote: GigaAM's run sends chunk i + 1's call from a
+     * thread of its own (asr.c, ga_qnn_chunks) while chunk i's retries
+     * encode on this thread (pk_retry_run), and two calls at once would
+     * write each other's inputs and read each other's frames. A retry
+     * waits here for the call out, as Cohere's joins its pool. */
+    pthread_mutex_t run;
     void *lib;
     QNN_INTERFACE_VER_TYPE q;
     Qnn_LogHandle_t log;
@@ -2548,6 +2556,11 @@ pk_qnn *pk_qnn_open(const pk_model *m, uint32_t frames, const char *cache, char 
         snprintf(err, errlen, "out of memory");
         return NULL;
     }
+    if (pthread_mutex_init(&e->run, NULL)) {
+        free(e);
+        snprintf(err, errlen, "out of memory");
+        return NULL;
+    }
     lengths(e, m, frames);
     /* PIQUITO_QNN_LAYERS=k: the graph through layer k only (0, the
      * subsampling), its stream the output, to find where the NPU's
@@ -2650,6 +2663,7 @@ void pk_qnn_free(pk_qnn *e) {
         free(e->x[k]);
     /* libQnnHtp.so stays loaded: QNN's documentation has it loaded once a
      * process */
+    pthread_mutex_destroy(&e->run);
     free(e);
 }
 
@@ -2659,9 +2673,9 @@ uint32_t pk_qnn_layers(const pk_qnn *e) { return e->layers; }
 
 uint32_t pk_qnn_cond_len(const pk_qnn *e) { return e->n_cond; }
 
-uint32_t pk_qnn_encode_cond(pk_qnn *e, const float *feat, uint32_t T0, const float *cond, float *x) {
-    if (!e->is_gigaam)
-        return pk_qnn_encode_taps(e, feat, T0, x, NULL, NULL);
+/* pk_qnn_encode_cond's call, and encode_taps pk_qnn_encode_taps's, with
+ * e->run held */
+static uint32_t encode_cond(pk_qnn *e, const float *feat, uint32_t T0, const float *cond, float *x) {
     if (T0 == 0 || T0 > e->T0 || e->other || !cond)
         return 0;
     const uint32_t T1 = (T0 + 1) / 2, T2 = (T1 + 1) / 2;
@@ -2685,7 +2699,7 @@ uint32_t pk_qnn_encode_cond(pk_qnn *e, const float *feat, uint32_t T0, const flo
     return T2;
 }
 
-uint32_t pk_qnn_encode_taps(pk_qnn *e, const float *feat, uint32_t T0, float *x, float *hc, float *hb) {
+static uint32_t encode_taps(pk_qnn *e, const float *feat, uint32_t T0, float *x, float *hc, float *hb) {
     /* a graph for another chip is the cache's alone: here the CPU's
      * encoder runs (an x86 QNN would emulate the NPU's, at a fifth of real
      * time on a Ryzen 9 9950X); GigaAM's takes its language as well
@@ -2719,6 +2733,22 @@ uint32_t pk_qnn_encode_taps(pk_qnn *e, const float *feat, uint32_t T0, float *x,
             memcpy(hb, e->x[2], bytes);
     }
     return T3;
+}
+
+uint32_t pk_qnn_encode_cond(pk_qnn *e, const float *feat, uint32_t T0, const float *cond, float *x) {
+    if (!e->is_gigaam)
+        return pk_qnn_encode_taps(e, feat, T0, x, NULL, NULL);
+    pthread_mutex_lock(&e->run);
+    const uint32_t Te = encode_cond(e, feat, T0, cond, x);
+    pthread_mutex_unlock(&e->run);
+    return Te;
+}
+
+uint32_t pk_qnn_encode_taps(pk_qnn *e, const float *feat, uint32_t T0, float *x, float *hc, float *hb) {
+    pthread_mutex_lock(&e->run);
+    const uint32_t Te = encode_taps(e, feat, T0, x, hc, hb);
+    pthread_mutex_unlock(&e->run);
+    return Te;
 }
 
 uint32_t pk_qnn_encode(pk_qnn *e, const float *feat, uint32_t T0, float *x) {
