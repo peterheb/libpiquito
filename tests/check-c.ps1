@@ -266,17 +266,17 @@ $env:PIQUITO_GPU = $wasGpuEnv
 # nano for English, Japanese and German where it is there, 5 units in each;
 # else v2 for English, the smallest at 4 units, Ultra for German, v3 without
 # Ultra, and no model for Japanese), and nothing else does
+function picked([string]$lang) {
+    $o = cmd /c "piquito-c.exe info $lang 2>nul"
+    foreach ($l in $o) { if ($l -match '^model +([^,]*),') { return $Matches[1] } }
+    ''
+}
 if ((Test-Path 'models\parakeet-tdt-0.6b-v2.pkf') -and (Test-Path 'models\parakeet-tdt-0.6b-v3.pkf') -and -not $env:PIQUITO_MODEL) {
     $english = 'parakeet-tdt-0.6b-v2'
     $german = if (Test-Path 'models\parakeet-ultra.pkf') { 'parakeet-ultra' } else { 'parakeet-tdt-0.6b-v3' }
     $japanese = ''
     if (Test-Path 'models\cohere-transcribe-2.0-nano.pkf') {
         $english = $german = $japanese = 'cohere-transcribe-2.0-nano'
-    }
-    function picked([string]$lang) {
-        $o = cmd /c "piquito-c.exe info $lang 2>nul"
-        foreach ($l in $o) { if ($l -match '^model +([^,]*),') { return $Matches[1] } }
-        ''
     }
     if ((picked '--language en') -ne $english -or (picked '--language de') -ne $german -or
         (picked '') -ne '' -or (picked '--language ja') -ne $japanese) {
@@ -286,6 +286,17 @@ if ((Test-Path 'models\parakeet-tdt-0.6b-v2.pkf') -and (Test-Path 'models\parake
     if ($LASTEXITCODE) { "piquito-c: FAIL - --language en, with two models: the run failed"; exit 1 }
     'piquito-c: with two models and no -m, --language picks the one measured best for it'
 } else { "piquito-c: --language's picks need v2 and v3 in models\ and no PIQUITO_MODEL - skipped" }
+# and ranks each model by what this run gives it: under --cpu the CPU's
+# speed, where Ultra runs well and GigaAM does not (models.json: 51.8x to
+# 12.2x on a computer's CPU, 25.4x to 13.8x on a phone's) or neither does
+# and Ultra is the faster (15.8x to 8.5x on a small computer's), so Ultra
+# for Russian whatever NPU or GPU the build and the machine have
+if ((Test-Path 'models\gigaam-multilingual-v2.pkf') -and (Test-Path 'models\parakeet-ultra.pkf') -and -not $env:PIQUITO_MODEL) {
+    if ((picked '--cpu --language ru') -ne 'parakeet-ultra') {
+        "piquito-c: FAIL - --cpu --language ru does not pick Ultra by the CPU's speeds"; exit 1
+    }
+    "piquito-c: --cpu --language ru ranks GigaAM and Ultra by the CPU's speeds"
+} else { "piquito-c: --cpu's pick needs GigaAM and Ultra in models\ and no PIQUITO_MODEL - skipped" }
 # the speaker embedder has the CPU's path alone: embed, and bench with its model, take --cpu
 # and refuse --gpu and --npu, and every option that is a transcript's; --at and --seconds are
 # its own, refused of a transcript and of bench with a recognizer's model; a model of the

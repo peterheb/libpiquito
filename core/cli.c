@@ -625,7 +625,8 @@ static int named_only(const ed_model *m, char *why, size_t cap) {
  * the CPU's; one model, or -m says which, or --language does: of two or
  * more there, the one ed_best recommends of them for that language (the
  * most accurate of those that run well here, by the units piquito-c
- * models --all prints) */
+ * models --all prints), each at the speed of what this run gives it (in
+ * running and run_device, below) */
 static int want_dev;    /* the command line's --cpu, --gpu or --npu, for find_model */
 static const char *want_language;   /* its --language, or NULL */
 /* --language chose the model, and the model is not told one (Parakeet
@@ -633,6 +634,32 @@ static const char *want_language;   /* its --language, or NULL */
  * document's language without being asked of the model, which would
  * refuse it (pk_asr_check) */
 static int language_chose, language_unasked;
+
+/* The edition each model find_model found runs from in this run, for
+ * ed_best to rank it by, which otherwise takes the best this build has
+ * for the machine: an NPU's for a whole .pkf whose encoder is not there,
+ * or under --cpu, would rank GigaAM by Core ML's 146.4x where the CPU gives
+ * it 12.2x (models.json's speed), before Parakeet Ultra's 51.8x there. A
+ * slim file runs its NPU's encoder; a whole .pkf its NPU's where that sits
+ * beside it (asr_device) or --npu asks, else the CPU's edition */
+static const ed_edition *running[8];
+static int n_running;
+
+static int runs_here(const ed_edition *e) {
+    for (int i = 0; i < n_running; i++)
+        if (running[i] == e)
+            return 1;
+    return 0;
+}
+
+/* and the machine as that run sees it: a CPU edition is a GPU's speed
+ * (ed_class) where --gpu says so or, left to piquito-c, where the probe
+ * puts a transcriber on the GPU; never under --cpu, nor --npu */
+static ed_device run_device(void) {
+    ed_device d = *device();
+    d.gpu = want_dev == DEV_GPU ? 1 : want_dev ? 0 : device_gpu()->gpu;
+    return d;
+}
 
 static const char *find_model(const char *argv0, char *found, size_t cap) {
     char dir[4096], p[4608], slim_alone[4608] = "", skipped[4608 + 64] = "";
@@ -643,7 +670,7 @@ static const char *find_model(const char *argv0, char *found, size_t cap) {
         static char at[8][4608];
         for (int i = 0; i < ed_n_models; i++) {
             const ed_model *m = &ed_catalog[i];
-            char pick[4608] = "", why[64];
+            char pick[4608] = "", why[64], name[512];
             if (m->task != ED_TRANSCRIBE)
                 continue;
             if (named_only(m, why, sizeof why)) {
@@ -652,26 +679,45 @@ static const char *find_model(const char *argv0, char *found, size_t cap) {
                     snprintf(skipped, sizeof skipped, "%s %s", p, why);
                 continue;
             }
+            /* its NPU's edition for this machine, where this build runs
+             * one; --cpu and --gpu run the whole model's encoder, which a
+             * slim file has not */
+            const ed_edition *npu = ed_choose(m, device(), can_run, 0), *runs = NULL;
+            if (npu->kind == ED_CPU || want_dev == DEV_CPU || want_dev == DEV_GPU)
+                npu = NULL;
             snprintf(p, sizeof p, "%s%s-slim.pkf", dir, m->name);
             if (file_size(p) >= 0) {
-                /* --cpu and --gpu run the whole model's encoder, which a slim file has not */
-                const ed_edition *e = ed_choose(m, device(), can_run, 0);
-                if (e->kind != ED_CPU && edition_here(e, dir) == 2 && want_dev != DEV_CPU && want_dev != DEV_GPU)
+                if (npu && edition_here(npu, dir) == 2) {
                     snprintf(pick, sizeof pick, "%s", p);
-                else
+                    runs = npu;
+                } else
                     snprintf(slim_alone, sizeof slim_alone, "%s", p);
             }
             snprintf(p, sizeof p, "%s%s.pkf", dir, m->name);
-            if (!pick[0] && file_size(p) >= 0)
+            if (!pick[0] && file_size(p) >= 0) {
                 snprintf(pick, sizeof pick, "%s", p);
+                runs = ed_cpu(m);
+                if (npu) {
+                    encoder_name(npu, name, sizeof name);
+                    snprintf(p, sizeof p, "%s%s", dir, name);
+                    if (want_dev == DEV_NPU || encoder_here(npu, p))
+                        runs = npu;
+                }
+            }
             if (pick[0] && n < 8) {
                 have[n] = *m;
+                running[n] = runs;
                 snprintf(at[n++], sizeof at[0], "%s", pick);
             }
         }
+        n_running = n;
         int k = 0;
         if (n > 1) {
-            const ed_model *best = want_language ? ed_best(have, n, &want_language, 1, device_gpu(), can_run).model : NULL;
+            const ed_model *best = NULL;
+            if (want_language) {
+                const ed_device here = run_device();
+                best = ed_best(have, n, &want_language, 1, &here, runs_here).model;
+            }
             if (!best)
                 die("two models, %s and %s: say which with -m%s", at[0], at[1],
                     want_language ? "" : ", or the language spoken with --language");

@@ -230,6 +230,7 @@ echo "piquito-c: ends 2 for a command line it cannot act on and 1 for a run that
 # Parakeets' 2), else v2 for English (4 units, as v3 and Ultra, and the
 # smallest file), Ultra for German (5 units to v3's 4), v3 where there is
 # no Ultra, and no model for Japanese; and nothing else does.
+picked() { ./piquito-c info $1 2>/dev/null | sed -n 's/^model  *\([^,]*\),.*/\1/p'; }
 if [ -f models/parakeet-tdt-0.6b-v2.pkf ] && [ -f models/parakeet-tdt-0.6b-v3.pkf ] && [ -z "${PIQUITO_MODEL:-}" ]; then
   english=parakeet-tdt-0.6b-v2
   german=parakeet-tdt-0.6b-v3
@@ -237,7 +238,6 @@ if [ -f models/parakeet-tdt-0.6b-v2.pkf ] && [ -f models/parakeet-tdt-0.6b-v3.pk
   japanese=
   [ ! -f models/cohere-transcribe-2.0-nano.pkf ] \
     || english=cohere-transcribe-2.0-nano japanese=cohere-transcribe-2.0-nano german=cohere-transcribe-2.0-nano
-  picked() { ./piquito-c info $1 2>/dev/null | sed -n 's/^model  *\([^,]*\),.*/\1/p'; }
   [ "$(picked "--language en")" = "$english" ] && [ "$(picked "--language de")" = "$german" ] \
     && [ -z "$(picked "")" ] && [ "$(picked "--language ja")" = "$japanese" ] \
     || { echo "piquito-c: --language does not pick the model tests/best.tsv says"; exit 1; }
@@ -245,6 +245,17 @@ if [ -f models/parakeet-tdt-0.6b-v2.pkf ] && [ -f models/parakeet-tdt-0.6b-v3.pk
     || { echo "piquito-c: --language en, with two models: the run failed"; exit 1; }
   echo "piquito-c: with two models and no -m, --language picks the one measured best for it"
 else echo "piquito-c: --language's picks need v2 and v3 in models/ and no PIQUITO_MODEL - skipped"
+fi
+# and ranks each model by what this run gives it: under --cpu the CPU's
+# speed, where Ultra runs well and GigaAM does not (models.json: 51.8x to
+# 12.2x on a computer's CPU, 25.4x to 13.8x on a phone's) or neither does
+# and Ultra is the faster (15.8x to 8.5x on a small computer's), so Ultra
+# for Russian whatever NPU or GPU the build and the machine have
+if [ -f models/gigaam-multilingual-v2.pkf ] && [ -f models/parakeet-ultra.pkf ] && [ -z "${PIQUITO_MODEL:-}" ]; then
+  [ "$(picked "--cpu --language ru")" = parakeet-ultra ] \
+    || { echo "piquito-c: --cpu --language ru does not pick Ultra by the CPU's speeds"; exit 1; }
+  echo "piquito-c: --cpu --language ru ranks GigaAM and Ultra by the CPU's speeds"
+else echo "piquito-c: --cpu's pick needs GigaAM and Ultra in models/ and no PIQUITO_MODEL - skipped"
 fi
 # the speaker embedder has the CPU's path alone: embed, and bench with its model, take --cpu
 # and refuse --gpu and --npu, and every option that is a transcript's; --at and --seconds are
