@@ -123,6 +123,11 @@ int        pk_cohere_gpu(const pk_cohere *c, pk_gpu_info *out);
 int        pk_cohere_gpu_open(pk_cohere *c, pk_gpu_info *out);
 void       pk_cohere_drop_gpu(pk_cohere *c, const char *reason);
 
+/* Decoder thread count for the CPU pipeline (core/cohere.c, also shared by
+ * core/probe.c): enc_work is n_layers * d_model * d_model. For nth < 5 the
+ * pipeline is inactive and all threads decode together. */
+int        pk_cohere_dec_threads(int nth, size_t enc_work);
+
 
 /* Activations are int8 in blocks of this many inputs, as Parakeet's
  * encoder's are (AGENT_NOTES.md, "Why int8") */

@@ -1,0 +1,111 @@
+/* Lightweight hardware speed probe: estimates each catalog transcriber's
+ * steady-state real-time factor and 1..3 lightning bolts before any model is
+ * downloaded.
+ *
+ * Display bolts use a hybrid max+caps rule (pk_probe_bolts): relative to
+ * the fastest model on this device (>= 60% -> 3, >= 30% -> 2, else 1) with
+ * three absolute guardrails (< 1x -> 1, < 20x -> max 2, >= 120x -> min 2)
+ * so neither slow boards (Pi 5) nor fast desktops (M4 Pro, RTX 5090) flatten
+ * every model to the same rating. Absolute recommendation gating (runs_well:
+ * x >= 20x, ED_BOLT_2 in core/editions.h) stays separate so ed_best still
+ * picks the most accurate model once speeds are comfortable.
+ *
+ * CPU path (~35-50 ms on a desktop, ~70-150 ms on a Pi, ~23-33 MB peak):
+ * runs short, lane-scheduled micro-benchmarks of the actual engine kernels
+ * (pk_gemm_on int8 GEMM, FP32 attention + softmax, Conformer vectorized
+ * ops, GigaAM's pk_k_swish / pk_k_gate / pk_k_rmsnorm / conv, subsampling
+ * conv3x3s2, and Cohere's batched decoder GEMM + per-token cross-attention)
+ * over one shared 16 MB weight slab, then combines the measured rates with
+ * each model's analytical work per second of audio (verified by
+ * tools/probe_models.py).
+ *
+ * GPU path (optional; 0 ms if pk_gpu_probe already ran, ~25-250 ms cold):
+ * reuses pk_gpu_asr_probe's measured/verified GEMM rate (no fake model
+ * uploads or extra shader compiles) together with a 3-constant Amdahl +
+ * Cohere decode/align fit (tools/probe_fit.py), the CPU probe's rates, and
+ * available VRAM (falling back to CPU for models that will not fit). Callers
+ * concerned about slow GPU driver wakeup (such as a sleeping discrete laptop
+ * GPU) can run pk_probe(0, 0, ...) first for instant CPU estimates and then
+ * call pk_probe_gpu(&r) on a background thread.
+ *
+ * NPUs (Core ML ANE, Qualcomm QNN) are not probed at runtime. Because
+ * models.json's NPU figures record the slowest measured chip per model (e.g.
+ * M1 iPad Pro for Cohere 2B, iPhone 16e for GigaAM), apps should keep NPU
+ * catalog bolts separate rather than mixing cross-device NPU class floors
+ * into probed CPU/GPU shares. */
+#ifndef PK_PROBE_H
+#define PK_PROBE_H
+
+#include "piquito.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define PK_PROBE_MAX 16
+
+/* One catalog transcriber's speed estimate. */
+typedef struct {
+    const char *model;        /* catalog name ("parakeet-ultra", ...) */
+    double x;                 /* active estimate (gpu_x when > 0, else cpu_x) */
+    double cpu_x;             /* CPU estimate, times real time (AliceBench scale) */
+    double gpu_x;             /* GPU estimate when adopted and fits in VRAM, else 0 */
+    double encoder, decoder;  /* CPU encoder and decoder seconds per minute of audio */
+    int    bolts;             /* hybrid display bolts (1..3, relative to device max + caps) */
+    int    runs_well;         /* 1 when x >= ED_BOLT_2 (20x), for ed_best gating */
+} pk_probe_est;
+
+/* Raw CPU kernel rates measured by the micro-probe (for diagnostics and for
+ * pk_probe_gpu / pk_probe_apply_gpu after a CPU-only probe). */
+typedef struct {
+    double q8_gmac_s;         /* multi-lane int8 encoder GEMM, GMAC/s */
+    double att_gfmac_s;       /* multi-lane FP32 attention + softmax, GFMAC/s */
+    double vec_ms_l128;       /* multi-lane Conformer non-GEMM, ms per 128-frame layer */
+    double ga_ms_l128;        /* multi-lane GigaAM ops, ms per 128-frame layer */
+    double sub_ms_s;          /* multi-lane subsampling/mel overhead, ms per audio-s */
+    double dec_gb_s;          /* Cohere CPU decoder batched Q8 GEMM, GB/s */
+    double dec_xatt_ms;       /* Cohere CPU decoder cross-attention, ms per layer-token */
+    int    dec_threads;       /* thread count used for dec_gb_s / dec_xatt_ms */
+} pk_probe_rates;
+
+typedef struct {
+    pk_probe_est   est[PK_PROBE_MAX];
+    int            n;
+    pk_probe_rates rates;
+    double         seconds;      /* total probe wall time (CPU + GPU if requested) */
+    double         cpu_seconds;  /* CPU micro-probe wall time */
+    double         gpu_seconds;  /* GPU probe wall time (0 if skipped or cached) */
+    double         gpu_gmac;     /* active ASR GPU's GMAC/s, or 0 */
+    uint64_t       gpu_vram;     /* active ASR GPU's available VRAM in bytes, or 0 */
+    int            gpu_active;   /* 1 if an ASR GPU was adopted */
+    char           gpu[160];     /* active or declined GPU summary */
+    char           gpu_tier[64]; /* active GPU tier, or "" */
+    char           backend[96];  /* CPU kernel backend description */
+    int            threads;      /* CPU threads probed */
+    int            lanes;        /* concurrent CPU lanes probed */
+} pk_probe_result;
+
+/* Probe CPU speed for every catalog transcriber; if gpu != 0, also calls
+ * pk_probe_gpu(out) to populate GPU estimates where an ASR GPU is adopted.
+ * threads <= 0 uses pk_os_cores(). Returns 0, or -1 with reason in err. */
+int pk_probe(int gpu, int threads, pk_probe_result *out, char *err, size_t errlen);
+
+/* Probe for an adopted ASR GPU (lazy, cached once per process) and update r's
+ * GPU estimates in place. Safe to run on a background thread after an instant
+ * pk_probe(0, 0, &r, ...). Returns 1 if an ASR GPU is active, 0 otherwise. */
+int pk_probe_gpu(pk_probe_result *r);
+
+/* Apply a GPU probe verdict and available VRAM to a CPU-probed result without
+ * touching any GPU driver (pure arithmetic; used by pk_probe_gpu and tests). */
+void pk_probe_apply_gpu(pk_probe_result *r, const pk_gpu_info *gi, uint64_t vram_bytes);
+
+/* Hybrid display lightning bolts (1..3): relative to max_x (the fastest model
+ * on the list the user sees — e.g. models offered for their chosen language(s):
+ * >= 60% -> 3, >= 30% -> 2, else 1) with absolute guardrails (< 1x -> 1,
+ * < 20x -> max 2, >= 120x -> min 2). If max_x <= 0, falls back to
+ * pk_probe_abs_bolts(x). */
+int pk_probe_bolts(double x, double max_x);
+
+/* Absolute 20x/60x bolts matching core/editions.h (ED_BOLT_2 / ED_BOLT_3). */
+int pk_probe_abs_bolts(double x);
+
+#endif /* PK_PROBE_H */

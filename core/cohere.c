@@ -2482,6 +2482,21 @@ static void co_widths_back(pk_cohere *c, const co_widths *k) {
     pk_pool_set_active(c->pool, k->wide ? k->wide : c->nth);
 }
 
+int pk_cohere_dec_threads(int nth, size_t enc_work) {
+    if (nth < 5)
+        return nth > 0 ? nth : 1;
+    int dec_th;
+    if (enc_work < 40000000u)
+        dec_th = nth >= 30 ? 4 : (nth >= 20 ? 3 : (nth >= 12 ? 2 : 1));
+    else
+        dec_th = nth >= 32 ? 4 : (nth >= 20 ? 2 : 1);
+    if (dec_th >= nth)
+        dec_th = nth - 1;
+    if (dec_th < 1)
+        dec_th = 1;
+    return dec_th;
+}
+
 static int co_run_chunks_cpu_pipe(pk_cohere *c, const pk_audio *x, const pk_seg *segs, size_t n,
                                   const co_seg_src *src, pk_pool *vad_pool, size_t max_pcm,
                                   const pk_cohere_opts *o, int B, co_chunk_done_fn fn, void *arg) {
@@ -2495,15 +2510,7 @@ static int co_run_chunks_cpu_pipe(pk_cohere *c, const pk_audio *x, const pk_seg 
      * behind the encoder; larger encoders (2B-class: ~10% decode) saturate on
      * 1 decoder thread up to 19 cores. */
     const size_t enc_work = (size_t)c->m->n_layers * c->m->d_model * c->m->d_model;
-    int dec_th;
-    if (enc_work < 40000000u)
-        dec_th = c->nth >= 30 ? 4 : (c->nth >= 20 ? 3 : (c->nth >= 12 ? 2 : 1));
-    else
-        dec_th = c->nth >= 32 ? 4 : (c->nth >= 20 ? 2 : 1);
-    if (dec_th >= c->nth)
-        dec_th = c->nth - 1;
-    if (dec_th < 1)
-        dec_th = 1;
+    const int dec_th = pk_cohere_dec_threads(c->nth, enc_work);
     const int enc_th = c->nth - dec_th;
     /* Few lanes, since the chunk the reader waits for can be no sooner than
      * its own lane: at 20 threads four lanes left pauses twice as long as two
