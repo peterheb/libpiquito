@@ -298,6 +298,10 @@ if ((Test-Path 'models\cohere-transcribe-2.0.pkf') -and (Test-Path 'models\coher
     }
     "piquito-c: --cpu --language zh ranks the 2B and nano by the CPU's speeds"
 } else { "piquito-c: --cpu's pick needs the 2B and nano in models\ and no PIQUITO_MODEL - skipped" }
+# and under --npu by an NPU's edition only where it runs (tests/check-c.sh):
+# a case for Core ML's, where the encoder has to be beside the model; a
+# QNN=1 build builds the graph, and runs every whole model on the NPU
+"piquito-c: --npu's pick by the encoders there needs ANE=1, a Mac's build - skipped"
 # the speaker embedder has the CPU's path alone: embed, and bench with its model, take --cpu
 # and refuse --gpu and --npu, and every option that is a transcript's; --at and --seconds are
 # its own, refused of a transcript and of bench with a recognizer's model; a model of the

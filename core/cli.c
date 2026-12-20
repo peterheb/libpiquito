@@ -642,7 +642,9 @@ static int language_chose, language_unasked;
  * where a computer's CPU gives it 18.5x (models.json's speed), which does
  * not, and give it Chinese where nano is the CPU's answer. A
  * slim file runs its NPU's encoder; a whole .pkf its NPU's where that sits
- * beside it (asr_device) or --npu asks, else the CPU's edition */
+ * beside it (asr_device) or --npu asks and QNN builds it here
+ * (builds_graph), else the CPU's edition, which under --npu runs nowhere:
+ * such a file is chosen only where it is alone (find_model) */
 static const ed_edition *running[8];
 static int n_running;
 
@@ -651,6 +653,18 @@ static int runs_here(const ed_edition *e) {
         if (running[i] == e)
             return 1;
     return 0;
+}
+
+/* Whether asr_device builds a whole .pkf's QNN graph here under --npu,
+ * with its graph not beside it: a build with QNN=1, for a QNN edition or
+ * where $PIQUITO_QNN_TARGET or $PIQUITO_QNN_CACHE asks */
+static int builds_graph(const ed_edition *e) {
+#ifdef PK_QNN
+    return (e && e->kind == ED_QNN) || getenv("PIQUITO_QNN_TARGET") || getenv("PIQUITO_QNN_CACHE");
+#else
+    (void)e;
+    return 0;
+#endif
 }
 
 /* and the machine as that run sees it: a CPU edition is a GPU's speed
@@ -663,7 +677,7 @@ static ed_device run_device(void) {
 }
 
 static const char *find_model(const char *argv0, char *found, size_t cap) {
-    char dir[4096], p[4608], slim_alone[4608] = "", skipped[4608 + 64] = "";
+    char dir[4096], p[4608], slim_alone[4608] = "", npu_alone[4608] = "", skipped[4608 + 64] = "";
     for (int d = 0; d < 2; d++) {
         models_dir(d, argv0, dir, sizeof dir);
         int n = 0;
@@ -699,10 +713,18 @@ static const char *find_model(const char *argv0, char *found, size_t cap) {
                 snprintf(pick, sizeof pick, "%s", p);
                 runs = ed_cpu(m);
                 if (npu) {
+                    char enc[4608];
                     encoder_name(npu, name, sizeof name);
-                    snprintf(p, sizeof p, "%s%s", dir, name);
-                    if (want_dev == DEV_NPU || encoder_here(npu, p))
+                    snprintf(enc, sizeof enc, "%s%s", dir, name);
+                    if (encoder_here(npu, enc) || (want_dev == DEV_NPU && builds_graph(npu)))
                         runs = npu;
+                }
+                /* under --npu, one that runs on no NPU here, which
+                 * asr_device would stop on, is not chosen from others */
+                if (want_dev == DEV_NPU && runs != npu && !builds_graph(npu)) {
+                    if (!npu_alone[0])
+                        snprintf(npu_alone, sizeof npu_alone, "%s", p);
+                    pick[0] = 0;
                 }
             }
             if (pick[0] && n < 8) {
@@ -729,6 +751,12 @@ static const char *find_model(const char *argv0, char *found, size_t cap) {
             snprintf(found, cap, "%s", at[k]);
             return found;
         }
+    }
+    /* the one there, under --npu, though it runs on no NPU here: for
+     * asr_device to say why */
+    if (npu_alone[0]) {
+        snprintf(found, cap, "%s", npu_alone);
+        return found;
     }
     if (slim_alone[0])
         die("%s runs only with its NPU's encoder beside it, in a build with that NPU: piquito-c models says "
@@ -883,13 +911,9 @@ static void asr_device(pk_asr *a, const opts *o, const pk_model *m, int encodes)
     if (!npu && edition_encoder(m, here, sizeof here, &e))
         npu = here;
     else if (!npu && (o->dev == DEV_NPU || !whole)) {
-#ifdef PK_QNN
-        if (o->dev == DEV_NPU && whole
-            && ((e && e->kind == ED_QNN) || getenv("PIQUITO_QNN_TARGET") || getenv("PIQUITO_QNN_CACHE")))
+        if (o->dev == DEV_NPU && whole && builds_graph(e))
             build = 1;
-        else
-#endif
-        if (!e || e->kind == ED_CPU) {
+        else if (!e || e->kind == ED_CPU) {
             if (o->dev == DEV_NPU)
                 die("--npu: this piquito-c runs no NPU here for %s (a build with ANE=1 on a Mac, QNN=1 on a "
                     "Snapdragon; piquito-c models)", model_path);
