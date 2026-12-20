@@ -266,12 +266,11 @@ typedef struct {
  * Elite 169.4x; tools/qnn/CLIMB.md, 2026-12-19), 2 on a GPU (51.5x on the
  * Surface's Iris Xe), and 1 on a computer's CPU (12.2x on the same
  * Surface), a small computer's (8.5x estimated) and a phone's (13.8x on
- * the S24). Its X Elite graph is not an edition yet (its check.wav run
- * there is still to come), so an X Elite runs GigaAM on its CPU. On a small computer nano has 2 (21.7x on a Pi 5) and every other model 1. An NPU
- * edition below its fast_memory counts 1: the 2B's Core ML edition asks
- * 7 GiB, the 8 GB iPhones and iPads, whose oldest chips are the M1 and the
- * A17 Pro; on the 16e it peaks at 2,468 MB with 1,173 MB of the app's
- * allowance left, room a 6 GB phone would not have.
+ * the S24). On a small computer nano has 2 (21.7x on a Pi 5) and every
+ * other model 1. An NPU edition below its fast_memory counts 1: the 2B's
+ * Core ML edition asks 7 GiB, the 8 GB iPhones and iPads, whose oldest
+ * chips are the M1 and the A17 Pro; on the 16e it peaks at 2,468 MB with
+ * 1,173 MB of the app's allowance left, room a 6 GB phone would not have.
  *
  * A phone's CPU figures are from cool starts, and a phone that is already
  * warm runs slower: Parakeet Ultra ran the whole book on the S24 at 25.4x
@@ -324,10 +323,10 @@ const ed_edition *ed_cpu(const ed_model *m);
 const ed_model *ed_find(const char *name);
 
 /* this machine, as far as it can tell: its system and version, its
- * logical CPUs, its memory, and QNN's chip where qnn_chip is given and finds one. gpu
- * is left 0: core/ does not open Vulkan, so the caller sets it from
- * pk_gpu_describe, on every computer, since the class of its CPU editions
- * (ed_class) depends on it */
+ * logical CPUs, its memory, and QNN's chip where qnn_chip is given and
+ * finds one. gpu is left 0: core/ does not open Vulkan, so the caller sets
+ * it from pk_gpu_describe, on every computer, since the class of its CPU
+ * editions (ed_class) depends on it */
 void ed_this_device(ed_device *d, int (*qnn_chip)(char *chip, unsigned cap));
 
 #endif

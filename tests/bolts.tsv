@@ -7,8 +7,7 @@
 # models.json (2026-12-19): Core ML gives nano, Ultra and GigaAM 3 and the
 # 2B 2, the 2B 1 where an iPhone reports under its 7 GiB; QNN gives the 2B
 # 2 and the rest 3 (GigaAM 77.0x on snappy, the slowest of its four
-# chips), but GigaAM 1 on snappy, whose X Elite graph is not an edition
-# yet (12.2x, a computer's CPU); a GPU gives the 2B
+# chips); a GPU gives the 2B
 # and GigaAM 2 (a Surface Pro 8's Iris Xe, 44.1x and 51.5x); a computer's
 # CPU of 8 logical CPUs or more, or not known, gives the 2B 1 (the same
 # Surface, 18.5x) and GigaAM 1 (12.2x); a small one, a Pi 5's figures,
@@ -25,7 +24,7 @@ an iPhone of 6 GB	ios	26.4	-	6	arm	-	5	3	1	3	3	3	3
 an iPhone on iOS 17	ios	17.5	-	6	arm	-	5	2	1	2	1	2	2
 the S24 (QNN)	android	36.0	57,75,8,1,0	8	arm	-	-	3	2	3	3	3	3
 an Android phone with no NPU	android	34.0	-	8	arm	-	-	2	1	2	1	2	2
-snappy (X Elite, QNN)	windows	0.0	2147483647,73,8,1,1	12	arm	-	-	3	2	3	1	3	3
+snappy (X Elite, QNN)	windows	0.0	2147483647,73,8,1,1	12	arm	-	-	3	2	3	3	3	3
 the 7c (8 logical CPUs)	windows	0.0	-	8	arm	-	-	2	1	1	1	1	1
 a 9950X with a GPU	windows	0.0	-	32	-	gpu	-	3	2	3	2	3	3
 a 9950X on its CPU	linux	0.0	-	32	-	-	-	3	1	2	1	2	2

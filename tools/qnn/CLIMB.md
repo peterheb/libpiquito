@@ -2238,3 +2238,14 @@ in flight, the slowest of the four chips above. That is 3 bolts, so
 ed_best gives GigaAM Russian and Romanian where a QNN edition runs it,
 and GigaAM's CIS languages 3 bolts there (tests/best.tsv,
 tests/bolts.tsv).
+
+## 2026-12-19 — GigaAM's X Elite graph in the catalog
+
+`qnn-x1e80100` joins GigaAM's editions with the same check as the other
+four, `05373fad...`. It was measured on snappy (X1E-78-100) in the
+2026-12-13 form: two runs with the whole file and one with the slim file,
+`-v` showing the Hexagon encoder in each, after certutil confirmed the
+graph (`149490f3...`), the whole file (`ae202805...`) and the slim file
+(`9da9e4b4...`). An X Elite now runs GigaAM on its NPU, and ed_best gives
+it Russian and Romanian there, and GigaAM's CIS languages 3 bolts
+(tests/best.tsv, tests/bolts.tsv).

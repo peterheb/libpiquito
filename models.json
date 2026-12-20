@@ -1489,6 +1489,35 @@
           }
         },
         {
+          "id": "qnn-x1e80100",
+          "about": "the Snapdragon X Elite (X1E80100)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "60,73,8,1,1",
+            "systems": ["android", "windows"],
+            "check": "05373fadff10b08f78625c5e0d6133470c3d91205f1508f14dc815d71d635080"
+          },
+          "model": {
+            "file": "gigaam-multilingual-v2-slim.pkf",
+            "bytes": 17009668,
+            "sha256": "9da9e4b45109ce409089283aa1d6b5f14995c6e8a4fcc8227d4e65f492f4774e",
+            "made": {
+              "by": "piquito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "gigaam-multilingual-v2-x1e80100.qnn",
+            "bytes": 800068200,
+            "sha256": "149490f37eed28eb6193749d50637cd54f616b3dfa673078cac25894485de70e",
+            "made": {
+              "by": "pktito-qnn-gigaam 1, libpiquito gigaam-qnn 7415363 (0be2530 after the rebase), from the CPU edition's file",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-12-19",
+              "note": "run on a Snapdragon X Elite laptop (X1E-78-100), 2026-12-19: AliceBench 77.0x with two calls in flight, 105 words (0.39%) from the CPU's"
+            }
+          }
+        },
+        {
           "id": "qnn-sc8480xp",
           "about": "the Snapdragon X2 Elite",
           "runtime": {

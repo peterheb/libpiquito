@@ -14,9 +14,9 @@
 # QNN, a GPU: 2 bolts), elsewhere nano for them (2 or 3 bolts), or for
 # Portuguese GigaAM where it runs well and the 2B does not (a 6 GB iPhone's
 # Core ML). GigaAM for Russian and Romanian where it runs well (Core ML,
-# QNN, a GPU), Parakeet Ultra elsewhere: on an X Elite, whose GigaAM graph
-# is not an edition yet; on a computer's CPU, where GigaAM runs at 12.2x
-# on a Surface Pro 8; on a phone's CPU; and on a small computer, where neither runs well and Ultra is the faster (15.8x on a
+# QNN, a GPU), Parakeet Ultra elsewhere: on a computer's CPU, where GigaAM
+# runs at 12.2x on a Surface Pro 8; on a phone's CPU; and on a small
+# computer, where neither runs well and Ultra is the faster (15.8x on a
 # Pi 5 to GigaAM's 8.5x estimated). The 7c, eight Arm cores and no NPU
 # QNN runs on, is a small computer. For Kazakh and the other CIS
 # languages GigaAM alone. Ultra for the European languages only Parakeet
@@ -72,7 +72,7 @@ ru	ios	26.4	-	6	arm	-	5	gigaam-multilingual-v2	accurate	5	3	-
 ru	android	36.0	57,75,8,1,0	8	arm	-	-	gigaam-multilingual-v2	accurate	5	3	-
 ru	android	36.0	69,79,8,1,0	8	arm	-	-	gigaam-multilingual-v2	accurate	5	3	-
 ru	android	34.0	-	8	arm	-	-	parakeet-ultra	runs_well	4	2	-
-ru	windows	0.0	2147483647,73,8,1,1	12	arm	-	-	parakeet-ultra	runs_well	4	3	-
+ru	windows	0.0	2147483647,73,8,1,1	12	arm	-	-	gigaam-multilingual-v2	accurate	5	3	-
 ru	windows	0.0	-	32	-	gpu	-	gigaam-multilingual-v2	accurate	5	2	-
 ru	linux	0.0	-	32	-	-	-	parakeet-ultra	runs_well	4	2	-
 ru	windows	0.0	-	8	-	gpu	-	gigaam-multilingual-v2	accurate	5	2	-
@@ -86,7 +86,7 @@ kk	ios	26.4	-	6	arm	-	5	gigaam-multilingual-v2	only	5	3	-
 kk	android	36.0	57,75,8,1,0	8	arm	-	-	gigaam-multilingual-v2	only	5	3	-
 kk	android	36.0	69,79,8,1,0	8	arm	-	-	gigaam-multilingual-v2	only	5	3	-
 kk	android	34.0	-	8	arm	-	-	gigaam-multilingual-v2	only	5	1	-
-kk	windows	0.0	2147483647,73,8,1,1	12	arm	-	-	gigaam-multilingual-v2	only	5	1	-
+kk	windows	0.0	2147483647,73,8,1,1	12	arm	-	-	gigaam-multilingual-v2	only	5	3	-
 kk	windows	0.0	-	32	-	gpu	-	gigaam-multilingual-v2	only	5	2	-
 kk	linux	0.0	-	32	-	-	-	gigaam-multilingual-v2	only	5	1	-
 kk	windows	0.0	-	8	-	gpu	-	gigaam-multilingual-v2	only	5	2	-
