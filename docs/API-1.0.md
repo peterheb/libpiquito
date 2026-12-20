@@ -328,6 +328,19 @@ FLEURS against Cohere's 4.9-8.4%, and GigaAM withholds Dutch, where it
 writes speaker labels no one said in 56 of 157 broadcast clips of the
 everyday set.
 
+A transcriber a release adds may carry `announce`: the app version it
+came in (`since`), the languages the app's start screen names it to, and
+why. The app says it once (Not now holds), to someone whose first
+language is one of those, who last ran a version before `since`, and for
+whom it is the recommended model, not downloaded, and more accurate
+there than the model in use; nothing is downloaded. The languages are
+chosen by hand each release, so that every new model gets a decision on
+who is told: GigaAM, since 1.1.0, is announced for Russian and Romanian,
+where a paired bootstrap on the everyday set puts it 2.26 and 4.77
+points of error under Ultra (95% intervals 1.79 to 2.76 and 3.85 to
+5.59), and not for Portuguese, where nano's interval with it runs from
+0.99 over to 0.23 under.
+
 ### What of it is built (2026-12-08)
 
 - models.json takes `released`, `family` and `measured`, and
