@@ -3007,6 +3007,21 @@ static void gigaam_meaning_cases(void) {
         expect(what, c, n, 0);
         free(c);
     }
+    /* the output norm's eps, which enters squared: 0, a square that rounds
+     * to 0, and one past a float's range refused; a negative one, whose
+     * square is the positive one's, taken */
+    static const struct { float v; int ok; } eps[] = {
+        { 0.0f, 0 }, { 1e-20f, 0 }, { -1e-20f, 0 }, { 3e19f, 0 }, { 1e-14f, 1 }, { -0.2f, 1 },
+    };
+    for (size_t i = 0; i < sizeof eps / sizeof eps[0]; i++) {
+        size_t n;
+        unsigned char *c = fresh(&n);
+        poke(c, find_tensor(&g_m, "enc.out_norm"), 1, eps[i].v);
+        char what[96];
+        snprintf(what, sizeof what, "enc.out_norm's eps %g", eps[i].v);
+        expect(what, c, n, eps[i].ok);
+        free(c);
+    }
     static const char *tables[] = { "enc.rope", "vad.fft.cos", "vad.fft.sin", "vad.stft.window" };
     for (size_t i = 0; i < sizeof tables / sizeof tables[0]; i++) {
         size_t n;

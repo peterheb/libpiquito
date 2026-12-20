@@ -160,8 +160,10 @@ Byte-valid is not model-valid. The binder then:
   `q_dim` (multiples of 16) dividing each stack's width, odd conv kernels of at
   most 63 taps, 1 to 32 layers in all, a `film_mask` whose bits stay within
   them, and a `n_langs` matching the `languages` metadata — checks its rotary
-  frequencies against `rope_theta`, and derives every frontend, stack, layer,
-  FiLM, fusion, and RNN-T tensor's shape from those params;
+  frequencies against `rope_theta`, holds the output norm's eps, which it
+  adds squared, to a square of at least 1e-30 that a float holds, as the other
+  guards against zero, and derives every frontend, stack, layer, FiLM,
+  fusion, and RNN-T tensor's shape from those params;
 - in a build with ANE=1 or QNN=1, takes the param
   encoder_coreml, u32 1 and nothing else, as a slim file's (`piquito-tools
 slim`), whose encoder is a Core ML model's or the NPU's compiled graph:

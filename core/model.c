@@ -1942,8 +1942,17 @@ static int bind_gigaam(pk_file *f, pk_model *m) {
 
     if (enc && f32t(f, "enc.out_norm", 2, 1, &w->out_norm))
         return -1;
-    if (enc && w->out_norm[1] == 0.0f && !isfinite(w->out_norm[0]))
-        return fail(f->err, f->errlen, "enc.out_norm is not finite");
+    /* the output norm adds its eps squared (scale / sqrt(mean square +
+     * eps * eps): outnorm_item, the GPUs' and QNN's alike), so the square
+     * is held to the other epsilons' floor, PK_EPS_MIN: an eps of 0, or
+     * one under 1e-15 whose square rounds to 0, would divide an all-zero
+     * frame by 0. Its sign squares away. GigaAM's eps is 0.2289. */
+    if (enc) {
+        const float eps2 = w->out_norm[1] * w->out_norm[1];
+        if (!(eps2 >= PK_EPS_MIN) || !isfinite(eps2))
+            return fail(f->err, f->errlen, "enc.out_norm's eps %g: its square is not in [%g, a float's largest]",
+                        (double)w->out_norm[1], (double)PK_EPS_MIN);
+    }
     if (w->n_langs > 0 && f32t(f, "lang.embed", w->n_langs + 1, w->lang_dim, &w->lang_embed))
         return -1;
     if (w->fusion_hidden > 0) {
