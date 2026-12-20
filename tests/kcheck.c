@@ -372,6 +372,37 @@ static void rows_cases(void) {
         kt->gelu(u1, ns);
         kr->gelu(u2, ns);
         same("gelu", u1, u2, ns, 4);
+        /* GigaAM's swish, SwishL's constants and SwishR's (core/gigaam.c), and
+         * its gate out of place and in place: any length, tails and all */
+        static const float swl[4] = { 0.639521598815918f, -2.087040662765503f, -0.021007252857089043f,
+                                      0.2303316444158554f };
+        static const float swr[4] = { 0.683202862739563f, -0.31602001190185547f, -0.012898006476461887f,
+                                      0.133248575988922f };
+        const float *sw = rep % 2 ? swl : swr;
+        for (size_t i = 0; i < ns; i++) u1[i] = u2[i] = awkward(rep % 4 < 2 ? 12.0f : 150.0f);
+        float *u3 = xmalloc(ns * sizeof *u3);
+        for (size_t i = 0; i < ns; i++) {     /* as core/gigaam.c wrote them, b and c subtracted */
+            const float v = u1[i], u = rep % 2 ? 0.639521598815918f * v - 2.087040662765503f
+                                                : 0.683202862739563f * v - 0.31602001190185547f;
+            u3[i] = rep % 2 ? u * pk_sigmoidf(u) - 0.021007252857089043f * v + 0.2303316444158554f
+                            : u * pk_sigmoidf(u) - 0.012898006476461887f * v + 0.133248575988922f;
+        }
+        (kt->swish ? kt->swish : kr->swish)(u1, ns, sw);
+        kr->swish(u2, ns, sw);
+        same("swish", u1, u2, ns, 4);
+        same("swish as written", u2, u3, ns, 4);
+        xfree(u3);
+        float *ga = xmalloc(ns * sizeof *ga), *gg = xmalloc(ns * sizeof *gg);
+        for (size_t i = 0; i < ns; i++) { ga[i] = awkward(6.0f); gg[i] = awkward(rep % 2 ? 8.0f : 100.0f); }
+        (kt->gate ? kt->gate : kr->gate)(u1, ga, gg, ns);
+        kr->gate(u2, ga, gg, ns);
+        same("gate", u1, u2, ns, 4);
+        memcpy(u1, ga, ns * sizeof *ga);
+        memcpy(u2, ga, ns * sizeof *ga);
+        (kt->gate ? kt->gate : kr->gate)(u1, u1, gg, ns);
+        kr->gate(u2, u2, gg, ns);
+        same("gate in place", u1, u2, ns, 4);
+        xfree(ga); xfree(gg);
 
         uint32_t gn = 16 * (1 + rnd() % 40);
         float *g = xmalloc((size_t)T * 2 * gn * sizeof *g);

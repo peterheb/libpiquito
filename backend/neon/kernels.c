@@ -2148,6 +2148,29 @@ static void k_silu(float *x, size_t n) {
     for (; i < n; i++) x[i] = x[i] * pk_sigmoidf(x[i]);
 }
 
+/* GigaAM's swish and gate (backend/kernels.h), ref's operations lane for
+ * lane, four floats at a time where core/ ran one */
+static void k_swish(float *x, size_t n, const float *p) {
+    const float32x4_t a = vdupq_n_f32(p[0]), b = vdupq_n_f32(p[1]), c = vdupq_n_f32(p[2]),
+                      d = vdupq_n_f32(p[3]);
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        const float32x4_t v = vld1q_f32(x + i), u = vaddq_f32(vmulq_f32(a, v), b);
+        const float32x4_t s = vmulq_f32(u, v_sigmoid(u));
+        vst1q_f32(x + i, vaddq_f32(vaddq_f32(s, vmulq_f32(c, v)), d));
+    }
+    for (; i < n; i++) {
+        const float v = x[i], u = p[0] * v + p[1];
+        x[i] = u * pk_sigmoidf(u) + p[2] * v + p[3];
+    }
+}
+
+static void k_gate(float *out, const float *a, const float *g, size_t n) {
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) vst1q_f32(out + i, vmulq_f32(vld1q_f32(a + i), v_sigmoid(vld1q_f32(g + i))));
+    for (; i < n; i++) out[i] = a[i] * pk_sigmoidf(g[i]);
+}
+
 /* Four vectors a step. One vector's chain, the polynomial in t and then
  * exp's, is about 100 cycles of dependent instructions, which the A76's
  * window cannot overlap with the next step's; four chains interleave.
@@ -2960,6 +2983,8 @@ const pk_kernels pk_kernels_neon = {
     .layernorm_div = k_layernorm_div,
     .gelu_tanh = k_gelu_tanh,
     .rmsnorm = k_rmsnorm,
+    .swish = k_swish,
+    .gate = k_gate,
     /* .tanh is ref's: the embedder's 51 k values a 4 s clip in NEON were
      * inside pi5a's spread (CLIMB.md, 2026-12-03) */
 };
