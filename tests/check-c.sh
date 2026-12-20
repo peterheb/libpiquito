@@ -258,6 +258,23 @@ if [ -f models/cohere-transcribe-2.0.pkf ] && [ -f models/cohere-transcribe-2.0-
   echo "piquito-c: --cpu --language zh ranks the 2B and nano by the CPU's speeds"
 else echo "piquito-c: --cpu's pick needs the 2B and nano in models/ and no PIQUITO_MODEL - skipped"
 fi
+# and under --npu by an NPU's edition only where it runs: on Core ML the 2B
+# runs well (22.7x) and is the more accurate for Chinese, but with only
+# nano's encoder beside the models the 2B runs on no NPU (asr_device would
+# stop on it), so nano. A QNN=1 build builds the 2B's graph, and runs it.
+if grep -q 'ANE=1' build.opts 2>/dev/null && [ -f models/cohere-transcribe-2.0.pkf ] \
+  && [ -f models/cohere-transcribe-2.0-nano.pkf ] && [ -z "${PIQUITO_MODEL:-}" ]; then
+  t=tests/npupick.tmp
+  rm -rf $t && mkdir -p $t/models/cohere-transcribe-2.0-nano-encoder.mlmodelc
+  : > $t/models/cohere-transcribe-2.0-nano-encoder.mlmodelc/model.mil
+  ln -s "$PWD/models/cohere-transcribe-2.0.pkf" "$PWD/models/cohere-transcribe-2.0-nano.pkf" $t/models/
+  got=$(cd $t && ../../piquito-c info --npu --language zh 2>/dev/null | sed -n 's/^model  *\([^,]*\),.*/\1/p')
+  rm -rf $t
+  [ "$got" = cohere-transcribe-2.0-nano ] \
+    || { echo "piquito-c: --npu --language zh picks $got, not nano, whose encoder alone is there"; exit 1; }
+  echo "piquito-c: --npu --language zh ranks only the models whose NPU encoder is there"
+else echo "piquito-c: --npu's pick by the encoders there needs ANE=1, the 2B and nano in models/ and no PIQUITO_MODEL - skipped"
+fi
 # the speaker embedder has the CPU's path alone: embed, and bench with its model, take --cpu
 # and refuse --gpu and --npu, and every option that is a transcript's; --at and --seconds are
 # its own, refused of a transcript and of bench with a recognizer's model; a model of the
