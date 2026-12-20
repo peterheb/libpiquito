@@ -42,26 +42,26 @@ static int fails;
 static void alphabets(void) {
     for (uint32_t c = 0xC0; c <= 0xDE; c++)
         if (c != 0xD7)
-            CHECK(letter_case(c) == 1 && fold(c) == c + 32 && letter_case(c + 32) == -1, "Latin-1 U+%04X", c);
+            CHECK(pk_letter_case(c) == 1 && pk_fold(c) == c + 32 && pk_letter_case(c + 32) == -1, "Latin-1 U+%04X", c);
     for (uint32_t c = 0x100; c <= 0x17F; c++)
-        if (letter_case(c) == 1 && c != 0x130 && c != 0x178)
-            CHECK(fold(c) == c + 1 && letter_case(c + 1) == -1, "Latin Extended-A U+%04X", c);
+        if (pk_letter_case(c) == 1 && c != 0x130 && c != 0x178)
+            CHECK(pk_fold(c) == c + 1 && pk_letter_case(c + 1) == -1, "Latin Extended-A U+%04X", c);
     for (uint32_t c = 0x391; c <= 0x3AB; c++)
         if (c != 0x3A2)
-            CHECK(letter_case(c) == 1 && fold(c) == c + 32 && letter_case(c + 32) == -1, "Greek U+%04X", c);
+            CHECK(pk_letter_case(c) == 1 && pk_fold(c) == c + 32 && pk_letter_case(c + 32) == -1, "Greek U+%04X", c);
     for (uint32_t c = 0x400; c <= 0x42F; c++)
-        CHECK(letter_case(c) == 1 && letter_case(fold(c)) == -1, "Cyrillic U+%04X", c);
+        CHECK(pk_letter_case(c) == 1 && pk_letter_case(pk_fold(c)) == -1, "Cyrillic U+%04X", c);
     for (uint32_t c = 0x4D0; c <= 0x4FE; c += 2)
-        CHECK(letter_case(c) == 1 && fold(c) == c + 1 && letter_case(c + 1) == -1, "Cyrillic U+%04X", c);
+        CHECK(pk_letter_case(c) == 1 && pk_fold(c) == c + 1 && pk_letter_case(c + 1) == -1, "Cyrillic U+%04X", c);
     for (uint32_t c = 0x531; c <= 0x556; c++)
-        CHECK(letter_case(c) == 1 && fold(c) == c + 48 && letter_case(c + 48) == -1, "Armenian U+%04X", c);
+        CHECK(pk_letter_case(c) == 1 && pk_fold(c) == c + 48 && pk_letter_case(c + 48) == -1, "Armenian U+%04X", c);
     static const uint32_t pairs[][2] = { { 0x386, 0x3AC }, { 0x388, 0x3AD }, { 0x389, 0x3AE }, { 0x38A, 0x3AF },
                                          { 0x38C, 0x3CC }, { 0x38E, 0x3CD }, { 0x38F, 0x3CE }, { 0x218, 0x219 },
                                          { 0x21A, 0x21B }, { 0x490, 0x491 }, { 0x178, 0xFF }, { 0x141, 0x142 },
                                          { 0x18F, 0x259 }, { 0x4C0, 0x4CF }, { 0x4C1, 0x4C2 }, { 0x492, 0x493 },
                                          { 0x4B0, 0x4B1 }, { 0x4BA, 0x4BB } };
     for (size_t k = 0; k < sizeof pairs / sizeof *pairs; k++)
-        CHECK(letter_case(pairs[k][0]) == 1 && fold(pairs[k][0]) == pairs[k][1] && letter_case(pairs[k][1]) == -1,
+        CHECK(pk_letter_case(pairs[k][0]) == 1 && pk_fold(pairs[k][0]) == pairs[k][1] && pk_letter_case(pairs[k][1]) == -1,
               "U+%04X to U+%04X", pairs[k][0], pairs[k][1]);
     static const char *vowels = "aeiouyAÉÖőŰąĘÿΑΩάώΈаЯёЪЇїƏəӘөҮұӣӮԱեէըիՈօև",
                       *consonants = "bcdfrśŁżçñßΣςжьщғҚңһҳҷўբԳ";
@@ -75,7 +75,7 @@ static void alphabets(void) {
     }
     static const uint32_t caseless[] = { '0', '9', '.', '?', '"', 0x2026, 0x4E00, 0x5D0, 0x10D0, 0x589, 0x55D };
     for (size_t k = 0; k < sizeof caseless / sizeof *caseless; k++)
-        CHECK(letter_case(caseless[k]) == 0, "U+%04X has no case", caseless[k]);
+        CHECK(pk_letter_case(caseless[k]) == 0, "U+%04X has no case", caseless[k]);
 }
 
 /* ------------------------------------------------------------- the marks --- */

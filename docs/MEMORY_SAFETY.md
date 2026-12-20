@@ -153,14 +153,17 @@ Byte-valid is not model-valid. The binder then:
   transcript's text is UTF-8 whatever the tokens: a run of byte pieces
   that is not well-formed is written as U+FFFD, and a NUL not at all;
 - for a GigaAM Multilingual RNN-T model (`"gigaam-rnnt"`), reads its own params
-  — 16000 Hz, an even `n_fft` of 64 to 4096 with `win_length <= n_fft`, 1 to 4
-  Zapformer stacks whose downsampling factors are powers of two up to 8 and
+  — 16000 Hz, `n_fft` and `win_length` both 320 (the frontend's FFT is a
+  320-point one, core/gigaam.c's `stft320_power`), 1 to 4 Zapformer stacks
+  whose downsampling factors are 1, 2 or 4 (the Vulkan encoder's widest) and
   whose widths and feed-forward widths are multiples of 32 with head widths
   `q_dim` (multiples of 16) dividing each stack's width, odd conv kernels of at
-  most 63 taps, a `film_mask` whose bits stay within the total layer count, and
-  a `n_langs` matching the `languages` metadata — checks its rotary frequencies
-  against `rope_theta`, and derives every frontend, stack, layer, FiLM, fusion,
-  and RNN-T tensor's shape from those params;
+  most 63 taps, 1 to 32 layers in all, a `film_mask` whose bits stay within
+  them, and a `n_langs` matching the `languages` metadata — checks its rotary
+  frequencies against `rope_theta`, holds the output norm's eps, which it
+  adds squared, to a square of at least 1e-30 that a float holds, as the other
+  guards against zero, and derives every frontend, stack, layer, FiLM,
+  fusion, and RNN-T tensor's shape from those params;
 - in a build with ANE=1 or QNN=1, takes the param
   encoder_coreml, u32 1 and nothing else, as a slim file's (`piquito-tools
 slim`), whose encoder is a Core ML model's or the NPU's compiled graph:
@@ -207,6 +210,13 @@ Before QNN sees a byte of the binary, check_head holds the header to these:
 - **the binary's size**: at least a byte and under 4 GiB, and with the
   header's 616 exactly the file's length. All of this is known before
   anything is allocated. The bound is checked first, so the sum can't wrap.
+
+A graph compiled here instead, from a whole file (no graph file given, or
+one refused), reads the encoder's matrices as int8 weights of one plane.
+A file converted with `--f32` or `2:` for them, which the binder takes for
+the CPU, is refused there before a tensor is made, with a message naming
+the matrix: Cohere's by `co_mat_ok`, GigaAM's by `ga_mats_ok`. Parakeet's
+encoder matrices are int8 by format.
 
 Byte-valid is not graph-valid. What follows the header is QNN's: its
 contextCreateFromBinary parses the binary, and libpiquito can't check what the
@@ -342,13 +352,15 @@ the chunk and in order; a recording's chunks on three threads and on one,
 the same tokens and times; and on tests/data/tiny-gigaam.pkf, a GigaAM
 Multilingual RNN-T model's: each of its params out of range or out of step
 with the stacks, FiLM mask, language count, or rotary frequencies, every
-tensor dropped or resized, weights whose arithmetic overflows run, hostile
-samples, odd and even subsampled lengths, auto and explicit languages, and
-multi-threaded and `--fast` runs bit-exact with one thread; and its slim
-file, as the tiny model's: loaded with ANE=1 or QNN=1 and running nothing
-without an encoder, refused without either, refused with an encoder tensor
-added back or another tensor dropped, and its language input as long as
-the whole file's.
+tensor dropped or resized, a frontend whose first convolution is wider than
+its second (run, where under the sanitizers the second's patches wrote past
+a scratch sized for the third's), weights whose arithmetic overflows run,
+hostile samples, odd and even subsampled lengths, auto and explicit
+languages, and multi-threaded and `--fast` runs bit-exact with one thread;
+and its slim file, as the tiny model's: loaded with ANE=1 or QNN=1 and
+running nothing without an encoder, refused without either, refused with
+an encoder tensor added back or another tensor dropped, and its language
+input as long as the whole file's.
 tests/wavcheck.c runs every prefix of a valid WAV, each field of fmt wrong,
 the widest legal frame and maximum 32- and 64-bit declared lengths, every
 layout read from frames here and there against a front to back read, a seek

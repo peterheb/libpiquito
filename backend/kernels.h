@@ -327,6 +327,24 @@ void pk_k_gelu_tanh(float *x, size_t n);
 /* x[i] = pk_tanhf(x[i]), in place over n: the attentive pooling's */
 void pk_k_tanh(float *x, size_t n);
 
+/* GigaAM's swish (core/gigaam.c's SwishL and SwishR), in place over n with
+ * its four constants p:
+ *
+ *   u = p[0] * x + p[1]
+ *   x = u * pk_sigmoidf(u) + p[2] * x + p[3]        (left to right)
+ *
+ * each operation rounded on its own. In core/ on x86, built without the
+ * FMA instruction, each of a sigmoid's eight fmaf was pk_fmaf_soft; here it
+ * is the instruction, eight or sixteen lanes at a time: GigaAM's CPU 26.0x
+ * to 43.7x on a 12900HK and 12.1x to 28.4x on a Surface Pro 8, 8.1x to
+ * 9.2x on a Pi 5 (docs/GIGAAM.md, "The swishes and gates in the kernels"). */
+void pk_k_swish(float *x, size_t n, const float *p);
+
+/* out[i] = a[i] * pk_sigmoidf(g[i]) over n: a sigmoid gate, GigaAM's on
+ * its values, its attention's output and its convolution module. out may
+ * be a; it does not overlap g otherwise. */
+void pk_k_gate(float *out, const float *a, const float *g, size_t n);
+
 /* T rows of n (a multiple of 16), row t at x + t * xs, RMS-normalized into
  * out + t * os (which may be x):
  *
@@ -412,6 +430,8 @@ typedef struct {
     void (*tanh)(float *x, size_t n);
     void (*rmsnorm)(float *out, size_t os, const float *x, size_t xs, uint32_t T, uint32_t n,
                     const float *w, float eps);
+    void (*swish)(float *x, size_t n, const float *p);
+    void (*gate)(float *out, const float *a, const float *g, size_t n);
     void (*bf16_f32)(float *out, const uint16_t *w, size_t n);   /* ref's alone */
 } pk_kernels;
 

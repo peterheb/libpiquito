@@ -4,13 +4,13 @@
 # nothing of unasked. A device is its system, os, QNN's chip, logical CPUs,
 # whether they are Arm's, whether a transcriber runs on its GPU and the
 # memory it reports in GiB ("-" not known), as tests/best.tsv has them. On
-# models.json (2026-12-19): Core ML gives nano, Ultra and GigaAM 3 and the
+# models.json (2026-12-20): Core ML gives nano, Ultra and GigaAM 3 and the
 # 2B 2, the 2B 1 where an iPhone reports under its 7 GiB; QNN gives the 2B
 # 2 and the rest 3 (GigaAM 77.0x on snappy, the slowest of its four
 # chips); a GPU gives the 2B
 # and GigaAM 2 (a Surface Pro 8's Iris Xe, 44.1x and 51.5x); a computer's
 # CPU of 8 logical CPUs or more, or not known, gives the 2B 1 (the same
-# Surface, 18.5x) and GigaAM 1 (12.2x); a small one, a Pi 5's figures,
+# Surface, 18.5x) and GigaAM 2 (27.7x); a small one, a Pi 5's figures,
 # gives nano 2 (21.7x) and the rest 1, and so does an Arm computer that is
 # not a Mac, with no GPU and no NPU QNN runs on (the 7c, an Arm server); a
 # phone's CPU gives nano and the Parakeets 2. Both test suites read this
@@ -18,7 +18,7 @@
 device	system	os	qnn	cores	arm	gpu	memory	cohere-transcribe-2.0-nano	cohere-transcribe-2.0	parakeet-ultra	gigaam-multilingual-v2	parakeet-tdt-0.6b-v2	parakeet-tdt-0.6b-v3
 a Mac, macOS 26	macos	26.0	-	12	arm	-	16	3	2	3	3	3	3
 a Mac whose memory is not read	macos	26.0	-	12	arm	-	-	3	2	3	3	3	3
-a Mac on macOS 14	macos	14.7	-	8	arm	-	16	3	1	2	1	2	2
+a Mac on macOS 14	macos	14.7	-	8	arm	-	16	3	1	2	2	2	2
 an iPhone 16e (8 GB)	ios	26.7	-	6	arm	-	7	3	2	3	3	3	3
 an iPhone of 6 GB	ios	26.4	-	6	arm	-	5	3	1	3	3	3	3
 an iPhone on iOS 17	ios	17.5	-	6	arm	-	5	2	1	2	1	2	2
@@ -27,11 +27,11 @@ an Android phone with no NPU	android	34.0	-	8	arm	-	-	2	1	2	1	2	2
 snappy (X Elite, QNN)	windows	0.0	2147483647,73,8,1,1	12	arm	-	-	3	2	3	3	3	3
 the 7c (8 logical CPUs)	windows	0.0	-	8	arm	-	-	2	1	1	1	1	1
 a 9950X with a GPU	windows	0.0	-	32	-	gpu	-	3	2	3	2	3	3
-a 9950X on its CPU	linux	0.0	-	32	-	-	-	3	1	2	1	2	2
+a 9950X on its CPU	linux	0.0	-	32	-	-	-	3	1	2	2	2	2
 a Surface Pro 8 (Iris Xe)	windows	0.0	-	8	-	gpu	-	3	2	3	2	3	3
 a four-core laptop	windows	0.0	-	4	-	-	-	2	1	1	1	1	1
 a four-core laptop with a GPU	windows	0.0	-	4	-	gpu	-	3	2	3	2	3	3
 a Pi 5	linux	0.0	-	4	arm	-	-	2	1	1	1	1	1
-a computer whose CPUs are not known	linux	0.0	-	-	-	-	-	3	1	2	1	2	2
+a computer whose CPUs are not known	linux	0.0	-	-	-	-	-	3	1	2	2	2	2
 an Arm Linux server (64 cores, no GPU)	linux	0.0	-	64	arm	-	-	2	1	1	1	1	1
 an Arm laptop on Linux with a GPU	linux	0.0	-	12	arm	gpu	-	3	2	3	2	3	3

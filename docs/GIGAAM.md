@@ -308,7 +308,9 @@ Bashkir, Tajik, Azerbaijani, Turkmen and Uzbek by the letters of their
 alphabets that the 25 European languages do not write (Uzbek by its `o'`
 and `g'`), before the commonest words are counted. A text is a language's
 when two of its words, and a twentieth of them, hold a letter that tells it,
-and few hold a letter it does not write; among those that pass, the language
+and few hold a letter it does not write (for the Cyrillic alphabets, no more
+than half of its words are in Latin letters, which those alphabets do not
+write but the nine's texts use for names); among those that pass, the language
 with the fewest letters wins, since a Kyrgyz text, for example, passes for
 Kazakh, Tatar and Bashkir too. The guess column above counts each recording
 alone, one sentence of about 10 to 20 words, where the rule needs two words
@@ -832,8 +834,11 @@ the CPU (1 bolt) and 51.5x on the GPU (2 bolts). Ultra's chapter 1 here,
 whole book (51.8x and 91.8x, AliceBench 1.0.0 and 1.0.1). Against Ultra,
 GigaAM runs at 0.23 of its speed on this CPU, where the 12900HK's gave
 0.345, so the estimate the catalog held before, 17.9x, was 47% high;
-neither figure moves a recommendation, as both are 1 bolt. GigaAM's
-`--cpu --json` on `test.wav` here is the M4 Pro's, byte for byte.
+neither figure moved a recommendation, as both were 1 bolt. GigaAM's
+`--cpu --json` on `test.wav` here is the M4 Pro's, byte for byte. The
+cause of the 0.23 was found the next day: GigaAM's swishes and gates ran
+with a software FMA on x86. In the kernels it runs this chapter at 27.7x,
+the catalog's figure since ("The swishes and gates in the kernels").
 
 ### On an iPhone 16e (2026-12-19)
 
@@ -915,6 +920,60 @@ the file by `source_sha256`, the checkpoint's, which is unchanged. A QNN
 graph is keyed by `source_sha256` and `converter` together (npu/qnn.c,
 cache_key), so graphs compiled from the first file are the graphs of
 another model to these, and are compiled again from them.
+
+### The swishes and gates in the kernels (2026-12-20)
+
+GigaAM ran its two swishes (SwishL, SwishR) and its three sigmoid gates
+(the values', the attention output's and the convolution module's) in
+core/gigaam.c, a float at a time through core/vmath.h's `pk_sigmoidf`.
+core/ is built for the family's baseline, which on x86 is x86-64 without
+the FMA instruction, so each of a sigmoid's eight `pk_fmaf` was
+`pk_fmaf_soft`'s dozen double operations. That is why GigaAM ran at 0.345 of
+Ultra's speed on the 12900HK's CPU and 0.23 on a Surface Pro 8's
+(feat/ranking's "On a Surface Pro 8", 2026-12-19), where
+Ultra's own SiLU and GLU run in the kernels, eight and sixteen lanes at a
+time, against 0.54 on an iPhone 16e's, whose core/ has the instruction. They
+are now `pk_k_swish` and `pk_k_gate` (backend/kernels.h), ref's arithmetic
+in every backend's lanes: no operation moved, so the transcripts are the
+same bytes. The convolution and mel loops that call `pk_fmaf` themselves
+stay in core/: forcing them back to the soft one in a build with FMA cost
+2% (backend/avx2/CLIMB.md, 2026-12-20).
+
+`piquito-c bench --cpu`, best of 5, three runs alternating with the build
+before (feat/gigaam 6827c95; chapter 1 on the 12900HK one run each), quiet
+boards but the M4 Pro (in use, load 4 to 6):
+
+| Machine (backend, compiler)                      | `test.wav` before    | after                | Alice chapter 1 before | after             |
+| ------------------------------------------------ | -------------------- | -------------------- | ---------------------- | ----------------- |
+| Surface Pro 8, i7-1185G7 (avx512-vnni, gcc 16.2) | 12.3, 12.3, 11.6x    | 29.8, 27.6, 27.7x    | 12.2, 12.0, 11.7x      | 28.6, 27.6, 27.7x |
+| i9-12900HK (avx2-vnni, gcc 15.2)                 | 26.0, 26.2, 25.2x    | 43.6, 43.7, 43.9x    | 25.6x                  | 42.0x             |
+| Raspberry Pi 5 (neon-dp-a76, gcc 14.2)           | 8.1, 8.1, 8.1x       | 9.2, 9.2, 9.2x       |                        |                   |
+| Raspberry Pi 5 (neon-dp-a76, clang 19.1)         | 7.7, 7.7, 7.9x       | 8.8, 8.8, 8.9x       |                        |                   |
+| DGX Spark GB10 (neon-sve, gcc 13.3)              | 115.6, 116.0, 114.7x | 121.0, 119.1, 121.0x |                        |                   |
+| DGX Spark GB10 (neon-sve, clang 18.1)            | 112.6, 110.9, 110.1x | 113.8, 113.9, 115.3x |                        |                   |
+| M4 Pro (neon-sme, Apple clang 21.0)              | 128.5, 128.9, 128.8x | 132.6, 132.8, 134.8x |                        |                   |
+
+Parakeet Ultra, which runs none of the new kernels, did not move beyond
+its spread on the same builds: 51.6 and 51.7x before, 52.2 and 51.5x after
+on the Surface; 75.5 and 78.9x, 80.6 and 80.2x on the 12900HK; 17.3x every
+run on the Pi 5; 218.1 and 215.5x, 216.0 and 214.1x on the GB10. GigaAM's
+`--cpu --json` on `test.wav`, chapter 1 and 26 recordings of thirteen of
+its languages (two each of FLEURS's Russian, Kazakh, Uzbek, Kyrgyz,
+Belarusian, Georgian, Armenian, Azerbaijani, Tajik and Romanian and Common
+Voice's Bashkir, Tatar and Turkmen, each with its `--language`) is the
+build before's, byte for byte, on all five machines, and the five give the
+same 28 documents; the Pi 5's and the GB10's clang builds give gcc's on
+`test.wav`. `tests/kcheck` holds both kernels to ref's bits on every
+backend, and ref's swish to the expression core/gigaam.c wrote before
+("swish as written").
+
+Against Ultra in the same build on `test.wav`, GigaAM's CPU now runs at
+0.53 of its speed on the Surface (27.7 against 51.9x) and 0.54 on the
+12900HK (43.7 against 80.4x), as on the iPhone 16e. The catalog's figure
+for a computer's CPU is this chapter's middle run, 27.7x, where it was
+12.2x ("On a Surface Pro 8"): 2 bolts, so Russian and Romanian on a
+computer's CPU get GigaAM, and Portuguese too, where the 2B (18.5x) does
+not run well and nano has 3 units to GigaAM's 4.
 
 ### The slim file for the NPU editions (2026-12-19)
 
@@ -1082,13 +1141,14 @@ rather than Cohere's continuous-batching decoder:
    covers, on every device, and for `ru` (3.58%; Ultra 5.83%, 4 units) and
    `ro` (4.41%; Ultra 9.18%, 3 units) where it runs well: Core ML (146x on the
    16e), QNN (77.0x on a Snapdragon X Elite laptop, the slowest of the four
-   chips its graphs ran on; tools/qnn/CLIMB.md, 2026-12-19) and a GPU (51.5x
-   on a Surface Pro 8's Iris Xe, below). Elsewhere those get Ultra: a
-   computer's CPU, where the class's floor, the same Surface, runs it at 12.2x
-   (an i9-10850K at 22.6x); phones that run it on their CPU (13.8x on the S24,
-   below); and small computers, where neither runs well and Ultra is the
-   faster. In Portuguese it has 4 units to nano's 3 and is recommended where
-   the 2B is slow and it is not (a 6 GB iPhone's Core ML). Its units: 5 in
+   chips its graphs ran on; tools/qnn/CLIMB.md, 2026-12-19), a GPU (51.5x
+   on a Surface Pro 8's Iris Xe, below) and a computer's CPU (27.7x on the
+   same Surface, the class's floor, since its swishes and gates run in the
+   kernels, below). Elsewhere those get Ultra: phones that run it on their
+   CPU (13.8x on the S24, below), and small computers, where neither runs
+   well and Ultra is the faster. In Portuguese it has 4 units to nano's 3
+   and is recommended where the 2B is slow and it is not (a 6 GB iPhone's
+   Core ML, a computer's CPU). Its units: 5 in
    `de`, `fr`, `ru`, `ro` and its CIS languages, 4 in `en`, `es`, `it` and
    `pt`, 3 in `pl`. Peak RSS is `~971 MB`, so devices with >= 2 GB RAM. The
    catalog lists 20 of its 21 languages, all but Dutch (`nl`): on broadcast

@@ -35,6 +35,13 @@ A model has:
 - withheld, those of them it is not offered for, each with the measurement
   that says why: a first run never starts on it there and Manage models
   does not list it for them, but it runs on them when named (absent: none);
+- announce, for a transcriber a release adds: the app version it came in
+  (since), the languages of its offered ones the app's start screen
+  names it to, once, where it is more accurate than the model in use in
+  the person's first language and they last ran an earlier version, and
+  why, the measurement each was chosen by (absent: it is never named
+  there). Chosen by hand a release at a time, so that a new model is
+  announced only where it is sure to be better;
 - released, the day or month its vendor published the checkpoint
   (2025-08 or 2025-08-14; absent: not written), which a converter cannot
   know and a person writes once;
@@ -275,6 +282,32 @@ def check(d, src, langs):
             fail(f"{name}: a withheld language says why")
         if withheld and set(withheld) == set(m["languages"]):
             fail(f"{name}: every language withheld")
+        if "announce" in m:
+            a = m["announce"]
+            where = f"{name}: announce"
+            if not isinstance(a, dict) or set(a) != {"since", "languages", "why"}:
+                fail(f"{where}: since, languages and why")
+            if m["task"] != "transcribe":
+                fail(f"{where}: a transcriber's alone")
+            if not (
+                isinstance(a["since"], str)
+                and re.fullmatch(r"\d+\.\d+\.\d+", a["since"])
+            ):
+                fail(
+                    f"{where}: since {a['since']!r} isn't a version, major.minor.patch"
+                )
+            offered = set(m.get("languages", [])) - set(withheld)
+            if (
+                not isinstance(a["languages"], list)
+                or not a["languages"]
+                or len(set(a["languages"])) != len(a["languages"])
+                or set(a["languages"]) - offered
+            ):
+                fail(
+                    f"{where}: languages {a['languages']!r}, not some it is offered for"
+                )
+            if not isinstance(a["why"], str) or not a["why"]:
+                fail(f"{where}: says why")
         if m["task"] in VOICES and "languages" in m:
             fail(f"{name}: {VOICES[m['task']]} hears voices, not words: no languages")
         if "released" in m and not re.fullmatch(
@@ -343,6 +376,10 @@ def check(d, src, langs):
                 or not 0 <= sure <= 10
             ):
                 fail(f"{name}: meter {lang}: sure, a fraction, and units")
+            # a whole number, not true or 1.0, which equal 1 in Python: the
+            # C writer below puts the value into ed_meter's int as it is
+            if isinstance(units, bool) or not isinstance(units, int):
+                fail(f"{name}: meter {lang}: units {units!r}, a whole number")
             if units != units_of(sure):
                 fail(
                     f"{name}: meter {lang}: units {units!r}, where sure {sure} gives {units_of(sure)}"

@@ -266,17 +266,17 @@ $env:PIQUITO_GPU = $wasGpuEnv
 # nano for English, Japanese and German where it is there, 5 units in each;
 # else v2 for English, the smallest at 4 units, Ultra for German, v3 without
 # Ultra, and no model for Japanese), and nothing else does
+function picked([string]$lang) {
+    $o = cmd /c "piquito-c.exe info $lang 2>nul"
+    foreach ($l in $o) { if ($l -match '^model +([^,]*),') { return $Matches[1] } }
+    ''
+}
 if ((Test-Path 'models\parakeet-tdt-0.6b-v2.pkf') -and (Test-Path 'models\parakeet-tdt-0.6b-v3.pkf') -and -not $env:PIQUITO_MODEL) {
     $english = 'parakeet-tdt-0.6b-v2'
     $german = if (Test-Path 'models\parakeet-ultra.pkf') { 'parakeet-ultra' } else { 'parakeet-tdt-0.6b-v3' }
     $japanese = ''
     if (Test-Path 'models\cohere-transcribe-2.0-nano.pkf') {
         $english = $german = $japanese = 'cohere-transcribe-2.0-nano'
-    }
-    function picked([string]$lang) {
-        $o = cmd /c "piquito-c.exe info $lang 2>nul"
-        foreach ($l in $o) { if ($l -match '^model +([^,]*),') { return $Matches[1] } }
-        ''
     }
     if ((picked '--language en') -ne $english -or (picked '--language de') -ne $german -or
         (picked '') -ne '' -or (picked '--language ja') -ne $japanese) {
@@ -286,6 +286,22 @@ if ((Test-Path 'models\parakeet-tdt-0.6b-v2.pkf') -and (Test-Path 'models\parake
     if ($LASTEXITCODE) { "piquito-c: FAIL - --language en, with two models: the run failed"; exit 1 }
     'piquito-c: with two models and no -m, --language picks the one measured best for it'
 } else { "piquito-c: --language's picks need v2 and v3 in models\ and no PIQUITO_MODEL - skipped" }
+# and ranks each model by what this run gives it: under --cpu the CPU's
+# speed, where nano runs well and the 2B does not (models.json: 80.6x to
+# 18.5x on a computer's CPU, 43.6x to 8.3x on a phone's, 21.7x to 5.3x on a
+# small computer's), so nano for Chinese whatever NPU or GPU the build and
+# the machine have, where their editions would give the 2B (22.7x on Core
+# ML, 51.8x on QNN, 44.1x on a GPU; tests\best.tsv)
+if ((Test-Path 'models\cohere-transcribe-2.0.pkf') -and (Test-Path 'models\cohere-transcribe-2.0-nano.pkf') -and -not $env:PIQUITO_MODEL) {
+    if ((picked '--cpu --language zh') -ne 'cohere-transcribe-2.0-nano') {
+        "piquito-c: FAIL - --cpu --language zh does not pick nano by the CPU's speeds"; exit 1
+    }
+    "piquito-c: --cpu --language zh ranks the 2B and nano by the CPU's speeds"
+} else { "piquito-c: --cpu's pick needs the 2B and nano in models\ and no PIQUITO_MODEL - skipped" }
+# and under --npu by an NPU's edition only where it runs (tests/check-c.sh):
+# a case for Core ML's, where the encoder has to be beside the model; a
+# QNN=1 build builds the graph, and runs every whole model on the NPU
+"piquito-c: --npu's pick by the encoders there needs ANE=1, a Mac's build - skipped"
 # the speaker embedder has the CPU's path alone: embed, and bench with its model, take --cpu
 # and refuse --gpu and --npu, and every option that is a transcript's; --at and --seconds are
 # its own, refused of a transcript and of bench with a recognizer's model; a model of the

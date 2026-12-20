@@ -44,6 +44,7 @@
 #include <dlfcn.h>
 #endif
 #include <math.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -74,6 +75,13 @@
 typedef Qnn_ErrorHandle_t (*get_providers_fn)(const QnnInterface_t ***, uint32_t *);
 
 struct pk_qnn {
+    /* One call at a time on the graph and its buffers (in, out, buf, x)
+     * and its clock vote: GigaAM's run sends chunk i + 1's call from a
+     * thread of its own (asr.c, ga_qnn_chunks) while chunk i's retries
+     * encode on this thread (pk_retry_run), and two calls at once would
+     * write each other's inputs and read each other's frames. A retry
+     * waits here for the call out, as Cohere's joins its pool. */
+    pthread_mutex_t run;
     void *lib;
     QNN_INTERFACE_VER_TYPE q;
     Qnn_LogHandle_t log;
@@ -1677,6 +1685,50 @@ static val ga_stack(build *b, const pk_model *m, const ga_common *c, uint32_t s,
     return add(b, sres, y);
 }
 
+/* Whether matrix mt, which the graph reads as int8 weights of one plane
+ * (weights_rows, ga_rowsums), is that: a file converted with --f32 or
+ * 2:class for the encoder holds it as float32 panels or two planes, whose
+ * q matt leaves empty, and weights_rows would read its NULL scales and
+ * ga_fc divide by its 0 columns. 0, or -1 with which (at, what) and why in
+ * err. */
+static int ga_mat_ok(const pk_mat *mt, const char *at, const char *what, char *err, size_t errlen) {
+    if (co_mat_ok(mt))
+        return 0;
+    snprintf(err, errlen, "GigaAM's QNN graph takes int8 encoder matrices of one plane, and %s%s is %s", at, what,
+             mt->f ? "float32" : mt->lo.q ? "two int8 planes" : "not in the file");
+    return -1;
+}
+
+/* every matrix make_gigaam_graph reads, as ga_mat_ok has them */
+static int ga_mats_ok(const pk_model *m, char *err, size_t errlen) {
+    const pk_gigaamw *w = m->ga;
+    char at[32];
+    if (ga_mat_ok(&w->fe_pw1, "", "fe.pw1.w", err, errlen) || ga_mat_ok(&w->fe_pw2, "", "fe.pw2.w", err, errlen)
+        || ga_mat_ok(&w->fe_out, "", "fe.out.w", err, errlen))
+        return -1;
+    for (uint32_t s = 0; s < w->n_stacks; s++) {
+        const pk_ga_stack *st = &w->stacks[s];
+        snprintf(at, sizeof at, "stack %u's ", s);
+        if (ga_mat_ok(&st->proj, at, "proj", err, errlen) || ga_mat_ok(&st->proj_t, at, "proj_t", err, errlen))
+            return -1;
+        for (uint32_t g = st->layer0; g < st->layer0 + st->layers; g++) {
+            const pk_ga_layer *L = &w->layers[g];
+            snprintf(at, sizeof at, "layer %u's ", g);
+            if (ga_mat_ok(&L->ff1_up, at, "ff1.up", err, errlen) || ga_mat_ok(&L->ff1_dn, at, "ff1.dn", err, errlen)
+                || ga_mat_ok(&L->att_qk, at, "att.qk", err, errlen) || ga_mat_ok(&L->att_vg, at, "att.vg", err, errlen)
+                || ga_mat_ok(&L->att_o, at, "att.o", err, errlen) || ga_mat_ok(&L->conv_in, at, "conv.in", err, errlen)
+                || ga_mat_ok(&L->conv_out, at, "conv.out", err, errlen)
+                || ga_mat_ok(&L->ff2_up, at, "ff2.up", err, errlen) || ga_mat_ok(&L->ff2_dn, at, "ff2.dn", err, errlen))
+                return -1;
+        }
+    }
+    if (w->fusion_hidden && w->n_langs
+        && (ga_mat_ok(&w->fusion_w0_x, "", "fusion.w0_x", err, errlen)
+            || ga_mat_ok(&w->fusion_w1, "", "fusion.w1", err, errlen)))
+        return -1;
+    return 0;
+}
+
 static int make_gigaam_graph(pk_qnn *e, const pk_model *m, char *err, size_t errlen) {
     const pk_gigaamw *w = m->ga;
     if (w->n_stacks > PK_GA_MAX_STACKS || m->n_layers > 64 || w->q_dim % 2 || w->max_ds > 2) {
@@ -1688,6 +1740,8 @@ static int make_gigaam_graph(pk_qnn *e, const pk_model *m, char *err, size_t err
             snprintf(err, errlen, "GigaAM's stack %u: frames of %u steps", s, w->stacks[s].ds);
             return -1;
         }
+    if (ga_mats_ok(m, err, errlen))
+        return -1;
     build b = { e, NULL, 0, 0, 0, "in", 0, NULL };
     ga_common c;
     memset(&c, 0, sizeof c);
@@ -2548,6 +2602,11 @@ pk_qnn *pk_qnn_open(const pk_model *m, uint32_t frames, const char *cache, char 
         snprintf(err, errlen, "out of memory");
         return NULL;
     }
+    if (pthread_mutex_init(&e->run, NULL)) {
+        free(e);
+        snprintf(err, errlen, "out of memory");
+        return NULL;
+    }
     lengths(e, m, frames);
     /* PIQUITO_QNN_LAYERS=k: the graph through layer k only (0, the
      * subsampling), its stream the output, to find where the NPU's
@@ -2650,6 +2709,7 @@ void pk_qnn_free(pk_qnn *e) {
         free(e->x[k]);
     /* libQnnHtp.so stays loaded: QNN's documentation has it loaded once a
      * process */
+    pthread_mutex_destroy(&e->run);
     free(e);
 }
 
@@ -2659,9 +2719,9 @@ uint32_t pk_qnn_layers(const pk_qnn *e) { return e->layers; }
 
 uint32_t pk_qnn_cond_len(const pk_qnn *e) { return e->n_cond; }
 
-uint32_t pk_qnn_encode_cond(pk_qnn *e, const float *feat, uint32_t T0, const float *cond, float *x) {
-    if (!e->is_gigaam)
-        return pk_qnn_encode_taps(e, feat, T0, x, NULL, NULL);
+/* pk_qnn_encode_cond's call, and encode_taps pk_qnn_encode_taps's, with
+ * e->run held */
+static uint32_t encode_cond(pk_qnn *e, const float *feat, uint32_t T0, const float *cond, float *x) {
     if (T0 == 0 || T0 > e->T0 || e->other || !cond)
         return 0;
     const uint32_t T1 = (T0 + 1) / 2, T2 = (T1 + 1) / 2;
@@ -2685,7 +2745,7 @@ uint32_t pk_qnn_encode_cond(pk_qnn *e, const float *feat, uint32_t T0, const flo
     return T2;
 }
 
-uint32_t pk_qnn_encode_taps(pk_qnn *e, const float *feat, uint32_t T0, float *x, float *hc, float *hb) {
+static uint32_t encode_taps(pk_qnn *e, const float *feat, uint32_t T0, float *x, float *hc, float *hb) {
     /* a graph for another chip is the cache's alone: here the CPU's
      * encoder runs (an x86 QNN would emulate the NPU's, at a fifth of real
      * time on a Ryzen 9 9950X); GigaAM's takes its language as well
@@ -2719,6 +2779,22 @@ uint32_t pk_qnn_encode_taps(pk_qnn *e, const float *feat, uint32_t T0, float *x,
             memcpy(hb, e->x[2], bytes);
     }
     return T3;
+}
+
+uint32_t pk_qnn_encode_cond(pk_qnn *e, const float *feat, uint32_t T0, const float *cond, float *x) {
+    if (!e->is_gigaam)
+        return pk_qnn_encode_taps(e, feat, T0, x, NULL, NULL);
+    pthread_mutex_lock(&e->run);
+    const uint32_t Te = encode_cond(e, feat, T0, cond, x);
+    pthread_mutex_unlock(&e->run);
+    return Te;
+}
+
+uint32_t pk_qnn_encode_taps(pk_qnn *e, const float *feat, uint32_t T0, float *x, float *hc, float *hb) {
+    pthread_mutex_lock(&e->run);
+    const uint32_t Te = encode_taps(e, feat, T0, x, hc, hb);
+    pthread_mutex_unlock(&e->run);
+    return Te;
 }
 
 uint32_t pk_qnn_encode(pk_qnn *e, const float *feat, uint32_t T0, float *x) {

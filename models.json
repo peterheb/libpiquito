@@ -1340,6 +1340,11 @@
       "withheld": {
         "nl": "on broadcast and conversational Dutch of an internal set of everyday recordings it writes speaker labels no one said, real ministers' names among them (56 of 157 broadcast clips, 39 of 70 conversational), and makes 18.52% errors on broadcast against Ultra's 8.45%, last of the five models"
       },
+      "announce": {
+        "since": "1.1.0",
+        "languages": ["ru", "ro"],
+        "why": "on an internal set of everyday recordings, paired bootstrap of its errors less the other model's in points, 95% interval: Russian -2.26 against Ultra (-2.76 to -1.79), Romanian -4.77 against Ultra (-5.59 to -3.85); not Portuguese, -2.52 against Ultra (-3.12 to -1.90) but -0.38 against nano (-0.99 to +0.23), not sure"
+      },
       "by": "ai-sage",
       "license": "MIT",
       "license_url": "https://opensource.org/license/mit",
@@ -1566,9 +1571,9 @@
           "from": "Alice chapter 1, piquito-c bench, the middle of three runs, docs/GIGAAM.md, 2026-12-19"
         },
         "cpu-computer": {
-          "x": 12.2,
+          "x": 27.7,
           "on": "a Surface Pro 8 (i7-1185G7, 8 logical CPUs)",
-          "from": "Alice chapter 1, piquito-c bench, the middle of three runs, docs/GIGAAM.md, 2026-12-19"
+          "from": "Alice chapter 1, piquito-c bench, the middle of three runs, docs/GIGAAM.md (\"The swishes and gates in the kernels\"), 2026-12-20"
         },
         "cpu-small": {
           "x": 8.5,

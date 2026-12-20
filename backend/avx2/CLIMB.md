@@ -5461,3 +5461,68 @@ change, means of eight alternating runs in seconds: nano on ch01 6.072 and
 on test.wav 2.481 and 2.448. Before the final admission rule, an earlier
 version that took four chunks at a time onto the four lanes took 6.391 s
 for nano on ch01 against main's 6.171. `make check-c` passed.
+
+## 2026-12-20 — GigaAM's swishes and gates as kernels (hypothesis)
+
+core/gigaam.c runs GigaAM's two learned swishes (`swish_l`, `swish_r`: u =
+a x + b, then u sigmoid(u) + c x + d) and its sigmoid gates (the value
+gate in q k v, the attention output's, the convolution module's) in core/,
+a float at a time through core/vmath.h's `pk_sigmoidf`. core/ is built
+for the family's baseline, x86-64 without `-mfma`, so `FP_FAST_FMAF` is
+not defined there and each of the eight `pk_fmaf` in a sigmoid (two in
+the reduction, six in the polynomial) is `pk_fmaf_soft`, 2.55 ns in a
+chain on this board against the instruction's 0.79 (core/vmath.h).
+Parakeet and Cohere run theirs in the kernels (`pk_k_silu`, `pk_k_glu`),
+which are built with `-mavx2 -mfma`.
+
+Measured on the 12900HK (gcc 15.2, avx2-vnni, 14 threads), release/1.1.0
+(1942ccd), `piquito-c bench --cpu` on test.wav (60 s), best of 5, three
+runs each:
+
+| build                                                       | GigaAM            | Ultra (control) |
+| ----------------------------------------------------------- | ----------------- | --------------- |
+| as it is                                                    | 26.2, 25.8, 26.1x | 74.7, 76.5x     |
+| core/gigaam.o alone built `-mavx2 -mfma`                    | 37.9, 38.6, 38.7x | 74.8, 77.7x     |
+| the same, the explicit `acc = pk_fmaf` loops forced to soft | 37.8, 38.0, 37.9x |                 |
+| all of core/ built `-mavx2 -mfma`                           | 38.7, 37.5, 38.7x | 76.2, 79.4x     |
+
+Every `--json` transcript is the first build's, byte for byte (GigaAM and
+Ultra on test.wav; Cohere nano and the 2B too, which all of core/ with
+FMA leaves at 90-94x and 23-25x, within the spread). So about a third of
+GigaAM's CPU time on this board is the soft FMA, and 96% of that is in
+the sigmoids, not in the convolution and mel loops that call `pk_fmaf`
+themselves. Those builds cannot ship: the binary has to run on an x86-64
+without FMA.
+
+Hypothesis: two kernels, GigaAM's affine swish in place and a gate (out =
+a sigmoid(g)), on the family's `v_sigmoid` and `z_sigmoid`, bring core's
+share to the instruction's at 8 lanes (16 in the AVX-512 builds), so at
+least the 38.5x above, and more on the AVX-512 builds, where GigaAM runs
+at 0.23 of Ultra's speed on a Surface Pro 8 against 0.345 here
+(docs/GIGAAM.md). ref's definitions are the scalar ones, so the
+transcripts keep their bytes. The convolution and mel loops stay in core
+(2% of the gain above).
+
+## 2026-12-20 — GigaAM's swishes and gates as kernels (result: kept)
+
+`pk_k_swish` and `pk_k_gate` (backend/kernels.h) in ymm, and in zmm on the
+AVX-512 builds, on `v_sigmoid` and `z_sigmoid`; core/gigaam.c calls them
+for SwishL and SwishR, the value gate, the attention output's and the
+convolution module's (now frame by frame over a block of channels, each
+channel's sum and taps in the order they had). `piquito-c bench --cpu`,
+best of 5, three runs alternating with feat/gigaam 6827c95:
+
+| Board                                           | test.wav before   | after             | Alice chapter 1 before | after             |
+| ----------------------------------------------- | ----------------- | ----------------- | ---------------------- | ----------------- |
+| Surface Pro 8, i7-1185G7, avx512-vnni, gcc 16.2 | 12.3, 12.3, 11.6x | 29.8, 27.6, 27.7x | 12.2, 12.0, 11.7x      | 28.6, 27.6, 27.7x |
+| 12900HK, avx2-vnni, gcc 15.2                    | 26.0, 26.2, 25.2x | 43.6, 43.7, 43.9x | 25.6x                  | 42.0x             |
+
+Past the hypothesis's 38.5x on the 12900HK: the instruction and then the
+lanes. Ultra, the control, runs none of it: 51.6, 51.7x and 52.2, 51.5x on
+the Surface, 75.5, 78.9x and 80.6, 80.2x here. GigaAM's `--cpu --json` on
+28 recordings (test.wav, chapter 1, two each of thirteen of its languages)
+is the build before's byte for byte on both, and the M4 Pro's, the Pi 5's
+and the GB10's. tests/kcheck: every case ref's bits on avx2, avx2-vnni and
+avx512-vnni; `make check-c` passed on the 12900HK and the Surface. Each
+board has one compiler; the Arm boards' second is in backend/neon/CLIMB.md
+under this date. KEPT.

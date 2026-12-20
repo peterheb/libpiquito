@@ -3007,6 +3007,21 @@ static void gigaam_meaning_cases(void) {
         expect(what, c, n, 0);
         free(c);
     }
+    /* the output norm's eps, which enters squared: 0, a square that rounds
+     * to 0, and one past a float's range refused; a negative one, whose
+     * square is the positive one's, taken */
+    static const struct { float v; int ok; } eps[] = {
+        { 0.0f, 0 }, { 1e-20f, 0 }, { -1e-20f, 0 }, { 3e19f, 0 }, { 1e-14f, 1 }, { -0.2f, 1 },
+    };
+    for (size_t i = 0; i < sizeof eps / sizeof eps[0]; i++) {
+        size_t n;
+        unsigned char *c = fresh(&n);
+        poke(c, find_tensor(&g_m, "enc.out_norm"), 1, eps[i].v);
+        char what[96];
+        snprintf(what, sizeof what, "enc.out_norm's eps %g", eps[i].v);
+        expect(what, c, n, eps[i].ok);
+        free(c);
+    }
     static const char *tables[] = { "enc.rope", "vad.fft.cos", "vad.fft.sin", "vad.stft.window" };
     for (size_t i = 0; i < sizeof tables / sizeof tables[0]; i++) {
         size_t n;
@@ -3019,6 +3034,43 @@ static void gigaam_meaning_cases(void) {
         snprintf(what, sizeof what, "a wrong value in %s", tables[i]);
         expect(what, c, n, 0);
         free(c);
+    }
+    /* a frontend whose first convolution is wider than its second, fe_c1
+     * 64 to fe_c2 16, which bind_gigaam takes: conv2's patches hold 9 x C1
+     * inputs, more than conv3's 9 x C2, and run inside the engine's
+     * scratch, where under ASan (make check-sanitize) conv2 wrote past one
+     * sized by C2 alone */
+    {
+        const uint32_t C1 = 64, C2 = g_m.p[find_param(&g_m, "fe_c2")].v.u;
+        float *w1 = malloc((size_t)C1 * 9 * sizeof *w1), *b1 = malloc(C1 * sizeof *b1);
+        float *w2 = malloc((size_t)C2 * 9 * C1 * sizeof *w2);
+        for (size_t i = 0; i < (size_t)C1 * 9; i++)
+            w1[i] = (float)((int)(i * 37 % 61) - 30) / 256.0f;
+        for (size_t i = 0; i < C1; i++)
+            b1[i] = (float)((int)(i * 11 % 13) - 6) / 64.0f;
+        for (size_t i = 0; i < (size_t)C2 * 9 * C1; i++)
+            w2[i] = (float)((int)(i * 29 % 53) - 26) / 1024.0f;
+        e = g_m;
+        e.p[find_param(&e, "fe_c1")].v.u = C1;
+        int k = find_tensor(&e, "fe.c1.w");
+        e.t[k].d0 = C1, e.t[k].data = (const unsigned char *)w1, e.t[k].bytes = (size_t)C1 * 9 * sizeof *w1;
+        k = find_tensor(&e, "fe.c1.b");
+        e.t[k].d0 = C1, e.t[k].data = (const unsigned char *)b1, e.t[k].bytes = C1 * sizeof *b1;
+        k = find_tensor(&e, "fe.c2.w");
+        e.t[k].d1 = 9 * C1, e.t[k].data = (const unsigned char *)w2, e.t[k].bytes = (size_t)C2 * 9 * C1 * sizeof *w2;
+        size_t n;
+        unsigned char *c = build(&e, &n);
+        char err[256] = "";
+        pk_model *m = pk_model_from_bytes(c, n, err, sizeof err);
+        g_cases++;
+        if (!m) {
+            FAIL("a frontend wider at conv1 than at conv2: %s", err);
+        } else {
+            gigaam_engine_cases(m, 0);
+            pk_model_free(m);
+        }
+        free(c);
+        free(w1), free(b1), free(w2);
     }
     static const struct { const char *name; size_t at; } extreme[] = {
         { "fe.out.w.scale", 0 }, { "l0.att.norm", 1 }, { "l0.conv.dw", 0 },

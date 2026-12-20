@@ -2244,3 +2244,40 @@ tests/data/test.wav` (60 s), best of 5, neon-sme, the Mac in light use
 The eight performance cores are the best count and the rule's; a thread
 a core, as it was, is 57% slower here. The `--json` document is the
 9950X's bytes; make check-c and check-qwen pass on it.
+
+## 2026-12-20 - GigaAM's swishes and gates as kernels (hypothesis)
+
+backend/avx2/CLIMB.md, the same day, measures what GigaAM's swishes and
+sigmoid gates cost in core/gigaam.c on x86, where core/ has no FMA
+instruction and every `pk_fmaf` in `pk_sigmoidf` is `pk_fmaf_soft`: about
+a third of GigaAM's CPU time on the 12900HK. Every AArch64 build has the
+instruction, so here the same code is one float at a time with hardware
+FMA. Hypothesis: the same two kernels, an affine swish and a gate, on
+`v_sigmoid`'s four lanes, take a smaller share off, four sigmoids at a
+time where one ran: GigaAM runs at 0.54 of Ultra's speed on an iPhone 16e's
+CPU (docs/GIGAAM.md), against 0.345 on the 12900HK's, so the int8 products
+already dominate here. The transcripts keep their bytes: ref's definitions
+are the scalar ones.
+
+## 2026-12-20 - GigaAM's swishes and gates as kernels (result: kept)
+
+`pk_k_swish` and `pk_k_gate` on `v_sigmoid`, four lanes (backend/avx2/CLIMB.md
+under this date has the change and the x86 boards). `piquito-c bench --cpu`
+on test.wav, best of 5, three runs alternating with feat/gigaam 6827c95:
+
+| Board                                  | before               | after                |
+| -------------------------------------- | -------------------- | -------------------- |
+| Pi 5, neon-dp-a76, gcc 14.2            | 8.1, 8.1, 8.1x       | 9.2, 9.2, 9.2x       |
+| Pi 5, neon-dp-a76, clang 19.1          | 7.7, 7.7, 7.9x       | 8.8, 8.8, 8.9x       |
+| GB10, neon-sve, gcc 13.3               | 115.6, 116.0, 114.7x | 121.0, 119.1, 121.0x |
+| GB10, neon-sve, clang 18.1             | 112.6, 110.9, 110.1x | 113.8, 113.9, 115.3x |
+| M4 Pro, neon-sme (in use, load 4 to 6) | 128.5, 128.9, 128.8x | 132.6, 132.8, 134.8x |
+
++13% on the A76, +3 to 5% on the GB10 and the M4 Pro, under both compilers
+where the board has two. Ultra, which runs none of it, stayed at 17.3x
+every run on the Pi 5 and at 218.1, 215.5x and 216.0, 214.1x on the GB10.
+GigaAM's `--cpu --json` on 28 recordings is the build before's byte for
+byte on the Pi 5, the GB10 and the M4 Pro, and the x86 boards'; clang's
+equals gcc's on test.wav. tests/kcheck: every case ref's bits on neon,
+neon-dp, neon-dp-a76, neon-i8mm, neon-sve and neon-sme; `make check-c`
+passed on the M4 Pro, the Pi 5 and the GB10. KEPT.

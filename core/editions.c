@@ -198,17 +198,17 @@ typedef struct {
 
 /* the languages of the n_languages m is offered for, as bits read from the
  * first, the first language the highest bit */
-static unsigned covers(const ed_model *m, const char *const *languages, int n_languages) {
-    unsigned has = 0;
+static uint64_t covers(const ed_model *m, const char *const *languages, int n_languages) {
+    uint64_t has = 0;
     for (int k = 0; k < n_languages; k++)
         if (ed_offers(m, languages[k]))
-            has |= 1u << (ED_MAX_LANGUAGES - 1 - k);
+            has |= (uint64_t)1 << (ED_MAX_LANGUAGES - 1 - k);
     return has;
 }
 
 /* m as a candidate of ed_best's, where it transcribes, d may run an edition
  * of it unasked, and it covers want: 1, or 0 */
-static int candidate_of(const ed_model *m, const char *const *languages, int n_languages, unsigned want,
+static int candidate_of(const ed_model *m, const char *const *languages, int n_languages, uint64_t want,
                         const ed_device *d, int (*can_run)(const ed_edition *), candidate *c) {
     if (m->task != ED_TRANSCRIBE)
         return 0;
@@ -223,7 +223,7 @@ static int candidate_of(const ed_model *m, const char *const *languages, int n_l
  * first of them, then their sum (the mean, the count being the same) over
  * the others. >0 where a is the more accurate, 0 where they are level */
 static int accuracy(const ed_model *a, const ed_model *b, const char *const *languages, int n_languages,
-                    unsigned want) {
+                    uint64_t want) {
     int first = 1, sa = 0, sb = 0;
     for (int k = 0; k < n_languages; k++) {
         if (!(want >> (ED_MAX_LANGUAGES - 1 - k) & 1))
@@ -249,7 +249,7 @@ static int same_size(uint64_t a, uint64_t b) {
  * faster, then the more accurate; then the smaller download, then, one
  * size, the later released. 1, or 0 where b stays */
 static int before(const candidate *c, const candidate *b, const char *const *languages, int n_languages,
-                  unsigned want, int well) {
+                  uint64_t want, int well) {
     const int a = accuracy(c->m, b->m, languages, n_languages, want);
     if (!well && c->x != b->x)
         return c->x > b->x;
@@ -269,15 +269,15 @@ ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, in
         return pick;
     /* the languages each model covers, as bits read from the first: the
      * highest count, then the highest bits, is the set every candidate covers */
-    unsigned want = 0;
+    uint64_t want = 0;
     int want_count = 0;
     for (int i = 0; i < n; i++) {
         const ed_model *m = &catalog[i];
         if (m->task != ED_TRANSCRIBE || !ed_choose(m, d, can_run, 0))
             continue;
-        const unsigned has = covers(m, languages, n_languages);
+        const uint64_t has = covers(m, languages, n_languages);
         int count = 0;
-        for (unsigned b = has; b; b &= b - 1)
+        for (uint64_t b = has; b; b &= b - 1)
             count++;
         if (count > want_count || (count == want_count && has > want))
             want = has, want_count = count;
@@ -300,9 +300,11 @@ ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, in
     /* and why: the only one; one more accurate and slower, left out as
      * slow or, where none runs well, behind it; else what set it before the
      * closest of the others: one as accurate and as fast and larger, one as
-     * accurate and slower (left out as slow, or kept), or none (one alike
-     * but for its release, same_size, says nothing). Speed is bolts where
-     * some run well, and the times real time where none does. */
+     * accurate and slower (left out as slow, or kept), or none, the most
+     * accurate: one more accurate would have been best, or slow_better,
+     * so one alike but for its release (same_size), which says nothing,
+     * leaves the pick the most accurate jointly. Speed is bolts where some
+     * run well, and the times real time where none does. */
     int slow_better = 0, level = 0, level_slower = 0;
     for (int i = 0; count > 1 && i < n; i++) {
         if (&catalog[i] == best.m || !candidate_of(&catalog[i], languages, n_languages, want, d, can_run, &c))
@@ -325,7 +327,7 @@ ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, in
     pick.why = why;
     for (int k = 0; k < n_languages; k++)
         if (!ed_offers(best.m, languages[k]))
-            pick.lacks |= 1u << k;
+            pick.lacks |= (uint64_t)1 << k;
     return pick;
 }
 

@@ -199,8 +199,10 @@ int ed_bolts(const ed_model *m, const ed_edition *e, const ed_device *d);
  * it has none. */
 int ed_units(const ed_model *m, const char *language);
 
-/* The most languages ed_best is asked about at once: lacks is a bit each */
-#define ED_MAX_LANGUAGES 32
+/* The most languages ed_best is asked about at once: lacks is a bit each,
+ * and so is each model's cover of them. models.json offers 41 and an app
+ * lets every one be chosen; 32 bits shifted past their width at the 33rd. */
+#define ED_MAX_LANGUAGES 64
 
 /* Why ed_best recommends its model, for an app to say in a sentence:
  * ED_WHY_ONLY, no other model is offered for the languages here;
@@ -211,8 +213,10 @@ int ed_units(const ed_model *m, const char *language);
  * accurate); ED_WHY_FASTER, it is as accurate as another and faster;
  * ED_WHY_SMALLER, it is as accurate and as fast as another and the
  * smaller download. One the same size (ED_SAME_SIZE), behind it only by
- * its release, sets none of these: Parakeet Ultra's CPU download is 256
- * bytes larger than v3's, and "the smaller" would be false of it. */
+ * its release, adds no reason of its own: Parakeet Ultra's CPU download is
+ * 256 bytes larger than v3's, and "the smaller" would be false of it. Where
+ * no other sets one, the pick is ED_WHY_ACCURATE, which is true of it: no
+ * candidate is more accurate, so the two are the most accurate jointly. */
 enum { ED_WHY_ONLY, ED_WHY_RUNS_WELL, ED_WHY_ACCURATE, ED_WHY_FASTER, ED_WHY_SMALLER, ED_WHY_FASTEST };
 
 /* What ed_best recommends: the model, NULL where no model d may run is
@@ -222,7 +226,7 @@ enum { ED_WHY_ONLY, ED_WHY_RUNS_WELL, ED_WHY_ACCURATE, ED_WHY_FASTER, ED_WHY_SMA
 typedef struct {
     const ed_model *model;
     int why;
-    unsigned lacks;
+    uint64_t lacks;
 } ed_pick;
 
 /* The transcriber to start on for the languages someone speaks, the first
@@ -250,7 +254,7 @@ typedef struct {
  * perform about the same, and one clip or a redrawn set does not move
  * them: one clip's errors count up to its words (nano's 280 repeated
  * syllables in one Polish clip no longer cost it a unit on their own). On
- * models.json (2026-12-19) German has five models at 5 units, the 2B at
+ * models.json (2026-12-20) German has five models at 5 units, the 2B at
  * 4.76 errors in 100, GigaAM 5.61, nano 5.68 and Ultra 5.88, none surely
  * a point behind (0.59 to 0.87), and v3 at 4 (7.48, surely 2.02 behind);
  * in Chinese nano is 2.93 behind the 2B and surely 2.65, 3 units.
@@ -264,13 +268,14 @@ typedef struct {
  * 16e) and QNN (77.0x on a Snapdragon X Elite laptop, the slowest of the
  * four chips its graphs ran on: the S24 100.4x, the S25 131.6x, an X2
  * Elite 169.4x; tools/qnn/CLIMB.md, 2026-12-19), 2 on a GPU (51.5x on the
- * Surface's Iris Xe), and 1 on a computer's CPU (12.2x on the same
- * Surface), a small computer's (8.5x estimated) and a phone's (13.8x on
- * the S24). On a small computer nano has 2 (21.7x on a Pi 5) and every
- * other model 1. An NPU edition below its fast_memory counts 1: the 2B's
- * Core ML edition asks 7 GiB, the 8 GB iPhones and iPads, whose oldest
- * chips are the M1 and the A17 Pro; on the 16e it peaks at 2,468 MB with
- * 1,173 MB of the app's allowance left, room a 6 GB phone would not have.
+ * Surface's Iris Xe) and a computer's CPU (27.7x on the same Surface, its
+ * swishes and gates in the kernels: docs/GIGAAM.md), and 1 on a small
+ * computer's (8.5x estimated) and a phone's (13.8x on the S24). On a small
+ * computer nano has 2 (21.7x on a Pi 5) and every other model 1. An NPU
+ * edition below its fast_memory counts 1: the 2B's Core ML edition asks
+ * 7 GiB, the 8 GB iPhones and iPads, whose oldest chips are the M1 and the
+ * A17 Pro; on the 16e it peaks at 2,468 MB with 1,173 MB of the app's
+ * allowance left, room a 6 GB phone would not have.
  *
  * A phone's CPU figures are from cool starts, and a phone that is already
  * warm runs slower: Parakeet Ultra ran the whole book on the S24 at 25.4x
@@ -284,16 +289,17 @@ typedef struct {
  * Italian, Dutch, Japanese, Korean and Vietnamese everywhere (5 units, and
  * the fastest or smallest of those with 5); the 2B for Chinese, Greek,
  * Polish, Portuguese and Arabic where it runs well, and nano elsewhere
- * (GigaAM for Portuguese on a 6 GB iPhone's Core ML, 4 units to nano's 3);
- * GigaAM for Russian and Romanian where it runs well, Core ML, QNN and a
- * GPU, and Ultra elsewhere; GigaAM alone for its eleven CIS languages; Parakeet
- * Ultra for the European languages only Parakeet lists, the size of v3 and
- * released later. Parakeet v3 and Ultra are not offered for Greek, at ~35%
- * errors and a bad failure in half the recordings, and that is the model's
- * own: NeMo's v3 drops word-final ς as libpiquito's does, word for word
- * (checked 2026-12-10); nor GigaAM for Dutch, where it writes speaker
- * labels no one said (models.json's withheld). tests/best.tsv has the
- * answer for each device.
+ * (GigaAM for Portuguese on a 6 GB iPhone's Core ML and a computer's CPU,
+ * 4 units to nano's 3); GigaAM for Russian and Romanian where it runs
+ * well, Core ML, QNN, a GPU and a computer's CPU, and Ultra on a phone's
+ * CPU and a small computer's; GigaAM alone for its eleven CIS languages;
+ * Parakeet Ultra for the European languages only Parakeet lists, the size
+ * of v3 and released later. Parakeet v3 and Ultra are not offered for
+ * Greek, at ~35% errors and a bad failure in half the recordings, and
+ * that is the model's own: NeMo's v3 drops word-final ς as libpiquito's
+ * does, word for word (checked 2026-12-10); nor GigaAM for Dutch, where it
+ * writes speaker labels no one said (models.json's withheld).
+ * tests/best.tsv has the answer for each device.
  *
  * n_languages is 1 to ED_MAX_LANGUAGES. */
 ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, int n_languages,
