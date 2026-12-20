@@ -15,10 +15,11 @@ holds choose()'s rules to:
                                        (RATE a fraction: 0.0192), then the C; a
                                        measuring tool's to call, with what it measured
     python3 tools/catalog.py --everyday AGGREGATE BY DATE
-                                       write each transcriber's everyday rates in
-                                       models.json from an aggregate table of an internal
-                                       set's runs (language, model, wer columns; its model
-                                       ids the catalog's, short: cohere-nano),
+                                       write each transcriber's everyday rates, sure
+                                       gaps and units in models.json from an internal
+                                       set's aggregate table (language, model, wer, sure
+                                       and units columns, as its tools/everyday.py
+                                       writes them; its model ids short: cohere-nano),
                                        with what measured them and the day, then the C
 
 A model has:
@@ -34,6 +35,13 @@ A model has:
 - withheld, those of them it is not offered for, each with the measurement
   that says why: a first run never starts on it there and Manage models
   does not list it for them, but it runs on them when named (absent: none);
+- announce, for a transcriber a release adds: the app version it came in
+  (since), the languages of its offered ones the app's start screen
+  names it to, once, where it is more accurate than the model in use in
+  the person's first language and they last ran an earlier version, and
+  why, the measurement each was chosen by (absent: it is never named
+  there). Chosen by hand a release at a time, so that a new model is
+  announced only where it is sure to be better;
 - released, the day or month its vendor published the checkpoint
   (2025-08 or 2025-08-14; absent: not written), which a converter cannot
   know and a person writes once;
@@ -45,8 +53,21 @@ A model has:
   language with none was not measured;
 - everyday, a transcriber's error rate in each language on recordings of
   everyday speech (a fraction), from the measurement the file's everyday
-  block names: what core/editions.c's ed_best recommends by and its
-  accuracy dots are drawn from;
+  block names, each recording's errors counted up to its words;
+- meter, its accuracy in each of those languages as the apps draw it, from
+  the same measurement: sure, the part of its gap to the language's most
+  accurate model the recordings are sure of (a fraction: the 5th
+  percentile of a paired bootstrap of its rate less the best's, 0 for the
+  best), and units, 5 less the lines of 1, 2.5, 5 and 10 errors in 100
+  that sure is over. core/editions.c's ed_best recommends by the units;
+- speed, a transcriber's real-time factor on each class of device
+  (core/editions.h's ed_class: npu-coreml, npu-qnn, gpu, cpu-computer,
+  cpu-small, cpu-phone), the slowest device measured in it: x, and the
+  device (on) and the record (from), or in place of those two, estimated,
+  how it was estimated where nothing was measured. The four classes of
+  the CPU's edition, and the NPU's class of each NPU edition it has,
+  every stable transcriber of models.json has; elsewhere absent is not
+  measured, which ed_best counts as slow;
 - its credit, which the apps' About shows (the Piquito app, About, Models): who
   it is by, its licence and the licence's page, its source page, what
   Piquito changed of it (absent: nothing; int8: weights rounded to int8),
@@ -56,12 +77,14 @@ A model has:
   voice detector in a transcriber's .pkf (absent: none);
 - its editions. An edition may carry a status and needs of its own: less
   stable than its model's, or needing more, never the reverse; and
-  fast_memory, the memory in GiB a device must report for ed_best to count
-  the edition fast (absent: any): it runs below it when asked.
+  fast_memory, the memory in GiB a device must report for ed_best to give
+  the edition its class's speed (absent: any): below it the edition counts
+  as slow, and runs when asked.
 
 Beside the models, everyday: what measured the models' everyday rates and
 the day (an internal set of everyday recordings). --everyday writes
-the rates and the block from the set's aggregate table, never a hand.
+the rates, the meters and the block from the set's aggregate table, never
+a hand.
 
 The rules:
 - A transcriber has one CPU edition, its whole .pkf named after it. Every
@@ -86,7 +109,8 @@ The rules:
   and every model's row for a language is of the same set, so that two
   rows compare.
 - An everyday rate is a transcriber's, of a language it lists, and the
-  file's everyday block says what measured it and when.
+  file's everyday block says what measured it and when. Its meter has the
+  same languages, and units that are its sure gap's.
 - Where models/ holds one of a model's .pkf files, its metadata must agree:
   its licence and card with license and source, its languages with
   languages, and its header's architecture with family.
@@ -117,6 +141,22 @@ VOICES = {"diarize": "a diarizer", "embed": "an embedder"}  # the tasks that hea
 CPU_ONLY = {**VOICES, "align": "an aligner"}  # the tasks with the CPU's edition alone
 STATUSES = ("stable", "preview")
 CHANGES = ("int8",)
+# the classes of device a speed is measured on, in core/editions.h's
+# order (ed_class), and the edition kind each NPU class is of
+CLASSES = ("npu-coreml", "npu-qnn", "gpu", "cpu-computer", "cpu-small", "cpu-phone")
+CPU_CLASSES = CLASSES[2:]
+NPU_CLASS = {"coreml": "npu-coreml", "qnn": "npu-qnn"}
+# the lines of a meter: a sure gap over each, in errors in 100, costs a unit
+LINES = (1.0, 2.5, 5.0, 10.0)
+
+
+def units_of(sure):
+    """a meter's units for a sure gap (a fraction written to four places):
+    5 less the lines it is over, in points to two places, as tools/everyday.py
+    counts them, so that a gap of exactly 0.0100 is not over 1"""
+    return 5 - sum(round(sure * 100, 2) > b for b in LINES)
+
+
 PKF_MAGIC = b"PKF\x01"
 
 
@@ -242,6 +282,32 @@ def check(d, src, langs):
             fail(f"{name}: a withheld language says why")
         if withheld and set(withheld) == set(m["languages"]):
             fail(f"{name}: every language withheld")
+        if "announce" in m:
+            a = m["announce"]
+            where = f"{name}: announce"
+            if not isinstance(a, dict) or set(a) != {"since", "languages", "why"}:
+                fail(f"{where}: since, languages and why")
+            if m["task"] != "transcribe":
+                fail(f"{where}: a transcriber's alone")
+            if not (
+                isinstance(a["since"], str)
+                and re.fullmatch(r"\d+\.\d+\.\d+", a["since"])
+            ):
+                fail(
+                    f"{where}: since {a['since']!r} isn't a version, major.minor.patch"
+                )
+            offered = set(m.get("languages", [])) - set(withheld)
+            if (
+                not isinstance(a["languages"], list)
+                or not a["languages"]
+                or len(set(a["languages"])) != len(a["languages"])
+                or set(a["languages"]) - offered
+            ):
+                fail(
+                    f"{where}: languages {a['languages']!r}, not some it is offered for"
+                )
+            if not isinstance(a["why"], str) or not a["why"]:
+                fail(f"{where}: says why")
         if m["task"] in VOICES and "languages" in m:
             fail(f"{name}: {VOICES[m['task']]} hears voices, not words: no languages")
         if "released" in m and not re.fullmatch(
@@ -293,6 +359,56 @@ def check(d, src, langs):
                 or not 0 <= rate <= 10
             ):
                 fail(f"{name}: everyday {lang}: {rate!r}, a fraction: 0.1071 is 10.71%")
+        meter = m.get("meter", {})
+        if set(meter) != set(everyday):
+            fail(f"{name}: meter's languages are its everyday rates'")
+        for lang, row in meter.items():
+            sure, units = (
+                (row.get("sure"), row.get("units"))
+                if isinstance(row, dict)
+                else (None, None)
+            )
+            if (
+                not isinstance(row, dict)
+                or set(row) != {"sure", "units"}
+                or isinstance(sure, bool)
+                or not isinstance(sure, (int, float))
+                or not 0 <= sure <= 10
+            ):
+                fail(f"{name}: meter {lang}: sure, a fraction, and units")
+            # a whole number, not true or 1.0, which equal 1 in Python: the
+            # C writer below puts the value into ed_meter's int as it is
+            if isinstance(units, bool) or not isinstance(units, int):
+                fail(f"{name}: meter {lang}: units {units!r}, a whole number")
+            if units != units_of(sure):
+                fail(
+                    f"{name}: meter {lang}: units {units!r}, where sure {sure} gives {units_of(sure)}"
+                )
+        speed = m.get("speed")
+        if speed is not None:
+            if m["task"] != "transcribe":
+                fail(f"{name}: a speed is a transcriber's")
+            want = set(CPU_CLASSES) | {
+                NPU_CLASS[e["runtime"]["kind"]]
+                for e in m["editions"]
+                if e["runtime"]["kind"] in NPU_CLASS
+            }
+            if not isinstance(speed, dict) or set(speed) != want:
+                fail(
+                    f"{name}: speed's classes are {sorted(want)}: the CPU's four and its NPU editions'"
+                )
+            for cls, row in speed.items():
+                x = row.get("x") if isinstance(row, dict) else None
+                if (
+                    isinstance(x, bool)
+                    or not isinstance(x, (int, float))
+                    or not 0 < x < 100000
+                ):
+                    fail(f"{name}: speed {cls}: x {x!r}, a real-time factor")
+                if set(row) not in ({"x", "on", "from"}, {"x", "estimated"}) or any(
+                    not isinstance(v, str) or not v for k, v in row.items() if k != "x"
+                ):
+                    fail(f"{name}: speed {cls}: x, with on and from, or estimated")
         if not re.fullmatch(r"[A-Za-z0-9.-]+", m.get("license", "")):
             fail(f"{name}: license {m.get('license')!r}, a licence's short name")
         credit(m, name)
@@ -515,7 +631,10 @@ def write(d, src, prefix):
         if m.get("everyday"):
             out.append(f"static const ed_rate everyday{i}[] = {{")
             for lang, rate in sorted(m["everyday"].items()):
-                out.append(f"    {{ {c_str(lang)}, {float(rate)!r} }},")
+                row = m["meter"][lang]
+                out.append(
+                    f"    {{ {c_str(lang)}, {float(rate)!r}, {float(row['sure'])!r}, {row['units']} }},"
+                )
             out.append("};")
         if m.get("measured"):
             out.append(f"static const ed_measured measured{i}[] = {{")
@@ -557,6 +676,12 @@ def write(d, src, prefix):
                 f"        .measured = measured{i},",
                 f"        .n_measured = {len(m['measured'])},",
             ]
+        if m.get("speed"):
+            xs = ", ".join(
+                repr(float(m["speed"][c]["x"])) if c in m["speed"] else "0"
+                for c in CLASSES
+            )
+            out.append(f"        .speed = {{ {xs} }},")
         out.append("    },")
     out.append("};")
     out.append(f"const int {prefix}n_models = {len(d['models'])};")
@@ -594,32 +719,40 @@ EVERYDAY_IDS = {
     "parakeet-ultra": "parakeet-ultra",
     "parakeet-v2": "parakeet-tdt-0.6b-v2",
     "parakeet-v3": "parakeet-tdt-0.6b-v3",
+    "gigaam-multilingual-v2": "gigaam-multilingual-v2",
 }
 
 
 def everyday(args):
-    """--everyday: every transcriber's everyday rates in models.json, the
-    languages it lists of the aggregate table (a model the set ran that
-    the catalog has not, and a language it does not list, are left out), and the block naming what measured them"""
+    """--everyday: every transcriber's everyday rates and meter in
+    models.json, the languages it lists of the aggregate table (a model the
+    set ran that the catalog has not, and a language it does not list, are
+    left out), and the block naming what measured them"""
     if len(args) != 3:
         sys.exit(__doc__)
     path, by, at = args
     source = CATALOGS[0][0]
     d = json.loads(source.read_text(encoding="utf-8"))
     names = {m["name"]: m for m in d["models"]}
-    rates = {}
+    rates, meters = {}, {}
     with open(path, encoding="utf-8") as f:
         head = f.readline().rstrip("\n").split("\t")
+        if not {"language", "model", "wer", "sure", "units"} <= set(head):
+            sys.exit(f"{path}: language, model, wer, sure and units columns")
         for line in f:
             row = dict(zip(head, line.rstrip("\n").split("\t")))
             name = EVERYDAY_IDS.get(row["model"])
             if name in names and row["language"] in names[name].get("languages", []):
-                rates.setdefault(name, {})[row["language"]] = round(
-                    float(row["wer"]), 4
-                )
+                lang = row["language"]
+                rates.setdefault(name, {})[lang] = round(float(row["wer"]), 4)
+                meters.setdefault(name, {})[lang] = {
+                    "sure": round(float(row["sure"]), 4),
+                    "units": int(row["units"]),
+                }
     for m in d["models"]:
         if m["task"] == "transcribe":
             m["everyday"] = dict(sorted(rates.get(m["name"], {}).items()))
+            m["meter"] = dict(sorted(meters.get(m["name"], {}).items()))
     d["everyday"] = {"by": by, "measured": at}
     check(d, "models.json", languages_core())
     source.write_text(
@@ -642,6 +775,16 @@ def main():
         src = source.relative_to(TOP).as_posix()
         d = json.loads(source.read_text(encoding="utf-8"))
         check(d, src, langs)
+        if prefix == "ed_":
+            for m in d["models"]:
+                if (
+                    m["task"] == "transcribe"
+                    and m["status"] == "stable"
+                    and "speed" not in m
+                ):
+                    sys.exit(
+                        f"{src}: {m['name']}: no speed, which ed_best's bolts are drawn from"
+                    )
         files, absent = check_files(d, src) if prefix == "ed_" else ([], [])
         c = write(d, src, prefix)
         if sys.argv[1:] == ["--check"]:

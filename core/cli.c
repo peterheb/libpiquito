@@ -508,23 +508,35 @@ static int qnn_chip(char *chip, unsigned cap) {
 }
 
 /* this machine as models.json's rule sees it, asked once: with QNN=1 QNN
- * loads its library to name the NPU's chip, and a computer with fewer
- * CPUs than ED_SMALL_CORES runs the GPU probe (0.35-0.39 s on a GB10,
- * pk_gpu_describe), which a bigger one is never asked for */
-static const ed_device *device(void) {
+ * loads its library to name the NPU's chip. Its GPU is left to
+ * device_gpu, since only ed_best's speeds ask it */
+static ed_device *device_of(void) {
     static ed_device d;
     static int asked;
     if (!asked) {
         hush_begin();
         ed_this_device(&d, qnn_chip), asked = 1;
-        if (d.cores > 0 && d.cores < ED_SMALL_CORES) {
-            pk_gpu_info g;
-            pk_gpu_describe(&g);
-            d.gpu = g.asr;
-        }
         hush_end();
     }
     return &d;
+}
+
+static const ed_device *device(void) { return device_of(); }
+
+/* the same, with whether a transcriber runs on its GPU, which sets the
+ * class of a CPU edition's speed (ed_class): the GPU probe, 0.35-0.39 s on
+ * a GB10 (pk_gpu_describe), run once and only for ed_best */
+static const ed_device *device_gpu(void) {
+    static int asked;
+    ed_device *d = device_of();
+    if (!asked) {
+        pk_gpu_info g;
+        hush_begin();
+        pk_gpu_describe(&g), asked = 1;
+        hush_end();
+        d->gpu = g.asr;
+    }
+    return d;
 }
 
 /* an edition's encoder as it sits in a models folder: a Core ML model
@@ -612,8 +624,9 @@ static int named_only(const ed_model *m, char *why, size_t cap) {
  * edition is all there (a slim file and its encoder), else its whole .pkf,
  * the CPU's; one model, or -m says which, or --language does: of two or
  * more there, the one ed_best recommends of them for that language (the
- * smallest, or a larger one for 1.5 fewer errors in 100 on everyday speech
- * where it runs fast, as piquito-c models --all prints the rates) */
+ * most accurate of those that run well here, by the units piquito-c
+ * models --all prints), each at the speed of what this run gives it (in
+ * running and run_device, below) */
 static int want_dev;    /* the command line's --cpu, --gpu or --npu, for find_model */
 static const char *want_language;   /* its --language, or NULL */
 /* --language chose the model, and the model is not told one (Parakeet
@@ -622,8 +635,49 @@ static const char *want_language;   /* its --language, or NULL */
  * refuse it (pk_asr_check) */
 static int language_chose, language_unasked;
 
+/* The edition each model find_model found runs from in this run, for
+ * ed_best to rank it by, which otherwise takes the best this build has
+ * for the machine: an NPU's for a whole .pkf whose encoder is not there,
+ * or under --cpu, would rank the 2B by Core ML's 22.7x, which runs well,
+ * where a computer's CPU gives it 18.5x (models.json's speed), which does
+ * not, and give it Chinese where nano is the CPU's answer. A
+ * slim file runs its NPU's encoder; a whole .pkf its NPU's where that sits
+ * beside it (asr_device) or --npu asks and QNN builds it here
+ * (builds_graph), else the CPU's edition, which under --npu runs nowhere:
+ * such a file is chosen only where it is alone (find_model) */
+static const ed_edition *running[8];
+static int n_running;
+
+static int runs_here(const ed_edition *e) {
+    for (int i = 0; i < n_running; i++)
+        if (running[i] == e)
+            return 1;
+    return 0;
+}
+
+/* Whether asr_device builds a whole .pkf's QNN graph here under --npu,
+ * with its graph not beside it: a build with QNN=1, for a QNN edition or
+ * where $PIQUITO_QNN_TARGET or $PIQUITO_QNN_CACHE asks */
+static int builds_graph(const ed_edition *e) {
+#ifdef PK_QNN
+    return (e && e->kind == ED_QNN) || getenv("PIQUITO_QNN_TARGET") || getenv("PIQUITO_QNN_CACHE");
+#else
+    (void)e;
+    return 0;
+#endif
+}
+
+/* and the machine as that run sees it: a CPU edition is a GPU's speed
+ * (ed_class) where --gpu says so or, left to piquito-c, where the probe
+ * puts a transcriber on the GPU; never under --cpu, nor --npu */
+static ed_device run_device(void) {
+    ed_device d = *device();
+    d.gpu = want_dev == DEV_GPU ? 1 : want_dev ? 0 : device_gpu()->gpu;
+    return d;
+}
+
 static const char *find_model(const char *argv0, char *found, size_t cap) {
-    char dir[4096], p[4608], slim_alone[4608] = "", skipped[4608 + 64] = "";
+    char dir[4096], p[4608], slim_alone[4608] = "", npu_alone[4608] = "", skipped[4608 + 64] = "";
     for (int d = 0; d < 2; d++) {
         models_dir(d, argv0, dir, sizeof dir);
         int n = 0;
@@ -631,7 +685,7 @@ static const char *find_model(const char *argv0, char *found, size_t cap) {
         static char at[8][4608];
         for (int i = 0; i < ed_n_models; i++) {
             const ed_model *m = &ed_catalog[i];
-            char pick[4608] = "", why[64];
+            char pick[4608] = "", why[64], name[512];
             if (m->task != ED_TRANSCRIBE)
                 continue;
             if (named_only(m, why, sizeof why)) {
@@ -640,26 +694,53 @@ static const char *find_model(const char *argv0, char *found, size_t cap) {
                     snprintf(skipped, sizeof skipped, "%s %s", p, why);
                 continue;
             }
+            /* its NPU's edition for this machine, where this build runs
+             * one; --cpu and --gpu run the whole model's encoder, which a
+             * slim file has not */
+            const ed_edition *npu = ed_choose(m, device(), can_run, 0), *runs = NULL;
+            if (npu->kind == ED_CPU || want_dev == DEV_CPU || want_dev == DEV_GPU)
+                npu = NULL;
             snprintf(p, sizeof p, "%s%s-slim.pkf", dir, m->name);
             if (file_size(p) >= 0) {
-                /* --cpu and --gpu run the whole model's encoder, which a slim file has not */
-                const ed_edition *e = ed_choose(m, device(), can_run, 0);
-                if (e->kind != ED_CPU && edition_here(e, dir) == 2 && want_dev != DEV_CPU && want_dev != DEV_GPU)
+                if (npu && edition_here(npu, dir) == 2) {
                     snprintf(pick, sizeof pick, "%s", p);
-                else
+                    runs = npu;
+                } else
                     snprintf(slim_alone, sizeof slim_alone, "%s", p);
             }
             snprintf(p, sizeof p, "%s%s.pkf", dir, m->name);
-            if (!pick[0] && file_size(p) >= 0)
+            if (!pick[0] && file_size(p) >= 0) {
                 snprintf(pick, sizeof pick, "%s", p);
+                runs = ed_cpu(m);
+                if (npu) {
+                    char enc[4608];
+                    encoder_name(npu, name, sizeof name);
+                    snprintf(enc, sizeof enc, "%s%s", dir, name);
+                    if (encoder_here(npu, enc) || (want_dev == DEV_NPU && builds_graph(npu)))
+                        runs = npu;
+                }
+                /* under --npu, one that runs on no NPU here, which
+                 * asr_device would stop on, is not chosen from others */
+                if (want_dev == DEV_NPU && runs != npu && !builds_graph(npu)) {
+                    if (!npu_alone[0])
+                        snprintf(npu_alone, sizeof npu_alone, "%s", p);
+                    pick[0] = 0;
+                }
+            }
             if (pick[0] && n < 8) {
                 have[n] = *m;
+                running[n] = runs;
                 snprintf(at[n++], sizeof at[0], "%s", pick);
             }
         }
+        n_running = n;
         int k = 0;
         if (n > 1) {
-            const ed_model *best = want_language ? ed_best(have, n, &want_language, 1, device(), can_run).model : NULL;
+            const ed_model *best = NULL;
+            if (want_language) {
+                const ed_device here = run_device();
+                best = ed_best(have, n, &want_language, 1, &here, runs_here).model;
+            }
             if (!best)
                 die("two models, %s and %s: say which with -m%s", at[0], at[1],
                     want_language ? "" : ", or the language spoken with --language");
@@ -670,6 +751,12 @@ static const char *find_model(const char *argv0, char *found, size_t cap) {
             snprintf(found, cap, "%s", at[k]);
             return found;
         }
+    }
+    /* the one there, under --npu, though it runs on no NPU here: for
+     * asr_device to say why */
+    if (npu_alone[0]) {
+        snprintf(found, cap, "%s", npu_alone);
+        return found;
     }
     if (slim_alone[0])
         die("%s runs only with its NPU's encoder beside it, in a build with that NPU: piquito-c models says "
@@ -824,13 +911,9 @@ static void asr_device(pk_asr *a, const opts *o, const pk_model *m, int encodes)
     if (!npu && edition_encoder(m, here, sizeof here, &e))
         npu = here;
     else if (!npu && (o->dev == DEV_NPU || !whole)) {
-#ifdef PK_QNN
-        if (o->dev == DEV_NPU && whole
-            && ((e && e->kind == ED_QNN) || getenv("PIQUITO_QNN_TARGET") || getenv("PIQUITO_QNN_CACHE")))
+        if (o->dev == DEV_NPU && whole && builds_graph(e))
             build = 1;
-        else
-#endif
-        if (!e || e->kind == ED_CPU) {
+        else if (!e || e->kind == ED_CPU) {
             if (o->dev == DEV_NPU)
                 die("--npu: this piquito-c runs no NPU here for %s (a build with ANE=1 on a Mac, QNN=1 on a "
                     "Snapdragon; piquito-c models)", model_path);
@@ -3055,12 +3138,14 @@ static int models(const opts *o, const char *argv0) {
                 printf("  %s: %.2f%% %s on %s (%s, the %s edition)\n", r->language, 100 * r->rate,
                        r->cer ? "CER" : "WER", r->set, r->at, r->edition);
             }
-            /* and on everyday speech, which ed_best recommends by */
+            /* and on everyday speech, with the units ed_best recommends by */
             for (int k = 0; k < m->n_everyday; k++)
-                printf("%s%s %.2f%s", k ? ", " : "  errors in 100 on everyday speech: ", m->everyday[k].language,
-                       100 * m->everyday[k].rate, k + 1 < m->n_everyday ? "" : "\n");
+                printf("%s%s %.2f (%d/5)%s", k ? ", " : "  errors in 100 on everyday speech: ",
+                       m->everyday[k].language, 100 * m->everyday[k].rate, m->everyday[k].units,
+                       k + 1 < m->n_everyday ? "" : "\n");
             if (m->n_everyday)
-                printf("    (%s, %s; characters for ja, ko and zh)\n", ed_everyday_by, ed_everyday_at);
+                printf("    (%s, %s; characters for ja, ko and zh; n/5 its accuracy units)\n", ed_everyday_by,
+                       ed_everyday_at);
             for (int k = 0; k < m->n_editions; k++) {
                 const ed_edition *e = &m->editions[k];
                 printf("  %-13s %s: ", e->id, e->about);

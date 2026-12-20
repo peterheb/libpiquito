@@ -7,7 +7,7 @@
 
 const char ed_base[] = "https://models.piquito.net/";
 const char ed_everyday_by[] = "an internal set of everyday recordings";
-const char ed_everyday_at[] = "2026-12-10";
+const char ed_everyday_at[] = "2026-12-20";
 
 static const char *const on_android[] = { "android", NULL };
 static const char *const on_android_windows[] = { "android", "windows", NULL };
@@ -261,6 +261,89 @@ static const ed_edition model3[] = {
         .about = "any CPU",
         .kind = ED_CPU,
         .status = ED_STABLE,
+        .needs = "1.1.0",
+        .model = { "gigaam-multilingual-v2.pkf", 791869316u, "ae2028051a40ce09cef5fa558fa3a382b0a7919a2335ecec6a2e3dc43d40ad32" },
+    },
+    {
+        .id = "coreml",
+        .about = "Apple's Neural Engine",
+        .kind = ED_COREML,
+        .status = ED_STABLE,
+        .needs = "1.1.0",
+        .macos = { 15, 0 },
+        .ios = { 18, 0 },
+        .model = { "gigaam-multilingual-v2-slim.pkf", 17009668u, "9da9e4b45109ce409089283aa1d6b5f14995c6e8a4fcc8227d4e65f492f4774e" },
+        .encoder = { "gigaam-multilingual-v2-encoder.mlmodelc.aar", 701242510u, "47f1c07cae4185ebb428874f78edec867686bc0a9086b4fa4580e59a9d6fffa2" },
+        .note = "1,400 clips in 21 languages vs CPU int8 on M4 Pro: 41 changed, WER 4.83% -> 4.85%, dlogp -0.00053; long300 208.5x M4 Pro, Alice ch. 1 146.4x iPhone 16e",
+    },
+    {
+        .id = "qnn-sm8650",
+        .about = "the Snapdragon 8 Gen 3 (Galaxy S24)",
+        .kind = ED_QNN,
+        .status = ED_STABLE,
+        .needs = "1.1.0",
+        .chip = "57,75,8,1,0",
+        .systems = on_android,
+        .model = { "gigaam-multilingual-v2-slim.pkf", 17009668u, "9da9e4b45109ce409089283aa1d6b5f14995c6e8a4fcc8227d4e65f492f4774e" },
+        .encoder = { "gigaam-multilingual-v2-sm8650.qnn", 800047720u, "5510621e80235ecaaaf4037ec73c31a24f041f1e81bcd6e0b18bb568aeb4f4d5" },
+        .note = "run on the S24, 2026-12-19: AliceBench 100.4x with two calls in flight, 108 words of 26,978 from the CPU's; over 1,400 recordings 49 transcripts changed, WER the CPU's (4.83%)",
+    },
+    {
+        .id = "qnn-sm8750",
+        .about = "the Snapdragon 8 Elite (Galaxy S25)",
+        .kind = ED_QNN,
+        .status = ED_STABLE,
+        .needs = "1.1.0",
+        .chip = "69,79,8,1,0",
+        .systems = on_android,
+        .model = { "gigaam-multilingual-v2-slim.pkf", 17009668u, "9da9e4b45109ce409089283aa1d6b5f14995c6e8a4fcc8227d4e65f492f4774e" },
+        .encoder = { "gigaam-multilingual-v2-sm8750.qnn", 801337960u, "d11b017b0a10c3c8763ce0f9cdcf6956b313badd2fbdf32ca7ce974f8f23655b" },
+        .note = "run on the S25 Ultra, 2026-12-19: AliceBench 131.6x with two calls in flight, 115 words (0.43%) from the CPU's",
+    },
+    {
+        .id = "qnn-sm8850",
+        .about = "the Snapdragon 8 Elite Gen 5 (Galaxy S26)",
+        .kind = ED_QNN,
+        .status = ED_STABLE,
+        .needs = "1.1.0",
+        .chip = "87,81,8,1,0",
+        .systems = on_android,
+        .model = { "gigaam-multilingual-v2-slim.pkf", 17009668u, "9da9e4b45109ce409089283aa1d6b5f14995c6e8a4fcc8227d4e65f492f4774e" },
+        .encoder = { "gigaam-multilingual-v2-sm8850.qnn", 803451496u, "694cb7cc1f2a98b645122ac33cbb437d1177fbf407079438aa4a1c22c01ee0e9" },
+        .note = "compiled for SM8850 V81, not yet run on an S26",
+    },
+    {
+        .id = "qnn-x1e80100",
+        .about = "the Snapdragon X Elite (X1E80100)",
+        .kind = ED_QNN,
+        .status = ED_STABLE,
+        .needs = "1.1.0",
+        .chip = "60,73,8,1,1",
+        .systems = on_android_windows,
+        .model = { "gigaam-multilingual-v2-slim.pkf", 17009668u, "9da9e4b45109ce409089283aa1d6b5f14995c6e8a4fcc8227d4e65f492f4774e" },
+        .encoder = { "gigaam-multilingual-v2-x1e80100.qnn", 800068200u, "149490f37eed28eb6193749d50637cd54f616b3dfa673078cac25894485de70e" },
+        .note = "run on a Snapdragon X Elite laptop (X1E-78-100), 2026-12-19: AliceBench 77.0x with two calls in flight, 105 words (0.39%) from the CPU's",
+    },
+    {
+        .id = "qnn-sc8480xp",
+        .about = "the Snapdragon X2 Elite",
+        .kind = ED_QNN,
+        .status = ED_STABLE,
+        .needs = "1.1.0",
+        .chip = "88,81,8,1,1",
+        .systems = on_windows,
+        .model = { "gigaam-multilingual-v2-slim.pkf", 17009668u, "9da9e4b45109ce409089283aa1d6b5f14995c6e8a4fcc8227d4e65f492f4774e" },
+        .encoder = { "gigaam-multilingual-v2-sc8480xp.qnn", 803451496u, "bc6515ebbd54886149ea73787c2029d060472a94c3dad7a6f0bb8dac0d8c8039" },
+        .note = "run on an X2 Elite laptop (X2E-84-100), 2026-12-19: AliceBench 169.4x with two calls in flight, 115 words (0.43%) from the CPU's",
+    },
+};
+
+static const ed_edition model4[] = {
+    {
+        .id = "cpu",
+        .about = "any CPU",
+        .kind = ED_CPU,
+        .status = ED_STABLE,
         .model = { "parakeet-tdt-0.6b-v2.pkf", 624480196u, "8bfa6750b83cd7c447bad82057c7a12473563b72b3d35487fcca6da0786d83c7" },
     },
     {
@@ -326,7 +409,7 @@ static const ed_edition model3[] = {
     },
 };
 
-static const ed_edition model4[] = {
+static const ed_edition model5[] = {
     {
         .id = "cpu",
         .about = "any CPU",
@@ -397,7 +480,7 @@ static const ed_edition model4[] = {
     },
 };
 
-static const ed_edition model5[] = {
+static const ed_edition model6[] = {
     {
         .id = "cpu",
         .about = "any CPU",
@@ -408,7 +491,7 @@ static const ed_edition model5[] = {
     },
 };
 
-static const ed_edition model6[] = {
+static const ed_edition model7[] = {
     {
         .id = "cpu",
         .about = "any CPU",
@@ -421,20 +504,20 @@ static const ed_edition model6[] = {
 
 static const char *const languages0[] = { "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh", NULL };
 static const ed_rate everyday0[] = {
-    { "ar", 0.1887 },
-    { "de", 0.074 },
-    { "el", 0.0912 },
-    { "en", 0.1071 },
-    { "es", 0.0478 },
-    { "fr", 0.1109 },
-    { "it", 0.0955 },
-    { "ja", 0.136 },
-    { "ko", 0.0995 },
-    { "nl", 0.1933 },
-    { "pl", 0.0638 },
-    { "pt", 0.1985 },
-    { "vi", 0.1193 },
-    { "zh", 0.1452 },
+    { "ar", 0.1729, 0.0228, 4 },
+    { "de", 0.0568, 0.0076, 5 },
+    { "el", 0.085, 0.0131, 4 },
+    { "en", 0.0977, 0.0046, 5 },
+    { "es", 0.0441, 0.0046, 5 },
+    { "fr", 0.0969, 0.0098, 5 },
+    { "it", 0.0754, 0.0023, 5 },
+    { "ja", 0.128, 0.0048, 5 },
+    { "ko", 0.0778, 0.0079, 5 },
+    { "nl", 0.1537, 0.0089, 5 },
+    { "pl", 0.0631, 0.0144, 4 },
+    { "pt", 0.1584, 0.0251, 3 },
+    { "vi", 0.0931, 0.008, 5 },
+    { "zh", 0.0944, 0.0265, 3 },
 };
 static const ed_measured measured0[] = {
     { "ar", 0.1166, 0, "FLEURS dev, 295 recordings", "2026-12-08", "cpu" },
@@ -454,20 +537,20 @@ static const ed_measured measured0[] = {
 };
 static const char *const languages1[] = { "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh", NULL };
 static const ed_rate everyday1[] = {
-    { "ar", 0.1729 },
-    { "de", 0.0634 },
-    { "el", 0.0698 },
-    { "en", 0.0989 },
-    { "es", 0.0406 },
-    { "fr", 0.0978 },
-    { "it", 0.0913 },
-    { "ja", 0.1291 },
-    { "ko", 0.0882 },
-    { "nl", 0.1828 },
-    { "pl", 0.0458 },
-    { "pt", 0.1627 },
-    { "vi", 0.1082 },
-    { "zh", 0.0846 },
+    { "ar", 0.1476, 0.0, 5 },
+    { "de", 0.0476, 0.0, 5 },
+    { "el", 0.0691, 0.0, 5 },
+    { "en", 0.0901, 0.0, 5 },
+    { "es", 0.0379, 0.0, 5 },
+    { "fr", 0.0849, 0.0, 5 },
+    { "it", 0.0713, 0.0, 5 },
+    { "ja", 0.1193, 0.0, 5 },
+    { "ko", 0.0681, 0.0, 5 },
+    { "nl", 0.1426, 0.0, 5 },
+    { "pl", 0.0446, 0.0, 5 },
+    { "pt", 0.1296, 0.0, 5 },
+    { "vi", 0.0835, 0.0, 5 },
+    { "zh", 0.0651, 0.0, 5 },
 };
 static const ed_measured measured1[] = {
     { "ar", 0.1059, 0, "FLEURS dev, 295 recordings", "2026-12-08", "cpu" },
@@ -488,30 +571,30 @@ static const ed_measured measured1[] = {
 static const char *const languages2[] = { "en", "es", "fr", "de", "bg", "hr", "cs", "da", "nl", "et", "fi", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "sv", "ru", "uk", NULL };
 static const char *const withheld2[] = { "el", NULL };
 static const ed_rate everyday2[] = {
-    { "bg", 0.0962 },
-    { "cs", 0.112 },
-    { "da", 0.1583 },
-    { "de", 0.0724 },
-    { "el", 0.3382 },
-    { "en", 0.12 },
-    { "es", 0.0477 },
-    { "et", 0.1411 },
-    { "fi", 0.1209 },
-    { "fr", 0.1098 },
-    { "hr", 0.1056 },
-    { "hu", 0.1223 },
-    { "it", 0.0959 },
-    { "lt", 0.1897 },
-    { "lv", 0.1868 },
-    { "mt", 0.1844 },
-    { "nl", 0.2027 },
-    { "pl", 0.0601 },
-    { "pt", 0.2226 },
-    { "ro", 0.1089 },
-    { "ru", 0.0588 },
-    { "sk", 0.0737 },
-    { "sl", 0.1978 },
-    { "sv", 0.1177 },
+    { "bg", 0.1051, 0.0, 5 },
+    { "cs", 0.0995, 0.0, 5 },
+    { "da", 0.15, 0.0, 5 },
+    { "de", 0.0588, 0.0087, 5 },
+    { "en", 0.1096, 0.0151, 4 },
+    { "es", 0.0477, 0.0076, 5 },
+    { "et", 0.1691, 0.0, 5 },
+    { "fi", 0.1611, 0.0, 5 },
+    { "fr", 0.1008, 0.013, 4 },
+    { "hr", 0.0915, 0.0, 5 },
+    { "hu", 0.1451, 0.0, 5 },
+    { "it", 0.0831, 0.0085, 5 },
+    { "lt", 0.1825, 0.0, 5 },
+    { "lv", 0.2223, 0.0, 5 },
+    { "mt", 0.1814, 0.0, 5 },
+    { "nl", 0.1689, 0.0231, 4 },
+    { "pl", 0.0655, 0.0181, 4 },
+    { "pt", 0.1797, 0.0458, 3 },
+    { "ro", 0.0918, 0.04, 3 },
+    { "ru", 0.0583, 0.0186, 4 },
+    { "sk", 0.0943, 0.0, 5 },
+    { "sl", 0.1934, 0.0, 5 },
+    { "sv", 0.1207, 0.0, 5 },
+    { "uk", 0.0653, 0.0, 5 },
 };
 static const ed_measured measured2[] = {
     { "de", 0.0471, 0, "FLEURS dev, 363 recordings", "2026-12-08", "cpu" },
@@ -524,42 +607,66 @@ static const ed_measured measured2[] = {
     { "pl", 0.0571, 0, "FLEURS dev, 338 recordings", "2026-12-08", "cpu" },
     { "pt", 0.0386, 0, "FLEURS dev, 386 recordings", "2026-12-08", "cpu" },
 };
-static const char *const languages3[] = { "en", NULL };
+static const char *const languages3[] = { "ru", "en", "kk", "ky", "uz", "be", "fr", "es", "ba", "ka", "hy", "ro", "tk", "az", "tg", "de", "it", "nl", "pl", "pt", "tt", NULL };
+static const char *const withheld3[] = { "nl", NULL };
 static const ed_rate everyday3[] = {
-    { "en", 0.126 },
+    { "az", 0.0676, 0.0, 5 },
+    { "ba", 0.0695, 0.0, 5 },
+    { "be", 0.0539, 0.0, 5 },
+    { "de", 0.0561, 0.0059, 5 },
+    { "en", 0.1256, 0.0238, 4 },
+    { "es", 0.0597, 0.0167, 4 },
+    { "fr", 0.0942, 0.0058, 5 },
+    { "hy", 0.0692, 0.0, 5 },
+    { "it", 0.0923, 0.0152, 4 },
+    { "ka", 0.0761, 0.0, 5 },
+    { "kk", 0.0645, 0.0, 5 },
+    { "ky", 0.0628, 0.0, 5 },
+    { "pl", 0.078, 0.0284, 3 },
+    { "pt", 0.1546, 0.0201, 4 },
+    { "ro", 0.0441, 0.0, 5 },
+    { "ru", 0.0358, 0.0, 5 },
+    { "tg", 0.0633, 0.0, 5 },
+    { "tk", 0.1345, 0.0, 5 },
+    { "tt", 0.0633, 0.0, 5 },
+    { "uz", 0.0668, 0.0, 5 },
 };
-static const ed_measured measured3[] = {
-    { "en", 0.0192, 0, "LibriSpeech test-clean, 2620 recordings", "2026-12-08", "cpu" },
-};
-static const char *const languages4[] = { "en", "es", "fr", "de", "bg", "hr", "cs", "da", "nl", "et", "fi", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "sv", "ru", "uk", NULL };
-static const char *const withheld4[] = { "el", NULL };
+static const char *const languages4[] = { "en", NULL };
 static const ed_rate everyday4[] = {
-    { "bg", 0.1169 },
-    { "cs", 0.1411 },
-    { "da", 0.1839 },
-    { "de", 0.0806 },
-    { "el", 0.3538 },
-    { "en", 0.126 },
-    { "es", 0.0507 },
-    { "et", 0.1651 },
-    { "fi", 0.1404 },
-    { "fr", 0.1556 },
-    { "hr", 0.1203 },
-    { "hu", 0.154 },
-    { "it", 0.1044 },
-    { "lt", 0.2405 },
-    { "lv", 0.2293 },
-    { "mt", 0.2249 },
-    { "nl", 0.2144 },
-    { "pl", 0.0672 },
-    { "pt", 0.223 },
-    { "ro", 0.1305 },
-    { "ru", 0.0665 },
-    { "sk", 0.0879 },
-    { "sl", 0.2523 },
-    { "sv", 0.1442 },
+    { "en", 0.1161, 0.0222, 4 },
 };
 static const ed_measured measured4[] = {
+    { "en", 0.0192, 0, "LibriSpeech test-clean, 2620 recordings", "2026-12-08", "cpu" },
+};
+static const char *const languages5[] = { "en", "es", "fr", "de", "bg", "hr", "cs", "da", "nl", "et", "fi", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "sv", "ru", "uk", NULL };
+static const char *const withheld5[] = { "el", NULL };
+static const ed_rate everyday5[] = {
+    { "bg", 0.1245, 0.0154, 4 },
+    { "cs", 0.1304, 0.0247, 4 },
+    { "da", 0.196, 0.0405, 3 },
+    { "de", 0.0748, 0.0202, 4 },
+    { "en", 0.1152, 0.0215, 4 },
+    { "es", 0.0738, 0.0273, 3 },
+    { "et", 0.2269, 0.0512, 2 },
+    { "fi", 0.1921, 0.0256, 3 },
+    { "fr", 0.215, 0.1181, 1 },
+    { "hr", 0.11, 0.013, 4 },
+    { "hu", 0.1913, 0.0405, 3 },
+    { "it", 0.0885, 0.0134, 4 },
+    { "lt", 0.2529, 0.0633, 2 },
+    { "lv", 0.4007, 0.1695, 1 },
+    { "mt", 0.2127, 0.0256, 3 },
+    { "nl", 0.1815, 0.0355, 3 },
+    { "pl", 0.0742, 0.0258, 3 },
+    { "pt", 0.1872, 0.0517, 2 },
+    { "ro", 0.1205, 0.0685, 2 },
+    { "ru", 0.067, 0.0269, 3 },
+    { "sk", 0.1413, 0.0403, 3 },
+    { "sl", 0.3602, 0.1512, 1 },
+    { "sv", 0.1588, 0.0328, 3 },
+    { "uk", 0.0733, 0.005, 5 },
+};
+static const ed_measured measured5[] = {
     { "de", 0.0574, 0, "FLEURS dev, 363 recordings", "2026-12-08", "cpu" },
     { "el", 0.369, 0, "FLEURS dev, 271 recordings", "2026-12-08", "cpu" },
     { "en", 0.0216, 0, "LibriSpeech test-clean, 2620 recordings", "2026-12-08", "cpu" },
@@ -589,6 +696,7 @@ const ed_model ed_catalog[] = {
         .n_everyday = 14,
         .measured = measured0,
         .n_measured = 14,
+        .speed = { 228.1, 184.8, 161.5, 80.6, 21.7, 43.6 },
     },
     {
         .name = "cohere-transcribe-2.0",
@@ -607,6 +715,7 @@ const ed_model ed_catalog[] = {
         .n_everyday = 14,
         .measured = measured1,
         .n_measured = 14,
+        .speed = { 22.7, 51.8, 44.1, 18.5, 5.3, 8.3 },
     },
     {
         .name = "parakeet-ultra",
@@ -626,6 +735,25 @@ const ed_model ed_catalog[] = {
         .n_everyday = 24,
         .measured = measured2,
         .n_measured = 9,
+        .speed = { 227.9, 146.0, 91.8, 51.8, 15.8, 25.4 },
+    },
+    {
+        .name = "gigaam-multilingual-v2",
+        .about = "20 languages, Russian, Kazakh, Uzbek and Georgian among them",
+        .task = ED_TRANSCRIBE,
+        .status = ED_STABLE,
+        .needs = "1.1.0",
+        .editions = model3,
+        .n_editions = 7,
+        .word_times_from = NULL,
+        .by = "ai-sage",
+        .released = "2026-11-27",
+        .family = "gigaam-rnnt",
+        .languages = languages3,
+        .withheld = withheld3,
+        .everyday = everyday3,
+        .n_everyday = 20,
+        .speed = { 146.4, 77.0, 51.5, 27.7, 8.5, 13.8 },
     },
     {
         .name = "parakeet-tdt-0.6b-v2",
@@ -633,17 +761,18 @@ const ed_model ed_catalog[] = {
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
         .needs = NULL,
-        .editions = model3,
+        .editions = model4,
         .n_editions = 7,
         .word_times_from = NULL,
         .by = "NVIDIA",
         .released = "2025-05-01",
         .family = "parakeet-tdt",
-        .languages = languages3,
-        .everyday = everyday3,
+        .languages = languages4,
+        .everyday = everyday4,
         .n_everyday = 1,
-        .measured = measured3,
+        .measured = measured4,
         .n_measured = 1,
+        .speed = { 227.9, 146.0, 91.8, 51.8, 15.8, 25.4 },
     },
     {
         .name = "parakeet-tdt-0.6b-v3",
@@ -651,18 +780,19 @@ const ed_model ed_catalog[] = {
         .task = ED_TRANSCRIBE,
         .status = ED_STABLE,
         .needs = NULL,
-        .editions = model4,
+        .editions = model5,
         .n_editions = 7,
         .word_times_from = NULL,
         .by = "NVIDIA",
         .released = "2025-08-14",
         .family = "parakeet-tdt",
-        .languages = languages4,
-        .withheld = withheld4,
-        .everyday = everyday4,
+        .languages = languages5,
+        .withheld = withheld5,
+        .everyday = everyday5,
         .n_everyday = 24,
-        .measured = measured4,
+        .measured = measured5,
         .n_measured = 9,
+        .speed = { 227.9, 146.0, 91.8, 51.8, 15.8, 25.4 },
     },
     {
         .name = "nemotron-3-diarization",
@@ -670,7 +800,7 @@ const ed_model ed_catalog[] = {
         .task = ED_DIARIZE,
         .status = ED_STABLE,
         .needs = "0.9.8",
-        .editions = model5,
+        .editions = model6,
         .n_editions = 1,
         .word_times_from = NULL,
         .by = "NVIDIA",
@@ -683,7 +813,7 @@ const ed_model ed_catalog[] = {
         .task = ED_EMBED,
         .status = ED_STABLE,
         .needs = "0.9.9",
-        .editions = model6,
+        .editions = model7,
         .n_editions = 1,
         .word_times_from = NULL,
         .by = "Palabra.ai",
@@ -691,4 +821,4 @@ const ed_model ed_catalog[] = {
         .family = "redimnet2",
     },
 };
-const int ed_n_models = 7;
+const int ed_n_models = 8;

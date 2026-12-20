@@ -758,7 +758,11 @@ encoder (frontend, Stacks 0–2, language FiLM, and LateFusion) while keeping th
     `Хонсю`).
   - `tests/gpucheck` auto-adopts GB10 CUDA and Arc Pro B50 Vulkan (`5,643 vs
 761 GMAC/s`, `7.4x`) while rejecting integrated Iris Xe in `auto` mode
-    (runs cleanly when forced with `--gpu`). All three machines pass 3/3
+    (runs cleanly when forced with `--gpu`). That run predates main's Iris
+    Xe adoption (7341670, 2026-12-16), which reached this branch with the
+    merge of 2026-12-19 (3728f64): since then `auto` runs GigaAM on an Iris
+    Xe with Vulkan 1.4 and 1 GB of UMA, as it runs Parakeet and Cohere
+    ("On a Surface Pro 8", below). All three machines pass 3/3
     byte-identical `--json` stability runs and `tests/lostcheck` (4 synthetic
     device losses -> 3 reopens -> fallback to Vulkan or CPU).
 - **After merging `main` (2026-12-19, branch `gigaam-1.1`, DGX Spark GB10)**:
@@ -799,6 +803,42 @@ On `long300`, every GB10 and Arc Pro B50 run above emitted the exact same
 2,243 tokens as CPU. Batching (`B <= 4` + overlapped CPU decoding) adds +35%
 throughput over `B = 1` on GB10 CUDA (`532.5x` -> `716.5x RT`) and +28% on
 Arc Pro B50 Vulkan (`144.8x` -> `184.9x RT`).
+
+The Iris Xe rows are the i9-12900HK's, from before the merge of main on
+2026-12-19: on 2026-12-18 this branch did not yet have main's Iris Xe
+adoption, so `auto` kept GigaAM on its CPU (25.9x). Its CPU figure is not
+a GPU's, and the catalog's GPU figure is the Surface Pro 8's below.
+
+### On a Surface Pro 8 (2026-12-19)
+
+The class floor of a computer's CPU and of a GPU in models.json's `speed`
+is a Surface Pro 8 (i7-1185G7, 4 cores and 8 threads, Iris Xe 96 EU,
+Windows 11, Intel driver 32.0.101.7085, Vulkan 1.4.323), on mains power
+in the Balanced plan, with nothing else running. `piquito-c` was built on
+it (MSYS2 UCRT64, gcc 16.2.0, `avx512-vnni`, 4 threads) from feat/ranking
+97e1f93 with gigaam-1.1's Windows allocator (1ed4c5a). Each figure is
+`piquito-c bench` (best of 5) run three times, the middle one in bold;
+`auto` put both models on the Iris Xe (`tier2-q8 (dot4x8, exact)`,
+"verified unified GPU").
+
+| Model and path     | `test.wav` (60.0 s)      | Alice chapter 1 (640.5 s) |
+| ------------------ | ------------------------ | ------------------------- |
+| GigaAM, `--cpu`    | 12.2, **12.7**, 13.3x    | 12.1, **12.2**, 12.4x     |
+| GigaAM, auto (GPU) | 55.5, **55.5**, 55.8x    | 51.4, **51.5**, 51.5x     |
+| Ultra, `--cpu`     | 59.2, **63.6**, 65.4x    | 52.7, **53.0**, 56.8x     |
+| Ultra, auto (GPU)  | 103.1, **103.4**, 103.6x | 98.3, **98.4**, 98.5x     |
+
+The catalog takes chapter 1's, as GigaAM's Core ML figure does: 12.2x on
+the CPU (1 bolt) and 51.5x on the GPU (2 bolts). Ultra's chapter 1 here,
+53.0x and 98.4x, is within 3% and 7% of its catalog figures from the
+whole book (51.8x and 91.8x, AliceBench 1.0.0 and 1.0.1). Against Ultra,
+GigaAM runs at 0.23 of its speed on this CPU, where the 12900HK's gave
+0.345, so the estimate the catalog held before, 17.9x, was 47% high;
+neither figure moved a recommendation, as both were 1 bolt. GigaAM's
+`--cpu --json` on `test.wav` here is the M4 Pro's, byte for byte. The
+cause of the 0.23 was found the next day: GigaAM's swishes and gates ran
+with a software FMA on x86. In the kernels it runs this chapter at 27.7x,
+the catalog's figure since ("The swishes and gates in the kernels").
 
 ### On an iPhone 16e (2026-12-19)
 
@@ -851,6 +891,36 @@ editions as shipped:
   slim file is 35 MB. GigaAM's slim file, made since, is 17.0 MB ("The
   slim file for the NPU editions").
 
+### On a Galaxy S24 Ultra's CPU (2026-12-19)
+
+The whole AliceBench book (10,731.4 s) through `piquito-c` for Android
+(branch `gigaam` 8348ff5, `neon-i8mm`, 8 threads), each run from a cool
+start (zone0 31.8 C and 39.5 C): GigaAM at 13.8x real time (778.4 s) and
+Parakeet Ultra at 25.4x (422.5 s), 0.54 of Ultra's speed, as on the 16e's
+CPU. AliceBench 1.0.0's S24 row for Ultra, 17.9x, started at 77 C, after
+the 2B's 21 minutes. The catalog's speeds for a phone's CPU take the
+cool-start figures, as nano's 43.6x is (models.json's `speed`).
+
+### The files' metadata (2026-12-19)
+
+The first files (`piquito-tools 1.0.0-rc.1 ddca376`) had no `card`, which
+tools/catalog.py holds to a model's `source`, and said `pktito_min` 1.0.0,
+where only 1.1.0 runs GigaAM. `piquito-tools gigaam` now writes the card
+(5606f2a), and the files were made again from the same checkpoint and
+Silero VAD by `piquito-tools 1.1.0-beta.1 c922692`: the whole file
+791,869,316 bytes (`ae2028051a40…`), the slim file 17,009,668
+(`9da9e4b45109…`). Their 890 and 48 tensors, params and vocabulary are
+the first files' byte for byte (the header's data digest `5b94e2fc…` is
+unchanged); only the metadata grew. `tests/gacheck` over the 1,400
+recordings gives the CPU's lines as before (path-free md5 `dac5a841…`) and,
+with `gigaam-f3072.mlmodelc`, the Neural Engine's (`0e3699f0…`); the slim
+file gives the whole file's lines on the 1,397 of 30.72 s or less
+(`4745d388…`). The Core ML encoder needs nothing new: Core ML matches it to
+the file by `source_sha256`, the checkpoint's, which is unchanged. A QNN
+graph is keyed by `source_sha256` and `converter` together (npu/qnn.c,
+cache_key), so graphs compiled from the first file are the graphs of
+another model to these, and are compiled again from them.
+
 ### The swishes and gates in the kernels (2026-12-20)
 
 GigaAM ran its two swishes (SwishL, SwishR) and its three sigmoid gates
@@ -900,17 +970,19 @@ backend, and ref's swish to the expression core/gigaam.c wrote before
 Against Ultra in the same build on `test.wav`, GigaAM's CPU now runs at
 0.53 of its speed on the Surface (27.7 against 51.9x) and 0.54 on the
 12900HK (43.7 against 80.4x), as on the iPhone 16e. The catalog's figure
-for a computer's CPU, 12.2x on this Surface's chapter 1 (feat/ranking's
-models.json and its "On a Surface Pro 8"), predates the change; the same
-chapter's middle run is now 27.7x.
+for a computer's CPU is this chapter's middle run, 27.7x, where it was
+12.2x ("On a Surface Pro 8"): 2 bolts, so Russian and Romanian on a
+computer's CPU get GigaAM, and Portuguese too, where the 2B (18.5x) does
+not run well and nano has 3 units to GigaAM's 4.
 
 ### The slim file for the NPU editions (2026-12-19)
 
 `piquito-tools slim gigaam-multilingual-v2.pkf gigaam-multilingual-v2-slim.pkf`
 writes the model without its encoder, as Parakeet's and Cohere's NPU editions
-have it: 17,009,604 bytes, 48 of the 890 tensors, sha256
-`cc3c87df5788bdbd5857213f280171ef19dc13c76674caf3fda77d15ca0384ba`, from the
-int8 file (`dbf74ea2…`). An NPU's encoder takes the features and the
+have it: 48 of the 890 tensors, 17,009,668 bytes, sha256
+`9da9e4b45109ce409089283aa1d6b5f14995c6e8a4fcc8227d4e65f492f4774e`, from the
+int8 file (791,869,316 bytes, `ae2028051a40…`), both as reconverted on
+2026-12-19 ("The files' metadata", below). An NPU's encoder takes the features and the
 language's vectors (`cond`: each FiLM layer's gamma and beta and the fusion's
 bias), so the slim file keeps what the CPU still runs and what it makes those
 vectors from:
@@ -1046,37 +1118,53 @@ rather than Cohere's continuous-batching decoder:
    `piquito-c --encoder gigaam-f3072.mlmodelc`, built by
    `tools/ane/gigaam_encoder.py`, measured by `tools/ane/gigaam_anecheck.py`;
    item 3 above). It also runs in the iOS app on an iPhone 16e, at 146x on a
-   10.7-minute chapter against the CPU's 38x ("On an iPhone 16e").
-   Qualcomm's Hexagon is done too (`make QNN=1`, `npu/qnn.c`, measured
-   through `tools/qnn/gacheck_adb.py`; item 3 above): `100.9x` on
-   AliceBench on the S24 against its CPU's `13.8x`, with graphs compiled
-   for `sm8650`, `sm8750`, `sm8850`, `x1e80100` and `sc8480xp`, all but the
-   S26's run on their chips. Still left: `coreml` and `qnn-*` editions in
-   `models.json`, and the `sm8850` graph on an S26. Both
-   editions take the slim file, `gigaam-multilingual-v2-slim.pkf` (17.0
-   MB; "The slim file for the NPU editions"), in place of the whole 792 MB
-   `.pkf`. (CUDA `gpu/cu_gigaam.c` and Vulkan `gpu/vk_gigaam.c` are
+   10.7-minute chapter against the CPU's 38x ("On an iPhone 16e"), and is
+   the catalog's `coreml` edition (item 4). Qualcomm's Hexagon is done too
+   (`make QNN=1`, `npu/qnn.c`, measured through `tools/qnn/gacheck_adb.py`;
+   item 3 above): `100.9x` on AliceBench on the S24 against its CPU's
+   `13.8x`, with graphs compiled for `sm8650`, `sm8750`, `sm8850`,
+   `x1e80100` and `sc8480xp`, all but the S26's run on their chips; they are
+   the catalog's `qnn-*` editions (item 4), which take the slim file,
+   `gigaam-multilingual-v2-slim.pkf` (17.0 MB; "The slim file for the NPU
+   editions"), in place of the whole 792 MB `.pkf`. Still left: the `sm8850`
+   graph on an S26. (CUDA `gpu/cu_gigaam.c` and Vulkan `gpu/vk_gigaam.c` are
    complete.)
-4. **Catalog (`models.json`, `core/editions.h`)**: With GigaAM among the
-   catalog models, `ed_best` on the everyday rates of an internal set of
-   everyday recordings (2026-12-19) recommends it for the 11 CIS languages it
-   alone covers, on every device, and on computers for `ro` (4.61%, one read
-   set only; Ultra 10.89%) and `ru` (3.59%; Ultra 5.94%). Phones keep Ultra
-   there, because a CPU edition on a phone is not fast to `ed_best`; an NPU
-   edition (item 3) would change that. Polish keeps the 2B (4.58% against
-   GigaAM's 5.10%), and every other language keeps its recommendation. Its
-   dots: 5 in `ru`, `ro`, `pl`, `de` and `fr`, 4 in `es`, `it` and `pt`, 3 in
-   English and 2 in Dutch. Peak RSS is `~971 MB`, so devices with >= 2 GB RAM.
-   The catalog lists 20 of its 21 languages, all but Dutch (`nl`): on
-   broadcast and conversational Dutch it writes parliamentary speaker labels
-   no one said, real ministers' names among them ("De voorzitter:",
-   "Minister Van Gennip:"; 56 of 157 broadcast clips, 39 of 70
-   conversational), and on broadcast it makes 19.09% errors against Ultra's
-   8.45%, last of the five models. An ordinary error costs a word; an
-   invented name puts words in a real person's mouth, so a ranking that
-   lists it last is not enough. These rates and dots predate the retry's two
-   fixes above (word starts and copies) and the broadcast cells rebuilt on
-   2026-12-19, and are refreshed when those are scored.
+4. **Catalog (`models.json`, `core/editions.h`)**: done, with a `cpu`
+   edition (the whole `.pkf`), a `coreml` edition (the slim file and
+   `gigaam-f3072.mlmodelc` as `gigaam-multilingual-v2-encoder.mlmodelc.aar`,
+   701.2 MB) and five `qnn-*` editions (the slim file and the chip's graph,
+   `gigaam-multilingual-v2-<chip>.qnn`, 800.0 to 803.5 MB; the `sm8850` one
+   compiled, not yet run on an S26, and noted so), needing 1.1.0; the files
+   were uploaded to the models server on 2026-12-19. `ed_best` (core/editions.h, the rule of accuracy
+   units and speed bolts) on the everyday rates of an internal set of everyday
+   recordings (2026-12-20) recommends it for the 11 CIS languages it alone
+   covers, on every device, and for `ru` (3.58%; Ultra 5.83%, 4 units) and
+   `ro` (4.41%; Ultra 9.18%, 3 units) where it runs well: Core ML (146x on the
+   16e), QNN (77.0x on a Snapdragon X Elite laptop, the slowest of the four
+   chips its graphs ran on; tools/qnn/CLIMB.md, 2026-12-19), a GPU (51.5x
+   on a Surface Pro 8's Iris Xe, below) and a computer's CPU (27.7x on the
+   same Surface, the class's floor, since its swishes and gates run in the
+   kernels, below). Elsewhere those get Ultra: phones that run it on their
+   CPU (13.8x on the S24, below), and small computers, where neither runs
+   well and Ultra is the faster. In Portuguese it has 4 units to nano's 3
+   and is recommended where the 2B is slow and it is not (a 6 GB iPhone's
+   Core ML, a computer's CPU). Its units: 5 in
+   `de`, `fr`, `ru`, `ro` and its CIS languages, 4 in `en`, `es`, `it` and
+   `pt`, 3 in `pl`. Peak RSS is `~971 MB`, so devices with >= 2 GB RAM. The
+   catalog lists 20 of its 21 languages, all but Dutch (`nl`): on broadcast
+   and conversational Dutch it writes parliamentary speaker labels no one
+   said, real ministers' names among them ("De voorzitter:", "Minister Van
+   Gennip:"; 56 of 157 broadcast clips, 39 of 70 conversational), and on
+   broadcast it makes 18.52% errors against Ultra's 8.45%, last of the five
+   models. An ordinary error costs a word; an invented name puts words in a
+   real person's mouth, so a ranking that lists it last is not enough. These
+   rates and units are GigaAM's with the retry's three fixes above (word
+   starts, f498953; copies, 96ed2ef; and a word's late mark, 4df83ac: 136
+   fewer errors over the set, 34,407 to 34,271, no units moved), over the
+   set's recordings as they stood on 2026-12-20. The files carry their card and
+   `pktito_min` 1.1.0 ("The files' metadata"), and the catalog names it
+   by ai-sage, the Hugging Face organization Sber publishes it under, the
+   name people find it by.
 5. **Optional native streaming API**: Expose GigaAM's cached 160/320/640 ms
    Zapformer streaming mode through `pk_stream` for true sub-second live
    transcription.

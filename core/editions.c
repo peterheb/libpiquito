@@ -141,6 +141,38 @@ double ed_everyday(const ed_model *m, const char *language) {
     return -1;
 }
 
+int ed_units(const ed_model *m, const char *language) {
+    for (int i = 0; i < m->n_everyday; i++)
+        if (!strcmp(m->everyday[i].language, language))
+            return m->everyday[i].units;
+    return 0;
+}
+
+int ed_class(const ed_edition *e, const ed_device *d) {
+    if (e->kind == ED_COREML)
+        return ED_NPU_COREML;
+    if (e->kind == ED_QNN)
+        return ED_NPU_QNN;
+    if (!strcmp(d->system, "android") || !strcmp(d->system, "ios"))
+        return ED_CPU_PHONE;
+    if (d->gpu)
+        return ED_GPU;
+    if (d->arm && strcmp(d->system, "macos") && !d->qnn[0])
+        return ED_CPU_SMALL;
+    return d->cores <= 0 || d->cores >= ED_SMALL_CORES ? ED_CPU_COMPUTER : ED_CPU_SMALL;
+}
+
+double ed_speed(const ed_model *m, const ed_edition *e, const ed_device *d) {
+    if (e->kind != ED_CPU && e->fast_memory && d->memory && d->memory < e->fast_memory)
+        return 0;
+    return m->speed[ed_class(e, d)];
+}
+
+int ed_bolts(const ed_model *m, const ed_edition *e, const ed_device *d) {
+    const double x = ed_speed(m, e, d);
+    return x >= ED_BOLT_3 ? 3 : x >= ED_BOLT_2 ? 2 : 1;
+}
+
 static uint64_t download(const ed_edition *e) { return e->model.bytes + (e->encoder.file ? e->encoder.bytes : 0); }
 
 /* Whether a was released after b: 1, -1 for before, 0 where they cannot
@@ -154,33 +186,54 @@ static int newer(const char *a, const char *b) {
     return (c > 0) - (c < 0);
 }
 
-/* a candidate of ed_best's: a model, the edition d runs it from, and that
- * edition's download */
+/* a candidate of ed_best's: a model, the edition d runs it from, that
+ * edition's download, and its speed and bolts here */
 typedef struct {
     const ed_model *m;
     const ed_edition *e;
     uint64_t bytes;
+    double x;
+    int bolts;
 } candidate;
 
-/* Whether c runs fast enough on d to be recommended over a smaller model:
- * an NPU's edition with the memory it asks, or the CPU's on a computer
- * that is not small (ED_SMALL_CORES) */
-static int fast(const candidate *c, const ed_device *d) {
-    if (c->e->kind != ED_CPU)
-        return !c->e->fast_memory || !d->memory || d->memory >= c->e->fast_memory;
-    if (!strcmp(d->system, "android") || !strcmp(d->system, "ios"))
-        return 0;
-    return d->gpu || d->cores <= 0 || d->cores >= ED_SMALL_CORES;
+/* the languages of the n_languages m is offered for, as bits read from the
+ * first, the first language the highest bit */
+static uint64_t covers(const ed_model *m, const char *const *languages, int n_languages) {
+    uint64_t has = 0;
+    for (int k = 0; k < n_languages; k++)
+        if (ed_offers(m, languages[k]))
+            has |= (uint64_t)1 << (ED_MAX_LANGUAGES - 1 - k);
+    return has;
 }
 
-/* a's mean everyday rate against b's, over the languages both have one
- * for: <0 where a's is lower, 0 where they are equal or share none */
-static int fewer(const candidate *a, const candidate *b, const char *const *languages, int n_languages) {
-    double sa = 0, sb = 0;
-    for (int i = 0; i < n_languages; i++) {
-        const double ra = ed_everyday(a->m, languages[i]), rb = ed_everyday(b->m, languages[i]);
-        if (ra >= 0 && rb >= 0)
-            sa += ra, sb += rb;
+/* m as a candidate of ed_best's, where it transcribes, d may run an edition
+ * of it unasked, and it covers want: 1, or 0 */
+static int candidate_of(const ed_model *m, const char *const *languages, int n_languages, uint64_t want,
+                        const ed_device *d, int (*can_run)(const ed_edition *), candidate *c) {
+    if (m->task != ED_TRANSCRIBE)
+        return 0;
+    const ed_edition *e = ed_choose(m, d, can_run, 0);
+    if (!e || covers(m, languages, n_languages) != want)
+        return 0;
+    *c = (candidate){ m, e, download(e), ed_speed(m, e, d), ed_bolts(m, e, d) };
+    return 1;
+}
+
+/* a's accuracy against b's in the languages of want: the units in the
+ * first of them, then their sum (the mean, the count being the same) over
+ * the others. >0 where a is the more accurate, 0 where they are level */
+static int accuracy(const ed_model *a, const ed_model *b, const char *const *languages, int n_languages,
+                    uint64_t want) {
+    int first = 1, sa = 0, sb = 0;
+    for (int k = 0; k < n_languages; k++) {
+        if (!(want >> (ED_MAX_LANGUAGES - 1 - k) & 1))
+            continue;
+        const int ua = ed_units(a, languages[k]), ub = ed_units(b, languages[k]);
+        if (first && ua != ub)
+            return (ua > ub) - (ua < ub);
+        if (!first)
+            sa += ua, sb += ub;
+        first = 0;
     }
     return (sa > sb) - (sa < sb);
 }
@@ -191,112 +244,90 @@ static int same_size(uint64_t a, uint64_t b) {
     return (double)(hi - lo) <= ED_SAME_SIZE * (double)lo;
 }
 
-/* The language of the n_languages in which big makes ED_STEP_UP fewer
- * errors than small, the most fewer where several do: its index, or -1 */
-static int step_up(const candidate *small, const candidate *big, const char *const *languages, int n_languages) {
-    int at = -1;
-    double most = 0;
-    for (int i = 0; i < n_languages; i++) {
-        const double rs = ed_everyday(small->m, languages[i]), rb = ed_everyday(big->m, languages[i]);
-        /* the rates are fractions written to four places: a step of exactly
-         * 1.5 in 100 is 0.015 to within rounding, and counts */
-        if (rs >= 0 && rb >= 0 && rs - rb >= ED_STEP_UP - 1e-9 && rs - rb > most)
-            most = rs - rb, at = i;
-    }
-    return at;
+/* Whether c comes before b in ed_best's order: where both run well, the
+ * more accurate, then the more bolts; where neither does (well 0), the
+ * faster, then the more accurate; then the smaller download, then, one
+ * size, the later released. 1, or 0 where b stays */
+static int before(const candidate *c, const candidate *b, const char *const *languages, int n_languages,
+                  uint64_t want, int well) {
+    const int a = accuracy(c->m, b->m, languages, n_languages, want);
+    if (!well && c->x != b->x)
+        return c->x > b->x;
+    if (a)
+        return a > 0;
+    if (well && c->bolts != b->bolts)
+        return c->bolts > b->bolts;
+    if (!same_size(c->bytes, b->bytes))
+        return c->bytes < b->bytes;
+    return newer(c->m->released, b->m->released) > 0;
 }
 
 ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, int n_languages,
                 const ed_device *d, int (*can_run)(const ed_edition *)) {
-    ed_pick pick = { NULL, -1, 0 };
+    ed_pick pick = { NULL, ED_WHY_ONLY, 0 };
     if (n_languages < 1 || n_languages > ED_MAX_LANGUAGES)
         return pick;
     /* the languages each model covers, as bits read from the first: the
      * highest count, then the highest bits, is the set every candidate covers */
-    unsigned want = 0;
+    uint64_t want = 0;
     int want_count = 0;
     for (int i = 0; i < n; i++) {
         const ed_model *m = &catalog[i];
         if (m->task != ED_TRANSCRIBE || !ed_choose(m, d, can_run, 0))
             continue;
-        unsigned has = 0;
+        const uint64_t has = covers(m, languages, n_languages);
         int count = 0;
-        for (int k = 0; k < n_languages; k++)
-            if (ed_offers(m, languages[k]))
-                has |= 1u << (ED_MAX_LANGUAGES - 1 - k), count++;
+        for (uint64_t b = has; b; b &= b - 1)
+            count++;
         if (count > want_count || (count == want_count && has > want))
             want = has, want_count = count;
     }
     if (!want_count)
         return pick;
-    /* the smallest of those that cover it, by the rules above */
-    candidate best = { 0 };
-    for (int i = 0; i < n; i++) {
-        const ed_model *m = &catalog[i];
-        if (m->task != ED_TRANSCRIBE)
-            continue;
-        const ed_edition *e = ed_choose(m, d, can_run, 0);
-        unsigned has = 0;
-        for (int k = 0; e && k < n_languages; k++)
-            if (ed_offers(m, languages[k]))
-                has |= 1u << (ED_MAX_LANGUAGES - 1 - k);
-        if (!e || has != want)
-            continue;
-        const candidate c = { m, e, download(e) };
-        int better;
-        if (!best.m)
-            better = 1;
-        else if (!same_size(c.bytes, best.bytes))
-            better = c.bytes < best.bytes;
-        else {
-            const int f = fewer(&c, &best, languages, n_languages);
-            better = f ? f < 0 : newer(m->released, best.m->released) > 0;
-        }
-        if (better)
+    /* of those that cover it, the ones that run well here, or all where
+     * none does; of those the first in before's order, which where none
+     * runs well puts the fastest first */
+    candidate c, best = { 0 };
+    int any_well = 0, count = 0;
+    for (int i = 0; i < n; i++)
+        if (candidate_of(&catalog[i], languages, n_languages, want, d, can_run, &c))
+            any_well |= c.bolts >= ED_RUNS_WELL, count++;
+    for (int i = 0; i < n; i++)
+        if (candidate_of(&catalog[i], languages, n_languages, want, d, can_run, &c)
+            && (!any_well || c.bolts >= ED_RUNS_WELL)
+            && (!best.m || before(&c, &best, languages, n_languages, want, any_well)))
             best = c;
+    /* and why: the only one; one more accurate and slower, left out as
+     * slow or, where none runs well, behind it; else what set it before the
+     * closest of the others: one as accurate and as fast and larger, one as
+     * accurate and slower (left out as slow, or kept), or none, the most
+     * accurate: one more accurate would have been best, or slow_better,
+     * so one alike but for its release (same_size), which says nothing,
+     * leaves the pick the most accurate jointly. Speed is bolts where some
+     * run well, and the times real time where none does. */
+    int slow_better = 0, level = 0, level_slower = 0;
+    for (int i = 0; count > 1 && i < n; i++) {
+        if (&catalog[i] == best.m || !candidate_of(&catalog[i], languages, n_languages, want, d, can_run, &c))
+            continue;
+        const int a = accuracy(c.m, best.m, languages, n_languages, want);
+        const int slower = any_well ? c.bolts < best.bolts : c.x < best.x;
+        if (a > 0)
+            slow_better = 1;
+        else if (!a && !slower && !same_size(c.bytes, best.bytes))
+            level = 1;
+        else if (!a && slower)
+            level_slower = 1;
     }
-    /* then a larger one that makes enough fewer errors and runs fast here,
-     * the smallest such, again from there until none does */
-    for (;;) {
-        candidate next = { 0 };
-        int next_for = -1;
-        for (int i = 0; i < n; i++) {
-            const ed_model *m = &catalog[i];
-            if (m->task != ED_TRANSCRIBE || m == best.m)
-                continue;
-            const ed_edition *e = ed_choose(m, d, can_run, 0);
-            unsigned has = 0;
-            for (int k = 0; e && k < n_languages; k++)
-                if (ed_offers(m, languages[k]))
-                    has |= 1u << (ED_MAX_LANGUAGES - 1 - k);
-            if (!e || has != want)
-                continue;
-            const candidate c = { m, e, download(e) };
-            if (c.bytes <= best.bytes || same_size(c.bytes, best.bytes) || !fast(&c, d))
-                continue;
-            const int at = step_up(&best, &c, languages, n_languages);
-            if (at < 0)
-                continue;
-            int better;     /* the smallest, by the same rules as the first */
-            if (!next.m)
-                better = 1;
-            else if (!same_size(c.bytes, next.bytes))
-                better = c.bytes < next.bytes;
-            else {
-                const int f = fewer(&c, &next, languages, n_languages);
-                better = f ? f < 0 : newer(m->released, next.m->released) > 0;
-            }
-            if (better)
-                next = c, next_for = at;
-        }
-        if (!next.m)
-            break;
-        best = next, pick.larger_for = next_for;
-    }
+    const int why = count == 1     ? ED_WHY_ONLY
+                    : slow_better  ? (any_well ? ED_WHY_RUNS_WELL : ED_WHY_FASTEST)
+                    : level        ? ED_WHY_SMALLER
+                    : level_slower ? ED_WHY_FASTER
+                                   : ED_WHY_ACCURATE;
     pick.model = best.m;
+    pick.why = why;
     for (int k = 0; k < n_languages; k++)
         if (!ed_offers(best.m, languages[k]))
-            pick.lacks |= 1u << k;
+            pick.lacks |= (uint64_t)1 << k;
     return pick;
 }
 
@@ -340,6 +371,9 @@ void ed_this_device(ed_device *d, int (*qnn_chip)(char *chip, unsigned cap)) {
     char v[PROP_VALUE_MAX];
     if (__system_property_get("ro.build.version.sdk", v) > 0)
         d->os[0] = atoi(v);
+#endif
+#if defined(__aarch64__) || defined(_M_ARM64)
+    d->arm = 1;
 #endif
 #ifdef _WIN32
     SYSTEM_INFO si;

@@ -2206,6 +2206,50 @@ tiny GigaAM model: 24,198 cases.
 The S26's graph on its chip; `qnn-*` editions in models.json; a second
 length; the HTP profile of the tanh graph.
 
+## 2026-12-19 — GigaAM's graphs in the catalog
+
+models.json has GigaAM's `qnn-sm8650`, `qnn-sm8750`, `qnn-sm8850` and
+`qnn-sc8480xp` editions, laid out as Ultra's and nano's: each the slim
+file (`gigaam-multilingual-v2-slim.pkf`, 17,009,668 bytes, `9da9e4b4...`)
+and the chip's graph of the entry above, with its bytes and SHA-256.
+
+Their check is `05373fadff10b08f78625c5e0d6133470c3d91205f1508f14dc815d71d635080`,
+GigaAM's transcript of tools/qnn/check.wav (`6eef2e1c...`), which is the
+CPU's to the byte. GigaAM writes the pangram its own way ("the loch", "the
+French queen"), not as Parakeet and Cohere do (`86eeaf18...`). It was
+measured on the 9950X's side with `piquito-c -v --npu --encoder GRAPH -m
+WHOLE.pkf tools/qnn/check.wav | sha256sum` (the 2026-12-13 form), with
+the whole file `ae202805...` and the graphs above, three runs each, on
+the S24 (V75), the S25 (V79) and the X2 Elite (V81), `-v` showing the
+Hexagon encoder in every run. The slim file gives the same hash on each.
+
+The `sm8850` edition carries that check without a run on an S26. nano's
+and Ultra's sm8850 checks were measured on a lab S26 on 2026-12-13;
+GigaAM's is the first that was not. V75, V79 and V81 give the same bytes
+here, and on 2026-12-13 a V81 graph matched on the S26. Its note says it
+has not run there, and a wrong check would send an S26 to the CPU's
+edition, not to a wrong transcript.
+
+The `x1e80100` graph is held back until its check.wav run on snappy (the
+laptop slept mid-transfer). Until then an X Elite runs GigaAM on its CPU.
+
+GigaAM's npu-qnn speed is 77.0x, the X Elite's AliceBench with two calls
+in flight, the slowest of the four chips above. That is 3 bolts, so
+ed_best gives GigaAM Russian and Romanian where a QNN edition runs it,
+and GigaAM's CIS languages 3 bolts there (tests/best.tsv,
+tests/bolts.tsv).
+
+## 2026-12-19 — GigaAM's X Elite graph in the catalog
+
+`qnn-x1e80100` joins GigaAM's editions with the same check as the other
+four, `05373fad...`. It was measured on snappy (X1E-78-100) in the
+2026-12-13 form: two runs with the whole file and one with the slim file,
+`-v` showing the Hexagon encoder in each, after certutil confirmed the
+graph (`149490f3...`), the whole file (`ae202805...`) and the slim file
+(`9da9e4b4...`). An X Elite now runs GigaAM on its NPU, and ed_best gives
+it Russian and Romanian there, and GigaAM's CIS languages 3 bolts
+(tests/best.tsv, tests/bolts.tsv).
+
 ## 2026-12-20 — one call at a time on a graph: GigaAM's retries beside the call in flight
 
 `ga_qnn_chunks` (two calls in flight, above) sends chunk i + 1's call on a
