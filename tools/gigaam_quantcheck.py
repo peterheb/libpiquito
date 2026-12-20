@@ -42,8 +42,12 @@ def load_corpora(specs, limit):
     rows = []
     sets = []
     for spec in specs:
-        if ":" in spec:
-            d, lang = spec.rsplit(":", 1)
+        # DIR or DIR:LANG; a Windows drive's colon (D:\data\fleurs) is
+        # the directory's, so the language is looked for past it
+        drive, rest = os.path.splitdrive(spec)
+        if ":" in rest:
+            d, lang = rest.rsplit(":", 1)
+            d = drive + d
         else:
             d, lang = spec, "auto"
         label = f"{os.path.basename(os.path.normpath(d))}[{lang}]"

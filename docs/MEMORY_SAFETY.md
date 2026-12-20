@@ -153,14 +153,15 @@ Byte-valid is not model-valid. The binder then:
   transcript's text is UTF-8 whatever the tokens: a run of byte pieces
   that is not well-formed is written as U+FFFD, and a NUL not at all;
 - for a GigaAM Multilingual RNN-T model (`"gigaam-rnnt"`), reads its own params
-  — 16000 Hz, an even `n_fft` of 64 to 4096 with `win_length <= n_fft`, 1 to 4
-  Zapformer stacks whose downsampling factors are powers of two up to 8 and
+  — 16000 Hz, `n_fft` and `win_length` both 320 (the frontend's FFT is a
+  320-point one, core/gigaam.c's `stft320_power`), 1 to 4 Zapformer stacks
+  whose downsampling factors are 1, 2 or 4 (the Vulkan encoder's widest) and
   whose widths and feed-forward widths are multiples of 32 with head widths
   `q_dim` (multiples of 16) dividing each stack's width, odd conv kernels of at
-  most 63 taps, a `film_mask` whose bits stay within the total layer count, and
-  a `n_langs` matching the `languages` metadata — checks its rotary frequencies
-  against `rope_theta`, and derives every frontend, stack, layer, FiLM, fusion,
-  and RNN-T tensor's shape from those params;
+  most 63 taps, 1 to 32 layers in all, a `film_mask` whose bits stay within
+  them, and a `n_langs` matching the `languages` metadata — checks its rotary
+  frequencies against `rope_theta`, and derives every frontend, stack, layer,
+  FiLM, fusion, and RNN-T tensor's shape from those params;
 - in a build with ANE=1 or QNN=1, takes the param
   encoder_coreml, u32 1 and nothing else, as a slim file's (`piquito-tools
 slim`), whose encoder is a Core ML model's or the NPU's compiled graph:
