@@ -2,7 +2,7 @@
   "base": "https://models.piquito.net/",
   "everyday": {
     "by": "an internal set of everyday recordings",
-    "measured": "2026-12-19"
+    "measured": "2026-12-20"
   },
   "models": [
     {
@@ -1283,7 +1283,7 @@
           "units": 3
         },
         "ro": {
-          "sure": 0.0399,
+          "sure": 0.04,
           "units": 3
         },
         "ru": {
@@ -1338,7 +1338,7 @@
         "tt"
       ],
       "withheld": {
-        "nl": "on broadcast and conversational Dutch of an internal set of everyday recordings it writes speaker labels no one said, real ministers' names among them (56 of 157 broadcast clips, 39 of 70 conversational), and makes 18.66% errors on broadcast against Ultra's 8.45%, last of the five models"
+        "nl": "on broadcast and conversational Dutch of an internal set of everyday recordings it writes speaker labels no one said, real ministers' names among them (56 of 157 broadcast clips, 39 of 70 conversational), and makes 18.52% errors on broadcast against Ultra's 8.45%, last of the five models"
       },
       "by": "Sber",
       "license": "MIT",
@@ -1585,17 +1585,17 @@
         "ba": 0.0695,
         "be": 0.0539,
         "de": 0.0561,
-        "en": 0.126,
+        "en": 0.1256,
         "es": 0.0597,
-        "fr": 0.0941,
-        "hy": 0.0681,
+        "fr": 0.0942,
+        "hy": 0.0692,
         "it": 0.0923,
         "ka": 0.0761,
         "kk": 0.0645,
         "ky": 0.0628,
-        "pl": 0.0798,
+        "pl": 0.078,
         "pt": 0.1546,
-        "ro": 0.0442,
+        "ro": 0.0441,
         "ru": 0.0358,
         "tg": 0.0633,
         "tk": 0.1345,
@@ -1620,7 +1620,7 @@
           "units": 5
         },
         "en": {
-          "sure": 0.024,
+          "sure": 0.0238,
           "units": 4
         },
         "es": {
@@ -1628,7 +1628,7 @@
           "units": 4
         },
         "fr": {
-          "sure": 0.0057,
+          "sure": 0.0058,
           "units": 5
         },
         "hy": {
@@ -1652,11 +1652,11 @@
           "units": 5
         },
         "pl": {
-          "sure": 0.0301,
+          "sure": 0.0284,
           "units": 3
         },
         "pt": {
-          "sure": 0.0202,
+          "sure": 0.0201,
           "units": 4
         },
         "ro": {
@@ -2358,7 +2358,7 @@
           "units": 2
         },
         "ro": {
-          "sure": 0.0684,
+          "sure": 0.0685,
           "units": 2
         },
         "ru": {

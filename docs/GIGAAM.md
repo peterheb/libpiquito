@@ -1076,11 +1076,11 @@ rather than Cohere's continuous-batching decoder:
    701.2 MB) and five `qnn-*` editions (the slim file and the chip's graph,
    `gigaam-multilingual-v2-<chip>.qnn`, 800.0 to 803.5 MB; the `sm8850` one
    compiled, not yet run on an S26, and noted so), needing 1.1.0; the files
-   are not uploaded yet. `ed_best` (core/editions.h, the rule of accuracy
+   were uploaded to the models server on 2026-12-19. `ed_best` (core/editions.h, the rule of accuracy
    units and speed bolts) on the everyday rates of an internal set of everyday
-   recordings (2026-12-19) recommends it for the 11 CIS languages it alone
+   recordings (2026-12-20) recommends it for the 11 CIS languages it alone
    covers, on every device, and for `ru` (3.58%; Ultra 5.83%, 4 units) and
-   `ro` (4.42%; Ultra 9.18%, 3 units) where it runs well: Core ML (146x on the
+   `ro` (4.41%; Ultra 9.18%, 3 units) where it runs well: Core ML (146x on the
    16e), QNN (77.0x on a Snapdragon X Elite laptop, the slowest of the four
    chips its graphs ran on; tools/qnn/CLIMB.md, 2026-12-19) and a GPU (51.5x
    on a Surface Pro 8's Iris Xe, below). Elsewhere those get Ultra: a
@@ -1095,12 +1095,13 @@ rather than Cohere's continuous-batching decoder:
    and conversational Dutch it writes parliamentary speaker labels no one
    said, real ministers' names among them ("De voorzitter:", "Minister Van
    Gennip:"; 56 of 157 broadcast clips, 39 of 70 conversational), and on
-   broadcast it makes 18.66% errors against Ultra's 8.45%, last of the five
+   broadcast it makes 18.52% errors against Ultra's 8.45%, last of the five
    models. An ordinary error costs a word; an invented name puts words in a
    real person's mouth, so a ranking that lists it last is not enough. These
-   rates and units are GigaAM's with both of the retry's fixes above (word
-   starts, f498953, and copies, 96ed2ef: 31 fewer errors over its 63 cells,
-   34,407 to 34,376, no units moved) and the broadcast cells as they stood on
+   rates and units are GigaAM's with the retry's three fixes above (word
+   starts, f498953; copies, 96ed2ef; and a word's late mark, 4df83ac, with
+   the copies 96ed2ef's rerun had missed in two broadcast cells: 136 fewer
+   errors over its 63 cells, 34,407 to 34,271, no units moved) and the broadcast cells as they stood on
    2026-12-19, nineteen new ones among them. The files carry their card and
    `pktito_min` 1.1.0 ("The files' metadata"), and the catalog names its
    maker, Sber, which publishes it under the ai-sage organization on Hugging
