@@ -251,9 +251,9 @@ typedef struct {
  * them: one clip's errors count up to its words (nano's 280 repeated
  * syllables in one Polish clip no longer cost it a unit on their own). On
  * models.json (2026-12-19) German has five models at 5 units, the 2B at
- * 4.76 errors in 100, GigaAM 5.62, nano 5.68 and Ultra 5.88, none surely
- * a point behind (0.60 to 0.87), and v3 at 4 (7.48, surely 2.02 behind);
- * in Chinese nano is 3.29 behind the 2B and surely 2.94, 3 units.
+ * 4.76 errors in 100, GigaAM 5.61, nano 5.68 and Ultra 5.88, none surely
+ * a point behind (0.59 to 0.87), and v3 at 4 (7.48, surely 2.02 behind);
+ * in Chinese nano is 2.93 behind the 2B and surely 2.65, 3 units.
  *
  * Bolts are a model's speed on the slowest device measured in its class
  * (models.json's speed has each figure's record). The 2B has 2 on Core ML

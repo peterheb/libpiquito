@@ -157,8 +157,8 @@ ro	linux	0.0	-	32	-	-	-	parakeet-ultra	runs_well	3	2	-
 ro	linux	0.0	-	4	arm	-	-	parakeet-ultra	fastest	3	1	-
 ar	macos	26.0	-	12	arm	-	16	cohere-transcribe-2.0	accurate	5	2	-
 ar	android	36.0	57,75,8,1,0	8	arm	-	-	cohere-transcribe-2.0	accurate	5	2	-
-ar	linux	0.0	-	32	-	-	-	cohere-transcribe-2.0-nano	runs_well	3	3	-
-ar	linux	0.0	-	4	arm	-	-	cohere-transcribe-2.0-nano	runs_well	3	2	-
+ar	linux	0.0	-	32	-	-	-	cohere-transcribe-2.0-nano	runs_well	4	3	-
+ar	linux	0.0	-	4	arm	-	-	cohere-transcribe-2.0-nano	runs_well	4	2	-
 ja	macos	26.0	-	12	arm	-	16	cohere-transcribe-2.0-nano	faster	5	3	-
 ja	android	36.0	57,75,8,1,0	8	arm	-	-	cohere-transcribe-2.0-nano	faster	5	3	-
 ja	linux	0.0	-	32	-	-	-	cohere-transcribe-2.0-nano	faster	5	3	-

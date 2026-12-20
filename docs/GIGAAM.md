@@ -991,12 +991,13 @@ rather than Cohere's continuous-batching decoder:
    and conversational Dutch it writes parliamentary speaker labels no one
    said, real ministers' names among them ("De voorzitter:", "Minister Van
    Gennip:"; 56 of 157 broadcast clips, 39 of 70 conversational), and on
-   broadcast it makes 19.09% errors against Ultra's 8.45%, last of the five
+   broadcast it makes 18.66% errors against Ultra's 8.45%, last of the five
    models. An ordinary error costs a word; an invented name puts words in a
    real person's mouth, so a ranking that lists it last is not enough. These
-   rates and units predate the retry's two fixes above (word starts and
-   copies) and the broadcast cells rebuilt on 2026-12-19, and are refreshed
-   when those are scored. The files carry their card and `pktito_min` 1.1.0
+   rates and units are GigaAM's with both of the retry's fixes above (word
+   starts, f498953, and copies, 96ed2ef: 31 fewer errors over its 63 cells,
+   34,407 to 34,376, no units moved) and the broadcast cells as they stood
+   on 2026-12-19, nineteen new ones among them. The files carry their card and `pktito_min` 1.1.0
    ("The files' metadata"), and the catalog names its maker, Sber, which
    publishes it under the ai-sage organization on Hugging Face.
 5. **Optional native streaming API**: Expose GigaAM's cached 160/320/640 ms
