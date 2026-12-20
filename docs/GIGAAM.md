@@ -1102,9 +1102,9 @@ rather than Cohere's continuous-batching decoder:
    starts, f498953; copies, 96ed2ef; and a word's late mark, 4df83ac: 136
    fewer errors over the set, 34,407 to 34,271, no units moved), over the
    set's recordings as they stood on 2026-12-20. The files carry their card and
-   `pktito_min` 1.1.0 ("The files' metadata"), and the catalog names its
-   maker, Sber, which publishes it under the ai-sage organization on Hugging
-   Face.
+   `pktito_min` 1.1.0 ("The files' metadata"), and the catalog names it
+   by ai-sage, the Hugging Face organization Sber publishes it under, the
+   name people find it by.
 5. **Optional native streaming API**: Expose GigaAM's cached 160/320/640 ms
    Zapformer streaming mode through `pk_stream` for true sub-second live
    transcription.

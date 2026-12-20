@@ -13,7 +13,7 @@ Moondream's post-training of NVIDIA's Parakeet TDT 0.6B v3). Parakeet TDT
 0.6B v2 (English) and v3 stay supported. Many measurements below were made
 on v2 and v3 and are kept where they are the evidence a current rule rests
 on; new decisions rest on nano, the 2B and Ultra. For 1.1, GigaAM Multilingual
-v2 (Sber; 21 languages, 20 of them offered) joins them for Russian and
+v2 (ai-sage, Sber's Hugging Face organization; 21 languages, 20 of them offered) joins them for Russian and
 Romanian where it runs well, and for eleven CIS languages (docs/GIGAAM.md). Speakers come from
 NVIDIA's Nemotron 3 Diarization, and saved voices are told apart across
 recordings with ReDimNet2 B4 (docs/VOICES.md).

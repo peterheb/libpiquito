@@ -1340,7 +1340,7 @@
       "withheld": {
         "nl": "on broadcast and conversational Dutch of an internal set of everyday recordings it writes speaker labels no one said, real ministers' names among them (56 of 157 broadcast clips, 39 of 70 conversational), and makes 18.52% errors on broadcast against Ultra's 8.45%, last of the five models"
       },
-      "by": "Sber",
+      "by": "ai-sage",
       "license": "MIT",
       "license_url": "https://opensource.org/license/mit",
       "source": "https://huggingface.co/ai-sage/GigaAM-Multilingual-v2",
