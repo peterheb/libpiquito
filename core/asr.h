@@ -52,6 +52,9 @@ size_t pk_ftext(const pk_model *m, const pk_ftok *t, size_t n, char *out, size_t
 /* The words of n tokens as NeMo groups them, or a Cohere model's: out has
  * room for n */
 size_t pk_fwords(const pk_model *m, const pk_ftok *t, size_t n, pk_fword *out);
+/* Of word w of tokens t, the last token with a letter or a digit, whose
+ * end is pk_word's said: its index in t, or -1 where it has none */
+int32_t pk_fword_letters(const pk_model *m, const pk_ftok *t, const pk_fword *w);
 
 /* Samples in a model's time step */
 int32_t pk_model_step(const pk_model *m);

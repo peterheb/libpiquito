@@ -572,6 +572,114 @@ none a copy. Their stretches stay whole: their JSON on the sets run together
 (nine FLEURS sets and `ls200` for Ultra, seven and `ls200` for nano) is
 byte-identical.
 
+### A word's mark written late (2026-12-19)
+
+On a Snapdragon X Elite's NPU, GigaAM lost 14 words of a 130 s Russian
+recording (11 FLEURS recordings joined) that the CPU writes. After
+"возраста" it wrote nothing until that word's comma, 10.12 s later, just
+before the next word. The retry hears again the time no word covers, and
+measured it from a word's end, which is its last token's, here the comma's,
+so it found no time there. The Neural Engine on an M4 Pro does the same
+with this recording: the comma 10.12 s late, the clause lost, and on the
+CPU the clause written.
+
+A late mark is rare. As the retry's first pass sees each chunk's words,
+with `piquito-c` on the CPU and the Neural Engine (ANE=1), a word's first
+mark after its letters comes this late after them:
+
+| Model, path        | Recordings                                   |   Words | 1 s or more   | 2 s or more | 5 s or more |
+| ------------------ | -------------------------------------------- | ------: | ------------- | ----------- | ----------- |
+| GigaAM, CPU        | 21 FLEURS and Common Voice sets run together |  19,145 | 436 (2.28%)   | 171 (0.89%) | 36 (0.19%)  |
+| GigaAM, ANE        | the same                                     |  19,135 | 428 (2.24%)   | 166 (0.87%) | 33 (0.17%)  |
+| GigaAM, CPU        | the internal set, 12,772                     | 276,709 | 2,045 (0.74%) | 470 (0.17%) | 34 (0.012%) |
+| GigaAM, ANE        | the same                                     | 276,696 | 2,037 (0.74%) | 469 (0.17%) | 34 (0.012%) |
+| Ultra, CPU         | 9 FLEURS sets and `ls200` run together       |  15,289 | 140 (0.92%)   | 39 (0.26%)  | 2 (0.013%)  |
+| Ultra, ANE         | the same                                     |  15,260 | 138 (0.90%)   | 44 (0.29%)  | 4 (0.026%)  |
+| Ultra, CPU         | 536 of the internal set's                    |  46,861 | 84 (0.18%)    | 21 (0.04%)  | 6 (0.013%)  |
+| Ultra, CPU         | AliceBench, 12 chapters                      |  27,150 | 195 (0.72%)   | 27 (0.10%)  | 0           |
+| Ultra, CPU         | `long40`                                     |  23,859 | 13 (0.05%)    | 0           | 0           |
+| v3, CPU            | the 10 sets run together                     |  13,341 | 244 (1.83%)   | 115 (0.86%) | 11 (0.08%)  |
+| v3, CPU            | 536 of the internal set's                    |  41,515 | 100 (0.24%)   | 23 (0.06%)  | 3 (0.007%)  |
+| Cohere 2 nano, CPU | 8 sets run together, and the 536             |  61,191 | 0             | 0           | 0           |
+
+Ultra on the Neural Engine counts close to its CPU on the 536 (84, 19 and
+6), AliceBench (201, 28, 0) and `long40` (13, 0, 0). Cohere's marks have no time of their own: its
+aligner puts a mark at its word's end. Of GigaAM's words with a mark 1 s
+or more late, 821 have the mark before the next word or inside the time to
+it, and 1,660 are a chunk's last word, its mark at the chunk's end.
+
+A stretch now also runs from the end of a word's last token with a letter
+or a digit (the `said` of `pk_word`) to the first mark after it, and is
+heard again on the rules of one between two words, with 2 s of Silero's
+speech in it whatever the mark, since the mark comes after it: the
+sentence it ends has not ended there. From the mark on, the time to the
+next word is a stretch as before. Where the chunk writes a closing mark at
+a stretch's end, the stretch's own closing marks go, and a lone space at
+its end, so the chunk's mark follows the stretch's words: `полярная ночь,
+когда`, not `полярная ночь., когда`, and `რომ, გამოთქმა`, not `რომ ,
+გამოთქმა`. A GigaAM stretch's last words are matched against the chunk's
+first word after the mark (above). The recording from the NPU now reads
+"…среднего возраста Если вы посетите Арктику или Антарктику зимой, вы
+узнаете, что такое полярная ночь, когда солнце…" on the Neural Engine, and
+its CPU transcript is byte-identical to before.
+
+With the retry on, before and after (stretches heard again, and their
+share of the audio; the retry may spend a fifth of a recording on
+stretches that give nothing):
+
+| Model, path | Recordings                           | Errors                     | WER             | Changed: fewer, same, more | Heard again                |
+| ----------- | ------------------------------------ | -------------------------- | --------------- | -------------------------- | -------------------------- |
+| GigaAM, CPU | the 21 sets run together             | 6,499 → 6,425 of 25,212    | 25.78% → 25.48% | 9: 8, 0, 1                 | 317 → 340, 18.24% → 19.60% |
+| GigaAM, CPU | the internal set, 12,772             | 34,368 → 34,271 of 297,300 | 11.56% → 11.53% | 29: 21, 2, 6               | 863 → 897, 2.76% → 2.87%   |
+| GigaAM, ANE | the 21 sets run together             | 6,472 → 6,392 of 25,212    | 25.67% → 25.35% | 9: 8, 0, 1                 | 321 → 341, 18.54% → 19.70% |
+| GigaAM, ANE | the internal set, 12,772             | 34,330 → 34,232 of 297,300 | 11.55% → 11.51% | 30: 20, 2, 8               | 862 → 896, 2.78% → 2.89%   |
+| Ultra, CPU  | the 10 sets run together and the 536 | 15,377 → 15,377            | 24.08%          | 0                          | 131 → 132                  |
+| Ultra, ANE  | the same                             | 15,370 → 15,370            | 24.07%          | 0                          | 134 → 135                  |
+| v3, CPU     | the 10 sets run together             | 5,558 → 5,558 of 15,722    | 35.35%          | 0                          | 95 → 96                    |
+| v3, CPU     | the 536                              | 18,873 → 18,869 of 48,142  | 39.20% → 39.19% | 3: 3, 0, 0                 | 345 → 348                  |
+
+Ultra's and v3's AliceBench transcripts and `long40`'s are unchanged, and
+Cohere never has such a stretch. In the sets run together, Uzbek's went
+from 448 errors to 487 (on the Neural Engine from 487 to 522): four of the
+new stretches, 8 to 17 s long, gave nothing, which brought what the retry
+had heard for nothing to the fifth of the recording it may spend, so the
+four stretches after 614 s that gave 201 words before were not heard. The other eight sets that changed have fewer
+errors (Tatar's 127 → 102, Armenian's 228 → 193). Of the six recordings of
+the internal set with more errors, in each the stretch wrote words the
+reference does not have, among them a sentence in another language in a
+broadcast and words after a short read clip's last word.
+
+Rejected, each on the same recordings with GigaAM on the CPU:
+
+- a late sentence's mark taken as a sentence's end, its stretch heard with
+  1 s of speech, as the time after the mark is: the internal set's errors
+  34,368 → 34,247, but 67 recordings changed (40 fewer, 10 the same, 17
+  more) and 91 stretches more heard; on the sets run together 56 more
+  stretches, 43 of them giving nothing. v3 wrote English words into its
+  Spanish, Italian and Portuguese sets (5 more errors, and one more word in
+  AliceBench), and Ultra gained one recording (4 fewer errors).
+- every stretch measured from a word's letters instead of its end, the
+  stretch and its mark heard as one: 201 recordings of the internal set
+  changed for 34,232 errors (85 fewer, 50 the same, 66 more), and the
+  marks doubled went from 11 to 62 (`ночь., когда`), the stretch's own
+  mark landing before the chunk's.
+- the same where the mark is 1 s or more late: 77 changed (45, 12, 20),
+  and doubled marks 11 to 60; with the stretch's mark taken out, 15, but
+  marks then sorted before the stretch's last word (`una .volta`), the
+  stretch ending past the chunk's mark.
+
+With `tests/wercheck.py --retry` over `tools/corpus.py`'s LibriSpeech and
+FLEURS sets (1,280 recordings, each whole), v2's `ls200` and v3's sets in
+its own languages are byte-identical; v2 changed 22 recordings in languages
+it does not speak (18,951 errors to 18,953) and v3 one in Kazakh (the same
+errors). Without `--retry`, as `make check` runs it, the change cannot move
+a transcript.
+
+`pk_asr_run`, its tokens and their times, and how a word's start and end
+come from its tokens are untouched. A word whose late mark goes to the
+stretch's last word ends at its letters in the JSON, the mark now that
+word's.
+
 ## Speed, memory, stage breakdown, and batching architecture
 
 ### Wall time and Peak RSS on `tests/data/test.wav` (60 s, 3 chunks)
