@@ -53,6 +53,7 @@
  * languages (the app's 2899b83 and 223d209, 2026-11-03 and 04), which
  * these lines are the same as but where the rules above differ.
  */
+#include "letters.h"
 #include "piquito.h"
 
 #include <stdint.h>
@@ -81,86 +82,6 @@ static uint32_t utf8(const char **s, const char *end) {
     return cp;
 }
 
-/* c's case in the alphabets the models write - Latin's blocks as far as
- * their languages use them, Greek's, Cyrillic's and Armenian's: 1 a
- * capital, -1 a small letter, 0 neither (a digit, a mark, another script,
- * Georgian, which has none) */
-static int letter_case(uint32_t c) {
-    if (c >= 'A' && c <= 'Z')
-        return 1;
-    if (c >= 'a' && c <= 'z')
-        return -1;
-    if (c >= 0xC0 && c <= 0xFF && c != 0xD7 && c != 0xF7)
-        return c <= 0xDE ? 1 : -1;
-    if (c >= 0x100 && c <= 0x17F) {
-        if (c == 0x130 || c == 0x178)                       /* İ Ÿ */
-            return 1;
-        if (c == 0x131 || c == 0x138 || c == 0x149 || c == 0x17F)
-            return -1;                                      /* ı ĸ ŉ ſ */
-        const uint32_t odd = (c >= 0x139 && c <= 0x148) || c >= 0x179;   /* capitals odd */
-        return (c & 1) == odd ? 1 : -1;
-    }
-    if (c >= 0x218 && c <= 0x21B)                           /* Ș ș Ț ț */
-        return c & 1 ? -1 : 1;
-    if (c == 0x18F)                                         /* Azerbaijani's Ə ə */
-        return 1;
-    if (c == 0x259)
-        return -1;
-    if (c == 0x386 || (c >= 0x388 && c <= 0x38F && c != 0x38B && c != 0x38D)
-        || (c >= 0x391 && c <= 0x3AB && c != 0x3A2))
-        return 1;
-    if (c == 0x390 || (c >= 0x3AC && c <= 0x3CE))
-        return -1;
-    if (c >= 0x400 && c <= 0x45F)
-        return c <= 0x42F ? 1 : -1;
-    if (c >= 0x490 && c <= 0x4BF)                           /* Ґ ґ and their block's pairs */
-        return c & 1 ? -1 : 1;
-    if (c == 0x4C0 || c == 0x4CF)                           /* Ӏ and its small ӏ, */
-        return c == 0x4C0 ? 1 : -1;
-    if (c >= 0x4C1 && c <= 0x4CE)                           /* the pairs between, capitals odd, */
-        return c & 1 ? 1 : -1;
-    if (c >= 0x4D0 && c <= 0x4FF)                           /* and Ә ә Ӣ ӣ Ө ө Ӯ ӯ's pairs even */
-        return c & 1 ? -1 : 1;
-    if (c >= 0x531 && c <= 0x556)                           /* Armenian */
-        return 1;
-    if (c >= 0x560 && c <= 0x588)
-        return -1;
-    if (c == 0x1A0 || c == 0x1AF)                           /* Vietnamese's Ơ Ư, */
-        return 1;
-    if (c == 0x1A1 || c == 0x1B0)
-        return -1;
-    if (c >= 0x1EA0 && c <= 0x1EF9)                         /* and its vowels with their tones */
-        return c & 1 ? -1 : 1;
-    return 0;
-}
-
-/* c in lower case, for the letters letter_case knows */
-static uint32_t fold(uint32_t c) {
-    if (letter_case(c) != 1)
-        return c;
-    if (c <= 'Z' || c <= 0xDE || (c >= 0x391 && c <= 0x3AB) || (c >= 0x410 && c <= 0x42F))
-        return c + 32;
-    if (c >= 0x400 && c <= 0x40F)
-        return c + 80;
-    if (c == 0x386)
-        return 0x3AC;
-    if (c >= 0x388 && c <= 0x38A)
-        return c + 37;
-    if (c == 0x38C)
-        return 0x3CC;
-    if (c == 0x38E || c == 0x38F)
-        return c + 63;
-    if (c == 0x178)
-        return 0xFF;
-    if (c == 0x18F)
-        return 0x259;
-    if (c == 0x4C0)
-        return 0x4CF;
-    if (c >= 0x531 && c <= 0x556)
-        return c + 48;
-    return c + 1;               /* İ to ı, the rest pairs */
-}
-
 /* The vowels of the models' alphabets, in lower case: Bulgarian's ъ among
  * them, the vowel of "път" and "сън"; Azerbaijani's ə, Kazakh's, Tatar's,
  * Bashkir's and Tajik's ә ө ү ұ ӣ ӯ, and Armenian's ա ե է ը ի ո օ and և */
@@ -178,7 +99,7 @@ static const uint32_t VOWELS[] = {
 };
 
 static int vowel(uint32_t c) {
-    c = fold(c);
+    c = pk_fold(c);
     if ((c >= 0x1EA0 && c <= 0x1EF9) || c == 0x1A1 || c == 0x1B0)   /* Vietnamese's: every one a vowel */
         return 1;
     for (size_t k = 0; k < sizeof VOWELS / sizeof *VOWELS; k++)
@@ -278,14 +199,14 @@ static void marks(const uint32_t *c, size_t nc, int english, word *w) {
     while (e > o && closer(c[e - 1]))
         e--;
     for (size_t k = o; k < nc; k++)
-        if (letter_case(c[k]) || (c[k] >= '0' && c[k] <= '9')) {
-            w->first = letter_case(c[k]);
+        if (pk_letter_case(c[k]) || (c[k] >= '0' && c[k] <= '9')) {
+            w->first = pk_letter_case(c[k]);
             break;
         }
     if (english && e - o == 6) {
         char low[7];
         for (size_t k = 0; k < 6; k++)
-            low[k] = (char)(fold(c[o + k]) < 0x80 ? fold(c[o + k]) : '?');
+            low[k] = (char)(pk_fold(c[o + k]) < 0x80 ? pk_fold(c[o + k]) : '?');
         low[6] = 0;
         w->title = !strcmp(low, "mister") || !strcmp(low, "misses");
     }
@@ -306,7 +227,7 @@ static void marks(const uint32_t *c, size_t nc, int english, word *w) {
         size_t k = e - 1;
         while (k > o && closer(c[k - 1]))
             k--;
-        if (k > o && letter_case(c[k - 1]) && c[k - 1] >= 0x531 && c[k - 1] <= 0x588) {
+        if (k > o && pk_letter_case(c[k - 1]) && c[k - 1] >= 0x531 && c[k - 1] <= 0x588) {
             w->mark = '.';
             w->part = 0;
             return;
@@ -318,7 +239,7 @@ static void marks(const uint32_t *c, size_t nc, int english, word *w) {
     /* the word before its period */
     size_t letters = 0, vowels = 0, digits = 0, dots = 0;
     for (size_t k = o; k < e - 1; k++) {
-        letters += letter_case(c[k]) != 0;
+        letters += pk_letter_case(c[k]) != 0;
         vowels += vowel(c[k]);
         digits += c[k] >= '0' && c[k] <= '9';
         dots += c[k] == '.';
@@ -328,7 +249,7 @@ static void marks(const uint32_t *c, size_t nc, int english, word *w) {
         w->shape = NUMBER;
     else if (dots)
         w->shape = DOTTED;
-    else if (core == 1 && letter_case(c[o]) == 1)
+    else if (core == 1 && pk_letter_case(c[o]) == 1)
         w->shape = INITIAL;
     else if (letters && !vowels)
         w->shape = NO_VOWEL;

@@ -551,7 +551,15 @@ cut went from 22 to 10 on long40 and from 36 to 7 on the talks with v3, and
 from 70 to 2 on the talks with v2, for 5.1% and 7.3% more audio heard. The
 chunks are cut at pauses of 64 ms rather than Silero's 160 ms, since
 conversation goes 10 to 21 s without a 160 ms pause: 9% fewer chunks on the
-talks, false ends level.
+talks, false ends level. Case is set aside by pk_fold (core/letters.h), the
+fold the sentence rules read capitals by, which knows GigaAM's Ə, Ә, Қ and the
+rest of its Cyrillic, Armenian's capitals, Romanian's Ș and Ț, Greek's
+accented capitals and Vietnamese's toned vowels; the seam's own fold before
+it, of Latin, Greek and basic Cyrillic alone, left those unmatched. The
+change moved no transcript over 3,783 seams (2026-12-20): GigaAM on its 21
+sets run together, Ultra and v3 on their ten, AliceBench and long40, and nano
+on its eight, long40 and 80 minutes of Greek and Vietnamese from an internal
+set of everyday recordings.
 
 Rejected, on the same recordings: 2 s heard before the cut too (a window
 that opens inside speech makes the model drop it: 22 of 386 chunks lost 771

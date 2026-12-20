@@ -41,6 +41,7 @@
  * retries on the calling thread.
  */
 #include "asr.h"
+#include "letters.h"
 #include "os.h"
 #include "segment.h"
 
@@ -625,24 +626,6 @@ static long stretches(run *r, const pk_seg *ch, const pk_ftok *t, long nt, int64
     return k;
 }
 
-/* c in lower case, in the alphabets the models write: Latin's first two
- * blocks, Greek's and Cyrillic's capitals; any other as it is */
-static uint32_t lower(uint32_t c) {
-    if ((c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7)
-        || (c >= 0x391 && c <= 0x3AB && c != 0x3A2) || (c >= 0x410 && c <= 0x42F))
-        return c + 32;
-    if (c >= 0x400 && c <= 0x40F)
-        return c + 80;
-    if (c == 0x178)
-        return 0xFF;
-    if (c >= 0x100 && c <= 0x17F && c != 0x130 && c != 0x131 && c != 0x138 && c != 0x149
-        && c != 0x17F) {
-        const uint32_t odd = (c >= 0x139 && c <= 0x148) || c >= 0x179;   /* capitals odd */
-        return (c & 1) == odd ? c + 1 : c;
-    }
-    return c;
-}
-
 /* The code point UTF-8 has at *s, stepping past it */
 static uint32_t utf8(const char **s, const char *end) {
     const unsigned c = (unsigned char)*(*s)++;
@@ -670,7 +653,8 @@ static int punct(const pk_model *m, int32_t id) {
 }
 
 /* Whether na tokens a and nb tokens b have the same letters, the space
- * before a word and punctuation left out, and in case too where exact */
+ * before a word and punctuation left out, and in case too where exact
+ * (else as pk_fold has it, the case the sentence rules know) */
 static int same_letters(const pk_model *m, const pk_ftok *a, int na, const pk_ftok *b, int nb,
                         int exact) {
     uint32_t l[2][48];
@@ -684,7 +668,7 @@ static int same_letters(const pk_model *m, const pk_ftok *a, int na, const pk_ft
             while (s < end) {
                 const uint32_t c = utf8(&s, end);
                 if (!punct_char(c) && k[side] < 48)
-                    l[side][k[side]++] = exact ? c : lower(c);
+                    l[side][k[side]++] = exact ? c : pk_fold(c);
             }
         }
     return k[0] && k[0] == k[1] && !memcmp(l[0], l[1], k[0] * sizeof l[0][0]);
@@ -711,7 +695,7 @@ static int part_of(const pk_model *m, const pk_ftok *a, int na, const pk_ftok *b
             while (s < end) {
                 const uint32_t c = utf8(&s, end);
                 if (!punct_char(c) && k[side] < 48)
-                    l[side][k[side]++] = lower(c);
+                    l[side][k[side]++] = pk_fold(c);
             }
         }
     return k[0] >= EDGE_LETTERS && k[0] < k[1]
