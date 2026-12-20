@@ -438,6 +438,10 @@ void pk_k_gelu_tanh(float *x, size_t n) { K_OR_REF(gelu_tanh)(x, n); }
 
 void pk_k_tanh(float *x, size_t n) { K_OR_REF(tanh)(x, n); }
 
+void pk_k_swish(float *x, size_t n, const float *p) { K_OR_REF(swish)(x, n, p); }
+
+void pk_k_gate(float *out, const float *a, const float *g, size_t n) { K_OR_REF(gate)(out, a, g, n); }
+
 void pk_k_rmsnorm(float *out, size_t os, const float *x, size_t xs, uint32_t T, uint32_t n,
                   const float *w, float eps) {
     K_OR_REF(rmsnorm)(out, os, x, xs, T, n, w, eps);

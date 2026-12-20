@@ -373,6 +373,17 @@ static void k_tanh(float *x, size_t n) {
     for (size_t i = 0; i < n; i++) x[i] = pk_tanhf(x[i]);
 }
 
+static void k_swish(float *x, size_t n, const float *p) {
+    for (size_t i = 0; i < n; i++) {
+        const float v = x[i], u = p[0] * v + p[1];
+        x[i] = u * pk_sigmoidf(u) + p[2] * v + p[3];
+    }
+}
+
+static void k_gate(float *out, const float *a, const float *g, size_t n) {
+    for (size_t i = 0; i < n; i++) out[i] = a[i] * pk_sigmoidf(g[i]);
+}
+
 static void k_rmsnorm(float *out, size_t os, const float *x, size_t xs, uint32_t T, uint32_t n,
                       const float *w, float eps) {
     for (uint32_t t = 0; t < T; t++) {
@@ -421,5 +432,7 @@ const pk_kernels pk_kernels_ref = {
     .gelu_tanh = k_gelu_tanh,
     .tanh = k_tanh,
     .rmsnorm = k_rmsnorm,
+    .swish = k_swish,
+    .gate = k_gate,
     .bf16_f32 = k_bf16_f32,
 };

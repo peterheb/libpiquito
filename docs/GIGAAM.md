@@ -916,6 +916,59 @@ graph is keyed by `source_sha256` and `converter` together (npu/qnn.c,
 cache_key), so graphs compiled from the first file are the graphs of
 another model to these, and are compiled again from them.
 
+### The swishes and gates in the kernels (2026-12-20)
+
+GigaAM ran its two swishes (SwishL, SwishR) and its three sigmoid gates
+(the values', the attention output's and the convolution module's) in
+core/gigaam.c, a float at a time through core/vmath.h's `pk_sigmoidf`.
+core/ is built for the family's baseline, which on x86 is x86-64 without
+the FMA instruction, so each of a sigmoid's eight `pk_fmaf` was
+`pk_fmaf_soft`'s dozen double operations. That is why GigaAM ran at 0.345 of
+Ultra's speed on the 12900HK's CPU and 0.23 on a Surface Pro 8's
+(feat/ranking's "On a Surface Pro 8", 2026-12-19), where
+Ultra's own SiLU and GLU run in the kernels, eight and sixteen lanes at a
+time, against 0.54 on an iPhone 16e's, whose core/ has the instruction. They
+are now `pk_k_swish` and `pk_k_gate` (backend/kernels.h), ref's arithmetic
+in every backend's lanes: no operation moved, so the transcripts are the
+same bytes. The convolution and mel loops that call `pk_fmaf` themselves
+stay in core/: forcing them back to the soft one in a build with FMA cost
+2% (backend/avx2/CLIMB.md, 2026-12-20).
+
+`piquito-c bench --cpu`, best of 5, three runs alternating with the build
+before (feat/gigaam 6827c95; chapter 1 on the 12900HK one run each), quiet
+boards but the M4 Pro (in use, load 4 to 6):
+
+| Machine (backend, compiler)                      | `test.wav` before    | after                | Alice chapter 1 before | after             |
+| ------------------------------------------------ | -------------------- | -------------------- | ---------------------- | ----------------- |
+| Surface Pro 8, i7-1185G7 (avx512-vnni, gcc 16.2) | 12.3, 12.3, 11.6x    | 29.8, 27.6, 27.7x    | 12.2, 12.0, 11.7x      | 28.6, 27.6, 27.7x |
+| i9-12900HK (avx2-vnni, gcc 15.2)                 | 26.0, 26.2, 25.2x    | 43.6, 43.7, 43.9x    | 25.6x                  | 42.0x             |
+| Raspberry Pi 5 (neon-dp-a76, gcc 14.2)           | 8.1, 8.1, 8.1x       | 9.2, 9.2, 9.2x       |                        |                   |
+| Raspberry Pi 5 (neon-dp-a76, clang 19.1)         | 7.7, 7.7, 7.9x       | 8.8, 8.8, 8.9x       |                        |                   |
+| DGX Spark GB10 (neon-sve, gcc 13.3)              | 115.6, 116.0, 114.7x | 121.0, 119.1, 121.0x |                        |                   |
+| DGX Spark GB10 (neon-sve, clang 18.1)            | 112.6, 110.9, 110.1x | 113.8, 113.9, 115.3x |                        |                   |
+| M4 Pro (neon-sme, Apple clang 21.0)              | 128.5, 128.9, 128.8x | 132.6, 132.8, 134.8x |                        |                   |
+
+Parakeet Ultra, which runs none of the new kernels, did not move beyond
+its spread on the same builds: 51.6 and 51.7x before, 52.2 and 51.5x after
+on the Surface; 75.5 and 78.9x, 80.6 and 80.2x on the 12900HK; 17.3x every
+run on the Pi 5; 218.1 and 215.5x, 216.0 and 214.1x on the GB10. GigaAM's
+`--cpu --json` on `test.wav`, chapter 1 and 26 recordings of thirteen of
+its languages (two each of FLEURS's Russian, Kazakh, Uzbek, Kyrgyz,
+Belarusian, Georgian, Armenian, Azerbaijani, Tajik and Romanian and Common
+Voice's Bashkir, Tatar and Turkmen, each with its `--language`) is the
+build before's, byte for byte, on all five machines, and the five give the
+same 28 documents; the Pi 5's and the GB10's clang builds give gcc's on
+`test.wav`. `tests/kcheck` holds both kernels to ref's bits on every
+backend, and ref's swish to the expression core/gigaam.c wrote before
+("swish as written").
+
+Against Ultra in the same build on `test.wav`, GigaAM's CPU now runs at
+0.53 of its speed on the Surface (27.7 against 51.9x) and 0.54 on the
+12900HK (43.7 against 80.4x), as on the iPhone 16e. The catalog's figure
+for a computer's CPU, 12.2x on this Surface's chapter 1 (feat/ranking's
+models.json and its "On a Surface Pro 8"), predates the change; the same
+chapter's middle run is now 27.7x.
+
 ### The slim file for the NPU editions (2026-12-19)
 
 `piquito-tools slim gigaam-multilingual-v2.pkf gigaam-multilingual-v2-slim.pkf`

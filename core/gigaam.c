@@ -60,15 +60,20 @@ static int ga_grow(void **p, size_t *cap, size_t bytes) {
     return 0;
 }
 
-static inline float swish_l(float x) {
-    float u = 0.639521598815918f * x - 2.087040662765503f;
-    return u * pk_sigmoidf(u) - 0.021007252857089043f * x + 0.2303316444158554f;
-}
-
-static inline float swish_r(float x) {
-    float u = 0.683202862739563f * x - 0.31602001190185547f;
-    return u * pk_sigmoidf(u) - 0.012898006476461887f * x + 0.133248575988922f;
-}
+/* SwishL and SwishR, GigaAM's two swishes: u = alpha x - beta, then
+ * u sigmoid(u) - a x + b, with the model's constants as
+ * tools/piquito_tools/gigaam_ref.py and the GPU shaders have them. Here
+ * they are pk_k_swish's p = { alpha, -beta, -a, b }: adding a negation is
+ * subtracting, bit for bit (tests/kcheck, "swish as written"). They run in
+ * the kernels and not here because core/ on x86 has no FMA instruction,
+ * which made every sigmoid's eight fmaf pk_fmaf_soft: about a third of
+ * GigaAM's CPU time on a 12900HK, which the kernels took from 26.0x to
+ * 43.7x, and 12.1x to 28.4x on a Surface Pro 8 (backend/avx2/CLIMB.md,
+ * 2026-12-20). */
+static const float GA_SWISH_L[4] = { 0.639521598815918f, -2.087040662765503f, -0.021007252857089043f,
+                                     0.2303316444158554f };
+static const float GA_SWISH_R[4] = { 0.683202862739563f, -0.31602001190185547f, -0.012898006476461887f,
+                                     0.133248575988922f };
 
 /* ------------------------------------------------------------ 320-pt FFT --- */
 
@@ -658,8 +663,9 @@ static void fe_conv1_item(void *arg, int i, int th) {
                         acc = pk_fmaf(wc[dt * 3 + df], j->in[(size_t)ti * F + (uint32_t)fi], acc);
                     }
                 }
-                o[c] = swish_r(acc + j->b[c]);
+                o[c] = acc + j->b[c];
             }
+            pk_k_swish(o, C, GA_SWISH_R);
         }
     }
 }
@@ -686,9 +692,7 @@ static void fe_conv23_item(void *arg, int i, int th) {
         }
         float *o = j->out + (size_t)t * Fo * Cout;
         pk_k_gemm_f32(o, Cout, j->w, K, Cout, K, patch, K, Fo, j->b, 0, 0);
-        const size_t n = (size_t)Fo * Cout;
-        for (size_t k = 0; k < n; k++)
-            o[k] = swish_r(o[k]);
+        pk_k_swish(o, (size_t)Fo * Cout, GA_SWISH_R);
     }
 }
 
@@ -726,13 +730,7 @@ static void swish_item(void *arg, int i, int th) {
     (void)th;
     const swish_job *j = arg;
     const size_t i0 = (size_t)i * 4096, i1 = i0 + 4096 < j->n ? i0 + 4096 : j->n;
-    if (j->left) {
-        for (size_t k = i0; k < i1; k++)
-            j->x[k] = swish_l(j->x[k]);
-    } else {
-        for (size_t k = i0; k < i1; k++)
-            j->x[k] = swish_r(j->x[k]);
-    }
+    pk_k_swish(j->x + i0, i1 - i0, j->left ? GA_SWISH_L : GA_SWISH_R);
 }
 
 static void ga_swish(pk_gigaam *g, float *x, size_t n, int left) {
@@ -830,7 +828,10 @@ static void qkv_item(void *arg, int it, int th) {
         float *qt = g->qk + (size_t)t * 2 * D;
         float *kt = qt + D;
         float *vt = g->u + (size_t)t * 3 * D;
-        const float *gi = vt + D;
+        /* the values gated in place, sigmoid(gi) * v: nothing reads the
+         * ungated values after this */
+        if (t < j->T_valid)
+            pk_k_gate(vt, vt, vt + D, D);
         for (uint32_t h = 0; h < H; h++) {
             float *qh = qt + (size_t)h * dk;
             float *kh = kt + (size_t)h * dk;
@@ -847,10 +848,9 @@ static void qkv_item(void *arg, int it, int th) {
                 float *kp = g->kp + (size_t)h * j->Tp * dk;
                 float *vp = g->vp + (size_t)h * j->T_valid * dk;
                 const float *vh = vt + (size_t)h * dk;
-                const float *gih = gi + (size_t)h * dk;
                 for (uint32_t d = 0; d < dk; d++) {
                     kp[((size_t)(t / 16) * dk + d) * 16 + t % 16] = kh[d];
-                    vp[((size_t)(d / 16) * j->T_valid + t) * 16 + d % 16] = vh[d] * pk_sigmoidf(gih[d]);
+                    vp[((size_t)(d / 16) * j->T_valid + t) * 16 + d % 16] = vh[d];
                 }
             }
         }
@@ -875,9 +875,7 @@ static void att_item(void *arg, int item, int th) {
     /* Multiply by sigmoid(gate_out) in place */
     for (uint32_t i = 0; i < nq; i++) {
         float *o = g->ao + (size_t)(i0 + i) * D + (size_t)h * dk;
-        const float *go = g->u + (size_t)(i0 + i) * 3 * D + 2 * D + (size_t)h * dk;
-        for (uint32_t d = 0; d < dk; d++)
-            o[d] *= pk_sigmoidf(go[d]);
+        pk_k_gate(o, o, g->u + (size_t)(i0 + i) * 3 * D + 2 * D + (size_t)h * dk, dk);
     }
 }
 
@@ -888,31 +886,37 @@ typedef struct {
 } conv_job;
 
 /* 64 channels over all T frames: global mean over valid frames, linear dwconv,
- * + mean, * sigmoid(gate), SwishR. Per-channel sequential sum => thread-count exact. */
+ * + mean, * sigmoid(gate), SwishR. Per-channel sequential sum => thread-count exact.
+ * Frame by frame, so that the gate and SwishR take the block's channels at
+ * once in the kernels; each channel's sum and taps run in the same order. */
 static void conv_item(void *arg, int i, int th) {
     (void)th;
     const conv_job *j = arg;
     pk_gigaam *g = j->g;
     const uint32_t D = j->D, T = j->T, Tv = j->T_valid, K = j->K, rad = K / 2;
-    const uint32_t c0 = (uint32_t)i * 64, c1 = min32(c0 + 64, D);
+    const uint32_t c0 = (uint32_t)i * 64, c1 = min32(c0 + 64, D), nc = c1 - c0;
     const float inv_tv = Tv ? 1.0f / (float)Tv : 0.0f;
+    float wm[64], y[64];
     for (uint32_t c = c0; c < c1; c++) {
         float sum = 0.0f;
         for (uint32_t t = 0; t < Tv; t++)
             sum += g->u[(size_t)t * 2 * D + c];
-        const float wm = (sum * inv_tv) * j->ly->conv_wm[c];
-        const float *dw = j->ly->conv_dw + (size_t)c * K;
-        const float db = j->ly->conv_dw_b[c];
-        for (uint32_t t = 0; t < T; t++) {
+        wm[c - c0] = (sum * inv_tv) * j->ly->conv_wm[c];
+    }
+    for (uint32_t t = 0; t < T; t++) {
+        for (uint32_t c = c0; c < c1; c++) {
+            const float *dw = j->ly->conv_dw + (size_t)c * K;
             float acc = 0.0f;
             for (uint32_t k = 0; k < K; k++) {
                 const int ti = (int)t + (int)k - (int)rad;
                 if (ti >= 0 && (uint32_t)ti < Tv)
                     acc = pk_fmaf(dw[k], g->u[(size_t)ti * 2 * D + c], acc);
             }
-            const float gate = g->u[(size_t)t * 2 * D + D + c];
-            g->n[(size_t)t * D + c] = swish_r((acc + db + wm) * pk_sigmoidf(gate));
+            y[c - c0] = acc + j->ly->conv_dw_b[c] + wm[c - c0];
         }
+        float *n = g->n + (size_t)t * D + c0;
+        pk_k_gate(n, y, g->u + (size_t)t * 2 * D + D + c0, nc);
+        pk_k_swish(n, nc, GA_SWISH_R);
     }
 }
 
