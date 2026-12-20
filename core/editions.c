@@ -300,9 +300,11 @@ ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, in
     /* and why: the only one; one more accurate and slower, left out as
      * slow or, where none runs well, behind it; else what set it before the
      * closest of the others: one as accurate and as fast and larger, one as
-     * accurate and slower (left out as slow, or kept), or none (one alike
-     * but for its release, same_size, says nothing). Speed is bolts where
-     * some run well, and the times real time where none does. */
+     * accurate and slower (left out as slow, or kept), or none, the most
+     * accurate: one more accurate would have been best, or slow_better,
+     * so one alike but for its release (same_size), which says nothing,
+     * leaves the pick the most accurate jointly. Speed is bolts where some
+     * run well, and the times real time where none does. */
     int slow_better = 0, level = 0, level_slower = 0;
     for (int i = 0; count > 1 && i < n; i++) {
         if (&catalog[i] == best.m || !candidate_of(&catalog[i], languages, n_languages, want, d, can_run, &c))

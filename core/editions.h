@@ -213,8 +213,10 @@ int ed_units(const ed_model *m, const char *language);
  * accurate); ED_WHY_FASTER, it is as accurate as another and faster;
  * ED_WHY_SMALLER, it is as accurate and as fast as another and the
  * smaller download. One the same size (ED_SAME_SIZE), behind it only by
- * its release, sets none of these: Parakeet Ultra's CPU download is 256
- * bytes larger than v3's, and "the smaller" would be false of it. */
+ * its release, adds no reason of its own: Parakeet Ultra's CPU download is
+ * 256 bytes larger than v3's, and "the smaller" would be false of it. Where
+ * no other sets one, the pick is ED_WHY_ACCURATE, which is true of it: no
+ * candidate is more accurate, so the two are the most accurate jointly. */
 enum { ED_WHY_ONLY, ED_WHY_RUNS_WELL, ED_WHY_ACCURATE, ED_WHY_FASTER, ED_WHY_SMALLER, ED_WHY_FASTEST };
 
 /* What ed_best recommends: the model, NULL where no model d may run is
