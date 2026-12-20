@@ -209,6 +209,13 @@ Before QNN sees a byte of the binary, check_head holds the header to these:
   header's 616 exactly the file's length. All of this is known before
   anything is allocated. The bound is checked first, so the sum can't wrap.
 
+A graph compiled here instead, from a whole file (no graph file given, or
+one refused), reads the encoder's matrices as int8 weights of one plane.
+A file converted with `--f32` or `2:` for them, which the binder takes for
+the CPU, is refused there before a tensor is made, with a message naming
+the matrix: Cohere's by `co_mat_ok`, GigaAM's by `ga_mats_ok`. Parakeet's
+encoder matrices are int8 by format.
+
 Byte-valid is not graph-valid. What follows the header is QNN's: its
 contextCreateFromBinary parses the binary, and libpiquito can't check what the
 binary holds, so it is trusted input, like a model file's weights.

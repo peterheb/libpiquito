@@ -1685,6 +1685,50 @@ static val ga_stack(build *b, const pk_model *m, const ga_common *c, uint32_t s,
     return add(b, sres, y);
 }
 
+/* Whether matrix mt, which the graph reads as int8 weights of one plane
+ * (weights_rows, ga_rowsums), is that: a file converted with --f32 or
+ * 2:class for the encoder holds it as float32 panels or two planes, whose
+ * q matt leaves empty, and weights_rows would read its NULL scales and
+ * ga_fc divide by its 0 columns. 0, or -1 with which (at, what) and why in
+ * err. */
+static int ga_mat_ok(const pk_mat *mt, const char *at, const char *what, char *err, size_t errlen) {
+    if (co_mat_ok(mt))
+        return 0;
+    snprintf(err, errlen, "GigaAM's QNN graph takes int8 encoder matrices of one plane, and %s%s is %s", at, what,
+             mt->f ? "float32" : mt->lo.q ? "two int8 planes" : "not in the file");
+    return -1;
+}
+
+/* every matrix make_gigaam_graph reads, as ga_mat_ok has them */
+static int ga_mats_ok(const pk_model *m, char *err, size_t errlen) {
+    const pk_gigaamw *w = m->ga;
+    char at[32];
+    if (ga_mat_ok(&w->fe_pw1, "", "fe.pw1.w", err, errlen) || ga_mat_ok(&w->fe_pw2, "", "fe.pw2.w", err, errlen)
+        || ga_mat_ok(&w->fe_out, "", "fe.out.w", err, errlen))
+        return -1;
+    for (uint32_t s = 0; s < w->n_stacks; s++) {
+        const pk_ga_stack *st = &w->stacks[s];
+        snprintf(at, sizeof at, "stack %u's ", s);
+        if (ga_mat_ok(&st->proj, at, "proj", err, errlen) || ga_mat_ok(&st->proj_t, at, "proj_t", err, errlen))
+            return -1;
+        for (uint32_t g = st->layer0; g < st->layer0 + st->layers; g++) {
+            const pk_ga_layer *L = &w->layers[g];
+            snprintf(at, sizeof at, "layer %u's ", g);
+            if (ga_mat_ok(&L->ff1_up, at, "ff1.up", err, errlen) || ga_mat_ok(&L->ff1_dn, at, "ff1.dn", err, errlen)
+                || ga_mat_ok(&L->att_qk, at, "att.qk", err, errlen) || ga_mat_ok(&L->att_vg, at, "att.vg", err, errlen)
+                || ga_mat_ok(&L->att_o, at, "att.o", err, errlen) || ga_mat_ok(&L->conv_in, at, "conv.in", err, errlen)
+                || ga_mat_ok(&L->conv_out, at, "conv.out", err, errlen)
+                || ga_mat_ok(&L->ff2_up, at, "ff2.up", err, errlen) || ga_mat_ok(&L->ff2_dn, at, "ff2.dn", err, errlen))
+                return -1;
+        }
+    }
+    if (w->fusion_hidden && w->n_langs
+        && (ga_mat_ok(&w->fusion_w0_x, "", "fusion.w0_x", err, errlen)
+            || ga_mat_ok(&w->fusion_w1, "", "fusion.w1", err, errlen)))
+        return -1;
+    return 0;
+}
+
 static int make_gigaam_graph(pk_qnn *e, const pk_model *m, char *err, size_t errlen) {
     const pk_gigaamw *w = m->ga;
     if (w->n_stacks > PK_GA_MAX_STACKS || m->n_layers > 64 || w->q_dim % 2 || w->max_ds > 2) {
@@ -1696,6 +1740,8 @@ static int make_gigaam_graph(pk_qnn *e, const pk_model *m, char *err, size_t err
             snprintf(err, errlen, "GigaAM's stack %u: frames of %u steps", s, w->stacks[s].ds);
             return -1;
         }
+    if (ga_mats_ok(m, err, errlen))
+        return -1;
     build b = { e, NULL, 0, 0, 0, "in", 0, NULL };
     ga_common c;
     memset(&c, 0, sizeof c);
