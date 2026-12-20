@@ -917,6 +917,16 @@ int main(int argc, char **argv) {
              * stretch's end, the stretch's stays */
             const int32_t comma = piece(m, ","), lone = piece(m, sp);
             CHECK(comma >= 0 && lone >= 0, "late marks: the model has a comma and a space");
+            /* such a lone space and the mark it took are a word with no
+             * letter: said is where it ends, and no stretch runs from the
+             * space to the mark as from a word's letters (stretches) */
+            if (comma >= 0 && lone >= 0 && the >= 0) {
+                const pk_ftok sm[3] = { { the, 0, 1 }, { lone, 5, 1 }, { comma, 9, 1 } };
+                pk_fword fw[3];
+                CHECK(pk_fwords(m, sm, 3, fw) == 2 && pk_fword_letters(m, sm, &fw[0]) == 0
+                          && pk_fword_letters(m, sm, &fw[1]) == -1,
+                      "late marks: a lone space is no word's letter");
+            }
             if (sr.ws && sr.st && comma >= 0 && lone >= 0 && nd >= 0 && stop >= 0) {
                 const pk_ftok own[3] = { { the, 0, 1 }, { comma, 9, 1 }, { no, 10, 1 } };
                 const pk_ftok again[2] = { { nd, 0, 1 }, { stop, 2, 1 } };

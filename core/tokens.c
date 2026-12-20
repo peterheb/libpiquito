@@ -176,7 +176,10 @@ int32_t pk_fword_letters(const pk_model *m, const pk_ftok *t, const pk_fword *w)
     for (int32_t j = w->tok + w->ntok; j-- > w->tok;) {
         size_t len;
         const char *p = pk_piece(m, t[j].id, &len);
-        if (!pk_punct_piece(p, len))
+        /* a lone space, which GigaAM's decode can write before a mark or
+         * end in, is no letter, though no mark either (pk_punct_piece) */
+        const size_t space = len >= 3 && !memcmp(p, SPACE, 3) ? 3 : 0;
+        if (len > space && !pk_punct_piece(p, len))
             return j;
     }
     return -1;
