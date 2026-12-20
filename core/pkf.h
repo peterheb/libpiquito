@@ -288,6 +288,7 @@
  *                                     apart; one in none is 0, kept
  *   align.compose [n][3] i32          a character and the mark after it, and the one
  *                                     character NFC makes of them; sorted; ends 0 0 0
+ *
  * ----------------------------------------------------- arch "qwen3-asr" --
  *
  * Qwen3-ASR and Qwen3-ForcedAligner (core/qwen.h; the experiment's own
@@ -330,6 +331,48 @@
  *   dec.norm [H], dec.rope [dec_head_dim / 2] f32
  *   tok.merges [n_merges][3] u32     BPE: left, right, merged id, by rank
  *   vad.*                            as above; absent from an aligner
+ *
+ * ----------------------------------------------------------- gigaam-rnnt --
+ *
+ * GigaAM Multilingual v2 (core/gigaam.h, docs/GIGAAM.md;
+ * tools/piquito_tools/gigaam.py writes it): a multi-stage U-Net Zapformer
+ * encoder with causal Conv2d+ConvNeXt frontend (4x subsampling, 40 ms
+ * frames), RoPE gated self-attention, depthwise+global-mean convolution
+ * modules, optional language conditioning (FiLM + late fusion MLP), and a
+ * 1-layer LSTM RNN-T head (`e2e`, formatted text with punctuation and
+ * capitalization). The same header, types, SentencePiece vocabulary (no
+ * byte pieces, no NeMo punctuation stripping) and required metadata as
+ * "cohere-asr". Params:
+ *
+ *   sample_rate n_fft win_length hop_length n_mels         the features
+ *   log_guard log_cap                                       (f32)
+ *   fe_c1 fe_c2 fe_c3 fe_causal                             the frontend
+ *   n_stacks d_model q_dim v_dim                            the encoder
+ *   rms_eps rope_theta                                      (f32)
+ *   s<i>.ds s<i>.dim s<i>.layers s<i>.heads                 per-stack geometry
+ *   s<i>.ff_dim s<i>.kernel
+ *   n_langs lang_dim film_mask fusion_hidden                language conditioning
+ *   vocab pred_hidden pred_layers joint_hidden max_symbols  e2e RNN-T decoder
+ *
+ * Each matrix ("mat") is PK_Q8, PK_Q8 with ".lo", or PK_F32 panels.
+ *
+ *   mel.fb [M][n_fft/2+1], mel.window [win_length]
+ *   fe.c1.w [C1][9], .b; fe.c2.w [C2][9*C1] panels, .b; fe.c3.w [C3][9*C2] panels, .b
+ *   fe.dw.w [C3][9], .b; fe.pw1.w [3C3][C3] mat, .b; fe.pw2.w [C3][3C3] mat, .b
+ *   fe.out.w [D][F3*C3] mat, .b                             freq-major inputs
+ *   enc.rope [q_dim/2]
+ *   s<i>.proj [Ds][ds*D] mat, s<i>.proj_t [ds*D][Ds] mat    OrthogonalLinear folded
+ *   s<i>.in_scale [1], s<i>.res_scale [Ls+1]
+ *   l<g>.ff1.up/dn, .ff2.up/dn mat + .b                     SwishR feed-forwards
+ *   l<g>.att.norm, .qk [2H*qd][Ds], .vg [3H*vd][Ds], .o [Ds][H*vd] mat + .b
+ *   l<g>.conv.in [2Ds][Ds], .dw [Ds][K], .dw.b, .wm [Ds], .out [Ds][Ds] mat + .b
+ *   l<g>.norm [Ds]; optional l<g>.film.w [2Ds][L], .film.b [2Ds]
+ *   enc.out_norm [2]                                        scalar [scale, eps]
+ *   lang.embed [n_langs+1][L]                               slot 0 = auto
+ *   fusion.w0_x [FH][D] mat, .w0_l [FH][L], .b0 [FH], .w1 [D][FH] mat, .b1 [D]
+ *   dec.embed [V+1][P] f32; dec.l0.wx, .wh [4P][P] mat, .b [4P]
+ *   joint.enc.w [J][D], .pred.w [J][P], .out.w [O][J] mat + .b   O = up16(V+1)
+ *   vad.*                                                   Silero VAD
  */
 #ifndef PK_PKF_H
 #define PK_PKF_H
@@ -352,7 +395,7 @@ enum { PK_PIECE_NORMAL = 1, PK_PIECE_UNKNOWN = 2, PK_PIECE_CONTROL = 3,
 
 typedef struct {
     uint32_t magic, version;
-    char     arch[32];            /* NUL-terminated: "parakeet-tdt", "sortformer", "redimnet2" or "cohere-asr" */
+    char     arch[32];            /* NUL-terminated: "parakeet-tdt", "sortformer", "redimnet2", "cohere-asr", "qwen3-asr" or "gigaam-rnnt" */
     char     name[64];            /* NUL-terminated: "parakeet-tdt-0.6b-v2" */
     uint32_t n_params, n_tensors;
     uint64_t params_off, tensors_off;

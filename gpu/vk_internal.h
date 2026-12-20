@@ -23,7 +23,8 @@ enum {
     PK_VK_PIPES_COHERE = 4,
     PK_VK_PIPES_DEC    = 8,
     PK_VK_PIPES_QWEN   = 16,
-    PK_VK_PIPES_ALL    = 31
+    PK_VK_PIPES_GIGAAM = 32,
+    PK_VK_PIPES_ALL    = 63
 };
 
 enum {
@@ -95,6 +96,11 @@ typedef struct { uint32_t QH, n_splits; }                                       
 typedef struct { uint32_t T, QH, KH; float scale; }                                                 pk_vk_pc_pf_attn;
 typedef struct { uint32_t mode, B, Ti, Fi, C, in_off, w_off, b_off; }                               pk_vk_pc_qw_enc_ops;
 typedef struct { uint32_t A, D, W; float scale; }                                                   pk_vk_pc_qw_enc_attn;
+typedef struct { uint32_t Ti, Fi, To, Fo, Cin, Cout, w_off, b_off, mode; }                           pk_vk_pc_ga_fe;
+typedef struct { uint32_t T_stride, D, H, dk, T0, T1, T2, T3; }                                      pk_vk_pc_ga_qkv;
+typedef struct { uint32_t T_stride, D, H, dk; float scale; uint32_t T0, T1, T2, T3; }                pk_vk_pc_ga_attn;
+typedef struct { uint32_t T_stride, D, K, dw_off, dwb_off, wm_off, mode, T0, T1, T2, T3; }           pk_vk_pc_ga_conv;
+typedef struct { uint32_t T, D, norm_off, film_off; float p0, p1; uint32_t mode, q_out, T0, T1, T2, T3; } pk_vk_pc_ga_post;
 
 /* Shared compute pipelines created once per logical device */
 typedef struct {
@@ -132,6 +138,11 @@ typedef struct {
     pk_vk_pipe qw_enc_ops;
     pk_vk_pipe qw_enc_attn;
     pk_vk_pipe qw_enc_attn_xmx;
+    pk_vk_pipe gigaam_fe_conv;
+    pk_vk_pipe gigaam_qkv_rope;
+    pk_vk_pipe gigaam_attn;
+    pk_vk_pipe gigaam_conv;
+    pk_vk_pipe gigaam_post;
 } pk_vk_pipes;
 
 typedef struct {
@@ -317,12 +328,14 @@ void pk_vk_parakeet_release(const pk_model *m);
 void pk_vk_diar_release(const pk_model *m);
 void pk_vk_cohere_release(const pk_model *m);
 void pk_vk_qwen_release(const pk_model *m);
+void pk_vk_gigaam_release(const pk_model *m);
 
-/* Parakeet, Diarization, Cohere, and Qwen3 handles */
+/* Parakeet, Diarization, Cohere, Qwen3 and GigaAM handles */
 typedef struct pk_vk_asr    pk_vk_asr;
 typedef struct pk_vk_diar   pk_vk_diar;
 typedef struct pk_vk_cohere pk_vk_cohere;
 typedef struct pk_vk_qwen   pk_vk_qwen;
+typedef struct pk_vk_gigaam pk_vk_gigaam;
 
 #define PK_VK_ASR_MAX_BATCH 4
 
@@ -384,5 +397,14 @@ int         pk_vk_qwen_encode_align(pk_vk_qwen *g,
                                     const uint32_t *prompt, uint32_t P,
                                     const uint32_t *ts_pos, uint32_t n_ts,
                                     uint32_t *pred_out, double *enc_sec_out);
+
+pk_vk_gigaam *pk_vk_gigaam_open(const pk_model *m, int mode, pk_gpu_info *info_out);
+void          pk_vk_gigaam_free(pk_vk_gigaam *g);
+int           pk_vk_gigaam_info(const pk_vk_gigaam *g, pk_gpu_info *out);
+uint32_t      pk_vk_gigaam_encode(pk_vk_gigaam *g, const float *feat, uint32_t T0,
+                                  uint32_t lang_slot, float *x_out);
+int           pk_vk_gigaam_encode_batch(pk_vk_gigaam *g, uint32_t B, const float *const *feats,
+                                        const uint32_t *T0s, uint32_t lang_slot,
+                                        float *const *x_outs, uint32_t *T2_outs);
 
 #endif /* PK_VK_INTERNAL_H */

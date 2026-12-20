@@ -8,6 +8,7 @@
 #include "cohere.h"
 #include "qwen.h"
 #include "env.h"
+#include "gigaam.h"
 #include "gpu.h"
 #include "kernels.h"
 #include "mel.h"
@@ -15,6 +16,7 @@
 
 #include <math.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef PK_ANE
@@ -23,6 +25,7 @@
 #endif
 #ifdef PK_QNN
 #include "qnn.h"
+#include <pthread.h>
 #endif
 
 static size_t up16z(size_t x) { return (x + 15) & ~(size_t)15; }
@@ -112,6 +115,20 @@ static int reserve(pk_asr *a, size_t T0) {
 static pk_asr *transcriber(const pk_model *m, int threads) {
     if (!m)
         return NULL;
+    if (m->ga) {
+        pk_asr *g = calloc(1, sizeof *g);
+        if (!g || !(g->ga = pk_gigaam_new(m, threads))) {
+            free(g);
+            return NULL;
+        }
+        g->m = m;
+        g->pool = pk_gigaam_pool(g->ga);
+        g->nth = pk_pool_threads(g->pool);
+        g->wide = pk_gigaam_threads(g->ga);
+        g->fast = threads > 0 ? g->nth : pk_os_fast_cores();
+        g->gpu_mode = PK_GPU_MODE_AUTO;
+        return g;
+    }
     pk_asr *a = calloc(1, sizeof *a);
     if (!a)
         return NULL;
@@ -187,10 +204,16 @@ pk_asr *pk_asr_new(const pk_model *m, int threads) {
     return a;
 }
 
-int pk_asr_threads(const pk_asr *a) { return a->co ? pk_cohere_threads(a->co) : a->wide; }
+int pk_asr_threads(const pk_asr *a) {
+    return a->co ? pk_cohere_threads(a->co) : a->ga ? pk_gigaam_threads(a->ga) : a->wide;
+}
 const pk_model *pk_asr_model(const pk_asr *a) { return a->m; }
 
-void pk_asr_set_fast_mode(pk_asr *a, int on) { a->qb64 = on != 0; }
+void pk_asr_set_fast_mode(pk_asr *a, int on) {
+    a->qb64 = on != 0;
+    if (a->ga)
+        pk_gigaam_set_fast_mode(a->ga, on);
+}
 
 int pk_asr_ensure_gpu(pk_asr *a) {
     if (!a || a->ane || a->qnn || a->gpu_mode == PK_GPU_MODE_OFF)
@@ -202,6 +225,13 @@ int pk_asr_ensure_gpu(pk_asr *a) {
         if (on && a->aligner)
             pk_qwen_ensure_gpu(a->aligner);
         return on;
+    }
+    if (a->ga) {
+        if (!a->gpu_tried) {
+            a->gpu_tried = 1;
+            a->gpu_ga = pk_gpu_gigaam_open(a->m, a->gpu_mode, &a->gpu_info);
+        }
+        return a->gpu_ga != NULL;
     }
     if (!a->gpu_tried) {
         a->gpu_tried = 1;
@@ -221,6 +251,11 @@ void pk_asr_drop_gpu(pk_asr *a, const char *reason) {
         if (a->aligner)
             pk_qwen_drop_gpu(a->aligner, reason);
         return;
+    }
+    if (a->gpu_ga) {
+        pk_gpu_gigaam_info(a->gpu_ga, &a->gpu_info);
+        pk_gpu_gigaam_free(a->gpu_ga);
+        a->gpu_ga = NULL;
     }
     if (a->gpu) {
         pk_gpu_asr_info(a->gpu, &a->gpu_info);
@@ -248,6 +283,8 @@ int pk_asr_set_gpu(pk_asr *a, int mode) {
     if (a->gpu_mode != mode) {
         pk_gpu_asr_free(a->gpu);
         a->gpu = NULL;
+        pk_gpu_gigaam_free(a->gpu_ga);
+        a->gpu_ga = NULL;
         a->gpu_tried = 0;
         memset(&a->gpu_info, 0, sizeof a->gpu_info);
         a->gpu_mode = mode;
@@ -280,6 +317,8 @@ int pk_asr_gpu(const pk_asr *a, pk_gpu_info *out) {
         }
         return 0;
     }
+    if (a->gpu_ga)
+        return pk_gpu_gigaam_info(a->gpu_ga, out);
     if (a->gpu)
         return pk_gpu_asr_info(a->gpu, out);
     if (a->gpu_tried) {
@@ -307,6 +346,17 @@ int pk_asr_use_ane(pk_asr *a, const char *path, char *err, size_t errlen) {
     pk_ane *e = NULL;
     if (path && !(e = pk_ane_open(path, a->m, err, errlen)))
         return -1;
+    /* GigaAM's takes the language as an input of its own, which has to be
+     * the length the model's FiLM layers and fusion give */
+    if (a->ga && pk_gigaam_set_ane(a->ga, e)) {
+        if (err && errlen && pk_ane_cond_len(e) != pk_gigaam_cond_len(a->m))
+            snprintf(err, errlen, "the Core ML model's language input is %u long, this model's %u",
+                     pk_ane_cond_len(e), pk_gigaam_cond_len(a->m));
+        else if (err && errlen)
+            snprintf(err, errlen, "out of memory");
+        pk_ane_free(e);
+        return -1;
+    }
     pk_ane_free(a->ane);
     a->ane = e;
     if (a->co)
@@ -356,6 +406,17 @@ int pk_asr_use_qnn(pk_asr *a, int on, const char *cache, char *err, size_t errle
     pk_qnn *e = NULL;
     if (on && !(e = pk_qnn_open(a->m, 0, cache, err, errlen)))
         return -1;
+    /* GigaAM's takes the language as an input of its own (pk_gigaam_cond),
+     * which has to be the length the model's FiLM layers and fusion give */
+    if (a->ga && pk_gigaam_set_qnn(a->ga, e)) {
+        if (err && errlen && pk_qnn_cond_len(e) != pk_gigaam_cond_len(a->m))
+            snprintf(err, errlen, "the QNN graph's language input is %u long, this model's %u",
+                     pk_qnn_cond_len(e), pk_gigaam_cond_len(a->m));
+        else if (err && errlen)
+            snprintf(err, errlen, "out of memory");
+        pk_qnn_free(e);
+        return -1;
+    }
     pk_qnn_free(a->qnn);
     a->qnn = e;
     if (a->co)
@@ -434,6 +495,10 @@ void pk_asr_free(pk_asr *a) {
         pk_qwen_free(a->aligner);
         a->pool = NULL;
     }
+    if (a->ga) {
+        pk_gigaam_free(a->ga);
+        a->pool = NULL;
+    }
     free(a->ask_context);
     pk_pool_free(a->drive);
     for (int j = 1; a->lane && j < a->lanes; j++)
@@ -443,6 +508,8 @@ void pk_asr_free(pk_asr *a) {
     pk_pool_free(a->pool);
 #ifdef PK_ANE
     pk_ane_free(a->ane);
+#endif
+#if defined(PK_ANE) || defined(PK_QNN)
     for (int k = 0; k < 4; k++) {
         free(a->ane_feat[k]);
         free(a->ane_x[k]);
@@ -452,6 +519,7 @@ void pk_asr_free(pk_asr *a) {
     pk_qnn_free(a->qnn);
 #endif
     pk_gpu_asr_free(a->gpu);
+    pk_gpu_gigaam_free(a->gpu_ga);
     for (int k = 0; k < 4; k++) {
         free(a->gpu_feat[k]);
         free(a->gpu_x[0][k]);
@@ -460,6 +528,7 @@ void pk_asr_free(pk_asr *a) {
         free(a->gpu_aq[k]);
         free(a->gpu_ad[k]);
         pk_asr_free(a->gpu_dec[k]);
+        pk_gigaam_free(a->gpu_ga_dec[k]);
     }
     free(a->tws);
     free(a->mem);
@@ -569,6 +638,8 @@ int pk_asr_set_ask(pk_asr *a, const pk_ask *ask) {
         snprintf(a->ask_language, sizeof a->ask_language, "%s", ask->language);
         a->ask.language = a->ask_language;
     }
+    if (a->ga && pk_gigaam_set_language(a->ga, a->ask.language))
+        return -1;
     return 0;
 }
 
@@ -642,14 +713,84 @@ long pk_asr_run(pk_asr *a, const float *x, size_t n, const pk_ask *ask, pk_heard
     if (n > INT32_MAX || pk_asr_set_ask(a, ask))
         return -1;
     const long nt = pk_asr_run_f(a, x, n, &t);
-    if (nt < 0 || pk_heard_of(a->m, pk_heard_language(a, nt), t, nt, &a->heard, out))
+    if (nt < 0 || pk_heard_of(a->m, pk_heard_language(a, nt), t, nt, NULL, &a->heard, out))
         return -1;
     return nt;
+}
+
+/* Single-chunk GigaAM run: uses GPU encoder when active (with optional
+ * PIQUITO_GPU_CHECK=1 parity check vs CPU and automatic CPU fallback), else
+ * delegates straight to pk_gigaam_run. */
+static long ga_run_one(pk_asr *a, const float *x, size_t n, const pk_ftok **toks) {
+    if (!pk_asr_ensure_gpu(a))
+        return pk_gigaam_run(a->ga, x, n, toks);
+    const long T0 = pk_gigaam_mel(a->ga, x, n, NULL);
+    if (T0 <= 0) {
+        *toks = NULL;
+        return T0;
+    }
+    const uint32_t D = a->m->d_model;
+    const uint32_t T2 = pk_gigaam_enc_frames((uint32_t)T0);
+    if ((size_t)T0 > a->gpu_cap) {
+        for (int k = 0; k < PK_GPU_GIGAAM_MAX_BATCH; k++) {
+            free(a->gpu_feat[k]);
+            free(a->gpu_x[0][k]);
+            free(a->gpu_x[1][k]);
+            a->gpu_feat[k] = a->gpu_x[0][k] = a->gpu_x[1][k] = NULL;
+        }
+        a->gpu_cap = (size_t)T0;
+    }
+    if (!a->gpu_x[0][0]) {
+        const size_t cap_t2 = pk_gigaam_enc_frames((uint32_t)a->gpu_cap);
+        a->gpu_x[0][0] = malloc(cap_t2 * D * sizeof(float));
+        if (!a->gpu_x[0][0])
+            return -1;
+    }
+    const float *feat = pk_gigaam_feat_ptr(a->ga);
+    const uint32_t lang_slot = pk_gigaam_get_lang_slot(a->ga);
+    const uint32_t got = pk_gpu_gigaam_encode(a->gpu_ga, feat, (uint32_t)T0, lang_slot, a->gpu_x[0][0]);
+    if (got == 0) {
+        pk_asr_drop_gpu(a, "GPU encode failed");
+        const long cT2 = pk_gigaam_encode_cpu(a->ga, feat, (uint32_t)T0, a->gpu_x[0][0]);
+        if (cT2 <= 0)
+            return cT2;
+        return pk_gigaam_decode_enc(a->ga, a->gpu_x[0][0], (uint32_t)cT2, toks);
+    }
+    if (pk_env_on("PIQUITO_GPU_CHECK")) {
+        float *cpu_x = malloc((size_t)T2 * D * sizeof(float));
+        if (cpu_x && pk_gigaam_encode_cpu(a->ga, feat, (uint32_t)T0, cpu_x) == (long)got) {
+            double worst = 1.0, sum = 0.0, maxd = 0.0;
+            size_t bad = 0;
+            for (uint32_t t = 0; t < got; t++) {
+                double xy = 0.0, xx = 0.0, yy = 0.0;
+                for (uint32_t d = 0; d < D; d++) {
+                    const double u = a->gpu_x[0][0][(size_t)t * D + d];
+                    const double v = cpu_x[(size_t)t * D + d];
+                    if (!isfinite(u)) bad++;
+                    xy += u * v; xx += u * u; yy += v * v;
+                    if (fabs(u - v) > maxd) maxd = fabs(u - v);
+                }
+                const double cs = xy / sqrt(xx * yy + 1e-30);
+                sum += cs;
+                if (cs < worst) worst = cs;
+            }
+            fprintf(stderr, "gigaam gpu check: %u frames, cosine to the CPU's mean %.6f, worst %.6f, max |diff| %.4g, %zu not finite\n",
+                    got, sum / got, worst, maxd, bad);
+        }
+        free(cpu_x);
+    }
+    return pk_gigaam_decode_enc(a->ga, a->gpu_x[0][0], got, toks);
 }
 
 long pk_asr_run_f(pk_asr *a, const float *x, size_t n, const pk_ftok **toks) {
     if (OWN(a))
         return co_run(a, x, n, toks);
+    if (a->ga) {
+        pk_os_throttle was = pk_os_unthrottle();
+        const long nt = ga_run_one(a, x, n, toks);
+        pk_os_rethrottle(was);
+        return nt;
+    }
     const size_t T0 = pk_mel_frames(a->m, n);
     *toks = a->toks;
     a->ntoks = 0;
@@ -823,16 +964,26 @@ static void lane_job(void *arg, int item, int thread) {
 #ifdef PK_WIN_PAGES
         /* Only the main lane lends a worker, for one chunk even
          * if the queue holds a whole book. */
-        const int reading = !thread && has > 0 ? asr_pages(l) : 0;
+        const int reading = !thread && has > 0 && !l->ga ? asr_pages(l) : 0;
 #endif
-        const long Te = has < 0 ? -1 : encode_at(l, r->x, &c, l->fproj[0]);
+        const pk_ftok *src = NULL;
+        long nt;
+        if (l->ga) {
+            const size_t len = has < 0 ? 0 : (size_t)(c.end - c.start);
+            nt = (has < 0 || len > l->pcm_cap || pk_audio_read(r->x, c.start, l->pcm, len))
+                     ? -1
+                     : pk_gigaam_run(l->ga, l->pcm, len, &src);
+        } else {
+            const long Te = has < 0 ? -1 : encode_at(l, r->x, &c, l->fproj[0]);
 #ifdef PK_WIN_PAGES
-        pk_pages_end(&l->pages, l->pool, reading);
+            pk_pages_end(&l->pages, l->pool, reading);
 #endif
-        const long nt = Te < 0 ? -1 : pk_decode(l, (uint32_t)Te, l->fproj[0], 1);
+            nt = Te < 0 ? -1 : pk_decode(l, (uint32_t)Te, l->fproj[0], 1);
+            src = l->toks;
+        }
         pk_ftok *t = nt > 0 ? malloc((size_t)nt * sizeof *t) : NULL;
         if (nt > 0 && t)
-            memcpy(t, l->toks, (size_t)nt * sizeof *t);
+            memcpy(t, src, (size_t)nt * sizeof *t);
         if (nt < 0 || (nt > 0 && !t) || keep(r, i, t, nt)) {
             free(t);
             atomic_store_explicit(&r->failed, 1, memory_order_relaxed);
@@ -861,7 +1012,7 @@ static int lanes_ready(pk_asr *a, int k, size_t most, size_t longest) {
             if (a->lane[j])
                 pk_asr_set_gpu(a->lane[j], PK_GPU_MODE_OFF);
         }
-        if (!a->lane[j] || reserve(a->lane[j], most) || reserve_pcm(a->lane[j], longest))
+        if (!a->lane[j] || (!a->lane[j]->ga && reserve(a->lane[j], most)) || reserve_pcm(a->lane[j], longest))
             return j;
     }
     return k;
@@ -880,14 +1031,22 @@ static int run_lanes(pk_asr *a, const pk_audio *x, const chunk_list *l, int k, p
     atomic_init(&r.stop, 0);
     atomic_init(&r.failed, 0);
 
-    const int wide = a->wide, tune = a->tune;
+    const int wide = a->ga ? pk_gigaam_get_wide(a->ga) : a->wide;
+    const int tune = a->ga ? pk_gigaam_get_tune(a->ga) : a->tune;
     for (int j = 0; j < k; j++) {
         pk_asr *q = j ? a->lane[j] : a;
         q->wide = share(a->nth, j, k);
         q->qb64 = a->qb64;                     /* the caller's mode, in every lane */
         if (j)
             pk_asr_set_gpu(q, PK_GPU_MODE_OFF); /* lanes are CPU-only */
-        pk_pool_set_active(q->pool, q->wide);
+        if (q->ga) {
+            pk_gigaam_set_fast_mode(q->ga, a->qb64);
+            pk_gigaam_set_wide(q->ga, q->wide);
+            pk_gigaam_set_tune(q->ga, 0);
+            pk_gigaam_set_language(q->ga, a->ask.language);
+        } else {
+            pk_pool_set_active(q->pool, q->wide);
+        }
     }
     a->tune = 0;
     pk_os_throttle was = pk_os_unthrottle();  /* this thread runs lane 0 */
@@ -895,7 +1054,12 @@ static int run_lanes(pk_asr *a, const pk_audio *x, const chunk_list *l, int k, p
     pk_pool_run(a->drive, lane_job, &r, k);
     a->wide = wide;
     a->tune = tune;
-    pk_pool_set_active(a->pool, a->wide);
+    if (a->ga) {
+        pk_gigaam_set_wide(a->ga, wide);
+        pk_gigaam_set_tune(a->ga, tune);
+    } else {
+        pk_pool_set_active(a->pool, a->wide);
+    }
     give(&r);                                  /* what the other lanes did last */
     pk_os_rethrottle(was);
     const int rc = r.rc ? r.rc : atomic_load_explicit(&r.failed, memory_order_relaxed) ? -1 : 0;
@@ -934,6 +1098,8 @@ static void search_aside(void *arg) {
 #ifdef PK_ANE
 static int ane_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t most, int depth,
                       pk_each_fn each, void *arg);
+static int ga_ane_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t most, int depth,
+                         pk_each_fn each, void *arg);
 
 /* The Neural Engine's calls a run keeps in flight: two. AliceBench v2,
  * one process, best of three (2 of 2 on the M4 Pro), x real time:
@@ -942,10 +1108,27 @@ static int ane_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t 
  * the transcript the same at each (tools/ane/CLIMB.md, 2026-11-02). Two
  * keep both of the Ultra's busy, a chunk every 31 ms; one Neural Engine
  * gains 5% from the CPU's side of a call hidden behind the other's.
- * PIQUITO_ANE_INFLIGHT (1 to 4, 1 the one-at-a-time path) is for measuring
+ * GigaAM's (ga_ane_chunks), whose search the second call hides, on the
+ * M4 Pro over long300: 1 180x, 2 209x; test.wav 2 and 3 the same
+ * (tools/ane/CLIMB.md, 2026-12-19). PIQUITO_ANE_INFLIGHT (1 to 4, 1 the one-at-a-time path) is for measuring
  * a chip again. */
 static int ane_depth(void) {
     return pk_env_int("PIQUITO_ANE_INFLIGHT", 2);
+}
+#endif
+
+#ifdef PK_QNN
+static int ga_qnn_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t most, pk_each_fn each,
+                         void *arg);
+
+/* GigaAM's NPU calls a run keeps in flight: 2, the next chunk's call
+ * beside this one's search (ga_qnn_chunks), or 1, one after the other
+ * (run_one), PIQUITO_QNN_INFLIGHT=1, for measuring. Two take a quarter off
+ * AliceBench on the Galaxy S24 Ultra (118.5 and 119.6 s against 157.1 and
+ * 160.2; tools/qnn/CLIMB.md, 2026-12-19). QNN runs one call at a time, so
+ * more is not more. */
+static int qnn_depth(void) {
+    return pk_env_int("PIQUITO_QNN_INFLIGHT", 2);
 }
 #endif
 
@@ -957,6 +1140,24 @@ static int run_one(pk_asr *a, const pk_audio *x, const chunk_list *l, pk_each_fn
     int has = chunk_get(l, 0, a->pool, &c);
     if (has <= 0)
         return has;
+    if (a->ga) {
+        pk_os_throttle was = pk_os_unthrottle();
+        int rc = 0;
+        for (size_t i = 0; has == 1 && rc == 0; i++) {
+            const size_t len = (size_t)(c.end - c.start);
+            const pk_ftok *toks = NULL;
+            const long nt = (len > a->pcm_cap || pk_audio_read(x, c.start, a->pcm, len))
+                                ? -1
+                                : ga_run_one(a, a->pcm, len, &toks);
+            rc = nt < 0 ? -1 : each(arg, i, toks, nt, NULL);
+            if (rc == 0)
+                has = chunk_get(l, i + 1, a->pool, &c);
+            if (has < 0)
+                rc = -1;
+        }
+        pk_os_rethrottle(was);
+        return rc;
+    }
     pk_os_throttle was = pk_os_unthrottle();  /* this thread runs a share of every job */
 #ifdef PK_WIN_PAGES
     const int reading = asr_pages(a);
@@ -1253,6 +1454,187 @@ static int gpu_chunks(pk_asr *a, const pk_audio *x, const pk_seg *c, size_t n, s
     return rc;
 }
 
+static uint32_t ga_pick_batch(const pk_model *m, const pk_seg *c, size_t n, size_t at,
+                              int max_b, uint32_t *T0s) {
+    const uint32_t t0 = (uint32_t)pk_gigaam_mel_frames(m, (size_t)(c[at].end - c[at].start));
+    T0s[0] = t0;
+    if (t0 == 0)
+        return 1;
+    uint32_t tmin = t0, tmax = t0, B = 1;
+    while ((int)B < max_b && at + B < n) {
+        const uint32_t tk = (uint32_t)pk_gigaam_mel_frames(m, (size_t)(c[at + B].end - c[at + B].start));
+        if (tk == 0)
+            break;
+        const uint32_t nmin = tk < tmin ? tk : tmin;
+        const uint32_t nmax = tk > tmax ? tk : tmax;
+        if (nmin * 3u < nmax)
+            break;
+        T0s[B++] = tk;
+        tmin = nmin;
+        tmax = nmax;
+    }
+    return B;
+}
+
+static int ga_mel_batch(pk_asr *a, const pk_audio *x, const pk_seg *c, size_t at,
+                        uint32_t B, const uint32_t *T0s) {
+    if (B == 1 && T0s[0] == 0)
+        return 0;
+    for (uint32_t b = 0; b < B; b++) {
+        const size_t len = (size_t)(c[at + b].end - c[at + b].start);
+        if (len > a->pcm_cap || pk_audio_read(x, c[at + b].start, a->pcm, len))
+            return -1;
+        if (pk_gigaam_mel(a->ga, a->pcm, len, a->gpu_feat[b]) < 0)
+            return -1;
+    }
+    return 0;
+}
+
+static int ga_encode_fallback(pk_asr *a, uint32_t B, const uint32_t *T0s,
+                              float *const *dst_x, long *T2s) {
+    pk_asr_drop_gpu(a, "GPU encode failed");
+    for (uint32_t b = 0; b < B; b++) {
+        if (T0s[b] == 0) {
+            T2s[b] = 0;
+            continue;
+        }
+        const long t2 = pk_gigaam_encode_cpu(a->ga, a->gpu_feat[b], T0s[b], dst_x[b]);
+        if (t2 < 0)
+            return -1;
+        T2s[b] = t2;
+    }
+    return 0;
+}
+
+static int ga_encode_try(pk_asr *a, uint32_t B, const uint32_t *T0s,
+                         float *const *dst_x, long *T2s) {
+    if (B == 1 && T0s[0] == 0) {
+        T2s[0] = 0;
+        return 0;
+    }
+    if (!a->gpu_ga)
+        return -1;
+    const float *feats[PK_GPU_GIGAAM_MAX_BATCH] = { 0 };
+    for (uint32_t b = 0; b < B; b++)
+        feats[b] = a->gpu_feat[b];
+    uint32_t outs[PK_GPU_GIGAAM_MAX_BATCH] = { 0 };
+    const uint32_t ls = pk_gigaam_get_lang_slot(a->ga);
+    if (pk_gpu_gigaam_encode_batch(a->gpu_ga, B, feats, T0s, ls, dst_x, outs) == 0) {
+        for (uint32_t b = 0; b < B; b++)
+            T2s[b] = (long)outs[b];
+        return 0;
+    }
+    return -1;
+}
+
+typedef struct {
+    pk_asr         *a;
+    uint32_t        prev_B;
+    int             prev_slot;
+    const long     *prev_T2s;
+    const pk_ftok  *toks[PK_GPU_GIGAAM_MAX_BATCH];
+    long            nt[PK_GPU_GIGAAM_MAX_BATCH];
+    int             has_next;
+    uint32_t        next_B;
+    int             next_slot;
+    const uint32_t *next_T0s;
+    long            next_T2s[PK_GPU_GIGAAM_MAX_BATCH];
+    int             gpu_fail;
+} ga_gpu_step_ctx;
+
+static void ga_gpu_step_item(void *arg, int item, int th) {
+    (void)th;
+    ga_gpu_step_ctx *st = arg;
+    pk_asr *a = st->a;
+    if (st->has_next && item == 0) {
+        if (ga_encode_try(a, st->next_B, st->next_T0s, a->gpu_x[st->next_slot], st->next_T2s) != 0)
+            st->gpu_fail = 1;
+        return;
+    }
+    const uint32_t b = (uint32_t)(st->has_next ? item - 1 : item);
+    st->nt[b] = pk_gigaam_decode_enc(a->gpu_ga_dec[b], a->gpu_x[st->prev_slot][b],
+                                     (uint32_t)st->prev_T2s[b], &st->toks[b]);
+}
+
+static int gpu_chunks_gigaam(pk_asr *a, const pk_audio *x, const pk_seg *c, size_t n, size_t most,
+                             int max_b, pk_each_fn each, void *arg) {
+    const pk_model *m = a->m;
+    const size_t M = m->n_mels, D = m->d_model;
+    if (a->gpu_cap < most) {
+        for (int k = 0; k < PK_GPU_GIGAAM_MAX_BATCH; k++) {
+            free(a->gpu_feat[k]);
+            free(a->gpu_x[0][k]);
+            free(a->gpu_x[1][k]);
+            a->gpu_feat[k] = a->gpu_x[0][k] = a->gpu_x[1][k] = NULL;
+        }
+        a->gpu_cap = most;
+    }
+    const size_t Tc = pk_gigaam_enc_frames((uint32_t)a->gpu_cap);
+    for (int k = 0; k < max_b; k++) {
+        if (!a->gpu_feat[k])   a->gpu_feat[k]   = malloc(a->gpu_cap * M * sizeof(float));
+        if (!a->gpu_x[0][k])   a->gpu_x[0][k]   = malloc(Tc * D * sizeof(float));
+        if (!a->gpu_x[1][k])   a->gpu_x[1][k]   = malloc(Tc * D * sizeof(float));
+        if (!a->gpu_ga_dec[k]) a->gpu_ga_dec[k] = pk_gigaam_new(m, 1);
+        if (!a->gpu_feat[k] || !a->gpu_x[0][k] || !a->gpu_x[1][k] || !a->gpu_ga_dec[k])
+            return -1;
+        pk_gigaam_set_fast_mode(a->gpu_ga_dec[k], a->qb64);
+    }
+
+    pk_os_throttle was = pk_os_unthrottle();
+    uint32_t T0s[PK_GPU_GIGAAM_MAX_BATCH], next_T0s[PK_GPU_GIGAAM_MAX_BATCH];
+    long T2s[PK_GPU_GIGAAM_MAX_BATCH];
+    int slot = 0;
+
+    uint32_t B = ga_pick_batch(m, c, n, 0, max_b, T0s);
+    int rc = ga_mel_batch(a, x, c, 0, B, T0s);
+    if (rc == 0 && ga_encode_try(a, B, T0s, a->gpu_x[slot], T2s) != 0)
+        rc = ga_encode_fallback(a, B, T0s, a->gpu_x[slot], T2s);
+
+    size_t cur = 0;
+    while (cur < n && rc == 0) {
+        const size_t at_next = cur + B;
+        if (at_next < n) {
+            const uint32_t next_B = ga_pick_batch(m, c, n, at_next, max_b, next_T0s);
+            const int mrc = ga_mel_batch(a, x, c, at_next, next_B, next_T0s);
+            ga_gpu_step_ctx st = {
+                .a = a,
+                .prev_B = B, .prev_slot = slot, .prev_T2s = T2s,
+                .has_next = mrc == 0, .next_B = next_B, .next_slot = 1 - slot,
+                .next_T0s = next_T0s, .gpu_fail = 0
+            };
+            pk_pool_run(a->pool, ga_gpu_step_item, &st, (int)B + (mrc == 0 ? 1 : 0));
+            int brc = mrc;
+            if (brc == 0 && st.gpu_fail)
+                brc = ga_encode_fallback(a, next_B, next_T0s, a->gpu_x[1 - slot], st.next_T2s);
+            for (uint32_t b = 0; b < B && rc == 0; b++)
+                rc = st.nt[b] < 0 ? -1 : each(arg, cur + b, st.toks[b], st.nt[b], NULL);
+            if (rc == 0 && brc != 0)
+                rc = -1;
+            cur = at_next;
+            B = next_B;
+            memcpy(T2s, st.next_T2s, B * sizeof *T2s);
+            slot = 1 - slot;
+        } else if (B == 1u) {
+            const pk_ftok *toks = NULL;
+            const long nt = pk_gigaam_decode_enc(a->ga, a->gpu_x[slot][0], (uint32_t)T2s[0], &toks);
+            rc = nt < 0 ? -1 : each(arg, cur, toks, nt, NULL);
+            cur += B;
+        } else {
+            ga_gpu_step_ctx st = {
+                .a = a,
+                .prev_B = B, .prev_slot = slot, .prev_T2s = T2s,
+                .has_next = 0
+            };
+            pk_pool_run(a->pool, ga_gpu_step_item, &st, (int)B);
+            for (uint32_t b = 0; b < B && rc == 0; b++)
+                rc = st.nt[b] < 0 ? -1 : each(arg, cur + b, st.toks[b], st.nt[b], NULL);
+            cur += B;
+        }
+    }
+    pk_os_rethrottle(was);
+    return rc;
+}
+
 typedef struct {
     pk_each_fn each;
     void *arg;
@@ -1269,7 +1651,8 @@ int pk_run_chunks_with(pk_asr *a, const pk_audio *x, const pk_seg *c, size_t n,
                        pk_each_fn each, void *arg) {
     size_t most = 0, longest = 0;   /* feature frames, and samples */
     for (size_t i = 0; i < n; i++) {
-        const size_t len = (size_t)(c[i].end - c[i].start), T0 = pk_mel_frames(a->m, len);
+        const size_t len = (size_t)(c[i].end - c[i].start);
+        const size_t T0 = a->ga ? pk_gigaam_mel_frames(a->m, len) : pk_mel_frames(a->m, len);
         most = T0 > most ? T0 : most;
         longest = len > longest ? len : longest;
     }
@@ -1283,19 +1666,25 @@ int pk_run_chunks_with(pk_asr *a, const pk_audio *x, const pk_seg *c, size_t n,
     }
     if (a->qw)
         return qw_run_chunks(a->qw, a->aligner, x, c, n, a->ask.language, a->ask.context, each, arg);
-    if (most > UINT32_MAX / 4 || reserve(a, most) || reserve_pcm(a, longest))
+    if (most > UINT32_MAX / 4 || (!a->ga && reserve(a, most)) || reserve_pcm(a, longest))
         return -1;
     if (n == 0)
         return 0;
     const chunk_list l = { c, n, NULL };
 #ifdef PK_ANE
     if (a->ane && n > 1 && ane_depth() > 1)
-        return ane_chunks(a, x, &l, most, ane_depth(), each, arg);
+        return a->ga ? ga_ane_chunks(a, x, &l, most, ane_depth(), each, arg)
+                     : ane_chunks(a, x, &l, most, ane_depth(), each, arg);
+#endif
+#ifdef PK_QNN
+    if (a->qnn && a->ga && n > 1 && qnn_depth() > 1)
+        return ga_qnn_chunks(a, x, &l, most, each, arg);
 #endif
     const int has_gpu = !a->ane && !a->qnn && pk_asr_ensure_gpu(a);
     const int gbatch = has_gpu ? gpu_batch_max(a) : 1;
     if (has_gpu && n > 1 && gbatch > 1 && !pk_env_on("PIQUITO_GPU_CHECK"))
-        return gpu_chunks(a, x, c, n, most, gbatch, each, arg);
+        return a->ga ? gpu_chunks_gigaam(a, x, c, n, most, gbatch, each, arg)
+                     : gpu_chunks(a, x, c, n, most, gbatch, each, arg);
     /* one lane with the Neural Engine, NPU, or GPU: a lane's transcriber
      * has the CPU's encoder, and GPU runs best with one encoder stream
      * overlapped with the background CPU decoder in run_one */
@@ -1311,7 +1700,7 @@ int pk_run_chunks_with(pk_asr *a, const pk_audio *x, const pk_seg *c, size_t n,
  * with the NPU one lane and one call at a time. */
 int pk_run_source_with(pk_asr *a, const pk_audio *x, const pk_chunk_src *src, size_t longest,
                        pk_each_fn each, void *arg) {
-    const size_t most = pk_mel_frames(a->m, longest);
+    const size_t most = a->ga ? pk_gigaam_mel_frames(a->m, longest) : pk_mel_frames(a->m, longest);
     if (a->co) {
         pk_cohere_opts o;
         pk_cohere_defaults(&o);
@@ -1326,16 +1715,138 @@ int pk_run_source_with(pk_asr *a, const pk_audio *x, const pk_chunk_src *src, si
         return qw_run_source(a->qw, a->aligner, x, &qsrc, a->pool, longest, a->ask.language,
                              a->ask.context, each, arg);
     }
-    if (most > UINT32_MAX / 4 || reserve(a, most) || reserve_pcm(a, longest))
+    if (most > UINT32_MAX / 4 || (!a->ga && reserve(a, most)) || reserve_pcm(a, longest))
         return -1;
     const chunk_list l = { NULL, 0, src };
 #ifdef PK_ANE
     if (a->ane && ane_depth() > 1)
-        return ane_chunks(a, x, &l, most, ane_depth(), each, arg);
+        return a->ga ? ga_ane_chunks(a, x, &l, most, ane_depth(), each, arg)
+                     : ane_chunks(a, x, &l, most, ane_depth(), each, arg);
+#endif
+#ifdef PK_QNN
+    if (a->qnn && a->ga && qnn_depth() > 1)
+        return ga_qnn_chunks(a, x, &l, most, each, arg);
 #endif
     const int has_accel = a->ane || a->qnn || pk_asr_ensure_gpu(a);
     return run_chunks(a, x, &l, most, longest, has_accel ? 1 : a->lanes, each, arg);
 }
+
+#ifdef PK_QNN
+/* A chunk's call to the NPU for GigaAM, in a slot of its own: its
+ * features in, its frames out (a->ane_feat, a->ane_x) */
+typedef struct {
+    pk_asr *a;
+    int slot, cpu, running;          /* cpu: the CPU's encoder takes it (ga_qnn_take) */
+    uint32_t T0;
+    long Te;
+    pthread_t th;
+} qnn_call;
+
+static void *ga_qnn_run(void *arg) {
+    qnn_call *k = arg;
+    const uint32_t Te = pk_qnn_encode_cond(k->a->qnn, k->a->ane_feat[k->slot], k->T0, pk_gigaam_cond(k->a->ga),
+                                           k->a->ane_x[k->slot]);
+    k->Te = (long)Te;
+    k->cpu = !Te;
+    return NULL;
+}
+
+/* chunk c's features into its slot on this thread, and its call started
+ * on a thread of its own; Te -1 where its samples cannot be read, cpu
+ * where it is longer than the graph takes */
+static void ga_qnn_send(pk_asr *a, const pk_audio *x, const pk_seg *c, qnn_call *k) {
+    const size_t n = (size_t)(c->end - c->start);
+    k->T0 = (uint32_t)pk_gigaam_mel_frames(a->m, n);
+    k->cpu = k->T0 > pk_qnn_frames(a->qnn);
+    k->Te = 0;
+    k->running = 0;
+    if (k->T0 && (n > a->pcm_cap || pk_audio_read(x, c->start, a->pcm, n)
+                  || pk_gigaam_mel(a->ga, a->pcm, n, a->ane_feat[k->slot]) != (long)k->T0))
+        k->Te = -1;
+    if (k->T0 == 0 || k->Te < 0 || k->cpu)
+        return;
+    if (pthread_create(&k->th, NULL, ga_qnn_run, k))
+        k->cpu = 1;
+    else
+        k->running = 1;
+}
+
+static void ga_qnn_wait(qnn_call *k) {
+    if (k->running)
+        pthread_join(k->th, NULL);
+    k->running = 0;
+}
+
+/* chunk k's tokens searched on this thread, its call waited for: their
+ * count, -1 if not */
+static long ga_qnn_take(pk_asr *a, qnn_call *k, const pk_ftok **toks) {
+    ga_qnn_wait(k);
+    *toks = NULL;
+    if (k->Te < 0 || k->T0 == 0)
+        return k->Te;
+    long Te = k->Te;
+    if (k->cpu)
+        Te = pk_gigaam_encode_cpu(a->ga, a->ane_feat[k->slot], k->T0, a->ane_x[k->slot]);
+    if (Te <= 0)
+        return Te;
+    PROF(PK_P_DEC, Te = pk_gigaam_decode_enc(a->ga, a->ane_x[k->slot], (uint32_t)Te, toks));
+    return Te;
+}
+
+/* GigaAM's chunks with the NPU's call for chunk i + 1 running while chunk
+ * i's tokens are searched here, as ga_ane_chunks keeps the Neural
+ * Engine's: the call on a thread of its own, which waits on the HTP, and
+ * the search, whose joint projection takes the pool, on this one. QNN
+ * runs one call at a time, so chunk i + 1's goes out once chunk i's is
+ * back. The chunks are taken in order, so the tokens are run_one's. A
+ * thread a call costs nothing measurable: one thread kept for every call
+ * gave the same 118.9 and 119.6 s on AliceBench. */
+static int ga_qnn_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t most, pk_each_fn each,
+                         void *arg) {
+    const pk_model *m = a->m;
+    if (a->ane_cap < most) {
+        for (int k = 0; k < 4; k++) {
+            free(a->ane_feat[k]);
+            free(a->ane_x[k]);
+            a->ane_feat[k] = a->ane_x[k] = NULL;
+        }
+        a->ane_cap = most;
+    }
+    const size_t Tc = pk_gigaam_enc_frames((uint32_t)a->ane_cap);
+    for (int k = 0; k < 2; k++) {
+        if (!a->ane_feat[k])
+            a->ane_feat[k] = malloc(a->ane_cap * m->n_mels * sizeof(float));
+        if (!a->ane_x[k])
+            a->ane_x[k] = malloc(Tc * m->d_model * sizeof(float));
+        if (!a->ane_feat[k] || !a->ane_x[k])
+            return -1;
+    }
+    qnn_call call[2] = { { .a = a, .slot = 0 }, { .a = a, .slot = 1 } };
+    pk_os_throttle was = pk_os_unthrottle();
+    pk_seg c;
+    int more = chunk_get(l, 0, a->pool, &c);
+    size_t sent = 0;
+    if (more == 1)
+        ga_qnn_send(a, x, &c, &call[sent++ % 2]);
+    int rc = more < 0 ? -1 : 0;
+    for (size_t i = 0; i < sent && rc == 0; i++) {
+        qnn_call *k = &call[i % 2];
+        ga_qnn_wait(k);
+        /* the NPU is free: chunk i + 1's call goes out before chunk i's
+         * search starts */
+        if (more == 1 && (more = chunk_get(l, i + 1, a->pool, &c)) == 1)
+            ga_qnn_send(a, x, &c, &call[sent++ % 2]);
+        const pk_ftok *toks;
+        const long nt = ga_qnn_take(a, k, &toks);
+        rc = nt < 0 || more < 0 ? -1 : each(arg, i, toks, nt, NULL);
+    }
+    /* a call still out holds its slot's buffers */
+    for (int k = 0; k < 2; k++)
+        ga_qnn_wait(&call[k]);
+    pk_os_rethrottle(was);
+    return rc;
+}
+#endif
 
 #ifdef PK_ANE
 /* A chunk's call to the Neural Engine, in a slot of its own */
@@ -1479,6 +1990,104 @@ static int ane_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t 
     pk_os_rethrottle(was);
     return rc;
 }
+
+/* GigaAM's chunk call: its language input with it, and the CPU's encoder
+ * where Core ML fails it (cpu), as pk_gigaam_run falls back */
+static void ga_call_run(void *arg) {
+    ane_call *k = arg;
+    const uint32_t Te = pk_ane_encode_cond(k->a->ane, k->slot, k->a->ane_feat[k->slot], k->T0,
+                                           pk_gigaam_cond(k->a->ga), k->a->ane_x[k->slot]);
+    k->Te = (long)Te;
+    k->cpu = !Te;
+    dispatch_semaphore_signal(k->done);
+}
+
+/* chunk c's features into its slot on this thread, and its call sent off;
+ * Te -1 where its samples cannot be read, cpu where it is longer than the
+ * Core ML model takes */
+static void ga_ane_send(pk_asr *a, const pk_audio *x, const pk_seg *c, ane_call *k) {
+    const size_t n = (size_t)(c->end - c->start);
+    k->T0 = (uint32_t)pk_gigaam_mel_frames(a->m, n);
+    k->cpu = k->T0 > pk_ane_frames(a->ane);
+    k->Te = 0;
+    if (k->T0 && (n > a->pcm_cap || pk_audio_read(x, c->start, a->pcm, n)
+                  || pk_gigaam_mel(a->ga, a->pcm, n, a->ane_feat[k->slot]) != (long)k->T0))
+        k->Te = -1;
+    if (k->T0 == 0 || k->Te < 0 || k->cpu) {
+        dispatch_semaphore_signal(k->done);
+        return;
+    }
+    dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), k, ga_call_run);
+}
+
+/* chunk k's call waited for, and its tokens searched on this thread: their
+ * count, -1 if not */
+static long ga_ane_take(pk_asr *a, ane_call *k, const pk_ftok **toks) {
+    dispatch_semaphore_wait(k->done, DISPATCH_TIME_FOREVER);
+    *toks = NULL;
+    if (k->Te < 0 || k->T0 == 0)
+        return k->Te;
+    long Te = k->Te;
+    if (k->cpu)
+        Te = pk_gigaam_encode_cpu(a->ga, a->ane_feat[k->slot], k->T0, a->ane_x[k->slot]);
+    if (Te <= 0)
+        return Te;
+    PROF(PK_P_DEC, Te = pk_gigaam_decode_enc(a->ga, a->ane_x[k->slot], (uint32_t)Te, toks));
+    return Te;
+}
+
+/* GigaAM's chunks with depth of the Neural Engine's calls in flight, as
+ * ane_chunks has Parakeet's: chunk i's tokens searched on this thread
+ * while chunk i + 1's encoder runs, then chunk i + depth's features made
+ * and its call sent into the slot chunk i left. The chunks are taken in
+ * order, so the tokens are pk_gigaam_run's one at a time. */
+static int ga_ane_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t most, int depth,
+                         pk_each_fn each, void *arg) {
+    const pk_model *m = a->m;
+    if (a->ane_cap < most) {
+        for (int k = 0; k < 4; k++) {
+            free(a->ane_feat[k]);
+            free(a->ane_x[k]);
+            a->ane_feat[k] = a->ane_x[k] = NULL;
+        }
+        a->ane_cap = most;
+    }
+    const size_t Tc = pk_gigaam_enc_frames((uint32_t)a->ane_cap);
+    for (int k = 0; k < depth; k++) {
+        if (!a->ane_feat[k])
+            a->ane_feat[k] = malloc(a->ane_cap * m->n_mels * sizeof(float));
+        if (!a->ane_x[k])
+            a->ane_x[k] = malloc(Tc * m->d_model * sizeof(float));
+        if (!a->ane_feat[k] || !a->ane_x[k])
+            return -1;
+    }
+    ane_call call[4];
+    for (int k = 0; k < depth; k++)
+        call[k] = (ane_call){ a, k, 0, 0, 0, dispatch_semaphore_create(0) };
+    pk_os_throttle was = pk_os_unthrottle();
+    pk_seg c;
+    size_t sent = 0, i = 0;
+    int more = 1;
+    while (more == 1 && sent < (size_t)depth)
+        if ((more = chunk_get(l, sent, a->pool, &c)) == 1)
+            ga_ane_send(a, x, &c, &call[sent++ % (size_t)depth]);
+    int rc = more < 0 ? -1 : 0;
+    for (; i < sent && rc == 0; i++) {
+        const pk_ftok *toks;
+        const long nt = ga_ane_take(a, &call[i % (size_t)depth], &toks);
+        /* chunk i's slot is free: chunk i + depth's call goes out */
+        if (nt >= 0 && more == 1 && (more = chunk_get(l, sent, a->pool, &c)) == 1)
+            ga_ane_send(a, x, &c, &call[sent++ % (size_t)depth]);
+        rc = nt < 0 || more < 0 ? -1 : each(arg, i, toks, nt, NULL);
+    }
+    /* the calls still out, which hold their slots' buffers, waited for */
+    for (size_t j = i; j < sent; j++)
+        dispatch_semaphore_wait(call[j % (size_t)depth].done, DISPATCH_TIME_FOREVER);
+    for (int k = 0; k < depth; k++)
+        dispatch_release(call[k].done);
+    pk_os_rethrottle(was);
+    return rc;
+}
 #endif
 
 /* pk_asr_run_chunks' fn as an each: each chunk with its place and the
@@ -1498,7 +2107,7 @@ static int plain(void *arg, size_t i, const pk_ftok *t, long nt, float *spare) {
     plain_each *p = arg;
     p->done += p->c[i].end - p->c[i].start;
     pk_chunk_out out = { i, p->n, p->c[i], { 0 }, 0, p->done, p->total, 0, NULL, 0 };
-    if (pk_heard_of(p->m, pk_heard_language(p->a, nt), t, nt, &p->a->heard, &out.heard))
+    if (pk_heard_of(p->m, pk_heard_language(p->a, nt), t, nt, NULL, &p->a->heard, &out.heard))
         return -1;
     return p->fn(p->arg, &out) ? 1 : 0;
 }
@@ -1524,6 +2133,12 @@ long pk_retry_run(pk_asr *a, const float *x, size_t n, float *spare, const pk_ft
         if (a->co->gpu_pool)
             pk_pool_join(a->co->gpu_pool);
         return co_run(a, x, n, toks);
+    }
+    if (a->ga) {
+        pk_os_throttle was = pk_os_unthrottle();
+        const long nt = ga_run_one(a, x, n, toks);
+        pk_os_rethrottle(was);
+        return nt;
     }
     const long Te = encode(a, x, n, spare);
     const long nt = Te < 0 ? -1 : pk_decode(a, (uint32_t)Te, spare, 1);

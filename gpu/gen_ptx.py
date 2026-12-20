@@ -32,6 +32,7 @@ BUNDLES = [
             "gemm_q8_mma.cu",
             "qwen_dec.cu",
             "qwen_enc.cu",
+            "gigaam_ops.cu",
         ],
     ),
 ]

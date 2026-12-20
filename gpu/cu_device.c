@@ -228,6 +228,7 @@ static int load_modules(pk_cu_ctx *c) {
         K(qw_dec_self_attn_g2), K(qw_dec_self_attn_reduce), K(qw_gather_rows), K(qw_argmax_strided),
         K(qw_conv0_gelu_q8), K(qw_im2col_copy_q8), K(qw_im2col_q8), K(qw_enc_add_pos),
         K(qw_enc_attn_tf32_dk64),
+        K(ga_fe_conv), K(ga_rope_table), K(ga_qkv_rope), K(ga_attn), K(ga_conv), K(ga_post),
 #undef K
     };
     for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
@@ -1064,4 +1065,5 @@ void pk_cu_model_release(const pk_model *m) {
     pk_cu_diar_release(m);
     pk_cu_cohere_release(m);
     pk_cu_qwen_release(m);
+    pk_cu_gigaam_release(m);
 }

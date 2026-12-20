@@ -252,16 +252,21 @@ int main(int argc, char **argv) {
         CHECK(power(y + 250, 250, sp, 2, 250, 600, INT64_MAX, &h) == power(y, 0, sp, 2, 250, 600, INT64_MAX, &h2) && h == h2,
               "power: the stretch read alone, the same");
     }
-    /* lower and utf8: the seam's letters, of the alphabets the models write */
+    /* pk_fold and utf8: the seam's letters, of the alphabets the models
+     * write: GigaAM's Ə, Қ, Ә and Armenian's capitals among them, which a
+     * fold of Latin, Greek and basic Cyrillic alone left as they were */
     {
-        const uint32_t up[] = { 'A', 'Z', 0xC9, 0xDE, 0x100, 0x141, 0x17D, 0x178, 0x391, 0x3A9, 0x401, 0x410, 0x42F };
-        const uint32_t lo[] = { 'a', 'z', 0xE9, 0xFE, 0x101, 0x142, 0x17E, 0xFF, 0x3B1, 0x3C9, 0x451, 0x430, 0x44F };
+        const uint32_t up[] = { 'A', 'Z', 0xC9, 0xDE, 0x100, 0x141, 0x17D, 0x178, 0x391, 0x3A9, 0x386, 0x401, 0x410,
+                                0x42F, 0x218, 0x18F, 0x49A, 0x4D8, 0x4E8, 0x4C0, 0x531, 0x556 };
+        const uint32_t lo[] = { 'a', 'z', 0xE9, 0xFE, 0x101, 0x142, 0x17E, 0xFF, 0x3B1, 0x3C9, 0x3AC, 0x451, 0x430,
+                                0x44F, 0x219, 0x259, 0x49B, 0x4D9, 0x4E9, 0x4CF, 0x561, 0x586 };
         int ok = 1;
         for (size_t i = 0; i < sizeof up / sizeof *up; i++)
-            ok &= lower(up[i]) == lo[i] && lower(lo[i]) == lo[i];
-        CHECK(ok, "lower: Latin, Greek and Cyrillic capitals, their small letters as they are");
-        CHECK(lower(0xD7) == 0xD7 && lower(0xDF) == 0xDF && lower(0x131) == 0x131 && lower('1') == '1',
-              "lower: the multiplication sign, sharp s, dotless i and a digit as they are");
+            ok &= pk_fold(up[i]) == lo[i] && pk_fold(lo[i]) == lo[i];
+        CHECK(ok, "pk_fold: the models' capitals, their small letters as they are");
+        CHECK(pk_fold(0xD7) == 0xD7 && pk_fold(0xDF) == 0xDF && pk_fold(0x131) == 0x131 && pk_fold('1') == '1'
+                  && pk_fold(0x10D0) == 0x10D0,
+              "pk_fold: the multiplication sign, sharp s, dotless i, a digit and Georgian as they are");
         const char *t = "a\xc3\xa9\xc5\x82\xd0\x94\xe2\x82\xac\xf0\x9f\x98\x80", *end = t + strlen(t);
         const uint32_t cp[] = { 'a', 0xE9, 0x142, 0x414, 0x20AC, 0x1F600 };
         ok = 1;
@@ -705,6 +710,35 @@ int main(int argc, char **argv) {
             sr.t[1] = (pk_ftok){ no, 3, 1 };
             k = repeat(&sr, &ch, 2);
             CHECK(k == 1 && sr.t[0].id == no, "seam: the word the cut fell in, written again, goes");
+            /* and so where its capital is Kazakh's Ә or Armenian's Ա: the
+             * last chunk ended "әке", this one opens "Әке արամ", and then
+             * "արամ" and "Արամ әке", in a vocabulary of those words standing
+             * in for GigaAM's */
+            {
+                static const char *const words[] = { "\xe2\x96\x81\xd3\x98\xd0\xba\xd0\xb5",
+                                                     "\xe2\x96\x81\xd3\x99\xd0\xba\xd0\xb5",
+                                                     "\xe2\x96\x81\xd4\xb1\xd6\x80\xd5\xa1\xd5\xb4",
+                                                     "\xe2\x96\x81\xd5\xa1\xd6\x80\xd5\xa1\xd5\xb4" };
+                char text[64];
+                uint32_t off[5] = { 0 };
+                for (int q = 0; q < 4; q++) {
+                    memcpy(text + off[q], words[q], strlen(words[q]));
+                    off[q + 1] = off[q] + (uint32_t)strlen(words[q]);
+                }
+                pk_model alpha = *m;
+                alpha.n_pieces = 4, alpha.piece_off = off, alpha.piece_text = text;
+                sr.m = &alpha;
+                sr.tail[0] = (pk_ftok){ 1, 0, 1 };
+                sr.t[0] = (pk_ftok){ 0, 1, 1 };
+                sr.t[1] = (pk_ftok){ 3, 3, 1 };
+                CHECK(repeat(&sr, &ch, 2) == 1 && sr.t[0].id == 3, "seam: the word again with Kazakh's capital goes");
+                sr.tail[0] = (pk_ftok){ 3, 0, 1 };
+                sr.t[0] = (pk_ftok){ 2, 1, 1 };
+                sr.t[1] = (pk_ftok){ 1, 3, 1 };
+                CHECK(repeat(&sr, &ch, 2) == 1 && sr.t[0].id == 1, "seam: the word again with Armenian's capital goes");
+                sr.m = m;
+                sr.tail[0] = (pk_ftok){ the, 0, 1 };
+            }
             sr.t[0] = (pk_ftok){ The, 5, 1 };
             sr.t[1] = (pk_ftok){ no, 7, 1 };
             k = repeat(&sr, &ch, 2);
@@ -760,6 +794,179 @@ int main(int argc, char **argv) {
             sr.cs = NULL, sr.ncs = 0, sr.nedge = 0;
             pk_lock_free(sr.lock);
             sr.lock = NULL;
+            /* the word starts of a chunk spliced from stretches heard apart:
+             * the chunk's own first token where the seam puts it, and a
+             * stretch heard again, its first token a word's start after the
+             * sort, and the text a space before it where its piece has none,
+             * as GigaAM writes a stretch's first ("Gracias,Pues"); a mark
+             * that closes the word before it stays with it */
+            sr.ws = malloc(8 + SEAM_TOKS);
+            sr.st = malloc(8 * sizeof *sr.st);
+            CHECK(sr.ws && sr.st, "word starts: memory");
+            if (sr.ws && sr.st && nd >= 0 && stop >= 0) {
+                sr.ntail = 0, sr.nseam = 2;
+                sr.seam[0] = (pk_ftok){ was, 0, 1 };
+                sr.seam[1] = (pk_ftok){ no, 0, 1 };
+                sr.seam_at[0] = ch.start + 2 * spf;
+                sr.seam_at[1] = ch.start + 5 * spf;
+                sr.t[0] = (pk_ftok){ no, 5, 1 };
+                sr.first = 0, head = 0;
+                k = seam(&sr, &ch, 1, &head);
+                CHECK(k == 2 && sr.t[0].id == was && sr.t[1].id == no && sr.first == 1,
+                      "word starts: the chunk's first token after the last chunk's words the seam puts before it");
+                sr.t[0] = (pk_ftok){ the, 0, 1 };
+                sr.t[1] = (pk_ftok){ no, 10, 1 };
+                sr.n = 2, sr.first = 0;
+                starts(&sr);
+                sr.st[0][0] = 3, sr.st[0][1] = 9, sr.k = 0;
+                const pk_ftok again[2] = { { nd, 0, 1 }, { stop, 1, 1 } };
+                const pk_seg at = { ch.start + 3 * spf, ch.start + 9 * spf };
+                CHECK(!heard_again(&sr, &at, again, 2), "word starts: heard again");
+                finish(&sr);
+                CHECK(sr.n == 4 && sr.t[1].id == nd && sr.ws[0] && sr.ws[1] && !sr.ws[2] && !sr.ws[3],
+                      "word starts: the chunk's first token and the stretch's, sorted with them");
+                pk_hbuf hb = { 0 };
+                pk_heard h;
+                CHECK(!pk_heard_of(m, "en", sr.t, 4, sr.ws, &hb, &h) && h.n_words == 3 && h.text
+                          && !strcmp(h.text, "the and. no"),
+                      "word starts: the stretch's first word apart, with a space before it");
+                CHECK(!pk_heard_of(m, "en", sr.t, 4, NULL, &hb, &h) && h.n_words == 2 && h.text
+                          && !strcmp(h.text, "theand. no"),
+                      "word starts: none given, the low level's words");
+                sr.ws[2] = 1;
+                CHECK(!pk_heard_of(m, "en", sr.t, 4, sr.ws, &hb, &h) && h.n_words == 3 && h.text
+                          && !strcmp(h.text, "the and. no"),
+                      "word starts: a closing mark at one stays with the word before it");
+                pk_hbuf_free(&hb);
+            }
+            /* a GigaAM stretch heard again that ends with the words the chunk
+             * writes from the stretch's end, starting within RETRY_SAME_S
+             * before them, as "Weil man | Weil man eigentlich" and "Señora
+             * Pres | Señora Presidenta": those go. The pieces are v2's, its
+             * model's copy marked as GigaAM's standing in. */
+            char bthere[16];
+            snprintf(bthere, sizeof bthere, "%sthere", sp);
+            const int32_t there = piece(m, bthere);
+            CHECK(there >= 0, "same words: the model has the test's pieces");
+            pk_model gm = *m;
+            static char ga_mark;
+            gm.ga = (pk_gigaamw *)(void *)&ga_mark;
+            sr.m = &gm;
+            if (sr.ws && sr.st && there >= 0) {
+                const pk_ftok own[3] = { { the, 0, 1 }, { was, 20, 1 }, { no, 22, 1 } };
+                const pk_seg at = { ch.start + 3 * spf, ch.start + 20 * spf };
+                struct {
+                    pk_ftok t[3];
+                    int n;
+                    size_t kept;
+                    const char *what;
+                } c[] = {
+                    { { { The, 10, 1 }, { was, 12, 1 }, { no, 14, 1 } }, 3, 1, "same words: the chunk's next two go" },
+                    { { { The, 10, 1 }, { was, 12, 1 } }, 2, 1, "same words: the chunk's next goes" },
+                    { { { The, 10, 1 }, { no, 12, 1 } }, 2, 2, "same words: another word stays" },
+                    { { { was, 10, 1 }, { The, 12, 1 } }, 2, 2, "same words: the chunk's word, not last, stays" },
+                    /* 17 of GigaAM's 40 ms frames before it, 0.68 s */
+                    { { { was, 0, 1 } }, 1, 1, "same words: a copy starting further before the chunk's stays" },
+                };
+                for (size_t q = 0; q < sizeof c / sizeof c[0]; q++) {
+                    memcpy(sr.t, own, sizeof own);
+                    sr.n = sr.own = 3, sr.first = 0;
+                    starts(&sr);
+                    sr.st[0][0] = 3, sr.st[0][1] = 20, sr.k = 0;
+                    const int64_t budget = sr.budget;
+                    CHECK(!heard_again(&sr, &at, c[q].t, c[q].n) && sr.n == 3 + c[q].kept
+                              && sr.t[3].id == c[q].t[0].id && sr.budget == budget,
+                          c[q].what);
+                }
+                /* the start of the chunk's next word, of EDGE_LETTERS letters
+                 * or more: "the" of "there" */
+                const pk_ftok own2[2] = { { the, 0, 1 }, { there, 20, 1 } };
+                const pk_ftok cut[2] = { { was, 10, 1 }, { the, 12, 1 } };
+                memcpy(sr.t, own2, sizeof own2);
+                sr.n = sr.own = 2, sr.k = 0;
+                CHECK(!heard_again(&sr, &at, cut, 2) && sr.n == 3 && sr.t[2].id == was,
+                      "same words: the start of the chunk's next word goes");
+                /* a stretch's decode that ends in a space with no word after it */
+                const int32_t space = piece(m, sp);
+                CHECK(space >= 0, "same words: the model has a space of its own");
+                const pk_ftok spaced[3] = { { was, 10, 1 }, { the, 12, 1 }, { space, 13, 1 } };
+                memcpy(sr.t, own2, sizeof own2);
+                sr.n = sr.own = 2, sr.k = 0;
+                CHECK(space >= 0 && !heard_again(&sr, &at, spaced, 3) && sr.n == 3 && sr.t[2].id == was,
+                      "same words: past a space that ends the stretch");
+                /* all of a stretch the chunk's: heard for nothing */
+                const pk_ftok all[1] = { { there, 12, 1 } };
+                memcpy(sr.t, own2, sizeof own2);
+                sr.n = sr.own = 2, sr.k = 0, sr.budget = 1000 * spf;
+                CHECK(!heard_again(&sr, &at, all, 1) && sr.n == 2 && sr.budget == 1000 * spf - 17 * spf,
+                      "same words: a stretch with none of its own is charged to the budget");
+                sr.budget = 0;
+                /* Parakeet's stretches stay whole */
+                sr.m = m;
+                memcpy(sr.t, own, sizeof own);
+                sr.n = sr.own = 3, sr.k = 0;
+                CHECK(!heard_again(&sr, &at, c[0].t, c[0].n) && sr.n == 6, "same words: Parakeet's stay");
+            }
+            sr.m = m;
+            /* a stretch heard again up to the chunk's mark, a word's mark
+             * written late (stretches): the stretch's own closing mark goes
+             * and the chunk's stays, as GigaAM's "полярная ночь., когда"
+             * became "полярная ночь, когда", and so does a lone space it
+             * ends in, which left the chunk's mark a word of its own
+             * ("რომ , გამოთქმა"); where the chunk writes no mark at the
+             * stretch's end, the stretch's stays */
+            const int32_t comma = piece(m, ","), lone = piece(m, sp);
+            CHECK(comma >= 0 && lone >= 0, "late marks: the model has a comma and a space");
+            /* such a lone space and the mark it took are a word with no
+             * letter: said is where it ends, and no stretch runs from the
+             * space to the mark as from a word's letters (stretches) */
+            if (comma >= 0 && lone >= 0 && the >= 0) {
+                const pk_ftok sm[3] = { { the, 0, 1 }, { lone, 5, 1 }, { comma, 9, 1 } };
+                pk_fword fw[3];
+                CHECK(pk_fwords(m, sm, 3, fw) == 2 && pk_fword_letters(m, sm, &fw[0]) == 0
+                          && pk_fword_letters(m, sm, &fw[1]) == -1,
+                      "late marks: a lone space is no word's letter");
+            }
+            if (sr.ws && sr.st && comma >= 0 && lone >= 0 && nd >= 0 && stop >= 0) {
+                const pk_ftok own[3] = { { the, 0, 1 }, { comma, 9, 1 }, { no, 10, 1 } };
+                const pk_ftok again[2] = { { nd, 0, 1 }, { stop, 2, 1 } };
+                pk_hbuf hb = { 0 };
+                pk_heard h;
+                memcpy(sr.t, own, sizeof own);
+                sr.n = sr.own = 3, sr.first = 0, sr.k = 0;
+                starts(&sr);
+                sr.st[0][0] = 1, sr.st[0][1] = 9;
+                const pk_seg up = { ch.start + 1 * spf, ch.start + 9 * spf };
+                CHECK(!heard_again(&sr, &up, again, 2) && sr.n == 4, "late marks: up to the chunk's mark, the stretch's goes");
+                finish(&sr);
+                CHECK(!pk_heard_of(m, "en", sr.t, (long)sr.n, sr.ws, &hb, &h) && h.text
+                          && !strcmp(h.text, "the and, no"),
+                      "late marks: the chunk's mark after the stretch's words");
+                const pk_ftok spaced[2] = { { nd, 0, 1 }, { lone, 2, 1 } };
+                memcpy(sr.t, own, sizeof own);
+                sr.n = sr.own = 3, sr.k = 0;
+                starts(&sr);
+                CHECK(!heard_again(&sr, &up, spaced, 2) && sr.n == 4, "late marks: a lone space before the chunk's mark goes");
+                finish(&sr);
+                CHECK(!pk_heard_of(m, "en", sr.t, (long)sr.n, sr.ws, &hb, &h) && h.text
+                          && !strcmp(h.text, "the and, no"),
+                      "late marks: the chunk's mark on the stretch's last word");
+                memcpy(sr.t, own, sizeof own);
+                sr.t[1].frame = 1;
+                sr.n = sr.own = 3, sr.k = 0;
+                starts(&sr);
+                sr.st[0][0] = 2, sr.st[0][1] = 10;
+                const pk_seg to = { ch.start + 2 * spf, ch.start + 10 * spf };
+                CHECK(!heard_again(&sr, &to, again, 2) && sr.n == 5, "late marks: up to the next word, the stretch's stays");
+                finish(&sr);
+                CHECK(!pk_heard_of(m, "en", sr.t, (long)sr.n, sr.ws, &hb, &h) && h.text
+                          && !strcmp(h.text, "the, and. no"),
+                      "late marks: the stretch's mark before the next word");
+                pk_hbuf_free(&hb);
+            }
+            free(sr.ws);
+            free(sr.st);
+            sr.ws = NULL, sr.st = NULL, sr.n = 0;
             /* the retry's level: speech between two words in a chunk 6 dB
              * under the recording's, 0.6 dB under the chunk's and then 4.5 */
             pk_seg speech = { ch.start, ch.start + 250 * spf };
@@ -790,6 +997,32 @@ int main(int argc, char **argv) {
                 sr.ns = 0;
                 CHECK(stretches(&sr, &ch, sr.t, 2, 0, 1, ch.start) == 2, "retry: and where the speech is not known yet");
                 sr.ns = 1;
+                if (q == 0 && comma >= 0 && stop >= 0) {
+                    /* a word's mark written long after its letters, just
+                     * before the next word, as GigaAM writes one at the end
+                     * of speech it dropped ("возраста," its comma 10.12 s
+                     * after its letters): the time between is a stretch, up
+                     * to the mark, where measured from the word's end there
+                     * was none */
+                    sr.t[0] = (pk_ftok){ the, 0, 50 };
+                    sr.t[1] = (pk_ftok){ comma, 199, 1 };
+                    sr.t[2] = (pk_ftok){ no, 200, 50 };
+                    CHECK(stretches(&sr, &ch, sr.t, 3, 0, 0, INT64_MAX) == 1 && sr.st[0][0] == 50
+                              && sr.st[0][1] == 199,
+                          "retry: from a word's letters to its late mark, heard again");
+                    /* a mark beside its letters, as nearly all are: from its end */
+                    sr.t[1] = (pk_ftok){ comma, 52, 1 };
+                    CHECK(stretches(&sr, &ch, sr.t, 3, 0, 0, INT64_MAX) == 1 && sr.st[0][0] == 53
+                              && sr.st[0][1] == 200,
+                          "retry: past a mark beside its letters, from its end");
+                    /* a sentence's mark 1.5 s after its letters: 2 s of
+                     * speech before it, as inside a sentence, and the 1 s
+                     * after a sentence's end from the mark on */
+                    sr.t[1] = (pk_ftok){ stop, 69, 1 };
+                    CHECK(stretches(&sr, &ch, sr.t, 3, 0, 0, INT64_MAX) == 1 && sr.st[0][0] == 70
+                              && sr.st[0][1] == 200,
+                          "retry: before a sentence's late mark, 2 s of speech");
+                }
             }
             free(xs);
             free(sr.buf);
@@ -798,6 +1031,48 @@ int main(int argc, char **argv) {
         }
         free(sr.t);
         free(sr.w);
+    }
+
+    /* a chunk the seam lengthens: its first word the last chunk's sixth
+     * past its cut, the five before it put back before it (seam), so 63
+     * tokens become 68 words, which take_chunk's buffers hold (stretches
+     * counts them all); sized for the chunk's own tokens alone, 64 words,
+     * under ASan pk_fwords wrote past them */
+    {
+        const char *sp = "\xe2\x96\x81";
+        char b[3][16];
+        const char *words[3] = { "the", "was", "no" };
+        int32_t id[3];
+        for (int k = 0; k < 3; k++) {
+            snprintf(b[k], sizeof b[k], "%s%s", sp, words[k]);
+            id[k] = piece(m, b[k]);
+        }
+        const int64_t spf = llround(pk_model_frame_seconds(m) * pk_model_rate(m));
+        pk_seg ch = { 100 * spf, 400 * spf };
+        run sr = { 0 };
+        sr.m = m;
+        sr.c = sr.win = &ch, sr.nc = 1, sr.ctx = 1;
+        sr.lock = pk_lock_new();
+        CHECK(id[0] >= 0 && id[1] >= 0 && id[2] >= 0 && sr.lock, "seam's length: the model has the test's pieces");
+        if (id[0] >= 0 && id[1] >= 0 && id[2] >= 0 && sr.lock) {
+            sr.nseam = 6;
+            for (int q = 0; q < 6; q++) {
+                sr.seam[q] = (pk_ftok){ q < 5 ? id[0] : id[2], 0, 1 };
+                sr.seam_at[q] = ch.start + (q < 5 ? 2 * q : 20) * spf;
+                sr.seam_word[q + 1] = q + 1;
+            }
+            pk_ftok toks[63];
+            toks[0] = (pk_ftok){ id[2], 20, 1 };
+            for (int q = 1; q < 63; q++)
+                toks[q] = (pk_ftok){ id[q % 2], 20 + q, 1 };
+            CHECK(!take_chunk(&sr, toks, 63) && sr.n == 68 && sr.t[0].id == id[0] && sr.t[5].id == id[2]
+                      && sr.t[6].id == id[1],
+                  "seam's length: the last chunk's five words before the chunk's first");
+            CHECK(sr.wcap >= sr.n && sr.stcap >= sr.n + 2,
+                  "seam's length: room for a word and a stretch before each of its tokens and after them");
+        }
+        pk_lock_free(sr.lock);
+        free(sr.t), free(sr.ws), free(sr.w), free(sr.st), free(sr.text);
     }
 
     /* the cuts as the recording comes: its probabilities in runs of any

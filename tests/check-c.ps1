@@ -32,6 +32,7 @@ $tiny = 'tests\data\tiny.pkf'
 $tinydiar = 'tests\data\tiny-diar.pkf'
 $tinyembed = 'tests\data\tiny-embed.pkf'
 $tinycohere = 'tests\data\tiny-cohere.pkf'
+$tinygigaam = 'tests\data\tiny-gigaam.pkf'
 
 function run([string]$cmd) {
     $cmd
@@ -57,6 +58,7 @@ run "tests\pkfcheck.exe $tiny tests\pkfcheck.wav"
 run "tests\pkfcheck.exe $tinydiar"
 run "tests\pkfcheck.exe $tinyembed"
 run "tests\pkfcheck.exe $tinycohere"
+run "tests\pkfcheck.exe $tinygigaam"
 run 'tests\wavcheck.exe tests\wavcheck.tmp'
 run "tests\pathcheck.exe $tiny"
 run 'tests\capcheck.exe'
@@ -178,6 +180,21 @@ else {
     Remove-Item tests\c.out
 }
 
+# a GigaAM Multilingual RNN-T model's words and times: the tiny model's,
+# ref's bytes on one thread, every core and three lanes, with --fast and --language
+foreach ($t in '', '-t 1 ', '--cpu -t 12 ') {
+    cmd /c "piquito-c.exe $t-m $tinygigaam --json tests\data\test.wav > tests\g.out"
+    if (-not (samedoc tests\g.out tests\data\test.tiny-gigaam.json)) {
+        "piquito-c: FAIL - the tiny GigaAM model's differ from tests\data\test.tiny-gigaam.json"; exit 1
+    }
+}
+cmd /c "piquito-c.exe --fast -m $tinygigaam tests\data\test.wav > NUL"
+if ($LASTEXITCODE) { "piquito-c: FAIL - the tiny GigaAM model failed with --fast"; exit 1 }
+cmd /c "piquito-c.exe --language ru -m $tinygigaam tests\data\test.wav > NUL"
+if ($LASTEXITCODE) { "piquito-c: FAIL - the tiny GigaAM model failed with --language ru"; exit 1 }
+"piquito-c: the tiny GigaAM model's words and times are ref's"
+Remove-Item tests\g.out
+
 cmd /c "piquito-c.exe probs -m `"$Model`" tests\data\test.wav > tests\probs.out"
 if (-not (same tests\probs.out tests\data\test.probs.txt)) {
     'test.wav: FAIL - VAD probabilities differ from tests\data\test.probs.txt'; exit 1
@@ -219,6 +236,7 @@ rc 2 "piquito-c.exe --nope -m `"$Model`" tests\data\test.wav"
 rc 2 "piquito-c.exe --cpu --gpu -m `"$Model`" tests\data\test.wav"
 rc 2 "piquito-c.exe --fast --gpu -m `"$Model`" tests\data\test.wav"
 rc 2 "piquito-c.exe -m `"$Model`" -m `"$Model`" tests\data\test.wav"
+rc 2 "piquito-c.exe --language xx -m $tinygigaam tests\data\test.wav"
 rc 1 "piquito-c.exe -m `"$Model`" tests\data\no-such.wav"
 rc 1 "piquito-c.exe --cpu -m $tinycohere tests\data\no-such.wav"
 rc 1 "piquito-c.exe bench --cpu -m $tinycohere tests\data\no-such.wav"

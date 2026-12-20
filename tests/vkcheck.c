@@ -1592,6 +1592,414 @@ static void test_qwen_dec_ops(vk_runner *r) {
     }
 }
 
+/* ---------------------------------------------------------- GigaAM ops --- */
+
+static float ga_swish_r(float x) {
+    float u = 0.683202862739563f * x - 0.31602001190185547f;
+    return u * pk_sigmoidf(u) - 0.012898006476461887f * x + 0.133248575988922f;
+}
+
+static float ga_swish_l(float x) {
+    float u = 0.639521598815918f * x - 2.087040662765503f;
+    return u * pk_sigmoidf(u) - 0.021007252857089043f * x + 0.2303316444158554f;
+}
+
+static void test_gigaam_ops(vk_runner *r) {
+    pk_vk_ctx *c = r->c;
+
+    /* 1. quant_cast flags 4 (SwishR) and 5 (SwishL) in PK_Q8 and FP16 */
+    for (uint32_t fl = 4u; fl <= 5u; fl++) {
+        uint32_t T = 17, N = 128, nb = N / 32u;
+        float    *in   = xmalloc((size_t)T * N * 4);
+        float    *tmp  = xmalloc((size_t)T * N * 4);
+        int8_t   *qgot = xmalloc((size_t)T * N);
+        float    *dgot = xmalloc((size_t)T * nb * 4);
+        uint16_t *hgot = xmalloc((size_t)T * N * 2);
+        float    *ogot = xmalloc((size_t)T * N * 4);
+        for (size_t i = 0; i < (size_t)T * N; i++) {
+            in[i] = frand(4.0f);
+            tmp[i] = (fl == 4u) ? ga_swish_r(in[i]) : ga_swish_l(in[i]);
+        }
+        pk_vk_buf bx, bu, bd;
+        pk_vk_buf_alloc(c, &bx, (size_t)T * N * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bu, (size_t)T * N * 2, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bd, (size_t)T * nb * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_upload(c, &bx, in, (size_t)T * N * 4, 0);
+        VkBuffer bufs[3] = { bx.buf, bu.buf, bd.buf };
+
+        pk_vk_pc_qcast pc0 = { T, N, 0u, fl };
+        run_one(r, &c->pipes.quant_cast, 3, bufs, &pc0, (T * nb + 31u) / 32u, 1, 1);
+        pk_vk_buf_download(c, qgot, &bu, (size_t)T * N, 0);
+        pk_vk_buf_download(c, dgot, &bd, (size_t)T * nb * 4, 0);
+        for (uint32_t t = 0; t < T; t++)
+            for (uint32_t d = 0; d < N; d++)
+                ogot[t * N + d] = (float)qgot[t * N + d] * dgot[t * nb + d / 32u];
+        char lbl[64];
+        snprintf(lbl, sizeof lbl, "quant_cast q8 flags=%u", fl);
+        check_close(lbl, ogot, tmp, (size_t)T * N, 3e-2f, 2e-2f);
+
+        pk_vk_pc_qcast pc1 = { T, N, 1u, fl };
+        run_one(r, &c->pipes.quant_cast, 3, bufs, &pc1, (T * (N / 2u) + 255u) / 256u, 1, 1);
+        pk_vk_buf_download(c, hgot, &bu, (size_t)T * N * 2, 0);
+        for (size_t i = 0; i < (size_t)T * N; i++) ogot[i] = pk_f16_to_f32(hgot[i]);
+        snprintf(lbl, sizeof lbl, "quant_cast f16 flags=%u", fl);
+        check_close(lbl, ogot, tmp, (size_t)T * N, 4e-3f, 2e-3f);
+
+        pk_vk_buf_free(c, &bx); pk_vk_buf_free(c, &bu); pk_vk_buf_free(c, &bd);
+        free(in); free(tmp); free(qgot); free(dgot); free(hgot); free(ogot);
+    }
+
+    /* 2. gigaam_fe_conv modes 0, 1, 2 */
+    for (uint32_t mode = 0u; mode <= 2u; mode++) {
+        uint32_t Ti = 11, Fi = 16;
+        uint32_t To = (mode == 1u) ? (Ti + 1u) / 2u : Ti;
+        uint32_t Fo = (mode == 1u) ? (Fi - 3u) / 2u + 1u : Fi;
+        uint32_t Cin = (mode == 0u) ? 1u : (mode == 1u ? 16u : 32u);
+        uint32_t Cout = (mode == 0u) ? 16u : 32u;
+        uint32_t w_sz = (mode == 1u) ? Cout * 9u * Cin : Cout * 9u;
+        float *in  = xmalloc((size_t)Ti * Fi * Cin * 4);
+        float *par = xmalloc((size_t)(w_sz + Cout) * 4);
+        float *ref = xmalloc((size_t)To * Fo * Cout * 4);
+        float *got = xmalloc((size_t)To * Fo * Cout * 4);
+        for (size_t i = 0; i < (size_t)Ti * Fi * Cin; i++) in[i] = frand(1.5f);
+        for (size_t i = 0; i < (size_t)(w_sz + Cout); i++) par[i] = frand(0.5f);
+        for (uint32_t t = 0; t < To; t++) {
+            for (uint32_t f = 0; f < Fo; f++) {
+                for (uint32_t ch = 0; ch < Cout; ch++) {
+                    float acc = 0.0f;
+                    if (mode == 1u) {
+                        for (uint32_t dt = 0; dt < 3; dt++) {
+                            int ti = (int)(2 * t) + (int)dt - 1;
+                            if (ti < 0 || (uint32_t)ti >= Ti) continue;
+                            for (uint32_t df = 0; df < 3; df++) {
+                                uint32_t fi = 2 * f + df;
+                                for (uint32_t ci = 0; ci < Cin; ci++)
+                                    acc = pk_fmaf(par[(ch * 9u + dt * 3u + df) * Cin + ci],
+                                                  in[((size_t)ti * Fi + fi) * Cin + ci], acc);
+                            }
+                        }
+                    } else {
+                        uint32_t lane = (mode == 2u) ? ch : 0u;
+                        for (uint32_t dt = 0; dt < 3; dt++) {
+                            int ti = (int)t + (int)dt - 2;
+                            if (ti < 0 || (uint32_t)ti >= Ti) continue;
+                            for (uint32_t df = 0; df < 3; df++) {
+                                int fi = (int)f + (int)df - 1;
+                                if (fi < 0 || (uint32_t)fi >= Fi) continue;
+                                acc = pk_fmaf(par[ch * 9u + dt * 3u + df],
+                                              in[((size_t)ti * Fi + (uint32_t)fi) * Cin + lane], acc);
+                            }
+                        }
+                    }
+                    float v = acc + par[w_sz + ch];
+                    ref[((size_t)t * Fo + f) * Cout + ch] = (mode == 2u) ? v : ga_swish_r(v);
+                }
+            }
+        }
+        pk_vk_buf bi, bp, bo;
+        pk_vk_buf_alloc(c, &bi, (size_t)Ti * Fi * Cin * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bp, (size_t)(w_sz + Cout) * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bo, (size_t)To * Fo * Cout * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_upload(c, &bi, in, (size_t)Ti * Fi * Cin * 4, 0);
+        pk_vk_buf_upload(c, &bp, par, (size_t)(w_sz + Cout) * 4, 0);
+        VkBuffer bufs[3] = { bi.buf, bp.buf, bo.buf };
+        pk_vk_pc_ga_fe pc = { Ti, Fi, To, Fo, Cin, Cout, 0u, w_sz, mode };
+        run_one(r, &c->pipes.gigaam_fe_conv, 3, bufs, &pc, (Cout + 63u) / 64u, Fo, (To + 3u) / 4u);
+        pk_vk_buf_download(c, got, &bo, (size_t)To * Fo * Cout * 4, 0);
+        char lbl[48];
+        snprintf(lbl, sizeof lbl, "gigaam_fe_conv mode=%u", mode);
+        check_close(lbl, got, ref, (size_t)To * Fo * Cout, 1e-4f, 1e-4f);
+        pk_vk_buf_free(c, &bi); pk_vk_buf_free(c, &bp); pk_vk_buf_free(c, &bo);
+        free(in); free(par); free(ref); free(got);
+    }
+
+    /* 3. gigaam_qkv_rope + gigaam_attn (dk=16 and dk=64 uneven B=3) */
+    {
+        const struct { uint32_t B, Ts[4], stride, H, dk; } cases[2] = {
+            { 1, { 19, 0, 0, 0 }, 32, 4, 16 },
+            { 3, { 37, 19, 7, 0 }, 40, 4, 64 }
+        };
+        for (int ci = 0; ci < 2; ci++) {
+            uint32_t B = cases[ci].B, stride = cases[ci].stride, H = cases[ci].H, dk = cases[ci].dk;
+            uint32_t D = H * dk, hd = dk / 2u;
+            size_t tot = (size_t)B * stride;
+            float scale = 1.0f / sqrtf((float)dk);
+            float *cr   = xmalloc((size_t)stride * hd * 4);
+            float *sr   = xmalloc((size_t)stride * hd * 4);
+            float *qk   = xmalloc(tot * 2u * D * 4);
+            float *vg   = xmalloc(tot * 3u * D * 4);
+            float *qkr  = xmalloc(tot * 2u * D * 4);
+            float *vgr  = xmalloc(tot * 3u * D * 4);
+            float *oref = calloc(tot * D, 4);
+            float *ogot = xmalloc(tot * D * 4);
+            float *sc   = xmalloc(stride * 4);
+            for (uint32_t t = 0; t < stride; t++)
+                for (uint32_t d = 0; d < hd; d++)
+                    pk_sincosf((float)t * powf(10000.0f, -2.0f * (float)d / (float)dk),
+                               &sr[t * hd + d], &cr[t * hd + d]);
+            for (size_t i = 0; i < tot * 2u * D; i++) qk[i] = frand(1.0f);
+            for (size_t i = 0; i < tot * 3u * D; i++) vg[i] = frand(1.0f);
+            memcpy(qkr, qk, tot * 2u * D * 4);
+            memcpy(vgr, vg, tot * 3u * D * 4);
+
+            for (uint32_t b = 0; b < B; b++) {
+                uint32_t T = cases[ci].Ts[b];
+                for (uint32_t t = 0; t < stride; t++) {
+                    size_t row = (size_t)b * stride + t;
+                    if (t >= T) {
+                        memset(qkr + row * 2u * D, 0, 2u * D * 4);
+                        memset(vgr + row * 3u * D, 0, D * 4);
+                        continue;
+                    }
+                    for (uint32_t h = 0; h < H; h++) {
+                        for (uint32_t d = 0; d < hd; d++) {
+                            float cv = cr[t * hd + d], sv = sr[t * hd + d];
+                            size_t qo = row * 2u * D + h * dk + 2u * d, ko = qo + D;
+                            float q0 = qkr[qo], q1 = qkr[qo + 1];
+                            qkr[qo] = q0 * cv - q1 * sv; qkr[qo + 1] = q0 * sv + q1 * cv;
+                            float k0 = qkr[ko], k1 = qkr[ko + 1];
+                            qkr[ko] = k0 * cv - k1 * sv; qkr[ko + 1] = k0 * sv + k1 * cv;
+                        }
+                        for (uint32_t d = 0; d < dk; d++) {
+                            size_t vo = row * 3u * D + h * dk + d;
+                            vgr[vo] *= pk_sigmoidf(vgr[vo + D]);
+                        }
+                    }
+                }
+                for (uint32_t h = 0; h < H; h++) {
+                    uint32_t ho = h * dk;
+                    for (uint32_t i = 0; i < T; i++) {
+                        size_t ri = (size_t)b * stride + i;
+                        for (uint32_t j = 0; j < T; j++) {
+                            size_t rj = (size_t)b * stride + j;
+                            double acc = 0.0;
+                            for (uint32_t d = 0; d < dk; d++)
+                                acc += (double)qkr[ri * 2u * D + ho + d] * qkr[rj * 2u * D + D + ho + d];
+                            sc[j] = (float)acc;
+                        }
+                        kr->softmax(sc, T, scale);
+                        for (uint32_t d = 0; d < dk; d++) {
+                            double acc = 0.0;
+                            for (uint32_t j = 0; j < T; j++)
+                                acc += (double)sc[j] * vgr[((size_t)b * stride + j) * 3u * D + ho + d];
+                            oref[ri * D + ho + d] = (float)acc * pk_sigmoidf(vgr[ri * 3u * D + 2u * D + ho + d]);
+                        }
+                    }
+                }
+            }
+
+            pk_vk_buf bqk, bvg, bc, bs, bo;
+            pk_vk_buf_alloc(c, &bqk, tot * 2u * D * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            pk_vk_buf_alloc(c, &bvg, tot * 3u * D * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            pk_vk_buf_alloc(c, &bc,  (size_t)stride * hd * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            pk_vk_buf_alloc(c, &bs,  (size_t)stride * hd * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            pk_vk_buf_alloc(c, &bo,  tot * D * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            pk_vk_buf_upload(c, &bqk, qk, tot * 2u * D * 4, 0);
+            pk_vk_buf_upload(c, &bvg, vg, tot * 3u * D * 4, 0);
+            pk_vk_buf_upload(c, &bc,  cr, (size_t)stride * hd * 4, 0);
+            pk_vk_buf_upload(c, &bs,  sr, (size_t)stride * hd * 4, 0);
+
+            VkBuffer rb[4] = { bqk.buf, bvg.buf, bc.buf, bs.buf };
+            pk_vk_pc_ga_qkv pcr = { stride, D, H, dk, cases[ci].Ts[0], cases[ci].Ts[1], cases[ci].Ts[2], cases[ci].Ts[3] };
+            run_one(r, &c->pipes.gigaam_qkv_rope, 4, rb, &pcr, H, (stride + 3u) / 4u, B);
+
+            VkBuffer ab[3] = { bqk.buf, bvg.buf, bo.buf };
+            pk_vk_pc_ga_attn pca = { stride, D, H, dk, scale, cases[ci].Ts[0], cases[ci].Ts[1], cases[ci].Ts[2], cases[ci].Ts[3] };
+            run_one(r, &c->pipes.gigaam_attn, 3, ab, &pca, H, (stride + 31u) / 32u, B);
+            pk_vk_buf_download(c, ogot, &bo, tot * D * 4, 0);
+            char lbl[64];
+            snprintf(lbl, sizeof lbl, "gigaam_qkv_rope+attn B=%u dk=%u", B, dk);
+            check_close(lbl, ogot, oref, tot * D, 5e-5f, 5e-5f);
+
+            pk_vk_buf_free(c, &bqk); pk_vk_buf_free(c, &bvg); pk_vk_buf_free(c, &bc);
+            pk_vk_buf_free(c, &bs); pk_vk_buf_free(c, &bo);
+            free(cr); free(sr); free(qk); free(vg); free(qkr); free(vgr); free(oref); free(ogot); free(sc);
+        }
+    }
+
+    /* 4. gigaam_conv (B=3 uneven, K=3 and K=5, modes 0/1/2) */
+    for (uint32_t K = 3u; K <= 5u; K += 2u) {
+        uint32_t B = 3, Ts[4] = { 37, 19, 7, 0 }, stride = 40, D = 64, nb = D / 32u, rad = K / 2u;
+        size_t tot = (size_t)B * stride;
+        float    *in   = xmalloc(tot * 2u * D * 4);
+        float    *par  = xmalloc((size_t)D * (K + 2u) * 4);
+        float    *oref = calloc(tot * D, 4);
+        float    *ogot = xmalloc(tot * D * 4);
+        int8_t   *qgot = xmalloc(tot * D);
+        float    *dgot = xmalloc(tot * nb * 4);
+        uint16_t *hgot = xmalloc(tot * D * 2);
+        for (size_t i = 0; i < tot * 2u * D; i++) in[i] = frand(2.0f);
+        for (size_t i = 0; i < (size_t)D * (K + 2u); i++) par[i] = frand(0.5f);
+        for (uint32_t b = 0; b < B; b++) {
+            uint32_t Tv = Ts[b];
+            for (uint32_t ch = 0; ch < D; ch++) {
+                float sum = 0.0f;
+                for (uint32_t t = 0; t < Tv; t++) sum += in[((size_t)b * stride + t) * 2u * D + ch];
+                float wm = (sum / (float)Tv) * par[D * (K + 1u) + ch];
+                float db = par[D * K + ch];
+                for (uint32_t t = 0; t < Tv; t++) {
+                    float acc = 0.0f;
+                    for (uint32_t j = 0; j < K; j++) {
+                        int tf = (int)t + (int)j - (int)rad;
+                        if (tf >= 0 && (uint32_t)tf < Tv)
+                            acc = pk_fmaf(par[ch * K + j], in[((size_t)b * stride + (uint32_t)tf) * 2u * D + ch], acc);
+                    }
+                    float gate = in[((size_t)b * stride + t) * 2u * D + D + ch];
+                    oref[((size_t)b * stride + t) * D + ch] = ga_swish_r((acc + db + wm) * pk_sigmoidf(gate));
+                }
+            }
+        }
+        pk_vk_buf bi, bp, bof, bou, bod;
+        pk_vk_buf_alloc(c, &bi,  tot * 2u * D * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bp,  (size_t)D * (K + 2u) * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bof, tot * D * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bou, tot * D * 2, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bod, tot * nb * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_upload(c, &bi, in, tot * 2u * D * 4, 0);
+        pk_vk_buf_upload(c, &bp, par, (size_t)D * (K + 2u) * 4, 0);
+        VkBuffer bufs[5] = { bi.buf, bp.buf, bof.buf, bou.buf, bod.buf };
+        char lbl[64];
+
+        pk_vk_pc_ga_conv pc0 = { stride, D, K, 0, D * K, D * (K + 1u), 0, Ts[0], Ts[1], Ts[2], Ts[3] };
+        run_one(r, &c->pipes.gigaam_conv, 5, bufs, &pc0, D / 32u, B, 1);
+        pk_vk_buf_download(c, ogot, &bof, tot * D * 4, 0);
+        snprintf(lbl, sizeof lbl, "gigaam_conv f32 B=3 K=%u", K);
+        check_close(lbl, ogot, oref, tot * D, 1e-4f, 1e-4f);
+
+        pk_vk_pc_ga_conv pc1 = { stride, D, K, 0, D * K, D * (K + 1u), 1, Ts[0], Ts[1], Ts[2], Ts[3] };
+        run_one(r, &c->pipes.gigaam_conv, 5, bufs, &pc1, D / 32u, B, 1);
+        pk_vk_buf_download(c, qgot, &bou, tot * D, 0);
+        pk_vk_buf_download(c, dgot, &bod, tot * nb * 4, 0);
+        for (size_t t = 0; t < tot; t++)
+            for (uint32_t d = 0; d < D; d++)
+                ogot[t * D + d] = (float)qgot[t * D + d] * dgot[t * nb + d / 32u];
+        snprintf(lbl, sizeof lbl, "gigaam_conv q8 B=3 K=%u", K);
+        check_close(lbl, ogot, oref, tot * D, 5e-2f, 2e-2f);
+
+        pk_vk_pc_ga_conv pc2 = { stride, D, K, 0, D * K, D * (K + 1u), 2, Ts[0], Ts[1], Ts[2], Ts[3] };
+        run_one(r, &c->pipes.gigaam_conv, 5, bufs, &pc2, D / 32u, B, 1);
+        pk_vk_buf_download(c, hgot, &bou, tot * D * 2, 0);
+        for (size_t i = 0; i < tot * D; i++) ogot[i] = pk_f16_to_f32(hgot[i]);
+        snprintf(lbl, sizeof lbl, "gigaam_conv f16 B=3 K=%u", K);
+        check_close(lbl, ogot, oref, tot * D, 4e-3f, 2e-3f);
+
+        pk_vk_buf_free(c, &bi); pk_vk_buf_free(c, &bp);
+        pk_vk_buf_free(c, &bof); pk_vk_buf_free(c, &bou); pk_vk_buf_free(c, &bod);
+        free(in); free(par); free(oref); free(ogot); free(qgot); free(dgot); free(hgot);
+    }
+
+    /* 5. gigaam_post modes 0, 1 (D=64, 1024, 1280 with FiLM + Q8/FP16), 2, 3 */
+    {
+        const uint32_t Ds[3] = { 64, 1024, 1280 };
+        for (int di = 0; di < 3; di++) {
+            uint32_t T = 9, D = Ds[di], nb = D / 32u;
+            float    *x = xmalloc((size_t)T * D * 4), *b = xmalloc((size_t)T * D * 4), *l = xmalloc((size_t)T * D * 4);
+            float    *par = xmalloc((size_t)3u * D * 4);
+            float    *xr = xmalloc((size_t)T * D * 4), *br = xmalloc((size_t)T * D * 4);
+            float    *xg = xmalloc((size_t)T * D * 4), *bg = xmalloc((size_t)T * D * 4);
+            int8_t   *gq = xmalloc((size_t)T * D);
+            float    *gd = xmalloc((size_t)T * nb * 4);
+            uint16_t *gh = xmalloc((size_t)T * D * 2);
+            for (size_t i = 0; i < (size_t)T * D; i++) { x[i] = frand(2.0f); b[i] = frand(2.0f); l[i] = frand(2.0f); }
+            for (size_t i = 0; i < (size_t)3u * D; i++) par[i] = frand(0.5f) + (i < D ? 1.0f : 0.0f);
+
+            pk_vk_buf bx, bb, bl, bp, bu, bd;
+            pk_vk_buf_alloc(c, &bx, (size_t)T * D * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            pk_vk_buf_alloc(c, &bb, (size_t)T * D * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            pk_vk_buf_alloc(c, &bl, (size_t)T * D * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            pk_vk_buf_alloc(c, &bp, (size_t)3u * D * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            pk_vk_buf_alloc(c, &bu, (size_t)T * D * 2, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            pk_vk_buf_alloc(c, &bd, (size_t)T * nb * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+            pk_vk_buf_upload(c, &bp, par, (size_t)3u * D * 4, 0);
+            VkBuffer bufs[6] = { bx.buf, bb.buf, bl.buf, bp.buf, bu.buf, bd.buf };
+
+            float eps = 1e-5f, rs = 0.35f;
+            for (uint32_t t = 0; t < T; t++) {
+                float ss = 0.0f;
+                for (uint32_t d = 0; d < D; d++) {
+                    float v = l[t * D + d] + 0.25f * (x[t * D + d] - l[t * D + d]);
+                    xr[t * D + d] = v;
+                    ss += v * v;
+                }
+                float inv = 1.0f / sqrtf(ss / (float)D + eps);
+                for (uint32_t d = 0; d < D; d++) {
+                    float v = xr[t * D + d] * inv * par[d];
+                    v = v * (1.0f + par[D + d]) + par[2u * D + d];
+                    xr[t * D + d] = v;
+                    br[t * D + d] = b[t * D + d] + rs * v;
+                }
+            }
+            pk_vk_buf_upload(c, &bx, x, (size_t)T * D * 4, 0);
+            pk_vk_buf_upload(c, &bb, b, (size_t)T * D * 4, 0);
+            pk_vk_buf_upload(c, &bl, l, (size_t)T * D * 4, 0);
+            pk_vk_pc_ga_post pc1 = { T, D, 0, D, eps, rs, 1u, 1u, 0, 0, 0, 0 };
+            run_one(r, &c->pipes.gigaam_post, 6, bufs, &pc1, T, 1, 1);
+            pk_vk_buf_download(c, xg, &bx, (size_t)T * D * 4, 0);
+            pk_vk_buf_download(c, bg, &bb, (size_t)T * D * 4, 0);
+            pk_vk_buf_download(c, gq, &bu, (size_t)T * D, 0);
+            pk_vk_buf_download(c, gd, &bd, (size_t)T * nb * 4, 0);
+            char lbl[64];
+            snprintf(lbl, sizeof lbl, "gigaam_post mode=1 film X D=%u", D);
+            check_close(lbl, xg, xr, (size_t)T * D, 5e-5f, 5e-5f);
+            snprintf(lbl, sizeof lbl, "gigaam_post mode=1 film B D=%u", D);
+            check_close(lbl, bg, br, (size_t)T * D, 5e-5f, 5e-5f);
+            for (uint32_t t = 0; t < T; t++)
+                for (uint32_t d = 0; d < D; d++)
+                    xg[t * D + d] = (float)gq[t * D + d] * gd[t * nb + d / 32u];
+            snprintf(lbl, sizeof lbl, "gigaam_post mode=1 q8 D=%u", D);
+            check_close(lbl, xg, xr, (size_t)T * D, 3e-2f, 2e-2f);
+
+            pk_vk_buf_upload(c, &bx, x, (size_t)T * D * 4, 0);
+            pk_vk_buf_upload(c, &bb, b, (size_t)T * D * 4, 0);
+            pk_vk_buf_upload(c, &bl, l, (size_t)T * D * 4, 0);
+            pk_vk_pc_ga_post pc1h = { T, D, 0, D, eps, rs, 1u, 2u, 0, 0, 0, 0 };
+            run_one(r, &c->pipes.gigaam_post, 6, bufs, &pc1h, T, 1, 1);
+            pk_vk_buf_download(c, gh, &bu, (size_t)T * D * 2, 0);
+            for (size_t i = 0; i < (size_t)T * D; i++) xg[i] = pk_f16_to_f32(gh[i]);
+            snprintf(lbl, sizeof lbl, "gigaam_post mode=1 f16 D=%u", D);
+            check_close(lbl, xg, xr, (size_t)T * D, 4e-3f, 2e-3f);
+
+            if (D == 1024u) {
+                float sc0 = 1.7f, eps2 = 1e-10f;
+                for (uint32_t t = 0; t < T; t++) {
+                    float ss = 0.0f;
+                    for (uint32_t d = 0; d < D; d++) ss += x[t * D + d] * x[t * D + d];
+                    float s = sc0 / sqrtf(ss / (float)D + eps2);
+                    for (uint32_t d = 0; d < D; d++) xr[t * D + d] = x[t * D + d] * s;
+                }
+                pk_vk_buf_upload(c, &bx, x, (size_t)T * D * 4, 0);
+                pk_vk_pc_ga_post pc2 = { T, D, 0, 0xffffffffu, sc0, eps2, 2u, 0u, 0, 0, 0, 0 };
+                run_one(r, &c->pipes.gigaam_post, 6, bufs, &pc2, T, 1, 1);
+                pk_vk_buf_download(c, xg, &bx, (size_t)T * D * 4, 0);
+                check_close("gigaam_post mode=2 outnorm D=1024", xg, xr, (size_t)T * D, 5e-5f, 5e-5f);
+            }
+
+            pk_vk_buf_free(c, &bx); pk_vk_buf_free(c, &bb); pk_vk_buf_free(c, &bl);
+            pk_vk_buf_free(c, &bp); pk_vk_buf_free(c, &bu); pk_vk_buf_free(c, &bd);
+            free(x); free(b); free(l); free(par); free(xr); free(br); free(xg); free(bg);
+            free(gq); free(gd); free(gh);
+        }
+
+        /* mode 3: tail zeroing B=3 */
+        uint32_t B = 3, stride = 32, D = 64, Ts[4] = { 17, 9, 3, 0 };
+        size_t tot = (size_t)B * stride;
+        float *x = xmalloc(tot * D * 4), *xr = xmalloc(tot * D * 4), *xg = xmalloc(tot * D * 4);
+        for (size_t i = 0; i < tot * D; i++) x[i] = xr[i] = frand(2.0f) + 1.0f;
+        for (uint32_t b = 0; b < B; b++)
+            memset(xr + ((size_t)b * stride + Ts[b]) * D, 0, (size_t)(stride - Ts[b]) * D * 4);
+        pk_vk_buf bx;
+        pk_vk_buf_alloc(c, &bx, tot * D * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_upload(c, &bx, x, tot * D * 4, 0);
+        VkBuffer bufs[6] = { bx.buf, bx.buf, bx.buf, bx.buf, bx.buf, bx.buf };
+        pk_vk_pc_ga_post pc3 = { stride, D, 0, 0xffffffffu, 0.0f, 0.0f, 3u, 0u, Ts[0], Ts[1], Ts[2], Ts[3] };
+        run_one(r, &c->pipes.gigaam_post, 6, bufs, &pc3, stride, B, 1);
+        pk_vk_buf_download(c, xg, &bx, tot * D * 4, 0);
+        check_close("gigaam_post mode=3 tail zero", xg, xr, tot * D, 0.0f, 0.0f);
+        pk_vk_buf_free(c, &bx);
+        free(x); free(xr); free(xg);
+    }
+}
+
 /* pk_vk_submit_done's answer is whether a submission reached its last
  * command (gpu/vk_device.c). A driver that stops one early cannot be had
  * on request; a submission recorded without that command can, and is the
@@ -1645,6 +2053,7 @@ int main(void) {
     test_diar_ops(&r);
     test_cohere_swiglu(&r);
     test_cohere_attn(&r);
+    test_gigaam_ops(&r);
     test_qwen_dec_ops(&r);
     test_submit_done(&r);
 

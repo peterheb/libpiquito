@@ -31,7 +31,7 @@
  *                                 transcribes them, each chunk's decoder
  *                                 beside the next one's encoder
  *   captions     pk_captions      words with times to a subtitle track's cues
- *   language     pk_language_guess  which of 25 languages words are in
+ *   language     pk_language_guess  which of 41 languages words are in
  *   sentences    pk_sentences     words to the sentences a transcript reads in
  *   marks        pk_marks         where the model likely failed: speech with
  *                                 no words, too few words, a phrase looping
@@ -66,7 +66,7 @@
  * candidates), as SemVer writes them. A pre-release is its release to
  * what a file or edition needs (pktito_min, models.json's needs): main
  * carries the formats it is to ship with. */
-#define PIQUITO_VERSION "1.0.1"
+#define PIQUITO_VERSION "1.1.0-beta.1"
 
 /* ---------------------------------------------------------------- model --- */
 
@@ -318,8 +318,10 @@ typedef struct {
  * the last of its tokens with a letter or a digit ends: start <= said <=
  * end, and the time past it is what the model gave the marks that close
  * it. A word is tokens [tok, tok + ntok): for Parakeet NeMo's words, a
- * word starting at a piece with SentencePiece's space; in text written
- * without spaces, a character or a few. */
+ * word starting at a piece with SentencePiece's space (and in
+ * pk_asr_transcribe's, at the first token of a stretch heard on its own,
+ * which GigaAM writes with none); in text written without spaces, a
+ * character or a few. */
 typedef struct {
     int32_t text, len;
     int32_t start, end, said;
@@ -782,9 +784,11 @@ long pk_captions(const pk_tword *w, size_t n, const int32_t *speaker, const char
 /* The language of n words, as its two-letter code: one of the 25 Parakeet's
  * multilingual model writes (bg cs da de el en es et fi fr hr hu it lt lv
  * mt nl pl pt ro ru sk sl sv uk), the language their commonest words are
- * commonest in, or one told by its writing alone (ar ja ko vi zh), which
- * Cohere Transcribe writes too (core/language.c). NULL for words too few,
- * or no language ahead by enough. Only the words' text is read. */
+ * commonest in; one told by its writing alone (ar ja ko vi zh, which
+ * Cohere Transcribe writes too, and GigaAM's hy ka); or one of GigaAM's
+ * told by the letters of its alphabet (az ba be kk ky tg tk tt uz)
+ * (core/language.c). NULL for words too few, or no language ahead by
+ * enough. Only the words' text is read. */
 const char *pk_language_guess(const pk_tword *w, size_t n);
 
 /* ---------------------------------------------------------------- marks --- */

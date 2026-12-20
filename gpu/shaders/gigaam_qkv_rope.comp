@@ -1,0 +1,65 @@
+#version 450
+
+/* GigaAM Multilingual v2 in-place interleaved-pair RoPE on Q/K (stride 2*D)
+ * and input gating V *= sigmoid(gate_in) in VG (stride 3*D).
+ *
+ * Supports even dk <= 128 and uneven multi-chunk batches B <= 4 via T0..T3.
+ * Padded frames t >= T are zeroed in Q, K, and V.
+ *
+ * Dispatch: (H, (T_stride + 3) / 4, B).
+ */
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0)          buffer BufQK   { float QK[];   };
+layout(set = 0, binding = 1)          buffer BufVG   { float VG[];   };
+layout(set = 0, binding = 2) readonly buffer BufCosR { float CosR[]; }; /* [T_stride][dk/2] */
+layout(set = 0, binding = 3) readonly buffer BufSinR { float SinR[]; }; /* [T_stride][dk/2] */
+
+layout(push_constant) uniform PC {
+    uint T_stride;
+    uint D;
+    uint H;
+    uint dk;
+    uint T0, T1, T2, T3;
+};
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint d   = tid & 63u;          /* pair index 0..63 (dk <= 128) */
+    uint ft  = tid >> 6u;          /* frame offset 0..3 */
+    uint h   = gl_WorkGroupID.x;
+    uint t   = gl_WorkGroupID.y * 4u + ft;
+    uint bi  = gl_WorkGroupID.z;
+    uint hd  = dk >> 1u;
+    if (h >= H || t >= T_stride || d >= hd) return;
+
+    uint T   = (bi == 0u) ? T0 : (bi == 1u) ? T1 : (bi == 2u) ? T2 : T3;
+    uint row = bi * T_stride + t;
+    uint ho  = h * dk + 2u * d;
+    uint qo  = row * (2u * D) + ho;
+    uint ko  = qo + D;
+    uint vo  = row * (3u * D) + ho;
+
+    if (t >= T) {
+        QK[qo] = 0.0; QK[qo + 1u] = 0.0;
+        QK[ko] = 0.0; QK[ko + 1u] = 0.0;
+        VG[vo] = 0.0; VG[vo + 1u] = 0.0;
+        return;
+    }
+
+    float c = CosR[t * hd + d];
+    float s = SinR[t * hd + d];
+
+    float q0 = QK[qo], q1 = QK[qo + 1u];
+    QK[qo]      = q0 * c - q1 * s;
+    QK[qo + 1u] = q0 * s + q1 * c;
+
+    float k0 = QK[ko], k1 = QK[ko + 1u];
+    QK[ko]      = k0 * c - k1 * s;
+    QK[ko + 1u] = k0 * s + k1 * c;
+
+    float v0 = VG[vo],      gi0 = VG[vo + D];
+    float v1 = VG[vo + 1u], gi1 = VG[vo + D + 1u];
+    VG[vo]      = v0 / (1.0 + exp(-gi0));
+    VG[vo + 1u] = v1 / (1.0 + exp(-gi1));
+}

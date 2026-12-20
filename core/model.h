@@ -270,6 +270,54 @@ typedef struct {
     int      has_vad;
 } pk_qwenw;
 
+/* ------------------------------------------- GigaAM Multilingual v2 --- */
+
+#define PK_GA_MAX_STACKS 4
+
+typedef struct {
+    const float *ff1_up_b, *ff1_dn_b;
+    pk_mat ff1_up, ff1_dn;
+    const float *att_n, *att_qk_b, *att_vg_b, *att_o_b;
+    pk_mat att_qk, att_vg, att_o;
+    const float *conv_in_b, *conv_dw, *conv_dw_b, *conv_wm, *conv_out_b;
+    pk_mat conv_in, conv_out;
+    const float *ff2_up_b, *ff2_dn_b;
+    pk_mat ff2_up, ff2_dn;
+    const float *norm;
+    const float *film_w, *film_b;   /* [2*Ds][lang_dim], [2*Ds], or NULL */
+} pk_ga_layer;
+
+typedef struct {
+    uint32_t ds, dim, layers, heads, ff_dim, kernel, layer0;
+    pk_mat   proj, proj_t;          /* [dim][ds*D], [ds*D][dim] */
+    const float *in_scale;          /* [1] */
+    const float *res_scale;         /* [layers + 1] */
+} pk_ga_stack;
+
+typedef struct {
+    float    log_guard, log_cap, rms_eps, rope_theta;
+    uint32_t fe_c1, fe_c2, fe_c3, fe_causal;
+    uint32_t n_stacks, q_dim, v_dim, max_ds;
+    uint32_t n_langs, lang_dim, film_mask, fusion_hidden;
+    const float *fe_c1_w, *fe_c1_b;
+    const float *fe_c2_w, *fe_c2_b;
+    const float *fe_c3_w, *fe_c3_b;
+    const float *fe_dw_w, *fe_dw_b;
+    pk_mat   fe_pw1, fe_pw2, fe_out;
+    const float *fe_pw1_b, *fe_pw2_b, *fe_out_b;
+    const float *rope;
+    pk_ga_stack stacks[PK_GA_MAX_STACKS];
+    pk_ga_layer *layers;
+    const float *out_norm;          /* [2]: scale, eps */
+    const float *lang_embed;        /* [n_langs+1][lang_dim], or NULL */
+    pk_mat   fusion_w0_x, fusion_w1;
+    const float *fusion_w0_l, *fusion_b0, *fusion_b1;
+    pk_mat   dec_wx, dec_wh;
+    const float *dec_b;
+    pk_mat   jenc, jpred, jout;
+    const float *jenc_b, *jpred_b, *jout_b;
+} pk_gigaamw;
+
 /* ------------------------------------------------------------ a model --- */
 
 #define PK_MAX_DUR 16
@@ -337,6 +385,7 @@ struct pk_model {
     pk_coherew *co;            /* a Cohere Transcribe 2 model's ("cohere-asr"), or NULL: the
                                   features, the encoder's shapes, the vocabulary and the VAD
                                   above, and core/cohere.h runs it */
+    pk_gigaamw *ga;            /* a GigaAM Multilingual v2 model's ("gigaam-rnnt"), or NULL */
 };
 
 /* Every byte-level rule core/pkf.h states, on a whole file in memory: 0, or

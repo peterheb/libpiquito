@@ -3211,10 +3211,10 @@ static int bench_embed(const opts *o, const pk_model *em) {
 static int info(pk_model *m) {
     const int emb = pk_embed_dim(m);
     pk_model_info mi;
-    pk_model_describe(m, &mi);
-    printf("model     %s, %.1f MB\n", pk_model_name(m), mi.file_bytes / 1e6);
     pk_model_caps caps;
+    pk_model_describe(m, &mi);
     pk_model_caps_get(m, &caps);
+    printf("model     %s, %.1f MB\n", pk_model_name(m), mi.file_bytes / 1e6);
     if (!strcmp(caps.family, "qwen3-asr")) {
         const char *k, *v;
         printf("engine    Qwen3-ASR%s; %u mel bands at %u Hz\n", caps.task == PK_TASK_ALIGN ? " forced aligner" : "",
@@ -3242,6 +3242,10 @@ static int info(pk_model *m) {
             printf("decoder   %u Transformer layers of %u, %u heads reading %u of keys, feed-forward %u; "
                    "%u tokens, %u a chunk at most\n", ci.layers, ci.hidden, ci.heads, ci.kv_heads, ci.mlp,
                    mi.vocab, ci.max_tokens);
+        } else if (caps.family && !strcmp(caps.family, "gigaam-rnnt")) {
+            printf("decoder   %u-unit LSTM x %u, joint %u; %u tokens and blank (RNN-T, %g ms frames)\n",
+                   mi.pred_hidden, mi.pred_layers, mi.joint_hidden, mi.vocab,
+                   pk_model_frame_seconds(m) * 1e3);
         } else {
             printf("decoder   %u-unit LSTM x %u, joint %u; %u tokens and blank; durations",
                    mi.pred_hidden, mi.pred_layers, mi.joint_hidden, mi.vocab);

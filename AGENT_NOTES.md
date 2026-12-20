@@ -551,7 +551,15 @@ cut went from 22 to 10 on long40 and from 36 to 7 on the talks with v3, and
 from 70 to 2 on the talks with v2, for 5.1% and 7.3% more audio heard. The
 chunks are cut at pauses of 64 ms rather than Silero's 160 ms, since
 conversation goes 10 to 21 s without a 160 ms pause: 9% fewer chunks on the
-talks, false ends level.
+talks, false ends level. Case is set aside by pk_fold (core/letters.h), the
+fold the sentence rules read capitals by, which knows GigaAM's Ə, Ә, Қ and the
+rest of its Cyrillic, Armenian's capitals, Romanian's Ș and Ț, Greek's
+accented capitals and Vietnamese's toned vowels; the seam's own fold before
+it, of Latin, Greek and basic Cyrillic alone, left those unmatched. The
+change moved no transcript over 3,783 seams (2026-12-20): GigaAM on its 21
+sets run together, Ultra and v3 on their ten, AliceBench and long40, and nano
+on its eight, long40 and 80 minutes of Greek and Vietnamese from an internal
+set of everyday recordings.
 
 Rejected, on the same recordings: 2 s heard before the cut too (a window
 that opens inside speech makes the model drop it: 22 of 386 chunks lost 771
@@ -595,6 +603,51 @@ more words and v3 181, WER against the book from 2.55% to 2.18% and from
 3.00% to 2.46% (2026-11-02); over 1,224 recordings of LibriSpeech and FLEURS
 it changed no transcript (`tests/wercheck.py --retry`). core/transcribe.c's
 comments carry the same measurements.
+
+A stretch heard again is a transcript of its own. Its first token starts a
+word whatever its piece, with a space before it in the text, and so does
+the chunk's own first token, unless it is a mark that closes the word
+before it. GigaAM writes its space as a piece before every word but the
+first of what it hears, so a stretch's first word ran into the word before
+it (`Gracias,Pues`, `ойлайды.Бұған`). Over GigaAM's 20 FLEURS and Common
+Voice sets run together (not English) that split 179 words, and WER fell
+from 31.70% to 30.42%. Parakeet's and Cohere's first pieces carry their
+space, and their JSON is as before (docs/GIGAAM.md, "A stretch heard again
+starts a word").
+
+A stretch ends where the chunk's next word starts as the model wrote it,
+and GigaAM writes the first word after a pause late: against Parakeet
+Ultra's times, 0.48 s at the 95th percentile over FLEURS and 0.50 s at the
+99th over conversation and parliament speech, where inside speech the
+median is 0.04 s. So a GigaAM stretch holds the start of that word's sound
+and wrote it again (`Weil man | Weil man eigentlich`, `Señora Pres | Señora
+Presidenta`). Its last words, up to four, go where they are the chunk's
+words from the stretch's end, the last whole or its first three letters or
+more, starting within 0.5 s of the chunk's copy; further off, the words
+were said twice. Over 6,519 everyday recordings where GigaAM's retry changes
+the text, such copies went from 56 to 12 and WER from 15.85% to 15.83%
+(17.24% with no retry). Ultra's retry wrote such a copy at 2 of 83
+stretches and nano's at none of 3, so theirs stay whole (docs/GIGAAM.md, "A
+stretch heard again ends before the chunk's next word").
+
+A word's mark can come long after its letters, at the end of speech the
+model dropped: on a Snapdragon X Elite's NPU and on the Neural Engine,
+GigaAM wrote the comma of "возраста" 10.12 s after it, just before the next
+word, and the 14 words between were lost, since the time no word covers
+was measured from the word's end, its comma's. So a stretch also runs from
+a word's letters to its first mark after them, heard again with 2 s of
+Silero's speech in it whatever the mark, as inside a sentence, and where
+the chunk writes a closing mark at a stretch's end the stretch's own
+closing marks go, so that it reads `ночь, когда` and not `ночь., когда`. A
+mark 2 s or more late is rare: 0.17% of GigaAM's words over an internal
+set of everyday recordings, 0.04% of Ultra's and 0.06% of v3's over 536 of
+them, none of Cohere's, whose marks have no time of their own. GigaAM's
+errors went from 34,368 to 34,271 over 12,772 everyday recordings (29
+changed: 21 fewer, 6 more) and from 6,499 to 6,425 over its 21 sets run
+together, where Uzbek's rose from 448 to 487, new stretches that gave
+nothing using up the budget before later ones that gave words; v3 gained 3
+recordings, and Ultra's transcripts are unchanged (docs/GIGAAM.md, "A
+word's mark written late").
 
 Cohere Transcribe 2 drops speech where the recording changes language
 inside a chunk, 4 to 11 s at a time, and that speech can be far under the
@@ -714,7 +767,16 @@ or more is called English by mistake, and English is found 99.6% of the
 time at 20 words and always from 50 (`tests/langcheck --eval`). Japanese,
 Chinese, Korean, Arabic and Vietnamese are told by their writing: 703 of
 FLEURS's 707 dev transcripts in the five, none wrongly
-(`tests/langcheck --scripts`).
+(`tests/langcheck --scripts`). So are GigaAM's Armenian and Georgian, and
+nine more of its languages by the letters of their alphabets that the 25
+do not write, before the commonest words are counted: Belarusian, Kazakh,
+Kyrgyz, Tatar, Bashkir, Tajik, Azerbaijani, Turkmen and Uzbek (by its o'
+and g'). Of GigaAM's transcripts of 540 recordings in the nine, a sentence
+each, 311 are told and one wrongly, a Bashkir sentence whose letters are
+all Tatar's too, and as texts of 50 words 143 of 145; the 25's held-out
+texts are each called what they were before (`tests/langcheck --guess`).
+Its 1,400 recordings, each language's run together, are each called their
+language, where 11 of the 21 were called another or nothing.
 
 The track is the library's `pk_captions`, which the apps' subtitles come
 from too. piquito-c gives it the language `--language` told the model, else
@@ -749,12 +811,22 @@ with v2 and 130 of the LibriVox set's 4,848; read against the texts, 5 of
 the 324 ends they take out with v2 and v3 were sentences' ends.
 
 Neither rule reads a list of one language's abbreviations, so both hold in
-Latin, Greek and Cyrillic. German's ordinals, and the small m of "mister"
-and "misses" that the models write at an English sentence's start, are the
-only rules of one language, and `lang` NULL leaves them off. Writing with no
-capitals has neither exception: a sentence ends at 。 ？ ！ in Japanese and
-Chinese, at . ? ! in Korean and at . ؟ in Arabic; Vietnamese's vowels with
-tone marks are vowels and have a case. A sentence longer than 30 s is broken
+Latin, Greek, Cyrillic and Armenian, with the letters GigaAM's languages
+add: Azerbaijani's Ə, Cyrillic's Ә Ө Ӣ Ӯ and the rest of U+04C0 to U+04FF,
+and Armenian's capitals, with their vowels. German's ordinals, and the small
+m of "mister" and "misses" that the models write at an English sentence's
+start, are the only rules of one language, and `lang` NULL leaves them off.
+Armenian ends a sentence with ։, or with a colon after an Armenian word,
+which GigaAM writes for it in 49 of its 60 FLEURS Armenian transcripts.
+Writing with no capitals has neither exception: a sentence ends at 。 ？ ！ in
+Japanese and Chinese, at . ? ! in Korean and Georgian and at . ؟ in Arabic;
+Vietnamese's vowels with tone marks are vowels and have a case. On GigaAM's
+1,400 recordings, each set run together and the CIS sets' recordings each
+alone too, the sentences change only in Armenian (5 recordings of 60 now two
+sentences each, all right; run together, 16 ends more at ։), Azerbaijani
+and Bashkir (an end before Ə or Ө, three in all), and are as before in the
+other 18 sets (docs/GIGAAM.md, "Language and sentences in the CIS
+languages"). A sentence longer than 30 s is broken
 after the last comma, semicolon, colon or dash that leaves a first part of
 10 to 20 s, else at the longest pause there, and is flagged
 `PK_SENTENCE_LONG`.

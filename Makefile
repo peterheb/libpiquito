@@ -153,7 +153,7 @@ LIB_SRC := core/model.c core/env.c core/os.c core/pool.c core/passes.c core/mel.
            core/tokens.c core/asr.c core/transcribe.c core/vad.c core/segment.c core/wav.c core/resample.c core/captions.c core/sentences.c \
            core/language.c core/marks.c core/embed.c core/voices.c gpu/gpu.c \
            core/cohere.c core/cohere_encoder.c core/cohere_decoder.c core/cohere_align.c \
-           core/qwen.c core/qwen_encoder.c core/qwen_decoder.c core/qwen_text.c
+           core/qwen.c core/qwen_encoder.c core/qwen_decoder.c core/qwen_text.c core/gigaam.c
 BACK_OBJ := $(foreach b,$(BACKENDS) ref,backend/$(b)/kernels.o) backend/kernels.o
 LIB_OBJ := $(LIB_SRC:.c=.o) $(BACK_OBJ)
 HAVE := $(foreach b,$(BACKENDS),-DPK_HAVE_$(subst -,_,$(b)))
@@ -210,7 +210,7 @@ IS_ANDROID := $(findstring android,$(shell $(CC) -dumpmachine 2>/dev/null))
 IS_64BIT := $(filter aarch64 arm64 x86_64 amd64,$(UNAME_M))
 VULKAN ?= $(if $(or $(filter Darwin,$(UNAME_S)),$(IS_ANDROID),$(if $(IS_64BIT),,32)),0,1)
 ifeq ($(VULKAN),1)
-  LIB_OBJ += gpu/vk_device.o gpu/vk_parakeet.o gpu/vk_diar.o gpu/vk_cohere.o gpu/vk_qwen.o
+  LIB_OBJ += gpu/vk_device.o gpu/vk_parakeet.o gpu/vk_diar.o gpu/vk_cohere.o gpu/vk_qwen.o gpu/vk_gigaam.o
   CFLAGS  += -DPK_VULKAN
   ifeq ($(filter MINGW% MSYS% UCRT% CLANG% Darwin,$(UNAME_S)),)
     LDLIBS += -ldl
@@ -224,7 +224,7 @@ endif
 # of System32's nvcuda.dll.
 CUDA ?= $(if $(or $(filter Darwin,$(UNAME_S)),$(IS_ANDROID),$(if $(IS_64BIT),,32)),0,1)
 ifeq ($(CUDA),1)
-  LIB_OBJ += gpu/cu_device.o gpu/cu_parakeet.o gpu/cu_diar.o gpu/cu_cohere.o gpu/cu_qwen.o
+  LIB_OBJ += gpu/cu_device.o gpu/cu_parakeet.o gpu/cu_diar.o gpu/cu_cohere.o gpu/cu_qwen.o gpu/cu_gigaam.o
   CFLAGS  += -DPK_CUDA
   ifeq ($(filter MINGW% MSYS% UCRT% CLANG% Darwin,$(UNAME_S)),)
     ifneq ($(VULKAN),1)
@@ -313,7 +313,8 @@ TINY  := tests/data/tiny.pkf
 TINY_DIAR := tests/data/tiny-diar.pkf
 TINY_EMBED := tests/data/tiny-embed.pkf
 TINY_COHERE := tests/data/tiny-cohere.pkf
-TESTS := tests/cocheck tests/kcheck tests/vkcheck tests/cucheck tests/q8check tests/mathcheck tests/pkfcheck tests/wavcheck tests/capcheck tests/langcheck \
+TINY_GIGAAM := tests/data/tiny-gigaam.pkf
+TESTS := tests/cocheck tests/gacheck tests/kcheck tests/vkcheck tests/cucheck tests/q8check tests/mathcheck tests/pkfcheck tests/wavcheck tests/capcheck tests/langcheck \
          tests/chunkcheck tests/pathcheck tests/transcheck tests/growcheck tests/holdcheck tests/gpucheck tests/sentcheck tests/streamcheck \
          tests/editioncheck tests/voicecheck tests/markcheck tests/poolcheck tests/lostcheck
 BENCHES := tests/q8bench tests/gemmbench tests/spinbench
@@ -337,6 +338,8 @@ tests/pkfcheck: tests/pkfcheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/pkfcheck.c $(LIB_OBJ) $(LDLIBS)
 tests/cocheck: tests/cocheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/cocheck.c $(LIB_OBJ) $(LDLIBS)
+tests/gacheck: tests/gacheck.c $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/gacheck.c $(LIB_OBJ) $(LDLIBS)
 tests/chunkcheck: tests/chunkcheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/chunkcheck.c $(LIB_OBJ) $(LDLIBS)
 tests/growcheck: tests/growcheck.c $(LIB_OBJ)
@@ -446,6 +449,7 @@ benches: $(BENCHES)
 # that a board without make, Android over adb, runs the same ones, and
 # tests/check-c.ps1 runs them on Windows without MSYS2.
 check-c: piquito-c $(TESTS) examples/transcribe
+	@sh tests/envcheck.sh
 	@MODEL=$(MODEL) sh tests/check-c.sh
 
 # The half that needs Python and NeMo's checkpoints to compare with: the
@@ -521,6 +525,7 @@ check-sanitize: $(if $(filter 1,$(ANE)),tests/ane-san.o)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_DIAR)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_EMBED)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_COHERE)
+	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_GIGAAM)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/wavcheck-san tests/wavcheck.tmp
 	# piquito-c down a pipe, transcribed as it is read: a chunk's speech and
 	# words are kept past pk_asr_transcribe's fn there (core/cli.c, keep_late)
@@ -528,6 +533,7 @@ check-sanitize: $(if $(filter 1,$(ANE)),tests/ane-san.o)
 	  core/cli.c core/editions.c core/catalog.c $(LIB_SRC) backend/ref/kernels.c backend/kernels.c $(LDLIBS)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --json -m $(TINY) - < tests/data/test.wav > /dev/null
 	cat tests/data/test.wav | ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --json -m $(TINY) - > /dev/null
+	cat tests/data/test.wav | ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --json -m $(TINY_GIGAAM) - > /dev/null
 
 # The thread pool and every pass split over it, under ThreadSanitizer: a
 # transcription and a stream on six threads, and a transcription in chunks
@@ -563,6 +569,8 @@ check-tsan:
 	  --max-chunk 8 -m $(TINY_COHERE) tests/data/test.wav > /dev/null
 	cat tests/data/test.wav | PIQUITO_COHERE_BATCH=5 PIQUITO_COHERE_LANES=2 TSAN_OPTIONS=halt_on_error=1 \
 	  ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 -m $(TINY_COHERE) - > /dev/null
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 \
+	  -m $(TINY_GIGAAM) tests/data/test.wav > /dev/null
 	@# Qwen's batched decoder and multi-lane encode+prefill and aligner, on
 	@# default threads, on 3 lanes of 12 threads, and down a pipe
 	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan $(QWEN_TINY) tests/data/test.wav > /dev/null
@@ -651,6 +659,7 @@ fuzz-corpus: $(FUZZ_DIR)/seeds
 	cp $(TINY) $(FUZZ_CORPUS)/pkf_bytes/tiny.pkf
 	cp $(TINY_DIAR) $(FUZZ_CORPUS)/pkf_bytes/tiny-diar.pkf
 	cp $(TINY_COHERE) $(FUZZ_CORPUS)/pkf_bytes/tiny-cohere.pkf
+	cp $(TINY_GIGAAM) $(FUZZ_CORPUS)/pkf_bytes/tiny-gigaam.pkf
 	$(FUZZ_DIR)/seeds $(FUZZ_CORPUS)
 
 fuzz: $(FUZZ_BINS) fuzz-corpus

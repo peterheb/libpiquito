@@ -11,6 +11,7 @@ TINY=tests/data/tiny.pkf
 TINY_DIAR=tests/data/tiny-diar.pkf
 TINY_EMBED=tests/data/tiny-embed.pkf
 TINY_COHERE=tests/data/tiny-cohere.pkf
+TINY_GIGAAM=tests/data/tiny-gigaam.pkf
 # A --json document without the one line a release changes, the engine's
 # version: what tests/data's documents are kept as
 doc() { grep -v '^  "engine": '; }
@@ -29,6 +30,7 @@ run ./tests/pkfcheck $TINY tests/pkfcheck.wav
 run ./tests/pkfcheck $TINY_DIAR
 run ./tests/pkfcheck $TINY_EMBED
 run ./tests/pkfcheck $TINY_COHERE
+run ./tests/pkfcheck $TINY_GIGAAM
 run ./tests/wavcheck tests/wavcheck.tmp
 run ./tests/pathcheck $TINY
 run ./tests/capcheck
@@ -144,6 +146,15 @@ else
     && echo "cocheck: Chinese and Japanese tokens make whole words, their marks with them, and a lone mark none" \
     || { echo "cocheck: FAIL - nano's words differ from tests/data/cocheck.words"; exit 1; }
 fi
+# A GigaAM Multilingual RNN-T model's words and times: the tiny model's on
+# every thread, on one, on three lanes, with --fast, and with --language
+./piquito-c -m $TINY_GIGAAM --json tests/data/test.wav | doc | cmp -s - tests/data/test.tiny-gigaam.json \
+  && ./piquito-c -t 1 -m $TINY_GIGAAM --json tests/data/test.wav | doc | cmp -s - tests/data/test.tiny-gigaam.json \
+  && ./piquito-c --cpu -t 12 -m $TINY_GIGAAM --json tests/data/test.wav | doc | cmp -s - tests/data/test.tiny-gigaam.json \
+  && ./piquito-c --fast -m $TINY_GIGAAM tests/data/test.wav > /dev/null \
+  && ./piquito-c --language ru -m $TINY_GIGAAM tests/data/test.wav > /dev/null \
+  && echo "piquito-c: the tiny GigaAM model's words and times are ref's" \
+  || { echo "piquito-c: FAIL - the tiny GigaAM model's differ from tests/data/test.tiny-gigaam.json"; exit 1; }
 for v in v2 v3; do f=models/parakeet-tdt-0.6b-$v.pkf
   if [ ! -f $f ]; then echo "test.wav: no $f - skipped"; continue; fi
   ./piquito-c --cpu --json -m $f tests/data/test.wav | doc | cmp -s - tests/data/test.$v.json \
@@ -189,6 +200,7 @@ rc 2 ./piquito-c --cpu --gpu -m "$MODEL" tests/data/test.wav
 rc 2 ./piquito-c --fast --gpu -m "$MODEL" tests/data/test.wav
 rc 2 ./piquito-c --fast --cpu -m $TINY_COHERE tests/data/test.wav
 rc 2 ./piquito-c bench --fast --cpu -m $TINY_COHERE tests/data/test.wav
+rc 2 ./piquito-c --language xx -m $TINY_GIGAAM tests/data/test.wav
 rc 2 ./piquito-c -m "$MODEL" -m "$MODEL" tests/data/test.wav
 rc 2 ./piquito-c -m "$MODEL"
 rc 1 ./piquito-c -m "$MODEL" tests/data/no-such.wav

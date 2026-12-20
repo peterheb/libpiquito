@@ -1,0 +1,109 @@
+#version 450
+
+/* GigaAM Multilingual v2 frontend 2D convolutions:
+ *   mode 0: causal 3x3 conv1 (Cin=1 -> Cout, pad_t=(2,0), pad_f=(1,1), stride=(1,1), +bias, SwishR)
+ *   mode 1: strided 3x3 conv2/conv3 (Cin -> Cout, pad_t=(1,1), pad_f=(0,0), stride=(2,2), +bias, SwishR)
+ *           weights unpaneled flat [Cout][3][3][Cin] in Params[w_off..]
+ *   mode 2: causal 3x3 dwconv (Cin=Cout=C, pad_t=(2,0), pad_f=(1,1), stride=(1,1), +bias, linear)
+ *
+ * Dispatch: ((Cout + 63) / 64, Fo, (To + 3) / 4).
+ */
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer BufIn     { float In[];     };
+layout(set = 0, binding = 1) readonly  buffer BufParams { float Params[]; };
+layout(set = 0, binding = 2) writeonly buffer BufOut    { float Out[];    };
+
+layout(push_constant) uniform PC {
+    uint Ti;
+    uint Fi;
+    uint To;
+    uint Fo;
+    uint Cin;
+    uint Cout;
+    uint w_off;
+    uint b_off;
+    uint mode;
+};
+
+float swish_r(float x) {
+    float u = 0.683202862739563 * x - 0.31602001190185547;
+    return u / (1.0 + exp(-u)) - 0.012898006476461887 * x + 0.133248575988922;
+}
+
+void main() {
+    uint c = gl_WorkGroupID.x * 64u + gl_LocalInvocationID.x;
+    uint f = gl_WorkGroupID.y;
+    uint t = gl_WorkGroupID.z * 4u;
+    if (c >= Cout || f >= Fo || t >= To) return;
+
+    precise float acc0 = 0.0, acc1 = 0.0, acc2 = 0.0, acc3 = 0.0;
+    if (mode == 1u) {
+        uint wbase = w_off + c * 9u * Cin;
+        for (uint dt = 0u; dt < 3u; dt++) {
+            int ti0 = int(2u * (t + 0u)) + int(dt) - 1;
+            int ti1 = int(2u * (t + 1u)) + int(dt) - 1;
+            int ti2 = int(2u * (t + 2u)) + int(dt) - 1;
+            int ti3 = int(2u * (t + 3u)) + int(dt) - 1;
+            bool ok0 = ti0 >= 0 && uint(ti0) < Ti;
+            bool ok1 = ti1 >= 0 && uint(ti1) < Ti;
+            bool ok2 = ti2 >= 0 && uint(ti2) < Ti;
+            bool ok3 = ti3 >= 0 && uint(ti3) < Ti;
+            for (uint df = 0u; df < 3u; df++) {
+                uint fi = 2u * f + df;
+                uint wf = wbase + (dt * 3u + df) * Cin;
+                uint b0 = ok0 ? (uint(ti0) * Fi + fi) * Cin : 0u;
+                uint b1 = ok1 ? (uint(ti1) * Fi + fi) * Cin : 0u;
+                uint b2 = ok2 ? (uint(ti2) * Fi + fi) * Cin : 0u;
+                uint b3 = ok3 ? (uint(ti3) * Fi + fi) * Cin : 0u;
+                for (uint ci = 0u; ci < Cin; ci++) {
+                    float w = Params[wf + ci];
+                    if (ok0) acc0 = fma(w, In[b0 + ci], acc0);
+                    if (ok1) acc1 = fma(w, In[b1 + ci], acc1);
+                    if (ok2) acc2 = fma(w, In[b2 + ci], acc2);
+                    if (ok3) acc3 = fma(w, In[b3 + ci], acc3);
+                }
+            }
+        }
+    } else {
+        bool dw   = (mode == 2u);
+        uint cin  = dw ? Cout : 1u;
+        uint lane = dw ? c : 0u;
+        uint wbase = w_off + c * 9u;
+        for (uint dt = 0u; dt < 3u; dt++) {
+            int ti0 = int(t + 0u) + int(dt) - 2;
+            int ti1 = int(t + 1u) + int(dt) - 2;
+            int ti2 = int(t + 2u) + int(dt) - 2;
+            int ti3 = int(t + 3u) + int(dt) - 2;
+            bool ok0 = ti0 >= 0 && uint(ti0) < Ti;
+            bool ok1 = ti1 >= 0 && uint(ti1) < Ti;
+            bool ok2 = ti2 >= 0 && uint(ti2) < Ti;
+            bool ok3 = ti3 >= 0 && uint(ti3) < Ti;
+            for (uint df = 0u; df < 3u; df++) {
+                int fi = int(f) + int(df) - 1;
+                if (fi < 0 || uint(fi) >= Fi) continue;
+                float w = Params[wbase + dt * 3u + df];
+                if (ok0) acc0 = fma(w, In[(uint(ti0) * Fi + uint(fi)) * cin + lane], acc0);
+                if (ok1) acc1 = fma(w, In[(uint(ti1) * Fi + uint(fi)) * cin + lane], acc1);
+                if (ok2) acc2 = fma(w, In[(uint(ti2) * Fi + uint(fi)) * cin + lane], acc2);
+                if (ok3) acc3 = fma(w, In[(uint(ti3) * Fi + uint(fi)) * cin + lane], acc3);
+            }
+        }
+    }
+
+    float bias = Params[b_off + c];
+    float v0 = acc0 + bias;
+    float v1 = acc1 + bias;
+    float v2 = acc2 + bias;
+    float v3 = acc3 + bias;
+    if (mode != 2u) {
+        v0 = swish_r(v0);
+        v1 = swish_r(v1);
+        v2 = swish_r(v2);
+        v3 = swish_r(v3);
+    }
+    if (t + 0u < To) Out[((t + 0u) * Fo + f) * Cout + c] = v0;
+    if (t + 1u < To) Out[((t + 1u) * Fo + f) * Cout + c] = v1;
+    if (t + 2u < To) Out[((t + 2u) * Fo + f) * Cout + c] = v2;
+    if (t + 3u < To) Out[((t + 3u) * Fo + f) * Cout + c] = v3;
+}

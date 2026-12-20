@@ -1950,3 +1950,290 @@ tools/piquito-tools, and every environment variable's prefix `PIQUITO_`
 likewise). The records above keep the names they were written under. A
 graph file keeps its magic, "pktito-qnn-graph 2" or "pktito-qnn-cohere 1",
 which the graphs the app downloads carry.
+
+## 2026-12-19 — GigaAM Multilingual v2 on the Hexagon NPU
+
+### The phone and the tools
+
+|            |                                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| phone      | Galaxy S24 Ultra (SM-S928U1, SM8650, Hexagon V75, 11 GB), Android 17, over adb on Wi-Fi; the four chips below for the graphs' runs          |
+| toolchain  | QAIRT 2.51.0.260929; NDK r30's clang 21 (API 24); the graphs compiled on the 9950X (WSL, gcc 15.2) with `PIQUITO_QNN_TARGET=57,75,8,1,0`    |
+| model      | gigaam-multilingual-v2.pkf (int8, 791.9 MB, `dbf74ea2...`), its float32 file, its slim file (17.0 MB, `cc3c87df...`); their reconversion    |
+| per call   | `tests/gacheck --times --encoder` on the phone, eight 30.72 s calls after one untimed                                                       |
+| code       | gigaam-qnn on gigaam-1.1 1ed4c5a; the graph code is a78fd2d's throughout (c08f136 on 3728f64 before the rebases, where forms were measured) |
+| whole runs | `piquito-c -v --npu --encoder` on AliceBench (12 chapters, 10,731.4 s), the phone's CPU's run beside it                                     |
+| accuracy   | tools/ane/gigaam_anecheck.py over docs/GIGAAM.md's 1,400 recordings, `--gacheck tools/qnn/gacheck_adb.py`                                   |
+
+tools/qnn/gacheck_adb.py runs the harness's calls with `--encoder` on the
+phone and its CPU calls on the 9950X, which gives the phone's CPU's bits
+(every backend computes ref's): the 9950X's CPU over the 1,400 is the M4
+Pro's to the byte (`cut -f2- | md5sum`, `dac5a841...`, piquito-mac's
+reference for gigaam-1.1 at 3728f64).
+
+### The graph
+
+npu/qnn.c's `make_gigaam_graph` is tools/ane/gigaam_encoder.py's program
+in QNN's ops, with its rewrites: the swish folded to u (sigmoid(u) - c1)
+with c0 in the next matrix's bias, the rotation's rows reordered evens then
+odds with 1/8 in q, the RMS norm of 3 res + x with its eps times 16, stack
+1's frame pairs, the convolution module's mean as a product with
+mask / its sum, and the FiLM as x + x gamma + beta. One length, 3072
+feature frames (30.72 s), a shorter chunk padded and masked; the language
+an input, `cond` [1][15872] (core/gigaam.c's vectors, as the Neural
+Engine's program takes them), so one graph serves `auto` and the 21 tags.
+The weights are the .pkf's int8 rows (FullyConnected, a scale a row), the
+activations fp16. Five inputs (the features [1][3072][64][1], the masks at
+10, 20 and 40 ms, `cond`) and one output, the encoder's [768][1024]. The
+file's magic is "pktito-qnn-gigaam 1"; its cache key, the checkpoint and
+conversion the model names (`source_sha256`, `converter`), so the slim
+file opens the whole file's graph. A compile on the 9950X: 1.5 to 2 min
+alone (4 to 6 with the machine shared), 5.4 to 5.75 GB peak, 800 MB.
+
+### The sigmoids (tanh, kept)
+
+Each gate (y sigmoid(g)) and each swish takes its sigmoid in one of three
+forms (`PIQUITO_QNN_SIGMOID`, tanh by default; a graph's key names another),
+the matrix before it scaled for the form so that a -1 or a half costs no op
+of its own:
+
+- exp: y / (1 + exp(-x)), the Neural Engine's form (tools/ane/CLIMB.md,
+  2026-12-19), three ops a gate;
+- native: the HTP's Sigmoid;
+- tanh: (1 + tanh(x / 2)) / 2, a gate y + y tanh(x / 2) with att.o and the
+  convolution's swish taking the 2 back, a swish h (1 - 2 c1 + tanh h)
+  with h = u / 2.
+
+Per 30.72 s call and the encoder's distance from the CPU's on five
+recordings (FLEURS fr, kk and ru; ls200's 61-70968-0000, 4.6 s; cv-tk's
+2.7 s Turkmen clip):
+
+| graph                      | ms a call | fr    | kk    | ru    | 61-70968-0000 | tk 2.7 s |
+| -------------------------- | --------- | ----- | ----- | ----- | ------------- | -------- |
+| exp, -1 a multiply (first) | 369       | 2.22% | 2.05% | 2.24% | 3.84%         | 3.21%    |
+| exp, -1 in the matrix      | 270       | 2.24% | 2.11% | 2.27% | 4.04%         | 3.86%    |
+| native                     | 216       | 2.72% | 2.88% | 2.32% | 7.16%         | 16.47%   |
+| **tanh**                   | **217**   | 2.71% | 2.46% | 2.24% | 2.70%         | 4.25%    |
+
+The first graph's profile (`PIQUITO_QNN_PROFILE=1`): FullyConnected 24.6%
+of the cycles, ElementWiseAdd 20.1, Mul 16.7, Exp 14.5, Divide 11.2,
+Softmax 5.9. The HTP's own sigmoid is biased as Core ML's is: the short recordings, which the Neural
+Engine's mix program took 17.2% from float64 on the Turkmen clip, go 7.2% and
+16.5% from the CPU, and native is rejected. Its tanh shows no such bias
+and costs what native does.
+
+### The distance from the CPU, and from float32 (1,400 recordings)
+
+gigaam_anecheck.py over the 1,400 (14,504 s; three are longer than 30.72 s
+and ran on the CPU on both sides), against the CPU's int8 run, the Neural
+Engine's exp program (tools/ane/CLIMB.md, 2026-12-19) beside them:
+
+| encoder            | changed | WER (CPU 4.83%) | WER against the CPU's | dlogp (t)        | flips           | encoder, mean / worst |
+| ------------------ | ------- | --------------- | --------------------- | ---------------- | --------------- | --------------------- |
+| QNN, exp           | 34      | 4.85%           | 0.07%                 | -0.00089 (-10.9) | 1,185 / 457,555 | 2.27% / 14.00%        |
+| **QNN, tanh**      | **49**  | **4.83%**       | **0.11%**             | -0.00051 (-8.0)  | 1,225 / 457,555 | 2.39% / 10.79%        |
+| Neural Engine, exp | 41      | 4.85%           | 0.08%                 | -0.00053 (-9.0)  | 1,030 / 457,555 | 2.13% / 9.27%         |
+
+And against float32 (4.86%):
+
+|                    | WER   | WER against float32's | changed | dlogp (t)       | flips           |
+| ------------------ | ----- | --------------------- | ------- | --------------- | --------------- |
+| int8, the CPU      | 4.83% | 0.15%                 | 68      | -0.00165 (-9.4) | 2,116 / 457,588 |
+| QNN, exp           | 4.85% | 0.16%                 | 67      | -0.00139 (-8.2) | 1,923 / 457,588 |
+| QNN, tanh          | 4.83% | 0.15%                 | 70      | -0.00117 (-7.8) | 1,982 / 457,588 |
+| Neural Engine, exp | 4.85% | 0.17%                 | 73      | -0.00115 (-7.0) | 1,851 / 457,588 |
+
+The two forms are within each other's noise. exp changes 15 transcripts
+fewer (34: 18 in punctuation or case alone; of the other 16, 3 nearer the
+references, 8 farther and 5 level, 5 errors more); tanh is nearer by dlogp
+(-0.00051 against -0.00089), by WER (the CPU's own against 4.85%) and on
+its worst recording (10.79% against 14.00%, a Turkmen clip of cv-tk, 108
+encoder frames). Against float32 each is as far as the CPU's int8. At 217
+ms a call against 270, tanh is the default.
+
+Of tanh's 49 changed transcripts, 24 differ in punctuation or case alone;
+of the other 25, 6 are nearer the references, 11 farther and 8 level, 2
+errors more in 25,441 words. Every set's WER is within 0.24 points of the
+CPU's (fleurs-tg_tj 9.25% to 9.49%, cv-tk 14.06% to 13.84%). The
+farthest recordings are the shortest, as on the Neural Engine: ls200's 7176-92135-0028 (84 encoder frames, 3.4 s) 10.79%, two of
+cv-ba's Bashkir clips (80 and 120) 9.72% and 7.16%.
+
+### Stability
+
+Each graph's two runs over the 1,400 gave the same tokens on every
+recording. AliceBench's transcript is the same bytes in each of five runs
+whose output was kept (`7e3557bf...`, two calls in flight each; below),
+and after 76d2dad's retry in each of six with one call at a time and with
+two (`25af6ca8...`).
+
+### The slim file
+
+`tests/gacheck --encoder` with the slim file gives the whole file's lines
+byte for byte on the 1,397 recordings of 30.72 s or less, from the same
+graph. The other three (32.5, 34.6 and 40.0 s) it refuses, having no CPU
+encoder for a chunk longer than the graph takes, as on the Neural Engine
+(docs/GIGAAM.md, "The slim file for the NPU editions").
+
+### Whole runs
+
+AliceBench, the phone otherwise idle, 8 threads (neon-i8mm), two calls in
+flight (below); the CPU's row is the run piquito-mac's GigaAM figures
+quote (2026-12-19, the gigaam branch before 3728f64):
+
+| encoder              | seconds          | real time      | words from the CPU's  |
+| -------------------- | ---------------- | -------------- | --------------------- |
+| CPU                  | 778.37           | 13.8x          | -                     |
+| NPU, phone cool      | 106.34           | 100.9x         | 108 of 26,978 (0.40%) |
+| NPU, phone warm      | 109.1 to 121.7   | 98.3x to 88.2x | the same bytes        |
+| NPU at d9dd135, warm | 118.47 to 119.62 | 90.6x to 89.7x | 108 of 26,985 (0.40%) |
+
+The NPU runs AliceBench 7.3 times faster than the CPU cool, 6.5 times
+warm, after hours of runs; a run waits on it: chapter 1 (640.5 s) took
+6.13 s, of which about 25 calls of 217 ms are 5.4 s. Of the 108 words, most
+are punctuation and capitals ("Why? There's" to "Why, there's"), and the
+rest go both ways ("librix.org" to "li b r i v o x dot org", "had" to
+"could"). A 30.72 s call costs as much for a short chunk as for a full
+one; a second length would take short chunks and last ones, and is not
+built. At 76d2dad, whose retry starts a re-heard stretch with a word
+(f498953), the CPU's transcript and the NPU's each change by the same 14
+words (`on.Found` to `on. Found`) and stay 108 words apart.
+
+### Two calls in flight (kept)
+
+core/asr.c's `ga_qnn_chunks` runs chunk i + 1's call on a thread of its
+own beside chunk i's search on this one, as `ga_ane_chunks` does on the
+Neural Engine (13% on long300 there); `PIQUITO_QNN_INFLIGHT=1` runs one
+call at a time. On AliceBench at d9dd135's code, the phone at 69 to 76
+degrees, alternating:
+
+| round | one at a time    | two in flight, a thread a call | two in flight, one thread for every call |
+| ----- | ---------------- | ------------------------------ | ---------------------------------------- |
+| 1     | 157.11 s (68.3x) | 118.47 s (90.6x)               | 118.86 s (90.3x)                         |
+| 2     | 160.23 s (67.0x) | 119.62 s (89.7x)               | 119.62 s (89.7x)                         |
+
+Two in flight take a quarter off a run, and the six transcripts are the
+same bytes (`25af6ca8...`); `piquito-c --json` with one call and with two
+is the same on test.wav and chapter 12, with the whole file and the slim
+one. A thread a call is kept: one thread for every call, written because
+FastRPC makes a DSP thread for each calling thread on its first call, gave
+the same times.
+
+The first comparisons said otherwise, and were wrong: the variable was
+not in core/env.c's table, so pk_env_int gave its default of 2 whatever
+was set, and "one at a time" ran two in flight as well (119.60 and 121.69
+s against 121.07 and 121.37; with one thread for every call, 109.13 and
+114.99 against 113.89 and 116.67). The overlap was taken out on that, and
+the tree without it then measured 24% slower than the binary with it
+(AliceBench 141.28 s against 114.24, chapter 1 8.4 s against 6.3, the same
+graph to the byte past its header and the same calls' times in
+tests/gacheck), which a bisect between 3728f64 and 76d2dad traced to the
+overlap alone. PIQUITO_QNN_INFLIGHT is registered now (1 or 2; 3 is
+refused with its description), and the table above is with it.
+
+### The five graphs
+
+The model was reconverted the same day (`ae202805...`, its slim file
+`9da9e4b4...`): the converter's name and a card in its metadata, every
+tensor, param and the vocabulary the file's before to the byte. A graph's
+key names the converter, so the graphs are compiled from the new file, by
+build/x86-qnn's tests/gacheck at 0be2530's code (built before the rebase
+onto 1ed4c5a as 7415363, which their headers' made names) with
+PIQUITO_VERSION "1.1.0-beta.1" (the new file needs 1.1.0; feat/ranking's version, applied
+to the build alone), `PIQUITO_QNN_TARGET`, three at a time on the 9950X:
+
+| file                                | target      | compile, peak | bytes       | SHA-256                                                            |
+| ----------------------------------- | ----------- | ------------- | ----------- | ------------------------------------------------------------------ |
+| gigaam-multilingual-v2-sm8650.qnn   | 57,75,8,1,0 | 1:37, 5.40 GB | 800,047,720 | `5510621e80235ecaaaf4037ec73c31a24f041f1e81bcd6e0b18bb568aeb4f4d5` |
+| gigaam-multilingual-v2-sm8750.qnn   | 69,79,8,1,0 | 1:44, 5.54 GB | 801,337,960 | `d11b017b0a10c3c8763ce0f9cdcf6956b313badd2fbdf32ca7ce974f8f23655b` |
+| gigaam-multilingual-v2-sm8850.qnn   | 87,81,8,1,0 | 1:55, 5.75 GB | 803,451,496 | `694cb7cc1f2a98b645122ac33cbb437d1177fbf407079438aa4a1c22c01ee0e9` |
+| gigaam-multilingual-v2-x1e80100.qnn | 60,73,8,1,1 | 1:31, 5.36 GB | 800,068,200 | `149490f37eed28eb6193749d50637cd54f616b3dfa673078cac25894485de70e` |
+| gigaam-multilingual-v2-sc8480xp.qnn | 88,81,8,1,1 | 1:47, 5.64 GB | 803,451,496 | `bc6515ebbd54886149ea73787c2029d060472a94c3dad7a6f0bb8dac0d8c8039` |
+
+Each graph's binary, past its 616-byte header, is the one compiled from
+the earlier file at ac3a6cc (3ae6086 before the rebases) to the byte, so
+the runs below with those graphs are these graphs' (the earlier compiles
+took 4:09 to 5:45 a graph,
+the 9950X shared with 14 stray headless Chromes). On the S24 the new
+sm8650 graph with the new file gives the 1,400's lines of the measured
+tanh graph byte for byte (`cut -f2- | md5sum`, `5270e349...`), and with
+the new slim file the 1,397's of the earlier slim run. The earlier graph
+with the new file is refused by its key ("kept: not a graph of this model
+and chip to write over"); with the whole file the CLI then compiles its
+own on the phone, in 158 s there, and leaves the old file as it was.
+
+### Four chips
+
+The graphs on their chips, each with the whole file: the five
+recordings' distance from the CPU, a 30.72 s call (tests/gacheck
+--times, eight after one untimed), and AliceBench with two calls in
+flight (two runs), one at a time, and on the CPU, the binaries of
+796ea7f (Android) and 0be2530 (Windows, llvm-mingw 20260922), built before
+the rebase onto 1ed4c5a, whose allocator changes nothing off Windows:
+
+| chip            | device                       | fr    | kk    | ru    | 61-70968-0000 | tk 2.7 s | ms a call | NPU, two in flight | one at a time | CPU   | NPU / CPU | words from the CPU's |
+| --------------- | ---------------------------- | ----- | ----- | ----- | ------------- | -------- | --------- | ------------------ | ------------- | ----- | --------- | -------------------- |
+| SM8650, V75     | Galaxy S24 Ultra, Android 17 | 2.71% | 2.46% | 2.24% | 2.70%         | 4.25%    | 217.7     | 100.4x (cool)      | (above)       | 13.8x | 7.3       | 108 (0.40%)          |
+| SM8750, V79     | Galaxy S25 Ultra, Android 17 | 2.80% | 2.43% | 2.23% | 2.74%         | 4.36%    | 171.0     | 131.6x, 123.4x     | 93.5x         | 17.4x | 7.6       | 115 (0.43%)          |
+| X1E-78-100, V73 | snappy, Windows 11 on Arm    | 2.72% | 2.44% | 2.21% | 2.66%         | 4.09%    | 343.9     | 77.0x, 77.2x       | 72.6x         | 41.2x | 1.9       | 105 (0.39%)          |
+| X2E-84-100, V81 | x2elite, Windows 11 on Arm   | 2.80% | 2.43% | 2.23% | 2.74%         | 4.36%    | 157.8     | 169.4x, 166.7x     | 151.1x        | 34.9x | 4.8       | 115 (0.43%)          |
+
+The phones on 8 threads, the laptops on 12; the laptops from their
+unlocked desktop sessions by a scheduled task holding the display awake
+(Modern Standby throttles or stops their NPUs), the task deleted after.
+Each chip's NPU transcripts are the same bytes run to run, and the S25's
+and the X2 Elite's are one another's to the byte (V79 and V81,
+`c87c3abe...`), as their five distances are to every digit printed. The
+S24's is 42 words from theirs, the X Elite's 35, and the S24's and the X
+Elite's 41 from each other. The CPU's transcript is the
+same bytes on the S25, both laptops and the 9950X (`c6113b1f...`). The
+X2 Elite's CPU run took neon-sve, which its start-up timing chose there
+(its NPU runs took neon-i8mm but the last), and came out slower than the
+X Elite's CPU. The S26's SM8850 graph has not run on its chip.
+
+### Checks
+
+`make check-c` (the 9950X, default build; tests/envcheck.sh its first
+step), `make adb` with `QNN=1`
+(tests/check-c.sh on the S24, after its check folder's stale Cohere nano
+and Parakeet Ultra were replaced with the catalog's), `make check-sanitize`
+with `QNN=1`, and examples/check.sh on the S24 with the sm8650 graph as
+`ENCODER` and the whole file and the slim file as `MODEL` pass.
+tests/pkfcheck holds GigaAM's graph header (docs/MEMORY_SAFETY.md) on the
+tiny GigaAM model: 24,198 cases.
+
+### Not done
+
+The S26's graph on its chip; `qnn-*` editions in models.json; a second
+length; the HTP profile of the tanh graph.
+
+## 2026-12-20 — one call at a time on a graph: GigaAM's retries beside the call in flight
+
+`ga_qnn_chunks` (two calls in flight, above) sends chunk i + 1's call on a
+thread of its own and then runs chunk i's `each`, whose retries of dropped
+speech encode on this thread (`pk_retry_run`, `pk_gigaam_run`,
+`pk_qnn_encode_cond`) on the same `pk_qnn`: one graph, one set of client
+buffers, one clock vote. Two calls at once could write each other's
+inputs and read each other's frames (found in review of libpiquito PR
+#11). Cohere's retry joins its pool first (`pk_retry_run`); the Neural
+Engine's synchronous calls have a slot of their own (`PK_ANE_SLOTS - 1`);
+Parakeet's QNN path keeps no call in flight. Now `pk_qnn` holds a mutex
+across each encode (copy in, `graphExecute`, copy out), so a retry waits
+only for the call out.
+
+On x2elite (X2 Elite, the sc8480xp graph, Windows on Arm), a 10-minute
+recording from an internal set of everyday recordings, whose retries take
+five of its chunks, `--language en`:
+
+| build             | runs                             | transcript | time        |
+| ----------------- | -------------------------------- | ---------- | ----------- |
+| 12-19's, no mutex | 5 two in flight, 2 one at a time | one, all 7 | 4.98 s      |
+| 608fc62 + mutex   | 5 two in flight                  | one, all 5 | 4.83–4.93 s |
+| 608fc62 + mutex   | 2 `PIQUITO_QNN_INFLIGHT=1`       | the same   | 5.42–5.45 s |
+
+The race did not show before: by the time a retry starts, the call out
+has read its inputs, and QNN runs a second `graphExecute` after the
+first, which leaves only the copy of its frames to collide with. The two
+builds differ by one line (a retried "Yep" the newer one keeps), from the
+retry's changes between them, not the mutex. Built by llvm-mingw 20260922
+(clang 23.1.2) with QAIRT 2.51.0.260929 on the 9950X, 0 warnings;
+npu/qnn.o compiles with NDK r30, QNN=1, 0 warnings.

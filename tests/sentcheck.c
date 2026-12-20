@@ -42,22 +42,29 @@ static int fails;
 static void alphabets(void) {
     for (uint32_t c = 0xC0; c <= 0xDE; c++)
         if (c != 0xD7)
-            CHECK(letter_case(c) == 1 && fold(c) == c + 32 && letter_case(c + 32) == -1, "Latin-1 U+%04X", c);
+            CHECK(pk_letter_case(c) == 1 && pk_fold(c) == c + 32 && pk_letter_case(c + 32) == -1, "Latin-1 U+%04X", c);
     for (uint32_t c = 0x100; c <= 0x17F; c++)
-        if (letter_case(c) == 1 && c != 0x130 && c != 0x178)
-            CHECK(fold(c) == c + 1 && letter_case(c + 1) == -1, "Latin Extended-A U+%04X", c);
+        if (pk_letter_case(c) == 1 && c != 0x130 && c != 0x178)
+            CHECK(pk_fold(c) == c + 1 && pk_letter_case(c + 1) == -1, "Latin Extended-A U+%04X", c);
     for (uint32_t c = 0x391; c <= 0x3AB; c++)
         if (c != 0x3A2)
-            CHECK(letter_case(c) == 1 && fold(c) == c + 32 && letter_case(c + 32) == -1, "Greek U+%04X", c);
+            CHECK(pk_letter_case(c) == 1 && pk_fold(c) == c + 32 && pk_letter_case(c + 32) == -1, "Greek U+%04X", c);
     for (uint32_t c = 0x400; c <= 0x42F; c++)
-        CHECK(letter_case(c) == 1 && letter_case(fold(c)) == -1, "Cyrillic U+%04X", c);
+        CHECK(pk_letter_case(c) == 1 && pk_letter_case(pk_fold(c)) == -1, "Cyrillic U+%04X", c);
+    for (uint32_t c = 0x4D0; c <= 0x4FE; c += 2)
+        CHECK(pk_letter_case(c) == 1 && pk_fold(c) == c + 1 && pk_letter_case(c + 1) == -1, "Cyrillic U+%04X", c);
+    for (uint32_t c = 0x531; c <= 0x556; c++)
+        CHECK(pk_letter_case(c) == 1 && pk_fold(c) == c + 48 && pk_letter_case(c + 48) == -1, "Armenian U+%04X", c);
     static const uint32_t pairs[][2] = { { 0x386, 0x3AC }, { 0x388, 0x3AD }, { 0x389, 0x3AE }, { 0x38A, 0x3AF },
                                          { 0x38C, 0x3CC }, { 0x38E, 0x3CD }, { 0x38F, 0x3CE }, { 0x218, 0x219 },
-                                         { 0x21A, 0x21B }, { 0x490, 0x491 }, { 0x178, 0xFF }, { 0x141, 0x142 } };
+                                         { 0x21A, 0x21B }, { 0x490, 0x491 }, { 0x178, 0xFF }, { 0x141, 0x142 },
+                                         { 0x18F, 0x259 }, { 0x4C0, 0x4CF }, { 0x4C1, 0x4C2 }, { 0x492, 0x493 },
+                                         { 0x4B0, 0x4B1 }, { 0x4BA, 0x4BB } };
     for (size_t k = 0; k < sizeof pairs / sizeof *pairs; k++)
-        CHECK(letter_case(pairs[k][0]) == 1 && fold(pairs[k][0]) == pairs[k][1] && letter_case(pairs[k][1]) == -1,
+        CHECK(pk_letter_case(pairs[k][0]) == 1 && pk_fold(pairs[k][0]) == pairs[k][1] && pk_letter_case(pairs[k][1]) == -1,
               "U+%04X to U+%04X", pairs[k][0], pairs[k][1]);
-    static const char *vowels = "aeiouyAÉÖőŰąĘÿΑΩάώΈаЯёЪЇї", *consonants = "bcdfrśŁżçñßΣςжьщ";
+    static const char *vowels = "aeiouyAÉÖőŰąĘÿΑΩάώΈаЯёЪЇїƏəӘөҮұӣӮԱեէըիՈօև",
+                      *consonants = "bcdfrśŁżçñßΣςжьщғҚңһҳҷўբԳ";
     for (const char *s = vowels, *e = s + strlen(s); s < e;) {
         uint32_t c = utf8(&s, e);
         CHECK(vowel(c), "U+%04X is a vowel", c);
@@ -66,9 +73,9 @@ static void alphabets(void) {
         uint32_t c = utf8(&s, e);
         CHECK(!vowel(c), "U+%04X is no vowel", c);
     }
-    static const uint32_t caseless[] = { '0', '9', '.', '?', '"', 0x2026, 0x4E00, 0x5D0 };
+    static const uint32_t caseless[] = { '0', '9', '.', '?', '"', 0x2026, 0x4E00, 0x5D0, 0x10D0, 0x589, 0x55D };
     for (size_t k = 0; k < sizeof caseless / sizeof *caseless; k++)
-        CHECK(letter_case(caseless[k]) == 0, "U+%04X has no case", caseless[k]);
+        CHECK(pk_letter_case(caseless[k]) == 0, "U+%04X has no case", caseless[k]);
 }
 
 /* ------------------------------------------------------------- the marks --- */
@@ -95,6 +102,11 @@ static void texts(void) {
         { "ośle", 0, PLAIN, -1, 0, 0 },             { "Łańcuch", 0, PLAIN, 1, 0, 0 },
         { "Έτσι", 0, PLAIN, 1, 0, 0 },              { "ещё", 0, PLAIN, -1, 0, 0 },
         { "Mr.\"", '.', NO_VOWEL, 1, 0, 0 },        { "(e.g.", '.', DOTTED, -1, 0, 0 },
+        { "Өзбек", 0, PLAIN, 1, 0, 0 },             { "Əhali", 0, PLAIN, 1, 0, 0 },
+        { "үй.", '.', PLAIN, -1, 0, 0 },            /* Kazakh: ү the vowel */
+        { "Բարեւ։", '.', PLAIN, 1, 0, 0 },          { "ժամանակ:", '.', PLAIN, -1, 0, 0 },
+        { "«Երեւան»:", '.', PLAIN, 1, 0, 0 },       /* Armenian's colon, after its closer */
+        { "Այո՝", 0, PLAIN, 1, 1, 0 },              { "1990:", 0, PLAIN, 0, 1, 0 },  /* no Armenian letter: a part */
     };
     for (size_t k = 0; k < sizeof T / sizeof *T; k++) {
         uint32_t c[64];
@@ -295,9 +307,27 @@ static void rules(void) {
                   { "\xE1\xBB\x9F", 14, 16, 0 }, { "nh\xC3\xA0.", 16, 19, 0 } };
     ends_of(vi, 7, "vi", 1, got, sizeof got);
     CHECK(!strcmp(got, "2 6"), "Vietnamese's letters: %s", got);
+    /* Kazakh: a sentence before a capital Ө ends, and үй. is no abbreviation */
+    spec kk[] = { { "Бұл", 0, 3, 0 }, { "менің", 3, 7, 0 }, { "үй.", 7, 10, 1 }, { "Өзбек", 11, 15, 0 },
+                  { "тілі", 15, 18, 0 }, { "бар.", 18, 21, 4 } };
+    ends_of(kk, 6, "kk", 1, got, sizeof got);
+    CHECK(!strcmp(got, "2 5"), "Kazakh's үй. Өзбек: %s", got);
+    /* Armenian: ։ and an Armenian word's colon end a sentence, ՝ does not */
+    spec hy[] = { { "Այո՝", 0, 3, 1 }, { "նա", 4, 6, 0 }, { "եկավ։", 6, 10, 2 }, { "Հետո", 11, 14, 0 },
+                  { "գնաց:", 14, 18, 2 }, { "Վերջ", 19, 22, 0 } };
+    ends_of(hy, 6, "hy", 1, got, sizeof got);
+    CHECK(!strcmp(got, "2 4 5"), "Armenian's \xD6\x89 and colon: %s", got);
+    /* Georgian, which has no capitals: a sentence at every period */
+    spec ka[] = { { "\xE1\x83\x93\xE1\x83\x98\xE1\x83\x90\xE1\x83\x9C.", 0, 4, 1 },
+                  { "\xE1\x83\x9B\xE1\x83\x90\xE1\x83\x9C", 5, 8, 0 },
+                  { "\xE1\x83\x97\xE1\x83\xA5\xE1\x83\x95\xE1\x83\x90.", 8, 12, 4 } };
+    ends_of(ka, 3, "ka", 1, got, sizeof got);
+    CHECK(!strcmp(got, "0 2"), "Georgian's periods: %s", got);
     CHECK(pk_punct_piece("\xE3\x80\x81", 3) == 1 && pk_punct_piece("\xE3\x80\x8C", 3) == 2
           && pk_punct_piece("\xE3\x81\x82", 3) == 0 && pk_punct_piece("\xE2\x96\x81,", 4) == 1
-          && pk_punct_piece("\xC2\xBF", 2) == 2 && pk_punct_piece("\"", 1) == 1,
+          && pk_punct_piece("\xC2\xBF", 2) == 2 && pk_punct_piece("\"", 1) == 1
+          && pk_punct_piece("\xD6\x89", 2) == 1 && pk_punct_piece("\xE2\x96\x81\xD5\x9D", 5) == 1
+          && pk_punct_piece("\xD5\xA1", 2) == 0,
           "pieces of marks: closing 1, opening 2, a letter 0");
 }
 

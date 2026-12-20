@@ -8,6 +8,10 @@
  *   tests/langcheck --eval HELD.tsv   the measurement: each language's
  *                                     held-out transcripts as texts of 5 to
  *                                     200 words, every word weighted and not
+ *   tests/langcheck --guess T.tsv [K] pk_language_guess on each code's lines
+ *                                     (code, tab, text), each a text, or run
+ *                                     together and cut into texts of K words:
+ *                                     how many are called each language
  *
  * HELD.tsv is tools/langwords.py --lines: a language's code, a tab and a
  * transcript a line, from transcripts the table was not counted in. A
@@ -56,6 +60,15 @@ static void expect(const char *text, const char *want) {
     }
 }
 
+/* text is called anything but not */
+static void expect_not(const char *text, const char *not) {
+    const char *got = guess(text);
+    if (got && !strcmp(got, not)) {
+        fails++;
+        printf("langcheck: FAIL \"%.40s...\": %s\n", text, got);
+    }
+}
+
 static void fixtures(void) {
     expect("And says, how do I get to Dublin? I think about normative questions all the time, "
            "and what we owe to each other.", "en");
@@ -79,6 +92,37 @@ static void fixtures(void) {
     expect("今 日", NULL);                                      /* too few letters */
     expect("Tokyo 2020 was held in 2021, and 東京 was its host city, as everyone there knew.", "en");
     expect("", NULL);
+    /* GigaAM's: Armenian and Georgian by their writing, the nine by their letters */
+    expect("Հայաստանը գտնվում է Հարավային Կովկասում, և նրա մայրաքաղաքը Երևանն է։", "hy");
+    expect("საქართველო მდებარეობს კავკასიაში და მისი დედაქალაქი თბილისია.", "ka");
+    expect("Қазақстан Орталық Азиядағы ең үлкен мемлекет, оның астанасы Астана қаласы, ал ең ірі қаласы Алматы.",
+           "kk");
+    /* ң and ө are Kazakh's, Tatar's and Bashkir's too: Kyrgyz writes the fewest letters */
+    expect("Кыргызстан Борбордук Азиядагы тоолуу өлкө, анын борбору Бишкек шаары жана калкы көп эмес.", "ky");
+    expect("Татарстан Идел буенда урнашкан җөмһүрият, аның башкаласы Казан шәһәре, анда бик күп кеше яши.", "tt");
+    expect("Башҡортостан Урал тауҙарының көньяғында урынлашҡан, уның баш ҡалаһы Өфө ҡалаһы.", "ba");
+    expect("Тоҷикистон дар Осиёи Марказӣ ҷойгир аст ва пойтахти он шаҳри Душанбе мебошад, ки дар он одамони "
+           "зиёд зиндагӣ мекунанд.", "tg");
+    expect("Беларусь знаходзіцца ў цэнтры Еўропы, і яе сталіца Мінск з'яўляецца самым вялікім горадам краіны.",
+           "be");
+    expect("Azərbaycan Cənubi Qafqazda yerləşən bir ölkədir və onun paytaxtı Bakı şəhəridir, burada çoxlu insan "
+           "yaşayır.", "az");
+    expect("Türkmenistan Merkezi Aziýada ýerleşýän döwlet bolup, onuň paýtagty Aşgabat şäheri hasaplanýar we ol "
+           "ýerde köp adam ýaşaýar.", "tk");
+    expect("O'zbekiston Markaziy Osiyoda joylashgan davlat bo'lib, uning poytaxti Toshkent shahri hisoblanadi va u "
+           "yerda ko'p odam yashaydi.", "uz");
+    /* and not where the 25 write some of their letters: Ukrainian's і without
+     * ў ы э, Turkish without ə, Slovak's ý, English's dog's */
+    expect_not("увагу на попередження про небезпеку. Загалом, це не більше ніж", "be");
+    expect_not("Türkiye'nin başkenti Ankara'dır ve en kalabalık şehri İstanbul'dur, burada milyonlarca insan "
+               "yaşıyor.", "az");
+    expect_not("je taktiež východiskom pre výstup na sopku Nyiragongo a jedným", "tk");
+    expect("The dog's bowl and the frog's pond were by the log's end, so the dog's owner went there.", "en");
+    /* nor in English with two Kyrgyz words, a twentieth: its ASCII words
+     * are letters the Russian-script alphabets do not write */
+    expect("We spent the whole week walking through the mountains near the border, and every evening the guide "
+           "told us stories about the old villages, the long winters and the people who still live there, and "
+           "then he said өлкө көп.", "en");
     /* folding and punctuation: "Über" is "über", "«die»" is "die" */
     char buf[WORD_MAX];
     if (!normal("\xC2\xAB" "Die" "\xC2\xBB,", buf) || strcmp(buf, "die") || !normal("\xC3\x9C" "ber", buf) ||
@@ -202,7 +246,84 @@ static void scripts(const char *path) {
                t[l].said[3], t[l].said[4], t[l].said[5]);
 }
 
+/* --guess FILE [K]: for each code, how many of its texts pk_language_guess
+ * calls each language, or none; a text a line, or K words of its lines
+ * run together */
+static void guesses(const char *path, size_t k) {
+    FILE *f = fopen(path, "r");
+    if (!f) { perror(path); exit(2); }
+    enum { CODES = 64 };
+    struct { char code[3]; char **words; size_t n, cap; long texts, none, right, said[CODES]; } t[CODES] = { 0 };
+    char said[CODES][3] = { { 0 } };
+    size_t nt = 0, ns = 0;
+    char line[16384];
+    pk_tword *w = malloc((k ? k : 2048) * sizeof *w);
+    if (!w) exit(2);
+    while (fgets(line, sizeof line, f)) {
+        char *tab = strchr(line, '\t');
+        if (!tab || tab - line != 2)
+            continue;
+        size_t l = 0, n = 0;
+        while (l < nt && strncmp(t[l].code, line, 2)) l++;
+        if (l == CODES)
+            continue;
+        if (l == nt)
+            memcpy(t[nt++].code, line, 2);
+        char *p = tab + 1;
+        for (char *x; (x = word(&p, " \n\r"));) {
+            if (k) {
+                if (t[l].n == t[l].cap && !(t[l].words = realloc(t[l].words, (t[l].cap = t[l].cap ? 2 * t[l].cap : 4096) * sizeof *t[l].words)))
+                    exit(2);
+                t[l].words[t[l].n++] = copy(x);
+            } else if (n < 2048)
+                w[n++] = (pk_tword){ x, 0, 0, 0, 0 };
+        }
+        if (k)
+            continue;
+        const char *got = pk_language_guess(w, n);
+        t[l].texts++;
+        if (!got) { t[l].none++; continue; }
+        size_t g = 0;
+        while (g < ns && strcmp(said[g], got)) g++;
+        if (g == CODES) continue;
+        if (g == ns) memcpy(said[ns++], got, 2);
+        t[l].said[g]++;
+    }
+    fclose(f);
+    for (size_t l = 0; k && l < nt; l++) {
+        for (size_t at = 0; at + k <= t[l].n; at += k) {
+            for (size_t i = 0; i < k; i++) w[i] = (pk_tword){ t[l].words[at + i], 0, 0, 0, 0 };
+            const char *got = pk_language_guess(w, k);
+            t[l].texts++;
+            if (!got) { t[l].none++; continue; }
+            size_t g = 0;
+            while (g < ns && strcmp(said[g], got)) g++;
+            if (g == CODES) continue;
+            if (g == ns) memcpy(said[ns++], got, 2);
+            t[l].said[g]++;
+        }
+        for (size_t i = 0; i < t[l].n; i++) free(t[l].words[i]);
+        free(t[l].words);
+    }
+    free(w);
+    printf("texts of %zu words: code, texts, right, none, and each wrong answer\n", k);
+    for (size_t l = 0; l < nt; l++) {
+        long right = 0;
+        for (size_t g = 0; g < ns; g++)
+            if (!strcmp(said[g], t[l].code)) right = t[l].said[g];
+        printf("%s %6ld %6ld %6ld ", t[l].code, t[l].texts, right, t[l].none);
+        for (size_t g = 0; g < ns; g++)
+            if (t[l].said[g] && strcmp(said[g], t[l].code))
+                printf(" %s %ld", said[g], t[l].said[g]);
+        putchar('\n');
+    }
+}
+
 int main(int argc, char **argv) {
+    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "--guess")) {
+        guesses(argv[2], argc == 4 ? (size_t)strtoul(argv[3], NULL, 10) : 0);
+        return 0;
+    }
     if (argc == 3 && !strcmp(argv[1], "--scripts")) {
         scripts(argv[2]);
         return 0;

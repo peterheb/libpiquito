@@ -1,0 +1,178 @@
+#version 450
+
+/* GigaAM Multilingual v2 batched global-mean depthwise conv module:
+ *   In[B][T_stride][2*D]: x_conv at [0..D), gate at [D..2*D).
+ *   For each channel c and batch slot bi:
+ *     wm = (sum_{t=0..Tv-1} x_conv[t, c] / Tv) * conv_wm[c]
+ *     y[t, c] = SwishR((dwconv(x_conv, valid=Tv)[t, c] + db[c] + wm) * sigmoid(gate[t, c]))
+ *   mode 0: FP32 OutF[B*T_stride][D]
+ *   mode 1: fused PK_Q8 qb=32 (OutU, OutD)
+ *   mode 2: fused FP16 (OutU via packHalf2x16)
+ *
+ * Each workgroup (32 x 8 = 256 threads) owns 32 contiguous channels across
+ * all frames of one batch slot.
+ * Dispatch: (D / 32, B, 1).
+ */
+layout(local_size_x = 32, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly  buffer BufIn     { float In[];     };
+layout(set = 0, binding = 1) readonly  buffer BufParams { float Params[]; };
+layout(set = 0, binding = 2) writeonly buffer BufOutF   { float OutF[];   };
+layout(set = 0, binding = 3) writeonly buffer BufOutU   { uint  OutU[];   };
+layout(set = 0, binding = 4) writeonly buffer BufOutD   { float OutD[];   };
+
+layout(push_constant) uniform PC {
+    uint T_stride;
+    uint D;
+    uint K;
+    uint dw_off;
+    uint dwb_off;
+    uint wm_off;
+    uint mode; /* 0=FP32, 1=PK_Q8, 2=FP16 */
+    uint T0, T1, T2, T3;
+};
+
+shared float s_sum[8][33];
+shared float s_in[32][33];  /* 16 frames + halo (supports odd K <= 17) */
+shared float s_out[16][33];
+
+float swish_r(float x) {
+    float u = 0.683202862739563 * x - 0.31602001190185547;
+    return u / (1.0 + exp(-u)) - 0.012898006476461887 * x + 0.133248575988922;
+}
+
+float exact_div127(float amax) {
+    uint u   = floatBitsToUint(amax);
+    uint exp = (u >> 23u) & 0xFFu;
+    if (exp <= 7u) return amax / 127.0;
+    uint sig = (u & 0x7FFFFFu) | 0x800000u;
+    uint num = sig << 7u;
+    uint q   = num / 127u;
+    uint rem = num - q * 127u;
+    uint out_exp;
+    bool rup;
+    if (q >= 0x1000000u) {
+        uint rem2 = rem + (q & 1u) * 127u;
+        q >>= 1u;
+        out_exp = exp - 6u;
+        rup = (rem2 > 127u) || (rem2 == 127u && (q & 1u) != 0u);
+    } else {
+        out_exp = exp - 7u;
+        rup = (rem >= 64u);
+    }
+    if (rup) {
+        q += 1u;
+        if (q == 0x1000000u) { q = 0x800000u; out_exp += 1u; }
+    }
+    return uintBitsToFloat((out_exp << 23u) | (q & 0x7FFFFFu));
+}
+
+void main() {
+    uint lx  = gl_LocalInvocationID.x; /* 0..31 */
+    uint ly  = gl_LocalInvocationID.y; /* 0..7 */
+    uint tid = ly * 32u + lx;
+    uint blk = gl_WorkGroupID.x;
+    uint bi  = gl_WorkGroupID.y;
+    uint c0  = blk * 32u;
+    uint c   = c0 + lx;
+    uint Tv  = (bi == 0u) ? T0 : (bi == 1u) ? T1 : (bi == 2u) ? T2 : T3;
+    uint base_t = bi * T_stride;
+    uint halfK  = K >> 1u;
+    uint n_in   = 16u + K - 1u;
+
+    /* Pass 1: global mean over valid frames [0, Tv) */
+    float psum = 0.0;
+    for (uint t = ly; t < Tv; t += 8u)
+        psum += In[(base_t + t) * (2u * D) + c];
+    s_sum[ly][lx] = psum;
+    barrier();
+    if (ly == 0u) {
+        float tot = s_sum[0][lx] + s_sum[1][lx] + s_sum[2][lx] + s_sum[3][lx]
+                  + s_sum[4][lx] + s_sum[5][lx] + s_sum[6][lx] + s_sum[7][lx];
+        float mean = (Tv > 0u) ? (tot / float(Tv)) : 0.0;
+        s_sum[0][lx] = mean * Params[wm_off + c];
+    }
+    barrier();
+
+    float bias  = Params[dwb_off + c] + s_sum[0][lx];
+    uint  wbase = dw_off + c * K;
+    uint  nb    = D >> 5u;
+    uint  D4    = D >> 2u;
+    uint  D2    = D >> 1u;
+    uint  c0_2  = c0 >> 1u;
+
+    /* Pass 2: tiled 1D dwconv + gate + SwishR + optional fused cast */
+    for (uint t0 = 0u; t0 < T_stride; t0 += 16u) {
+        for (uint r = ly; r < n_in; r += 8u) {
+            int tf = int(t0) + int(r) - int(halfK);
+            s_in[r][lx] = (tf >= 0 && uint(tf) < Tv)
+                ? In[(base_t + uint(tf)) * (2u * D) + c]
+                : 0.0;
+        }
+        barrier();
+
+        for (uint f = ly; f < 16u; f += 8u) {
+            uint t = t0 + f;
+            if (t < Tv) {
+                precise float acc = 0.0;
+                for (uint j = 0u; j < K; j++)
+                    acc = fma(Params[wbase + j], s_in[f + j][lx], acc);
+                float gate = In[(base_t + t) * (2u * D) + D + c];
+                float y = swish_r((acc + bias) / (1.0 + exp(-gate)));
+                if (mode == 0u) OutF[(base_t + t) * D + c] = y;
+                else            s_out[f][lx] = y;
+            } else if (t < T_stride) {
+                if (mode == 0u) OutF[(base_t + t) * D + c] = 0.0;
+                else            s_out[f][lx] = 0.0;
+            }
+        }
+        if (mode == 0u) {
+            barrier();
+            continue;
+        }
+        barrier();
+
+        if (mode == 2u) {
+            for (uint f = ly; f < 16u; f += 8u) {
+                uint t = t0 + f;
+                if (t < T_stride && lx < 16u) {
+                    OutU[(base_t + t) * D2 + c0_2 + lx] =
+                        packHalf2x16(vec2(s_out[f][2u * lx], s_out[f][2u * lx + 1u]));
+                }
+            }
+        } else if (tid < 128u) {
+            uint f    = tid >> 3u;
+            uint lane = tid & 7u;
+            uint t    = t0 + f;
+            if (t < T_stride) {
+                uint gt = base_t + t;
+                float amax = 0.0;
+                bool bad = false;
+                for (uint k = 0u; k < 32u; k++) {
+                    float vk = s_out[f][k];
+                    if (isnan(vk) || isinf(vk)) bad = true;
+                    else amax = max(amax, abs(vk));
+                }
+                float min_amax = uintBitsToFloat(0x03000000u); /* 0x1p-121f */
+                if (bad || amax < min_amax) {
+                    if (lane == 0u) OutD[gt * nb + blk] = 0.0;
+                    OutU[gt * D4 + blk * 8u + lane] = 0u;
+                } else {
+                    if (lane == 0u) OutD[gt * nb + blk] = exact_div127(amax);
+                    precise float id = 127.0 / amax;
+                    uint e = lane * 4u;
+                    int q0 = clamp(int(roundEven(s_out[f][e + 0u] * id)), -127, 127);
+                    int q1 = clamp(int(roundEven(s_out[f][e + 1u] * id)), -127, 127);
+                    int q2 = clamp(int(roundEven(s_out[f][e + 2u] * id)), -127, 127);
+                    int q3 = clamp(int(roundEven(s_out[f][e + 3u] * id)), -127, 127);
+                    OutU[gt * D4 + blk * 8u + lane] =
+                        (uint(q0) & 0xFFu)
+                        | ((uint(q1) & 0xFFu) << 8u)
+                        | ((uint(q2) & 0xFFu) << 16u)
+                        | ((uint(q3) & 0xFFu) << 24u);
+                }
+            }
+        }
+        barrier();
+    }
+}

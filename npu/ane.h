@@ -1,10 +1,12 @@
 /* The encoder on Apple's Neural Engine through Core ML (make ANE=1; macOS
- * 15, iOS 18 or later): the compiled model tools/ane/encoder.py makes, its
+ * 15, iOS 18 or later): the compiled model tools/ane/encoder.py makes
+ * (cohere_encoder.py's for Cohere, gigaam_encoder.py's for GigaAM), its
  * functions the encoder in parts ("f3072p0", "f3072p1"), each taking one
  * length (3072 feature frames by default) or several. It stands in for
- * core/encoder.c on an input that fits its longest length. Its arithmetic
- * is fp16, not ref's, and not the same bits on every chip, which is why it
- * is a build option, and not one of libpiquito's backends. Internal. */
+ * core/encoder.c (core/cohere_encoder.c, core/gigaam.c) on an input that
+ * fits its longest length. Its arithmetic is fp16, not ref's, and not the
+ * same bits on every chip, which is why it is a build option, and not one
+ * of libpiquito's backends. Internal. */
 #ifndef PK_ANE_H
 #define PK_ANE_H
 
@@ -47,8 +49,9 @@ double pk_ane_warm_seconds(const pk_ane *e);
 /* feat [T0][n_mels] through the shortest length that takes T0 frames,
  * padded to it, or the length run last where that one is less than 1536
  * frames longer (a change of length costs the Neural Engine more than its
- * frames would): x [Te][d_model], Te encoder frames, which it returns; 0 if
- * no length takes T0 or Core ML failed. */
+ * frames would): x [Te][d_model], Te encoder frames (T0 halved three
+ * times, rounding up; twice for GigaAM, whose frames are 40 ms), which it
+ * returns; 0 if no length takes T0 or Core ML failed. */
 uint32_t pk_ane_encode(pk_ane *e, const float *feat, uint32_t T0, float *x);
 
 /* pk_ane_encode in slot (0 to PK_ANE_SLOTS - 1) of its own: calls in other
@@ -60,5 +63,16 @@ uint32_t pk_ane_encode_in(pk_ane *e, int slot, const float *feat, uint32_t T0, f
  * and emitted by the Core ML model. */
 uint32_t pk_ane_encode_taps(pk_ane *e, int slot, const float *feat, uint32_t T0, float *x,
                             float *hc, float *hb);
+
+/* The length of the conditioning the model's functions take as an input,
+ * "cond" [1][N][1][1]: GigaAM's language, its FiLM layers' gamma and beta
+ * and then its late fusion's bias, as core/gigaam.c computes them for a
+ * language (tools/ane/gigaam_encoder.py, cond_layout); 0 where none does */
+uint32_t pk_ane_cond_len(const pk_ane *e);
+
+/* pk_ane_encode_in, with cond [pk_ane_cond_len] given to the functions
+ * that take it, rounded to fp16 once (NULL: zeros) */
+uint32_t pk_ane_encode_cond(pk_ane *e, int slot, const float *feat, uint32_t T0, const float *cond,
+                            float *x);
 
 #endif

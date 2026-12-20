@@ -2655,6 +2655,46 @@ static void k_tanh(float *x, size_t n) {
     for (; i < n; i++) x[i] = pk_tanhf(x[i]);
 }
 
+/* GigaAM's swish and gate (backend/kernels.h), ref's operations lane for
+ * lane: the sigmoid's FMAs are the instruction here, where core/ on x86
+ * has only pk_fmaf_soft. */
+static void k_swish(float *x, size_t n, const float *p) {
+    size_t i = 0;
+#ifdef __AVX512F__
+    {
+        const __m512 a = _mm512_set1_ps(p[0]), b = _mm512_set1_ps(p[1]), c = _mm512_set1_ps(p[2]),
+                     d = _mm512_set1_ps(p[3]);
+        for (; i + 16 <= n; i += 16) {
+            const __m512 v = _mm512_loadu_ps(x + i), u = _mm512_add_ps(_mm512_mul_ps(a, v), b);
+            const __m512 s = _mm512_mul_ps(u, z_sigmoid(u));
+            _mm512_storeu_ps(x + i, _mm512_add_ps(_mm512_add_ps(s, _mm512_mul_ps(c, v)), d));
+        }
+    }
+#endif
+    const __m256 a = _mm256_set1_ps(p[0]), b = _mm256_set1_ps(p[1]), c = _mm256_set1_ps(p[2]),
+                 d = _mm256_set1_ps(p[3]);
+    for (; i + 8 <= n; i += 8) {
+        const __m256 v = _mm256_loadu_ps(x + i), u = _mm256_add_ps(_mm256_mul_ps(a, v), b);
+        const __m256 s = _mm256_mul_ps(u, v_sigmoid(u));
+        _mm256_storeu_ps(x + i, _mm256_add_ps(_mm256_add_ps(s, _mm256_mul_ps(c, v)), d));
+    }
+    for (; i < n; i++) {
+        const float v = x[i], u = p[0] * v + p[1];
+        x[i] = u * pk_sigmoidf(u) + p[2] * v + p[3];
+    }
+}
+
+static void k_gate(float *out, const float *a, const float *g, size_t n) {
+    size_t i = 0;
+#ifdef __AVX512F__
+    for (; i + 16 <= n; i += 16)
+        _mm512_storeu_ps(out + i, _mm512_mul_ps(_mm512_loadu_ps(a + i), z_sigmoid(_mm512_loadu_ps(g + i))));
+#endif
+    for (; i + 8 <= n; i += 8)
+        _mm256_storeu_ps(out + i, _mm256_mul_ps(_mm256_loadu_ps(a + i), v_sigmoid(_mm256_loadu_ps(g + i))));
+    for (; i < n; i++) out[i] = a[i] * pk_sigmoidf(g[i]);
+}
+
 #ifdef PK_AVX_VNNI
 #if defined(__AVXVNNI__)
 static const char *const needs[] = { "avx2", "fma", "avxvnni", NULL };
@@ -2700,4 +2740,6 @@ const pk_kernels pk_kernels_avx2 = {
     .gelu_tanh = k_gelu_tanh,
     .tanh = k_tanh,
     .rmsnorm = k_rmsnorm,
+    .swish = k_swish,
+    .gate = k_gate,
 };

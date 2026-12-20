@@ -40,6 +40,7 @@ struct pk_gpu_asr    { int be; void *impl; };
 struct pk_gpu_diar   { int be; void *impl; };
 struct pk_gpu_cohere { int be; void *impl; };
 struct pk_gpu_qwen   { int be; void *impl; };
+struct pk_gpu_gigaam { int be; void *impl; };
 
 #if defined(PK_CUDA) || defined(PK_VULKAN)
 /* ---------------------------------------------------------- CPU baseline --- */
@@ -915,5 +916,131 @@ int pk_gpu_qwen_encode_align(pk_gpu_qwen *g,
 #endif
     (void)mel; (void)T; (void)C; (void)prompt; (void)P;
     (void)ts_pos; (void)n_ts; (void)pred_out; (void)enc_sec_out;
+    return -1;
+}
+
+/* ----------------------------------------------------- GigaAM encoder --- */
+
+pk_gpu_gigaam *pk_gpu_gigaam_open(const pk_model *m, int mode, pk_gpu_info *info_out) {
+    if (info_out) memset(info_out, 0, sizeof *info_out);
+    if (mode == PK_GPU_MODE_OFF) {
+        if (info_out) {
+            info_out->status = PK_GPU_OFF;
+            snprintf(info_out->reason, sizeof info_out->reason, "off: the caller's mode");
+        }
+        return NULL;
+    }
+#if defined(PK_CUDA) || defined(PK_VULKAN)
+    if (env_off(info_out))
+        return NULL;
+    pk_gpu_gigaam *g = malloc(sizeof *g);
+    if (!g)
+        return NULL;
+#endif
+#ifdef PK_CUDA
+    pk_gpu_info ci;
+    memset(&ci, 0, sizeof ci);
+    pk_cu_enter();
+    g->impl = pk_cu_gigaam_open(m, mode, &ci);
+    pk_cu_leave();
+    if (g->impl) {
+        g->be = PK_GPU_BE_CUDA;
+        if (info_out) *info_out = ci;
+        return g;
+    }
+#endif
+#ifdef PK_VULKAN
+    pk_gpu_info vi;
+    memset(&vi, 0, sizeof vi);
+    if ((g->impl = pk_vk_gigaam_open(m, mode, &vi))) {
+        g->be = PK_GPU_BE_VULKAN;
+        if (info_out) *info_out = vi;
+        return g;
+    }
+#endif
+#if defined(PK_CUDA) && defined(PK_VULKAN)
+    tell(info_out, &ci, &vi);
+#elif defined(PK_CUDA)
+    if (info_out) *info_out = ci;
+#elif defined(PK_VULKAN)
+    if (info_out) *info_out = vi;
+#endif
+#if defined(PK_CUDA) || defined(PK_VULKAN)
+    free(g);
+#else
+    (void)m;
+    if (info_out) {
+        info_out->status = PK_GPU_OFF;
+        snprintf(info_out->reason, sizeof info_out->reason, "built without GPU support");
+    }
+#endif
+    return NULL;
+}
+
+void pk_gpu_gigaam_free(pk_gpu_gigaam *g) {
+    if (!g) return;
+#ifdef PK_CUDA
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        pk_cu_gigaam_free((pk_cu_gigaam *)g->impl);
+        pk_cu_leave();
+    }
+#endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN) pk_vk_gigaam_free((pk_vk_gigaam *)g->impl);
+#endif
+    free(g);
+}
+
+int pk_gpu_gigaam_info(const pk_gpu_gigaam *g, pk_gpu_info *out) {
+    if (!g) {
+        if (out) pk_gpu_probe(out);
+        return 0;
+    }
+#ifdef PK_CUDA
+    if (g->be == PK_GPU_BE_CUDA) return pk_cu_gigaam_info((const pk_cu_gigaam *)g->impl, out);
+#endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN) return pk_vk_gigaam_info((const pk_vk_gigaam *)g->impl, out);
+#endif
+    return 0;
+}
+
+uint32_t pk_gpu_gigaam_encode(pk_gpu_gigaam *g, const float *feat, uint32_t T0,
+                              uint32_t lang_slot, float *x_out) {
+    if (!g) return 0;
+#ifdef PK_CUDA
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const uint32_t r = pk_cu_gigaam_encode((pk_cu_gigaam *)g->impl, feat, T0, lang_slot, x_out);
+        pk_cu_leave();
+        return r;
+    }
+#endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN)
+        return pk_vk_gigaam_encode((pk_vk_gigaam *)g->impl, feat, T0, lang_slot, x_out);
+#endif
+    (void)feat; (void)T0; (void)lang_slot; (void)x_out;
+    return 0;
+}
+
+int pk_gpu_gigaam_encode_batch(pk_gpu_gigaam *g, uint32_t B, const float *const *feats,
+                               const uint32_t *T0s, uint32_t lang_slot,
+                               float *const *x_outs, uint32_t *T2_outs) {
+    if (!g) return -1;
+#ifdef PK_CUDA
+    if (g->be == PK_GPU_BE_CUDA) {
+        pk_cu_enter();
+        const int r = pk_cu_gigaam_encode_batch((pk_cu_gigaam *)g->impl, B, feats, T0s, lang_slot, x_outs, T2_outs);
+        pk_cu_leave();
+        return r;
+    }
+#endif
+#ifdef PK_VULKAN
+    if (g->be == PK_GPU_BE_VULKAN)
+        return pk_vk_gigaam_encode_batch((pk_vk_gigaam *)g->impl, B, feats, T0s, lang_slot, x_outs, T2_outs);
+#endif
+    (void)B; (void)feats; (void)T0s; (void)lang_slot; (void)x_outs; (void)T2_outs;
     return -1;
 }

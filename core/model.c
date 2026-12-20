@@ -218,8 +218,10 @@ int pk_pkf_validate(const unsigned char *p, size_t n, char *err, size_t errlen) 
                     (unsigned long long)h.file_bytes, n);
     if (!name_ok(h.arch, sizeof h.arch)
         || (strcmp(h.arch, "parakeet-tdt") && strcmp(h.arch, "sortformer") && strcmp(h.arch, "redimnet2")
-            && strcmp(h.arch, "cohere-asr") && strcmp(h.arch, "qwen3-asr")))
-        return fail(err, errlen, "the architecture is none of parakeet-tdt, sortformer, redimnet2, cohere-asr and qwen3-asr");
+            && strcmp(h.arch, "cohere-asr") && strcmp(h.arch, "qwen3-asr") && strcmp(h.arch, "gigaam-rnnt")))
+        return fail(err, errlen,
+                    "the architecture is none of parakeet-tdt, sortformer, redimnet2, cohere-asr, qwen3-asr and "
+                    "gigaam-rnnt");
     /* a diarizer's file and an embedder's have no vocabulary */
     const int diar = !strcmp(h.arch, "sortformer") || !strcmp(h.arch, "redimnet2");
     if (!name_ok(h.name, sizeof h.name))
@@ -291,7 +293,9 @@ int pk_pkf_validate(const unsigned char *p, size_t n, char *err, size_t errlen) 
     if (strings % 2)
         return fail(err, errlen, "a metadata key with no value");
     if (validate_meta((const char *)p + h.meta_off, (size_t)h.meta_size,
-                      !strcmp(h.arch, "cohere-asr") || !strcmp(h.arch, "qwen3-asr"), err, errlen))
+                      !strcmp(h.arch, "cohere-asr") || !strcmp(h.arch, "qwen3-asr")
+                          || !strcmp(h.arch, "gigaam-rnnt"),
+                      err, errlen))
         return -1;
 
     pk_tensor *d = malloc((size_t)h.n_tensors * sizeof *d);
@@ -634,33 +638,38 @@ static int bind_layer(pk_file *f, pk_model *m, uint32_t i, pk_layer *L) {
 static int all_used(pk_file *f);
 static int bind_tail(pk_file *f, pk_model *m);
 
+/* A slim file (piquito-tools slim): the model with its encoder's tensors
+ * left out - Parakeet's subsampling and layers, 612 MB of a v2 file's 624;
+ * Cohere's the same; GigaAM's frontend, stacks and layers but for the
+ * language's weights - for an encoder that brings its own weights: a Core
+ * ML model's (tools/ane/), given to a transcriber with pk_asr_use_ane, or
+ * the NPU's graph compiled ahead of time, read from pk_asr_use_qnn's cache.
+ * The param's name is the Neural Engine's, whose encoder came first; the
+ * file is the same for both. Each binder then binds none of the encoder's
+ * tensors, and one that holds any of them anyway is refused by all_used,
+ * as holding what is not the model's. A build with neither accelerator
+ * runs no slim file, and says so by name, where otherwise the first
+ * encoder tensor it lacks would be all it said. 0, or -1 with why. */
+static int bind_slim(pk_file *f, pk_model *m) {
+    pk_param q;
+    if (!param(f, "encoder_coreml", &q))
+        return 0;
+#if defined(PK_ANE) || defined(PK_QNN)
+    if (q.kind != PK_PARAM_U32 || q.v.u != 1)
+        return fail(f->err, f->errlen, "param encoder_coreml is not 1");
+    m->encoder_coreml = 1;
+    return 0;
+#else
+    (void)m;
+    return fail(f->err, f->errlen,
+                "a slim model file, whose encoder is an NPU's: it loads in a build with ANE=1 or QNN=1");
+#endif
+}
+
 /* A recognizer's file, "parakeet-tdt" */
 static int bind_tdt(pk_file *f, pk_model *m) {
-    if (bind_params(f, m))
+    if (bind_params(f, m) || bind_slim(f, m))
         return -1;
-#if defined(PK_ANE) || defined(PK_QNN)
-    /* A slim file (piquito-tools slim): the model with its encoder's tensors
-     * left out - the subsampling and the layers, 612 MB of a v2 file's 624 -
-     * for an encoder that brings its own weights: a Core ML model's
-     * (tools/ane/encoder.py), given to a transcriber with pk_asr_use_ane, or
-     * the NPU's graph compiled ahead of time, read from pk_asr_use_qnn's
-     * cache. The param's name is the Neural Engine's, whose encoder came first;
-     * the file is the same for both. One that holds any of the encoder's
-     * tensors anyway is refused below, as holding what is not the model's. */
-    pk_param q;
-    if (param(f, "encoder_coreml", &q)) {
-        if (q.kind != PK_PARAM_U32 || q.v.u != 1)
-            return fail(f->err, f->errlen, "param encoder_coreml is not 1");
-        m->encoder_coreml = 1;
-    }
-#else
-    /* A build with neither runs no slim file, and says so by name, where
-     * otherwise the first encoder tensor it lacks would be all it said */
-    pk_param q;
-    if (param(f, "encoder_coreml", &q))
-        return fail(f->err, f->errlen,
-                    "a slim model file, whose encoder is an NPU's: it loads in a build with ANE=1 or QNN=1");
-#endif
     const uint32_t C = m->sub_channels, D = m->d_model, P = m->pred_hidden, J = m->joint_hidden;
     if (bind_mel(f, m) || f32t(f, "pos.freq", D / 2, 1, &m->pos_freq)
         || check_pos_freq(f, m->pos_freq, D / 2))
@@ -1463,19 +1472,8 @@ static int bind_cohere(pk_file *f, pk_model *m) {
         || tokp(f, m, "tok_clean", &w->tok_clean) || tokp(f, m, "tok_unklang", &w->tok_unklang))
         return -1;
 
-#if defined(PK_ANE) || defined(PK_QNN)
-    pk_param q;
-    if (param(f, "encoder_coreml", &q)) {
-        if (q.kind != PK_PARAM_U32 || q.v.u != 1)
-            return fail(f->err, f->errlen, "param encoder_coreml is not 1");
-        m->encoder_coreml = 1;
-    }
-#else
-    pk_param q;
-    if (param(f, "encoder_coreml", &q))
-        return fail(f->err, f->errlen,
-                    "a slim model file, whose encoder is an NPU's: it loads in a build with ANE=1 or QNN=1");
-#endif
+    if (bind_slim(f, m))
+        return -1;
 
     if (bind_mel(f, m) || bind_vad(f, &m->vad)
         || (!m->encoder_coreml
@@ -1743,6 +1741,244 @@ static int bind_qwen(pk_file *f, pk_model *m) {
     return 0;
 }
 
+/* ------------------------------------------- GigaAM Multilingual v2 --- */
+
+static uint32_t count_languages(const char *list) {
+    uint32_t n = 0;
+    for (const char *p = list; p && *p;) {
+        const size_t len = strcspn(p, ", ");
+        if (len)
+            n++;
+        p += len;
+        p += strspn(p, ", ");
+    }
+    return n;
+}
+
+static int bind_gigaam(pk_file *f, pk_model *m) {
+    pk_gigaamw *w = calloc(1, sizeof *w);
+    if (!w)
+        return fail(f->err, f->errlen, "out of memory");
+    m->ga = w;
+    if (u32p(f, "sample_rate", 16000, 16000, &m->sample_rate)
+        || u32p(f, "n_fft", 320, 320, &m->n_fft)
+        || u32p(f, "win_length", 320, 320, &m->win_length)
+        || u32p(f, "hop_length", 1, 4096, &m->hop)
+        || u32p(f, "n_mels", 16, 1024, &m->n_mels)
+        || f32p(f, "log_guard", 1e-12f, 1.0f, &w->log_guard)
+        || f32p(f, "log_cap", 1.0f, 1e12f, &w->log_cap)
+        || u32p(f, "fe_c1", 16, 256, &w->fe_c1)
+        || u32p(f, "fe_c2", 16, 512, &w->fe_c2)
+        || u32p(f, "fe_c3", 32, 1024, &w->fe_c3)
+        || u32p(f, "fe_causal", 1, 1, &w->fe_causal)
+        || u32p(f, "n_stacks", 1, PK_GA_MAX_STACKS, &w->n_stacks)
+        || u32p(f, "d_model", 32, 16384, &m->d_model)
+        || u32p(f, "q_dim", 16, 256, &w->q_dim)
+        || u32p(f, "v_dim", 16, 256, &w->v_dim)
+        || f32p(f, "rms_eps", PK_EPS_MIN, 1.0f, &w->rms_eps)
+        || f32p(f, "rope_theta", 10.0f, 1e7f, &w->rope_theta)
+        || u32p(f, "n_langs", 0, 256, &w->n_langs)
+        || u32p(f, "lang_dim", 0, 1024, &w->lang_dim)
+        || u32p(f, "film_mask", 0, 0xFFFFFFFFu, &w->film_mask)
+        || u32p(f, "fusion_hidden", 0, 16384, &w->fusion_hidden)
+        || u32p(f, "vocab", 1, PK_MAX_PIECES, &m->vocab)
+        || u32p(f, "pred_hidden", 32, 4096, &m->pred_hidden)
+        || u32p(f, "pred_layers", 1, 1, &m->pred_layers)
+        || u32p(f, "joint_hidden", 32, 4096, &m->joint_hidden)
+        || u32p(f, "max_symbols", 1, 100, &m->max_symbols)
+        || bind_slim(f, m))
+        return -1;
+    /* A slim file's encoder is an NPU's (bind_slim), which takes the
+     * features and the language's vectors (pk_gigaam_cond_len): it keeps
+     * what makes those - the filterbank, each FiLM layer's weights, the
+     * language table and the fusion's language columns and bias - and the
+     * VAD, the decoder, the joint and the vocabulary, 17 MB of 792. */
+    const int enc = !m->encoder_coreml;
+    const uint32_t D = m->d_model, V = m->vocab, P = m->pred_hidden, J = m->joint_hidden;
+    const uint32_t F2 = (m->n_mels - 3) / 2 + 1, F3 = (F2 - 3) / 2 + 1;
+    const uint32_t fe_in = F3 * w->fe_c3;
+    if (w->q_dim != w->v_dim || w->q_dim % 16 || D % 32 || w->fe_c1 % 16 || w->fe_c2 % 16 || w->fe_c3 % 32
+        || fe_in % 32 || fe_in > 32u * PK_MAX_BLOCKS
+        || P % 32 || J % 32 || (w->fusion_hidden && (w->fusion_hidden % 32 || w->fusion_hidden > 32u * PK_MAX_BLOCKS))
+        || (w->n_langs > 0 && w->lang_dim == 0) || (w->n_langs == 0 && (w->film_mask || w->fusion_hidden)))
+        return fail(f->err, f->errlen, "the model's shapes are not ones libpiquito's kernels take");
+
+    uint32_t total_layers = 0, max_ds = 1;
+    char key[PK_KEY];
+    for (uint32_t s = 0; s < w->n_stacks; s++) {
+        pk_ga_stack *st = &w->stacks[s];
+        st->layer0 = total_layers;
+#define SP(suf) (snprintf(key, sizeof key, "s%u." suf, (unsigned)s), key)
+        if (u32p(f, SP("ds"), 1, 4, &st->ds)
+            || u32p(f, SP("dim"), 32, 16384, &st->dim)
+            || u32p(f, SP("layers"), 1, 32, &st->layers)
+            || u32p(f, SP("heads"), 1, 256, &st->heads)
+            || u32p(f, SP("ff_dim"), 32, 16384, &st->ff_dim)
+            || u32p(f, SP("kernel"), 1, 63, &st->kernel))
+            return -1;
+#undef SP
+        if ((st->ds & (st->ds - 1)) || st->dim % 32 || st->ff_dim % 32 || st->kernel % 2 == 0
+            || st->heads * w->q_dim != st->dim
+            || (uint64_t)st->ds * D > 32u * PK_MAX_BLOCKS
+            || st->ff_dim > 32u * PK_MAX_BLOCKS)
+            return fail(f->err, f->errlen, "stack %u shapes are not ones libpiquito's kernels take", (unsigned)s);
+        if (st->ds > max_ds)
+            max_ds = st->ds;
+        total_layers += st->layers;
+    }
+    if (total_layers == 0 || total_layers > 32)
+        return fail(f->err, f->errlen, "total encoder layers %u out of range", (unsigned)total_layers);
+    for (uint32_t i = total_layers; i < 32; i++)
+        if ((w->film_mask >> i) & 1u)
+            return fail(f->err, f->errlen, "film_mask sets layer %u past %u", (unsigned)i, (unsigned)total_layers);
+    w->max_ds = max_ds;
+    m->n_layers = total_layers;
+    m->n_heads = w->stacks[0].heads;
+    m->ff_dim = w->stacks[0].ff_dim;
+    m->conv_kernel = w->stacks[0].kernel;
+    m->blank = V;
+    m->n_out = V + 1;
+    m->n_out_pad = (m->n_out + 15u) & ~15u;
+
+    /* Vocabulary */
+    {
+        const unsigned char *v = f->buf + f->h.vocab_off;
+        uint32_t nv;
+        memcpy(&nv, v, 4);
+        if (nv != V)
+            return fail(f->err, f->errlen, "vocabulary has %u pieces, vocab param is %u",
+                        (unsigned)nv, (unsigned)V);
+        m->n_pieces = nv;
+        m->piece_off = (const uint32_t *)(v + 4);
+        m->piece_type = v + 4 + 4 * ((size_t)V + 1);
+        m->piece_text = (const char *)m->piece_type + V;
+        uint32_t np;
+        memcpy(&np, m->piece_text + m->piece_off[V], 4);
+        m->punct_len = np;
+        m->punct = m->piece_text + m->piece_off[V] + 4;
+    }
+    m->meta = (const char *)f->buf + f->h.meta_off;
+    m->meta_size = (size_t)f->h.meta_size;
+    if (w->n_langs > 0 && count_languages(pk_model_meta(m, "languages")) != w->n_langs)
+        return fail(f->err, f->errlen, "metadata languages count does not match n_langs %u", (unsigned)w->n_langs);
+
+    /* Features (n_fft=320 HTK mel, no power-of-2 FFT twiddles) + Silero VAD */
+    const uint32_t bins = m->n_fft / 2 + 1;
+    const float *wfile = NULL;
+    if (f32t(f, "mel.fb", m->n_mels, bins, &m->mel_fb)
+        || f32t(f, "mel.window", m->win_length, 1, &wfile)
+        || bind_vad(f, &m->vad))
+        return -1;
+    m->window = calloc(m->win_length, sizeof *m->window);
+    m->mel_lo = calloc(m->n_mels, sizeof *m->mel_lo);
+    m->mel_n = calloc(m->n_mels, sizeof *m->mel_n);
+    if (!m->window || !m->mel_lo || !m->mel_n)
+        return fail(f->err, f->errlen, "out of memory");
+    memcpy(m->window, wfile, m->win_length * sizeof(float));
+    for (uint32_t b = 0; b < m->n_mels; b++) {
+        const float *row = m->mel_fb + (size_t)b * bins;
+        uint32_t lo = 0, hi = bins;
+        while (lo < bins && row[lo] == 0) lo++;
+        while (hi > lo && row[hi - 1] == 0) hi--;
+        m->mel_lo[b] = lo;
+        m->mel_n[b] = hi - lo;
+    }
+
+    /* Frontend tensors */
+    if (enc
+        && (f32t(f, "fe.c1.w", w->fe_c1, 9, &w->fe_c1_w) || f32t(f, "fe.c1.b", w->fe_c1, 1, &w->fe_c1_b)
+            || f32t(f, "fe.c2.w", w->fe_c2, 9 * w->fe_c1, &w->fe_c2_w) || f32t(f, "fe.c2.b", w->fe_c2, 1, &w->fe_c2_b)
+            || f32t(f, "fe.c3.w", w->fe_c3, 9 * w->fe_c2, &w->fe_c3_w) || f32t(f, "fe.c3.b", w->fe_c3, 1, &w->fe_c3_b)
+            || f32t(f, "fe.dw.w", w->fe_c3, 9, &w->fe_dw_w) || f32t(f, "fe.dw.b", w->fe_c3, 1, &w->fe_dw_b)
+            || matt(f, "fe.pw1.w", 3 * w->fe_c3, w->fe_c3, &w->fe_pw1) || f32t(f, "fe.pw1.b", 3 * w->fe_c3, 1, &w->fe_pw1_b)
+            || matt(f, "fe.pw2.w", w->fe_c3, 3 * w->fe_c3, &w->fe_pw2) || f32t(f, "fe.pw2.b", w->fe_c3, 1, &w->fe_pw2_b)
+            || matt(f, "fe.out.w", D, fe_in, &w->fe_out) || f32t(f, "fe.out.b", D, 1, &w->fe_out_b)
+            || f32t(f, "enc.rope", w->q_dim / 2, 1, &w->rope)
+            || check_rope(f, w->rope, w->q_dim / 2, w->rope_theta)))
+        return -1;
+
+    w->layers = calloc(total_layers, sizeof *w->layers);
+    if (!w->layers)
+        return fail(f->err, f->errlen, "out of memory");
+    char n[PK_NAME];
+    for (uint32_t s = 0; s < w->n_stacks; s++) {
+        pk_ga_stack *st = &w->stacks[s];
+        const uint32_t Ds = st->dim, Fs = st->ff_dim, Ks = st->kernel, in_d = st->ds * D;
+#define SN(suf) (snprintf(n, sizeof n, "s%u." suf, (unsigned)s), n)
+        if (enc
+            && (matt(f, SN("proj"), Ds, in_d, &st->proj)
+                || matt(f, SN("proj_t"), in_d, Ds, &st->proj_t)
+                || f32t(f, SN("in_scale"), 1, 1, &st->in_scale)
+                || f32t(f, SN("res_scale"), st->layers + 1, 1, &st->res_scale)))
+            return -1;
+#undef SN
+        for (uint32_t l = 0; l < st->layers; l++) {
+            const uint32_t gi = st->layer0 + l;
+            pk_ga_layer *ly = &w->layers[gi];
+#define LN(suf) (snprintf(n, sizeof n, "l%u." suf, (unsigned)gi), n)
+            if (enc
+                && (matt(f, LN("ff1.up"), Fs, Ds, &ly->ff1_up) || f32t(f, LN("ff1.up.b"), Fs, 1, &ly->ff1_up_b)
+                    || matt(f, LN("ff1.dn"), Ds, Fs, &ly->ff1_dn) || f32t(f, LN("ff1.dn.b"), Ds, 1, &ly->ff1_dn_b)
+                    || f32t(f, LN("att.norm"), Ds, 1, &ly->att_n)
+                    || matt(f, LN("att.qk"), 2 * Ds, Ds, &ly->att_qk) || f32t(f, LN("att.qk.b"), 2 * Ds, 1, &ly->att_qk_b)
+                    || matt(f, LN("att.vg"), 3 * Ds, Ds, &ly->att_vg) || f32t(f, LN("att.vg.b"), 3 * Ds, 1, &ly->att_vg_b)
+                    || matt(f, LN("att.o"), Ds, Ds, &ly->att_o) || f32t(f, LN("att.o.b"), Ds, 1, &ly->att_o_b)
+                    || matt(f, LN("conv.in"), 2 * Ds, Ds, &ly->conv_in) || f32t(f, LN("conv.in.b"), 2 * Ds, 1, &ly->conv_in_b)
+                    || f32t(f, LN("conv.dw"), Ds, Ks, &ly->conv_dw) || f32t(f, LN("conv.dw.b"), Ds, 1, &ly->conv_dw_b)
+                    || f32t(f, LN("conv.wm"), Ds, 1, &ly->conv_wm)
+                    || matt(f, LN("conv.out"), Ds, Ds, &ly->conv_out) || f32t(f, LN("conv.out.b"), Ds, 1, &ly->conv_out_b)
+                    || matt(f, LN("ff2.up"), Fs, Ds, &ly->ff2_up) || f32t(f, LN("ff2.up.b"), Fs, 1, &ly->ff2_up_b)
+                    || matt(f, LN("ff2.dn"), Ds, Fs, &ly->ff2_dn) || f32t(f, LN("ff2.dn.b"), Ds, 1, &ly->ff2_dn_b)
+                    || f32t(f, LN("norm"), Ds, 1, &ly->norm)))
+                return -1;
+            if ((w->film_mask >> gi) & 1u) {
+                if (f32t(f, LN("film.w"), 2 * Ds, w->lang_dim, &ly->film_w)
+                    || f32t(f, LN("film.b"), 2 * Ds, 1, &ly->film_b))
+                    return -1;
+            }
+#undef LN
+        }
+    }
+
+    if (enc && f32t(f, "enc.out_norm", 2, 1, &w->out_norm))
+        return -1;
+    /* the output norm adds its eps squared (scale / sqrt(mean square +
+     * eps * eps): outnorm_item, the GPUs' and QNN's alike), so the square
+     * is held to the other epsilons' floor, PK_EPS_MIN: an eps of 0, or
+     * one under 1e-15 whose square rounds to 0, would divide an all-zero
+     * frame by 0. Its sign squares away. GigaAM's eps is 0.2289. */
+    if (enc) {
+        const float eps2 = w->out_norm[1] * w->out_norm[1];
+        if (!(eps2 >= PK_EPS_MIN) || !isfinite(eps2))
+            return fail(f->err, f->errlen, "enc.out_norm's eps %g: its square is not in [%g, a float's largest]",
+                        (double)w->out_norm[1], (double)PK_EPS_MIN);
+    }
+    if (w->n_langs > 0 && f32t(f, "lang.embed", w->n_langs + 1, w->lang_dim, &w->lang_embed))
+        return -1;
+    if (w->fusion_hidden > 0) {
+        if (f32t(f, "fusion.w0_l", w->fusion_hidden, w->lang_dim, &w->fusion_w0_l)
+            || f32t(f, "fusion.b0", w->fusion_hidden, 1, &w->fusion_b0)
+            || (enc
+                && (matt(f, "fusion.w0_x", w->fusion_hidden, D, &w->fusion_w0_x)
+                    || matt(f, "fusion.w1", D, w->fusion_hidden, &w->fusion_w1)
+                    || f32t(f, "fusion.b1", D, 1, &w->fusion_b1))))
+            return -1;
+    }
+
+    if (f32t(f, "dec.embed", V + 1, P, &m->embed)
+        || matt(f, "dec.l0.wx", 4 * P, P, &w->dec_wx)
+        || matt(f, "dec.l0.wh", 4 * P, P, &w->dec_wh)
+        || f32t(f, "dec.l0.b", 4 * P, 1, &w->dec_b)
+        || matt(f, "joint.enc.w", J, D, &w->jenc) || f32t(f, "joint.enc.b", J, 1, &w->jenc_b)
+        || matt(f, "joint.pred.w", J, P, &w->jpred) || f32t(f, "joint.pred.b", J, 1, &w->jpred_b)
+        || matt(f, "joint.out.w", m->n_out_pad, J, &w->jout)
+        || f32t(f, "joint.out.b", m->n_out_pad, 1, &w->jout_b))
+        return -1;
+
+    memcpy(m->name, f->h.name, sizeof m->name);
+    return all_used(f);
+}
+
 static int bind(pk_file *f, pk_model *m) {
     memcpy(m->arch, f->h.arch, sizeof m->arch);
     for (size_t i = 0; i < sizeof f->h.digest; i++)
@@ -1751,6 +1987,8 @@ static int bind(pk_file *f, pk_model *m) {
         return bind_cohere(f, m);
     if (!strcmp(f->h.arch, "qwen3-asr"))
         return bind_qwen(f, m);
+    if (!strcmp(f->h.arch, "gigaam-rnnt"))
+        return bind_gigaam(f, m);
     if (!strcmp(f->h.arch, "sortformer"))
         return bind_sortformer(f, m);
     if (!strcmp(f->h.arch, "redimnet2"))
@@ -1889,6 +2127,10 @@ void pk_model_free(pk_model *m) {
         free(m->co->dl);
         free(m->co);
     }
+    if (m->ga) {
+        free(m->ga->layers);
+        free(m->ga);
+    }
     for (size_t i = 0; i < m->ew.n_mem; i++) free(m->ew.mem[i]);
     free(m->ew.mem);
     if (m->qwen) {
@@ -1944,6 +2186,17 @@ void pk_model_caps_get(const pk_model *m, pk_model_caps *out) {
         out->chunk_s = 30;
         out->max_chunk_s = 35;          /* the checkpoint's max_audio_clip_s */
         out->retry = m->co->has_align ? 1 : 0;
+        return;
+    }
+    if (m->ga) {
+        out->takes_language = m->ga->n_langs > 0;
+        out->styles = 1 << PK_STYLE_VERBATIM;
+        out->word_times = 1;
+        out->streams = 1;
+        out->fast_mode = 1;
+        out->chunk_s = 30.0;
+        out->retry = 1;
+        out->context = 1;
         return;
     }
     out->styles = 1 << PK_STYLE_VERBATIM;
@@ -2020,6 +2273,8 @@ double pk_model_frame_seconds(const pk_model *m) {
         return (double)m->dw.stack / m->dw.upsample * m->hop / m->sample_rate;
     if (m->co || m->qwen)          /* a feature frame: what the alignment's times are in */
         return (double)m->hop / m->sample_rate;
+    if (m->ga)                     /* 4x frontend subsampling: 40 ms frames */
+        return 4.0 * m->hop / m->sample_rate;
     return 8.0 * m->hop / m->sample_rate;
 }
 

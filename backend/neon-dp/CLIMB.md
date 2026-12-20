@@ -6650,3 +6650,53 @@ of 0.9 s against 1.2 s. 24 encoder threads and up, four lanes: not measured.
 Checked against 1.0.1's transcript, words, times and all: 196 runs on the M4
 Pro, 20 s to 20 minutes of audio at 1 to 12 threads, the default batch and a
 batch of two.
+
+## 2026-12-19 — neon-sve and neon-i8mm on the X2 Elite (measured: no defect)
+
+**Hypothesis.** On the X2 Elite (X2E-84-100, Windows 11 on Arm: six Prime
+and six Performance cores, with SVE and I8MM), GigaAM Multilingual v2's
+AliceBench on the CPU took neon-sve and ran 34.9x, against the X Elite's
+41.2x on neon-i8mm (tools/qnn/CLIMB.md, 2026-12-19, on the gigaam-qnn
+branch). If the probe's pick of neon-sve were a loss there, neon-i8mm
+forced would run faster by more than the run-to-run spread, for GigaAM,
+Parakeet Ultra and Cohere nano alike. For these models the two differ only
+in the int8 loop's first SMMLA into each accumulator (SVE's, after
+MOVPRFX, against NEON's after a MOV); `E_PAIR` is in the 2-D depthwise
+convolution alone.
+
+**Measured** with piquito-c at gigaam-qnn 9cc8d17 (1ed4c5a's code but for
+GigaAM's QNN encoder, unused here; llvm-mingw 20260922, clang 23.1.2), on
+AC power, Balanced, from the unlocked desktop session with the display
+held, nothing else running. `piquito-c info` five times: neon-sve 0.732 to
+0.735, neon-i8mm 0.732 to 0.735, neon-dp-a76 0.935 to 0.938 of neon-dp's
+time on 6 cores at once, timed in 6.1 to 7.2 ms; neon-i8mm picked in 4 of
+5, neon-sve in 1. The two read within 0.003 of each other in every run.
+Competitors have no margin between them (the 3% is against the base), so
+the pick between these two follows noise.
+
+`piquito-c bench --cpu` on AliceBench's chapter 1 (640.5 s), each backend
+forced by `PIQUITO_KERNELS`, 12 threads, three rounds with the order turned
+each round; the best of five transcriptions (nano's bench: of three):
+
+| model          | neon-sve, s         | neon-i8mm, s        | neon-dp, s          |
+| -------------- | ------------------- | ------------------- | ------------------- |
+| GigaAM ML v2   | 16.13, 17.33, 17.25 | 17.28, 17.35, 17.36 | 19.35, 19.50, 19.46 |
+| Parakeet Ultra | 6.60, 6.60, 6.59    | 6.49, 6.57, 6.58    | 7.85, 7.87, 7.84    |
+| Cohere nano    | 5.09, 5.04, 5.13    | 4.99, 5.10, 5.09    | 5.81, 5.73, 5.73    |
+
+neon-sve and neon-i8mm are level on every model, their medians within
+0.6%, inside each one's spread. GigaAM's first neon-sve round, the job's
+first bench, is its fastest by 7%; the two rounds after it are level with
+neon-i8mm's. Both are 11 to 16% faster than neon-dp, as the probe's 0.73
+says. Ultra and nano's files are the catalog's (`87994e07...`,
+`b8c39da4...`).
+
+Rejected: no pick defect, and no change. Either name the probe gives runs
+at the same speed, and the transcripts are ref's bits either way. The X2
+Elite's 34.9x on AliceBench belongs to its CPU, not to the backend: its
+best of five on chapter 1 is 37.1 to 39.7x on either, and its Performance
+cores are limited in power under sustained work on every core (2026-11-24,
+the diarizer's race). A 3% margin between competitors, like the one
+against the base, would keep the name from moving here at no cost. It
+would also keep the first of two competitors where a later one is up to 3%
+faster. Not taken: nothing measured gains from it.

@@ -48,8 +48,9 @@ pointer into the file. It checks:
   below well inside 64 bits; the magic and the version; the declared size
   equal to the real one; the architecture, "parakeet-tdt", "sortformer"
   (a diarizer's), "redimnet2" (a speaker embedder's), "cohere-asr" (a
-  Cohere Transcribe 2 model's) or "qwen3-asr" (a Qwen3-ASR model's or its
-  forced aligner's), and the model's name each NUL-terminated within its field
+  Cohere Transcribe 2 model's), "qwen3-asr" (a Qwen3-ASR model's or its
+  forced aligner's) or "gigaam-rnnt" (a GigaAM Multilingual RNN-T model's),
+  and the model's name each NUL-terminated within its field
   and NUL-padded after; the reserved bytes zero; 1 to 256 params and 1 to
   4096 tensors.
 - **the layout**: the tables sit end to end in one fixed order - the params at
@@ -74,9 +75,9 @@ pointer into the file. It checks:
 - **the metadata**: whole strings, each terminated inside the table, in key and
   value pairs, no empty key, every string UTF-8; `pktito_min`, where there
   is one, a version of three numbers of three digits at most and no later
-  than the engine's own; and in a "cohere-asr" or "qwen3-asr" file `languages`, `license`,
-  `pktito_min` and a `source_sha256` of 64 hex digits, each there and not
-  empty.
+  than the engine's own; and in a "cohere-asr", "qwen3-asr" or "gigaam-rnnt"
+  file `languages`, `license`, `pktito_min` and a `source_sha256` of 64 hex
+  digits, each there and not empty.
 - **each tensor**: its name NUL-terminated within 48 bytes, NUL-padded, no name
   twice; type f32 or q8, or in a "cohere-asr" file i32, a table, or bf16, or in a "qwen3-asr" file u32, its merges (tests/qwencheck.c holds a "qwen3-asr" file to these by name); one or two dimensions, neither zero, a vector's second
   one; the offset 64-byte aligned, at or past the data's start and inside the
@@ -151,12 +152,29 @@ Byte-valid is not model-valid. The binder then:
   labels than twice the chunk's frames is not aligned at all. A
   transcript's text is UTF-8 whatever the tokens: a run of byte pieces
   that is not well-formed is written as U+FFFD, and a NUL not at all;
+- for a GigaAM Multilingual RNN-T model (`"gigaam-rnnt"`), reads its own params
+  — 16000 Hz, `n_fft` and `win_length` both 320 (the frontend's FFT is a
+  320-point one, core/gigaam.c's `stft320_power`), 1 to 4 Zapformer stacks
+  whose downsampling factors are 1, 2 or 4 (the Vulkan encoder's widest) and
+  whose widths and feed-forward widths are multiples of 32 with head widths
+  `q_dim` (multiples of 16) dividing each stack's width, odd conv kernels of at
+  most 63 taps, 1 to 32 layers in all, a `film_mask` whose bits stay within
+  them, and a `n_langs` matching the `languages` metadata — checks its rotary
+  frequencies against `rope_theta`, holds the output norm's eps, which it
+  adds squared, to a square of at least 1e-30 that a float holds, as the other
+  guards against zero, and derives every frontend, stack, layer, FiLM,
+  fusion, and RNN-T tensor's shape from those params;
 - in a build with ANE=1 or QNN=1, takes the param
   encoder_coreml, u32 1 and nothing else, as a slim file's (`piquito-tools
 slim`), whose encoder is a Core ML model's or the NPU's compiled graph:
   then binds none of the encoder's tensors and, as for any tensor it did not
-  bind, refuses a file holding one. A build with neither refuses a file
-  with the param, as a slim file it cannot run, before binding a tensor.
+  bind, refuses a file holding one. Parakeet's and Cohere's encoder is the
+  subsampling and the layers; GigaAM's is the frontend, the stacks, every
+  layer but its FiLM weights, the rotation, the output norm and the fusion
+  but for its language columns and bias, which a slim GigaAM file keeps with
+  the language table to make the NPU's language input. A build with neither
+  refuses a file with the param, as a slim file it cannot run, before
+  binding a tensor.
 
 A refused file is refused at load, with a message, never on the first
 recording. A format change extends `pk_pkf_validate` and tests/pkfcheck.c in
@@ -171,11 +189,13 @@ header, then QNN's binary of the context (npu/qnn.c's cache_head).
 read_cache measures the file and copies the header into a local struct.
 Before QNN sees a byte of the binary, check_head holds the header to these:
 
-- **the magic and the key**: the magic PK_QNN_GRAPH, and the key (the
-  model's checkpoint and conversion, the length and the layers), each
-  exactly what this build writes for this model, padded with zeros to the
-  end of its field. A graph of another model, length or layers is refused,
-  and so is one of an older format.
+- **the magic and the key**: the magic PK_QNN_GRAPH (GigaAM's graph,
+  PK_QNN_GIGAAM_GRAPH), and the key (the model's checkpoint and conversion,
+  the length and the layers, and for GigaAM a sigmoid's form other than the
+  default's, `PIQUITO_QNN_SIGMOID`), each exactly what this build writes
+  for this model, padded with zeros to the end of its field. A graph of
+  another model, length, layers or form is refused, and so is one of an
+  older format or another recognizer's.
 - **the strings**: the chip, made and built, each NUL-terminated within its
   field and NUL-padded. A chip of another Hexagon than this NPU's is
   refused, and the message names both.
@@ -184,10 +204,19 @@ Before QNN sees a byte of the binary, check_head holds the header to these:
   - no name or id twice;
   - each rank and shape exactly those of libpiquito's own buffer for it
     (io_shape: the features [1][T0][n_mels][1], the masks, the stream
-    [T3][d_model]), with the dims past the rank zero.
+    [T3][d_model]; GigaAM's the features, its masks at 10, 20 and 40 ms,
+    the language's vectors [1][n_cond] and the stream [T2][d_model]), with
+    the dims past the rank zero.
 - **the binary's size**: at least a byte and under 4 GiB, and with the
   header's 616 exactly the file's length. All of this is known before
   anything is allocated. The bound is checked first, so the sum can't wrap.
+
+A graph compiled here instead, from a whole file (no graph file given, or
+one refused), reads the encoder's matrices as int8 weights of one plane.
+A file converted with `--f32` or `2:` for them, which the binder takes for
+the CPU, is refused there before a tensor is made, with a message naming
+the matrix: Cohere's by `co_mat_ok`, GigaAM's by `ga_mats_ok`. Parakeet's
+encoder matrices are int8 by format.
 
 Byte-valid is not graph-valid. What follows the header is QNN's: its
 contextCreateFromBinary parses the binary, and libpiquito can't check what the
@@ -320,7 +349,18 @@ its tokens inside the vocabulary, its text UTF-8 at every cut, and the words
 and times of its own tokens and of tokens it never wrote - every kind of
 piece, ids past the vocabulary, more of them than a chunk holds - inside
 the chunk and in order; a recording's chunks on three threads and on one,
-the same tokens and times.
+the same tokens and times; and on tests/data/tiny-gigaam.pkf, a GigaAM
+Multilingual RNN-T model's: each of its params out of range or out of step
+with the stacks, FiLM mask, language count, or rotary frequencies, every
+tensor dropped or resized, a frontend whose first convolution is wider than
+its second (run, where under the sanitizers the second's patches wrote past
+a scratch sized for the third's), weights whose arithmetic overflows run,
+hostile samples, odd and even subsampled lengths, auto and explicit
+languages, and multi-threaded and `--fast` runs bit-exact with one thread;
+and its slim file, as the tiny model's: loaded with ANE=1 or QNN=1 and
+running nothing without an encoder, refused without either, refused with
+an encoder tensor added back or another tensor dropped, and its language
+input as long as the whole file's.
 tests/wavcheck.c runs every prefix of a valid WAV, each field of fmt wrong,
 the widest legal frame and maximum 32- and 64-bit declared lengths, every
 layout read from frames here and there against a front to back read, a seek
