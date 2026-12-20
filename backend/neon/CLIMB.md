@@ -2244,3 +2244,17 @@ tests/data/test.wav` (60 s), best of 5, neon-sme, the Mac in light use
 The eight performance cores are the best count and the rule's; a thread
 a core, as it was, is 57% slower here. The `--json` document is the
 9950X's bytes; make check-c and check-qwen pass on it.
+
+## 2026-12-20 - GigaAM's swishes and gates as kernels (hypothesis)
+
+backend/avx2/CLIMB.md, the same day, measures what GigaAM's swishes and
+sigmoid gates cost in core/gigaam.c on x86, where core/ has no FMA
+instruction and every `pk_fmaf` in `pk_sigmoidf` is `pk_fmaf_soft`: about
+a third of GigaAM's CPU time on the 12900HK. Every AArch64 build has the
+instruction, so here the same code is one float at a time with hardware
+FMA. Hypothesis: the same two kernels, an affine swish and a gate, on
+`v_sigmoid`'s four lanes, take a smaller share off, four sigmoids at a
+time where one ran: GigaAM runs at 0.54 of Ultra's speed on an iPhone 16e's
+CPU (docs/GIGAAM.md), against 0.345 on the 12900HK's, so the int8 products
+already dominate here. The transcripts keep their bytes: ref's definitions
+are the scalar ones.
