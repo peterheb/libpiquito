@@ -996,6 +996,8 @@ static long before_same(run *r, const pk_ftok *toks, long count, int32_t f0, int
                 && (i + 1 < k || !part_of(m, ta, a->ntok, tb, b->ntok, 1)))
                 break;
         }
+        /* before, as the stretch's words start before f1, its samples'
+         * frames, and the chunk's j-th at f1 or after */
         if (i == k && ((int64_t)cw[j].start - (f0 + r->w[ns - k].start)) * spf <= near)
             return r->w[ns - k].tok;
     }
