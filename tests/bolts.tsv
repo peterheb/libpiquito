@@ -11,10 +11,10 @@
 # and GigaAM 2 (a Surface Pro 8's Iris Xe, 44.1x and 51.5x); a computer's
 # CPU of 8 logical CPUs or more, or not known, gives the 2B 1 (the same
 # Surface, 18.5x) and GigaAM 1 (12.2x); a small one, a Pi 5's figures,
-# gives nano 2
-# (21.7x) and the rest 1, and so does an Arm computer that is not a Mac,
-# with no GPU and no NPU QNN runs on (the 7c, an Arm server); a phone's
-# CPU gives nano and the Parakeets 2. Both test suites read this file.
+# gives nano 2 (21.7x) and the rest 1, and so does an Arm computer that is
+# not a Mac, with no GPU and no NPU QNN runs on (the 7c, an Arm server); a
+# phone's CPU gives nano and the Parakeets 2. Both test suites read this
+# file.
 device	system	os	qnn	cores	arm	gpu	memory	cohere-transcribe-2.0-nano	cohere-transcribe-2.0	parakeet-ultra	gigaam-multilingual-v2	parakeet-tdt-0.6b-v2	parakeet-tdt-0.6b-v3
 a Mac, macOS 26	macos	26.0	-	12	arm	-	16	3	2	3	3	3	3
 a Mac whose memory is not read	macos	26.0	-	12	arm	-	-	3	2	3	3	3	3

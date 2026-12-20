@@ -311,9 +311,9 @@ device, QNN, a GPU: 22.7x to 51.8x at their slowest), and nano elsewhere
 Russian and Romanian where it runs well (Core ML, a GPU), and Parakeet
 Ultra elsewhere (a computer's CPU, where GigaAM runs at 12.2x on a
 Surface Pro 8; a phone's; a small computer, where Ultra is the faster of
-two that do not run well); GigaAM alone for its eleven CIS languages; Ultra for the
-European languages only Parakeet lists. The
-2B's Core ML edition carries `fast_memory` 7: an 8 GB iPhone or iPad
+two that do not run well); GigaAM alone for its eleven CIS languages;
+Ultra for the European languages only Parakeet lists. The 2B's Core ML
+edition carries `fast_memory` 7: an 8 GB iPhone or iPad
 reports a little under 8 GiB (the 16e 8,095 MB, the M1 iPad Pro 7,904) and
 a 6 GB one under 6. On the 16e the 2B peaks at 2,468 MB with 1,173 MB of
 the app's allowance left. core/editions.h has the numbers behind each

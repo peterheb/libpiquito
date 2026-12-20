@@ -263,12 +263,12 @@ typedef struct {
  * phone's (8.3x on the S24). GigaAM has 3 on Core ML (146x on an iPhone
  * 16e), 2 on a GPU (51.5x on the Surface's Iris Xe), and 1 on a computer's
  * CPU (12.2x on the same Surface), a small computer's (8.5x estimated) and
- * a phone's (13.8x on the S24); it has no QNN edition yet. On a small computer nano
- * has 2 (21.7x on a Pi 5) and every other model 1. An NPU edition below
- * its fast_memory counts 1: the 2B's Core ML edition asks 7 GiB, the 8 GB
- * iPhones and iPads, whose oldest chips are the M1 and the A17 Pro; on the
- * 16e it peaks at 2,468 MB with 1,173 MB of the app's allowance left, room
- * a 6 GB phone would not have.
+ * a phone's (13.8x on the S24); it has no QNN edition yet. On a small
+ * computer nano has 2 (21.7x on a Pi 5) and every other model 1. An NPU
+ * edition below its fast_memory counts 1: the 2B's Core ML edition asks
+ * 7 GiB, the 8 GB iPhones and iPads, whose oldest chips are the M1 and the
+ * A17 Pro; on the 16e it peaks at 2,468 MB with 1,173 MB of the app's
+ * allowance left, room a 6 GB phone would not have.
  *
  * A phone's CPU figures are from cool starts, and a phone that is already
  * warm runs slower: Parakeet Ultra ran the whole book on the S24 at 25.4x

@@ -17,11 +17,11 @@
 # GPU), Parakeet Ultra elsewhere: on a computer's CPU, where GigaAM runs
 # at 12.2x on a Surface Pro 8; on QNN and a phone's CPU; and on a small
 # computer, where neither runs well and Ultra is the faster (15.8x on a
-# Pi 5 to GigaAM's 8.5x estimated). The 7c, eight Arm cores and no NPU QNN runs on,
-# is a small computer. For Kazakh and the other CIS languages GigaAM alone.
-# Ultra for the European languages only Parakeet lists, v3's size and
-# later released. Hindi: no model lists it. Both test suites read this
-# file.
+# Pi 5 to GigaAM's 8.5x estimated). The 7c, eight Arm cores and no NPU
+# QNN runs on, is a small computer. For Kazakh and the other CIS
+# languages GigaAM alone. Ultra for the European languages only Parakeet
+# lists, v3's size and later released. Hindi: no model lists it. Both
+# test suites read this file.
 languages	system	os	qnn	cores	arm	gpu	memory	model	why	units	bolts	lacks
 en	macos	26.0	-	12	arm	-	16	cohere-transcribe-2.0-nano	faster	5	3	-
 en	macos	14.7	-	8	arm	-	16	cohere-transcribe-2.0-nano	faster	5	3	-
