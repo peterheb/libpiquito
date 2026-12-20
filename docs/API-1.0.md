@@ -302,7 +302,7 @@ double ed_speed(const ed_model *m, const ed_edition *e, const ed_device *d);
 int ed_bolts(const ed_model *m, const ed_edition *e, const ed_device *d);
 ```
 
-On models.json (2026-12-19) that is nano for English, German, Spanish,
+On models.json (2026-12-20) that is nano for English, German, Spanish,
 French, Italian, Dutch, Japanese, Korean and Vietnamese, 5 units in each
 and the fastest or smallest of those with 5; the 2B for Chinese, Greek,
 Polish, Portuguese and Arabic where it runs well (Core ML on an 8 GB

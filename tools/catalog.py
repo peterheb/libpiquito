@@ -343,6 +343,10 @@ def check(d, src, langs):
                 or not 0 <= sure <= 10
             ):
                 fail(f"{name}: meter {lang}: sure, a fraction, and units")
+            # a whole number, not true or 1.0, which equal 1 in Python: the
+            # C writer below puts the value into ed_meter's int as it is
+            if isinstance(units, bool) or not isinstance(units, int):
+                fail(f"{name}: meter {lang}: units {units!r}, a whole number")
             if units != units_of(sure):
                 fail(
                     f"{name}: meter {lang}: units {units!r}, where sure {sure} gives {units_of(sure)}"

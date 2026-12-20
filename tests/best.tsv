@@ -7,7 +7,7 @@
 # then the most accurate (units in the first language, then over the
 # others), then the fastest, then the smaller download; where none runs
 # well, the fastest, then the most accurate. On models.json (everyday
-# rates and units of 2026-12-19): nano for English, German, Spanish,
+# rates and units of 2026-12-20): nano for English, German, Spanish,
 # French, Italian, Dutch, Japanese, Korean and Vietnamese, 5 units in each
 # and the fastest or the smallest of those with 5; the 2B for Chinese,
 # Greek, Polish, Portuguese and Arabic where it runs well (Core ML on 8 GB,

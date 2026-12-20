@@ -4,7 +4,7 @@
 # nothing of unasked. A device is its system, os, QNN's chip, logical CPUs,
 # whether they are Arm's, whether a transcriber runs on its GPU and the
 # memory it reports in GiB ("-" not known), as tests/best.tsv has them. On
-# models.json (2026-12-19): Core ML gives nano, Ultra and GigaAM 3 and the
+# models.json (2026-12-20): Core ML gives nano, Ultra and GigaAM 3 and the
 # 2B 2, the 2B 1 where an iPhone reports under its 7 GiB; QNN gives the 2B
 # 2 and the rest 3 (GigaAM 77.0x on snappy, the slowest of its four
 # chips); a GPU gives the 2B

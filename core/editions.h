@@ -250,7 +250,7 @@ typedef struct {
  * perform about the same, and one clip or a redrawn set does not move
  * them: one clip's errors count up to its words (nano's 280 repeated
  * syllables in one Polish clip no longer cost it a unit on their own). On
- * models.json (2026-12-19) German has five models at 5 units, the 2B at
+ * models.json (2026-12-20) German has five models at 5 units, the 2B at
  * 4.76 errors in 100, GigaAM 5.61, nano 5.68 and Ultra 5.88, none surely
  * a point behind (0.59 to 0.87), and v3 at 4 (7.48, surely 2.02 behind);
  * in Chinese nano is 2.93 behind the 2B and surely 2.65, 3 units.
