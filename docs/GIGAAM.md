@@ -187,7 +187,7 @@ every set:
 | **All**         |  1400 |   4.86% |    4.83% |      68 | -0.00165 | 2116 / 457,588 |        4.86% |
 
 The 140-recording study the format was chosen on, with its float32 and
-two-plane ablations (Gemini, 2026-12-18):
+two-plane ablations (2026-12-18):
 
 Measured via `tools/gigaam_quantcheck.py` (`tests/gacheck`, M4 Pro `neon-sme`,
 12 threads, 2026-12-18) over **140 recordings** across 7 languages and 5 scripts

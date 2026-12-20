@@ -2006,19 +2006,19 @@ of its own:
 
 Per 30.72 s call and the encoder's distance from the CPU's on five
 recordings (FLEURS fr, kk and ru; ls200's 61-70968-0000, 4.6 s; cv-tk's
-tk-read-0058, 2.7 s):
+2.7 s Turkmen clip):
 
-| graph                      | ms a call | fr    | kk    | ru    | 61-70968-0000 | tk-read-0058 |
-| -------------------------- | --------- | ----- | ----- | ----- | ------------- | ------------ |
-| exp, -1 a multiply (first) | 369       | 2.22% | 2.05% | 2.24% | 3.84%         | 3.21%        |
-| exp, -1 in the matrix      | 270       | 2.24% | 2.11% | 2.27% | 4.04%         | 3.86%        |
-| native                     | 216       | 2.72% | 2.88% | 2.32% | 7.16%         | 16.47%       |
-| **tanh**                   | **217**   | 2.71% | 2.46% | 2.24% | 2.70%         | 4.25%        |
+| graph                      | ms a call | fr    | kk    | ru    | 61-70968-0000 | tk 2.7 s |
+| -------------------------- | --------- | ----- | ----- | ----- | ------------- | -------- |
+| exp, -1 a multiply (first) | 369       | 2.22% | 2.05% | 2.24% | 3.84%         | 3.21%    |
+| exp, -1 in the matrix      | 270       | 2.24% | 2.11% | 2.27% | 4.04%         | 3.86%    |
+| native                     | 216       | 2.72% | 2.88% | 2.32% | 7.16%         | 16.47%   |
+| **tanh**                   | **217**   | 2.71% | 2.46% | 2.24% | 2.70%         | 4.25%    |
 
 The first graph's profile (`PIQUITO_QNN_PROFILE=1`): FullyConnected 24.6%
 of the cycles, ElementWiseAdd 20.1, Mul 16.7, Exp 14.5, Divide 11.2,
 Softmax 5.9. The HTP's own sigmoid is biased as Core ML's is: the short recordings, which the Neural
-Engine's mix program took 17.2% from float64 on tk-read-0058, go 7.2% and
+Engine's mix program took 17.2% from float64 on the Turkmen clip, go 7.2% and
 16.5% from the CPU, and native is rejected. Its tanh shows no such bias
 and costs what native does.
 
@@ -2047,7 +2047,7 @@ The two forms are within each other's noise. exp changes 15 transcripts
 fewer (34: 18 in punctuation or case alone; of the other 16, 3 nearer the
 references, 8 farther and 5 level, 5 errors more); tanh is nearer by dlogp
 (-0.00051 against -0.00089), by WER (the CPU's own against 4.85%) and on
-its worst recording (10.79% against 14.00%, cv-tk's tk-read-0052, 108
+its worst recording (10.79% against 14.00%, a Turkmen clip of cv-tk, 108
 encoder frames). Against float32 each is as far as the CPU's int8. At 217
 ms a call against 270, tanh is the default.
 
@@ -2055,8 +2055,8 @@ Of tanh's 49 changed transcripts, 24 differ in punctuation or case alone;
 of the other 25, 6 are nearer the references, 11 farther and 8 level, 2
 errors more in 25,441 words. Every set's WER is within 0.24 points of the
 CPU's (fleurs-tg_tj 9.25% to 9.49%, cv-tk 14.06% to 13.84%). The
-farthest recordings are the shortest, as on the Neural Engine: ls200's 7176-92135-0028 (84 encoder frames, 3.4 s) 10.79%, cv-ba's
-ba-read-0014 (80) 9.72%, ba-read-0050 (120) 7.16%.
+farthest recordings are the shortest, as on the Neural Engine: ls200's 7176-92135-0028 (84 encoder frames, 3.4 s) 10.79%, two of
+cv-ba's Bashkir clips (80 and 120) 9.72% and 7.16%.
 
 ### Stability
 
@@ -2170,12 +2170,12 @@ flight (two runs), one at a time, and on the CPU, the binaries of
 796ea7f (Android) and 0be2530 (Windows, llvm-mingw 20260922), built before
 the rebase onto 1ed4c5a, whose allocator changes nothing off Windows:
 
-| chip            | device                       | fr    | kk    | ru    | 61-70968-0000 | tk-read-0058 | ms a call | NPU, two in flight | one at a time | CPU   | NPU / CPU | words from the CPU's |
-| --------------- | ---------------------------- | ----- | ----- | ----- | ------------- | ------------ | --------- | ------------------ | ------------- | ----- | --------- | -------------------- |
-| SM8650, V75     | Galaxy S24 Ultra, Android 17 | 2.71% | 2.46% | 2.24% | 2.70%         | 4.25%        | 217.7     | 100.4x (cool)      | (above)       | 13.8x | 7.3       | 108 (0.40%)          |
-| SM8750, V79     | Galaxy S25 Ultra, Android 17 | 2.80% | 2.43% | 2.23% | 2.74%         | 4.36%        | 171.0     | 131.6x, 123.4x     | 93.5x         | 17.4x | 7.6       | 115 (0.43%)          |
-| X1E-78-100, V73 | snappy, Windows 11 on Arm    | 2.72% | 2.44% | 2.21% | 2.66%         | 4.09%        | 343.9     | 77.0x, 77.2x       | 72.6x         | 41.2x | 1.9       | 105 (0.39%)          |
-| X2E-84-100, V81 | x2elite, Windows 11 on Arm   | 2.80% | 2.43% | 2.23% | 2.74%         | 4.36%        | 157.8     | 169.4x, 166.7x     | 151.1x        | 34.9x | 4.8       | 115 (0.43%)          |
+| chip            | device                       | fr    | kk    | ru    | 61-70968-0000 | tk 2.7 s | ms a call | NPU, two in flight | one at a time | CPU   | NPU / CPU | words from the CPU's |
+| --------------- | ---------------------------- | ----- | ----- | ----- | ------------- | -------- | --------- | ------------------ | ------------- | ----- | --------- | -------------------- |
+| SM8650, V75     | Galaxy S24 Ultra, Android 17 | 2.71% | 2.46% | 2.24% | 2.70%         | 4.25%    | 217.7     | 100.4x (cool)      | (above)       | 13.8x | 7.3       | 108 (0.40%)          |
+| SM8750, V79     | Galaxy S25 Ultra, Android 17 | 2.80% | 2.43% | 2.23% | 2.74%         | 4.36%    | 171.0     | 131.6x, 123.4x     | 93.5x         | 17.4x | 7.6       | 115 (0.43%)          |
+| X1E-78-100, V73 | snappy, Windows 11 on Arm    | 2.72% | 2.44% | 2.21% | 2.66%         | 4.09%    | 343.9     | 77.0x, 77.2x       | 72.6x         | 41.2x | 1.9       | 105 (0.39%)          |
+| X2E-84-100, V81 | x2elite, Windows 11 on Arm   | 2.80% | 2.43% | 2.23% | 2.74%         | 4.36%    | 157.8     | 169.4x, 166.7x     | 151.1x        | 34.9x | 4.8       | 115 (0.43%)          |
 
 The phones on 8 threads, the laptops on 12; the laptops from their
 unlocked desktop sessions by a scheduled task holding the display awake
