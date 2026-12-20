@@ -832,8 +832,11 @@ the CPU (1 bolt) and 51.5x on the GPU (2 bolts). Ultra's chapter 1 here,
 whole book (51.8x and 91.8x, AliceBench 1.0.0 and 1.0.1). Against Ultra,
 GigaAM runs at 0.23 of its speed on this CPU, where the 12900HK's gave
 0.345, so the estimate the catalog held before, 17.9x, was 47% high;
-neither figure moves a recommendation, as both are 1 bolt. GigaAM's
-`--cpu --json` on `test.wav` here is the M4 Pro's, byte for byte.
+neither figure moved a recommendation, as both were 1 bolt. GigaAM's
+`--cpu --json` on `test.wav` here is the M4 Pro's, byte for byte. The
+cause of the 0.23 was found the next day: GigaAM's swishes and gates ran
+with a software FMA on x86. In the kernels it runs this chapter at 27.7x,
+the catalog's figure since ("The swishes and gates in the kernels").
 
 ### On an iPhone 16e (2026-12-19)
 
@@ -965,9 +968,10 @@ backend, and ref's swish to the expression core/gigaam.c wrote before
 Against Ultra in the same build on `test.wav`, GigaAM's CPU now runs at
 0.53 of its speed on the Surface (27.7 against 51.9x) and 0.54 on the
 12900HK (43.7 against 80.4x), as on the iPhone 16e. The catalog's figure
-for a computer's CPU, 12.2x on this Surface's chapter 1 (feat/ranking's
-models.json and its "On a Surface Pro 8"), predates the change; the same
-chapter's middle run is now 27.7x.
+for a computer's CPU is this chapter's middle run, 27.7x, where it was
+12.2x ("On a Surface Pro 8"): 2 bolts, so Russian and Romanian on a
+computer's CPU get GigaAM, and Portuguese too, where the 2B (18.5x) does
+not run well and nano has 3 units to GigaAM's 4.
 
 ### The slim file for the NPU editions (2026-12-19)
 
@@ -1135,13 +1139,14 @@ rather than Cohere's continuous-batching decoder:
    covers, on every device, and for `ru` (3.58%; Ultra 5.83%, 4 units) and
    `ro` (4.41%; Ultra 9.18%, 3 units) where it runs well: Core ML (146x on the
    16e), QNN (77.0x on a Snapdragon X Elite laptop, the slowest of the four
-   chips its graphs ran on; tools/qnn/CLIMB.md, 2026-12-19) and a GPU (51.5x
-   on a Surface Pro 8's Iris Xe, below). Elsewhere those get Ultra: a
-   computer's CPU, where the class's floor, the same Surface, runs it at 12.2x
-   (an i9-10850K at 22.6x); phones that run it on their CPU (13.8x on the S24,
-   below); and small computers, where neither runs well and Ultra is the
-   faster. In Portuguese it has 4 units to nano's 3 and is recommended where
-   the 2B is slow and it is not (a 6 GB iPhone's Core ML). Its units: 5 in
+   chips its graphs ran on; tools/qnn/CLIMB.md, 2026-12-19), a GPU (51.5x
+   on a Surface Pro 8's Iris Xe, below) and a computer's CPU (27.7x on the
+   same Surface, the class's floor, since its swishes and gates run in the
+   kernels, below). Elsewhere those get Ultra: phones that run it on their
+   CPU (13.8x on the S24, below), and small computers, where neither runs
+   well and Ultra is the faster. In Portuguese it has 4 units to nano's 3
+   and is recommended where the 2B is slow and it is not (a 6 GB iPhone's
+   Core ML, a computer's CPU). Its units: 5 in
    `de`, `fr`, `ru`, `ro` and its CIS languages, 4 in `en`, `es`, `it` and
    `pt`, 3 in `pl`. Peak RSS is `~971 MB`, so devices with >= 2 GB RAM. The
    catalog lists 20 of its 21 languages, all but Dutch (`nl`): on broadcast

@@ -1566,9 +1566,9 @@
           "from": "Alice chapter 1, piquito-c bench, the middle of three runs, docs/GIGAAM.md, 2026-12-19"
         },
         "cpu-computer": {
-          "x": 12.2,
+          "x": 27.7,
           "on": "a Surface Pro 8 (i7-1185G7, 8 logical CPUs)",
-          "from": "Alice chapter 1, piquito-c bench, the middle of three runs, docs/GIGAAM.md, 2026-12-19"
+          "from": "Alice chapter 1, piquito-c bench, the middle of three runs, docs/GIGAAM.md (\"The swishes and gates in the kernels\"), 2026-12-20"
         },
         "cpu-small": {
           "x": 8.5,

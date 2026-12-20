@@ -247,15 +247,16 @@ if [ -f models/parakeet-tdt-0.6b-v2.pkf ] && [ -f models/parakeet-tdt-0.6b-v3.pk
 else echo "piquito-c: --language's picks need v2 and v3 in models/ and no PIQUITO_MODEL - skipped"
 fi
 # and ranks each model by what this run gives it: under --cpu the CPU's
-# speed, where Ultra runs well and GigaAM does not (models.json: 51.8x to
-# 12.2x on a computer's CPU, 25.4x to 13.8x on a phone's) or neither does
-# and Ultra is the faster (15.8x to 8.5x on a small computer's), so Ultra
-# for Russian whatever NPU or GPU the build and the machine have
-if [ -f models/gigaam-multilingual-v2.pkf ] && [ -f models/parakeet-ultra.pkf ] && [ -z "${PIQUITO_MODEL:-}" ]; then
-  [ "$(picked "--cpu --language ru")" = parakeet-ultra ] \
-    || { echo "piquito-c: --cpu --language ru does not pick Ultra by the CPU's speeds"; exit 1; }
-  echo "piquito-c: --cpu --language ru ranks GigaAM and Ultra by the CPU's speeds"
-else echo "piquito-c: --cpu's pick needs GigaAM and Ultra in models/ and no PIQUITO_MODEL - skipped"
+# speed, where nano runs well and the 2B does not (models.json: 80.6x to
+# 18.5x on a computer's CPU, 43.6x to 8.3x on a phone's, 21.7x to 5.3x on a
+# small computer's), so nano for Chinese whatever NPU or GPU the build and
+# the machine have, where their editions would give the 2B (22.7x on Core
+# ML, 51.8x on QNN, 44.1x on a GPU; tests/best.tsv)
+if [ -f models/cohere-transcribe-2.0.pkf ] && [ -f models/cohere-transcribe-2.0-nano.pkf ] && [ -z "${PIQUITO_MODEL:-}" ]; then
+  [ "$(picked "--cpu --language zh")" = cohere-transcribe-2.0-nano ] \
+    || { echo "piquito-c: --cpu --language zh does not pick nano by the CPU's speeds"; exit 1; }
+  echo "piquito-c: --cpu --language zh ranks the 2B and nano by the CPU's speeds"
+else echo "piquito-c: --cpu's pick needs the 2B and nano in models/ and no PIQUITO_MODEL - skipped"
 fi
 # the speaker embedder has the CPU's path alone: embed, and bench with its model, take --cpu
 # and refuse --gpu and --npu, and every option that is a transcript's; --at and --seconds are

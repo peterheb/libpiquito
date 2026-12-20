@@ -13,9 +13,10 @@
 # Greek, Polish, Portuguese and Arabic where it runs well (Core ML on 8 GB,
 # QNN, a GPU: 2 bolts), elsewhere nano for them (2 or 3 bolts), or for
 # Portuguese GigaAM where it runs well and the 2B does not (a 6 GB iPhone's
-# Core ML). GigaAM for Russian and Romanian where it runs well (Core ML,
-# QNN, a GPU), Parakeet Ultra elsewhere: on a computer's CPU, where GigaAM
-# runs at 12.2x on a Surface Pro 8; on a phone's CPU; and on a small
+# Core ML, a computer's CPU). GigaAM for Russian and Romanian where it runs
+# well (Core ML, QNN, a GPU, a computer's CPU: 27.7x on a Surface Pro 8),
+# Parakeet Ultra elsewhere: on a phone's CPU, where Ultra runs well and
+# GigaAM does not (25.4x and 13.8x on the S24); and on a small
 # computer, where neither runs well and Ultra is the faster (15.8x on a
 # Pi 5 to GigaAM's 8.5x estimated). The 7c, eight Arm cores and no NPU
 # QNN runs on, is a small computer. For Kazakh and the other CIS
@@ -66,7 +67,7 @@ pl	windows	0.0	-	8	arm	-	-	cohere-transcribe-2.0-nano	runs_well	4	2	-
 pl	windows	0.0	-	4	-	-	-	cohere-transcribe-2.0-nano	runs_well	4	2	-
 pl	linux	0.0	-	4	arm	-	-	cohere-transcribe-2.0-nano	runs_well	4	2	-
 ru	macos	26.0	-	12	arm	-	16	gigaam-multilingual-v2	accurate	5	3	-
-ru	macos	14.7	-	8	arm	-	16	parakeet-ultra	runs_well	4	2	-
+ru	macos	14.7	-	8	arm	-	16	gigaam-multilingual-v2	accurate	5	2	-
 ru	ios	26.7	-	6	arm	-	7	gigaam-multilingual-v2	accurate	5	3	-
 ru	ios	26.4	-	6	arm	-	5	gigaam-multilingual-v2	accurate	5	3	-
 ru	android	36.0	57,75,8,1,0	8	arm	-	-	gigaam-multilingual-v2	accurate	5	3	-
@@ -74,13 +75,13 @@ ru	android	36.0	69,79,8,1,0	8	arm	-	-	gigaam-multilingual-v2	accurate	5	3	-
 ru	android	34.0	-	8	arm	-	-	parakeet-ultra	runs_well	4	2	-
 ru	windows	0.0	2147483647,73,8,1,1	12	arm	-	-	gigaam-multilingual-v2	accurate	5	3	-
 ru	windows	0.0	-	32	-	gpu	-	gigaam-multilingual-v2	accurate	5	2	-
-ru	linux	0.0	-	32	-	-	-	parakeet-ultra	runs_well	4	2	-
+ru	linux	0.0	-	32	-	-	-	gigaam-multilingual-v2	accurate	5	2	-
 ru	windows	0.0	-	8	-	gpu	-	gigaam-multilingual-v2	accurate	5	2	-
 ru	windows	0.0	-	8	arm	-	-	parakeet-ultra	fastest	4	1	-
 ru	windows	0.0	-	4	-	-	-	parakeet-ultra	fastest	4	1	-
 ru	linux	0.0	-	4	arm	-	-	parakeet-ultra	fastest	4	1	-
 kk	macos	26.0	-	12	arm	-	16	gigaam-multilingual-v2	only	5	3	-
-kk	macos	14.7	-	8	arm	-	16	gigaam-multilingual-v2	only	5	1	-
+kk	macos	14.7	-	8	arm	-	16	gigaam-multilingual-v2	only	5	2	-
 kk	ios	26.7	-	6	arm	-	7	gigaam-multilingual-v2	only	5	3	-
 kk	ios	26.4	-	6	arm	-	5	gigaam-multilingual-v2	only	5	3	-
 kk	android	36.0	57,75,8,1,0	8	arm	-	-	gigaam-multilingual-v2	only	5	3	-
@@ -88,7 +89,7 @@ kk	android	36.0	69,79,8,1,0	8	arm	-	-	gigaam-multilingual-v2	only	5	3	-
 kk	android	34.0	-	8	arm	-	-	gigaam-multilingual-v2	only	5	1	-
 kk	windows	0.0	2147483647,73,8,1,1	12	arm	-	-	gigaam-multilingual-v2	only	5	3	-
 kk	windows	0.0	-	32	-	gpu	-	gigaam-multilingual-v2	only	5	2	-
-kk	linux	0.0	-	32	-	-	-	gigaam-multilingual-v2	only	5	1	-
+kk	linux	0.0	-	32	-	-	-	gigaam-multilingual-v2	only	5	2	-
 kk	windows	0.0	-	8	-	gpu	-	gigaam-multilingual-v2	only	5	2	-
 kk	windows	0.0	-	8	arm	-	-	gigaam-multilingual-v2	only	5	1	-
 kk	windows	0.0	-	4	-	-	-	gigaam-multilingual-v2	only	5	1	-
@@ -149,11 +150,11 @@ it	linux	0.0	-	32	-	-	-	cohere-transcribe-2.0-nano	faster	5	3	-
 it	linux	0.0	-	4	arm	-	-	cohere-transcribe-2.0-nano	faster	5	2	-
 pt	macos	26.0	-	12	arm	-	16	cohere-transcribe-2.0	accurate	5	2	-
 pt	android	36.0	57,75,8,1,0	8	arm	-	-	cohere-transcribe-2.0	accurate	5	2	-
-pt	linux	0.0	-	32	-	-	-	cohere-transcribe-2.0-nano	runs_well	3	3	-
+pt	linux	0.0	-	32	-	-	-	gigaam-multilingual-v2	runs_well	4	2	-
 pt	linux	0.0	-	4	arm	-	-	cohere-transcribe-2.0-nano	runs_well	3	2	-
 ro	macos	26.0	-	12	arm	-	16	gigaam-multilingual-v2	accurate	5	3	-
 ro	android	36.0	57,75,8,1,0	8	arm	-	-	gigaam-multilingual-v2	accurate	5	3	-
-ro	linux	0.0	-	32	-	-	-	parakeet-ultra	runs_well	3	2	-
+ro	linux	0.0	-	32	-	-	-	gigaam-multilingual-v2	accurate	5	2	-
 ro	linux	0.0	-	4	arm	-	-	parakeet-ultra	fastest	3	1	-
 ar	macos	26.0	-	12	arm	-	16	cohere-transcribe-2.0	accurate	5	2	-
 ar	android	36.0	57,75,8,1,0	8	arm	-	-	cohere-transcribe-2.0	accurate	5	2	-
@@ -189,11 +190,11 @@ hi	linux	0.0	-	32	-	-	-	-	-	-	-	-
 hi	linux	0.0	-	4	arm	-	-	-	-	-	-	-
 en,ru	macos	26.0	-	12	arm	-	16	gigaam-multilingual-v2	accurate	4	3	-
 en,ru	android	36.0	57,75,8,1,0	8	arm	-	-	gigaam-multilingual-v2	accurate	4	3	-
-en,ru	linux	0.0	-	32	-	-	-	parakeet-ultra	runs_well	4	2	-
+en,ru	linux	0.0	-	32	-	-	-	gigaam-multilingual-v2	accurate	4	2	-
 en,ru	linux	0.0	-	4	arm	-	-	parakeet-ultra	fastest	4	1	-
 ru,en	macos	26.0	-	12	arm	-	16	gigaam-multilingual-v2	accurate	5	3	-
 ru,en	android	36.0	57,75,8,1,0	8	arm	-	-	gigaam-multilingual-v2	accurate	5	3	-
-ru,en	linux	0.0	-	32	-	-	-	parakeet-ultra	runs_well	4	2	-
+ru,en	linux	0.0	-	32	-	-	-	gigaam-multilingual-v2	accurate	5	2	-
 ru,en	linux	0.0	-	4	arm	-	-	parakeet-ultra	fastest	4	1	-
 de,en	macos	26.0	-	12	arm	-	16	cohere-transcribe-2.0-nano	faster	5	3	-
 de,en	android	36.0	57,75,8,1,0	8	arm	-	-	cohere-transcribe-2.0-nano	faster	5	3	-
@@ -201,7 +202,7 @@ de,en	linux	0.0	-	32	-	-	-	cohere-transcribe-2.0-nano	faster	5	3	-
 de,en	linux	0.0	-	4	arm	-	-	cohere-transcribe-2.0-nano	faster	5	2	-
 ru,kk	macos	26.0	-	12	arm	-	16	gigaam-multilingual-v2	only	5	3	-
 ru,kk	android	36.0	57,75,8,1,0	8	arm	-	-	gigaam-multilingual-v2	only	5	3	-
-ru,kk	linux	0.0	-	32	-	-	-	gigaam-multilingual-v2	only	5	1	-
+ru,kk	linux	0.0	-	32	-	-	-	gigaam-multilingual-v2	only	5	2	-
 ru,kk	linux	0.0	-	4	arm	-	-	gigaam-multilingual-v2	only	5	1	-
 en,zh	macos	26.0	-	12	arm	-	16	cohere-transcribe-2.0	accurate	5	2	-
 en,zh	android	36.0	57,75,8,1,0	8	arm	-	-	cohere-transcribe-2.0	accurate	5	2	-
@@ -213,11 +214,11 @@ zh,cs	linux	0.0	-	32	-	-	-	cohere-transcribe-2.0-nano	runs_well	3	3	cs
 zh,cs	linux	0.0	-	4	arm	-	-	cohere-transcribe-2.0-nano	runs_well	3	2	cs
 pt,es	macos	26.0	-	12	arm	-	16	cohere-transcribe-2.0	accurate	5	2	-
 pt,es	android	36.0	57,75,8,1,0	8	arm	-	-	cohere-transcribe-2.0	accurate	5	2	-
-pt,es	linux	0.0	-	32	-	-	-	cohere-transcribe-2.0-nano	runs_well	3	3	-
+pt,es	linux	0.0	-	32	-	-	-	gigaam-multilingual-v2	runs_well	4	2	-
 pt,es	linux	0.0	-	4	arm	-	-	cohere-transcribe-2.0-nano	runs_well	3	2	-
 fr,ru	macos	26.0	-	12	arm	-	16	gigaam-multilingual-v2	accurate	5	3	-
 fr,ru	android	36.0	57,75,8,1,0	8	arm	-	-	gigaam-multilingual-v2	accurate	5	3	-
-fr,ru	linux	0.0	-	32	-	-	-	parakeet-ultra	runs_well	4	2	-
+fr,ru	linux	0.0	-	32	-	-	-	gigaam-multilingual-v2	accurate	5	2	-
 fr,ru	linux	0.0	-	4	arm	-	-	parakeet-ultra	fastest	4	1	-
 xx	macos	26.0	-	12	arm	-	16	-	-	-	-	-
 xx	android	36.0	57,75,8,1,0	8	arm	-	-	-	-	-	-	-

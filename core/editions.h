@@ -264,13 +264,14 @@ typedef struct {
  * 16e) and QNN (77.0x on a Snapdragon X Elite laptop, the slowest of the
  * four chips its graphs ran on: the S24 100.4x, the S25 131.6x, an X2
  * Elite 169.4x; tools/qnn/CLIMB.md, 2026-12-19), 2 on a GPU (51.5x on the
- * Surface's Iris Xe), and 1 on a computer's CPU (12.2x on the same
- * Surface), a small computer's (8.5x estimated) and a phone's (13.8x on
- * the S24). On a small computer nano has 2 (21.7x on a Pi 5) and every
- * other model 1. An NPU edition below its fast_memory counts 1: the 2B's
- * Core ML edition asks 7 GiB, the 8 GB iPhones and iPads, whose oldest
- * chips are the M1 and the A17 Pro; on the 16e it peaks at 2,468 MB with
- * 1,173 MB of the app's allowance left, room a 6 GB phone would not have.
+ * Surface's Iris Xe) and a computer's CPU (27.7x on the same Surface, its
+ * swishes and gates in the kernels: docs/GIGAAM.md), and 1 on a small
+ * computer's (8.5x estimated) and a phone's (13.8x on the S24). On a small
+ * computer nano has 2 (21.7x on a Pi 5) and every other model 1. An NPU
+ * edition below its fast_memory counts 1: the 2B's Core ML edition asks
+ * 7 GiB, the 8 GB iPhones and iPads, whose oldest chips are the M1 and the
+ * A17 Pro; on the 16e it peaks at 2,468 MB with 1,173 MB of the app's
+ * allowance left, room a 6 GB phone would not have.
  *
  * A phone's CPU figures are from cool starts, and a phone that is already
  * warm runs slower: Parakeet Ultra ran the whole book on the S24 at 25.4x
@@ -284,16 +285,17 @@ typedef struct {
  * Italian, Dutch, Japanese, Korean and Vietnamese everywhere (5 units, and
  * the fastest or smallest of those with 5); the 2B for Chinese, Greek,
  * Polish, Portuguese and Arabic where it runs well, and nano elsewhere
- * (GigaAM for Portuguese on a 6 GB iPhone's Core ML, 4 units to nano's 3);
- * GigaAM for Russian and Romanian where it runs well, Core ML, QNN and a
- * GPU, and Ultra elsewhere; GigaAM alone for its eleven CIS languages; Parakeet
- * Ultra for the European languages only Parakeet lists, the size of v3 and
- * released later. Parakeet v3 and Ultra are not offered for Greek, at ~35%
- * errors and a bad failure in half the recordings, and that is the model's
- * own: NeMo's v3 drops word-final ς as libpiquito's does, word for word
- * (checked 2026-12-10); nor GigaAM for Dutch, where it writes speaker
- * labels no one said (models.json's withheld). tests/best.tsv has the
- * answer for each device.
+ * (GigaAM for Portuguese on a 6 GB iPhone's Core ML and a computer's CPU,
+ * 4 units to nano's 3); GigaAM for Russian and Romanian where it runs
+ * well, Core ML, QNN, a GPU and a computer's CPU, and Ultra on a phone's
+ * CPU and a small computer's; GigaAM alone for its eleven CIS languages;
+ * Parakeet Ultra for the European languages only Parakeet lists, the size
+ * of v3 and released later. Parakeet v3 and Ultra are not offered for
+ * Greek, at ~35% errors and a bad failure in half the recordings, and
+ * that is the model's own: NeMo's v3 drops word-final ς as libpiquito's
+ * does, word for word (checked 2026-12-10); nor GigaAM for Dutch, where it
+ * writes speaker labels no one said (models.json's withheld).
+ * tests/best.tsv has the answer for each device.
  *
  * n_languages is 1 to ED_MAX_LANGUAGES. */
 ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, int n_languages,
