@@ -819,10 +819,13 @@ static int take_chunk(run *r, const pk_ftok *toks, long nt) {
     const pk_model *m = r->m;
     const int64_t spf = llround(pk_model_frame_seconds(m) * pk_model_rate(m));
     size_t stcap = r->stcap;
+    /* the seam may put SEAM_TOKS of the last chunk's tokens before this
+     * one's (seam), and the words and stretches of all of them are counted
+     * (stretches) */
     if (grow((void **)&r->t, &r->tcap, (size_t)nt + 1 + SEAM_TOKS, sizeof *r->t)
         || grow((void **)&r->ws, &r->wscap, (size_t)nt + 1 + SEAM_TOKS, 1)
-        || grow((void **)&r->w, &r->wcap, (size_t)nt + 1, sizeof *r->w)
-        || grow((void **)&r->st, &stcap, (size_t)nt + 2, sizeof *r->st))
+        || grow((void **)&r->w, &r->wcap, (size_t)nt + 1 + SEAM_TOKS, sizeof *r->w)
+        || grow((void **)&r->st, &stcap, (size_t)nt + 2 + SEAM_TOKS, sizeof *r->st))
         return -1;
     r->stcap = stcap;
     /* of what the chunk was heard in, the words that start before its cut,
