@@ -1400,6 +1400,122 @@
               "note": "1,400 clips in 21 languages vs CPU int8 on M4 Pro: 41 changed, WER 4.83% -> 4.85%, dlogp -0.00053; long300 208.5x M4 Pro, Alice ch. 1 146.4x iPhone 16e"
             }
           }
+        },
+        {
+          "id": "qnn-sm8650",
+          "about": "the Snapdragon 8 Gen 3 (Galaxy S24)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "57,75,8,1,0",
+            "systems": ["android"],
+            "check": "05373fadff10b08f78625c5e0d6133470c3d91205f1508f14dc815d71d635080"
+          },
+          "model": {
+            "file": "gigaam-multilingual-v2-slim.pkf",
+            "bytes": 17009668,
+            "sha256": "9da9e4b45109ce409089283aa1d6b5f14995c6e8a4fcc8227d4e65f492f4774e",
+            "made": {
+              "by": "piquito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "gigaam-multilingual-v2-sm8650.qnn",
+            "bytes": 800047720,
+            "sha256": "5510621e80235ecaaaf4037ec73c31a24f041f1e81bcd6e0b18bb568aeb4f4d5",
+            "made": {
+              "by": "pktito-qnn-gigaam 1, libpiquito gigaam-qnn 7415363 (0be2530 after the rebase), from the CPU edition's file",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-12-19",
+              "note": "run on the S24, 2026-12-19: AliceBench 100.4x with two calls in flight, 108 words of 26,978 from the CPU's; over 1,400 recordings 49 transcripts changed, WER the CPU's (4.83%)"
+            }
+          }
+        },
+        {
+          "id": "qnn-sm8750",
+          "about": "the Snapdragon 8 Elite (Galaxy S25)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "69,79,8,1,0",
+            "systems": ["android"],
+            "check": "05373fadff10b08f78625c5e0d6133470c3d91205f1508f14dc815d71d635080"
+          },
+          "model": {
+            "file": "gigaam-multilingual-v2-slim.pkf",
+            "bytes": 17009668,
+            "sha256": "9da9e4b45109ce409089283aa1d6b5f14995c6e8a4fcc8227d4e65f492f4774e",
+            "made": {
+              "by": "piquito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "gigaam-multilingual-v2-sm8750.qnn",
+            "bytes": 801337960,
+            "sha256": "d11b017b0a10c3c8763ce0f9cdcf6956b313badd2fbdf32ca7ce974f8f23655b",
+            "made": {
+              "by": "pktito-qnn-gigaam 1, libpiquito gigaam-qnn 7415363 (0be2530 after the rebase), from the CPU edition's file",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-12-19",
+              "note": "run on the S25 Ultra, 2026-12-19: AliceBench 131.6x with two calls in flight, 115 words (0.43%) from the CPU's"
+            }
+          }
+        },
+        {
+          "id": "qnn-sm8850",
+          "about": "the Snapdragon 8 Elite Gen 5 (Galaxy S26)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "87,81,8,1,0",
+            "systems": ["android"],
+            "check": "05373fadff10b08f78625c5e0d6133470c3d91205f1508f14dc815d71d635080"
+          },
+          "model": {
+            "file": "gigaam-multilingual-v2-slim.pkf",
+            "bytes": 17009668,
+            "sha256": "9da9e4b45109ce409089283aa1d6b5f14995c6e8a4fcc8227d4e65f492f4774e",
+            "made": {
+              "by": "piquito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "gigaam-multilingual-v2-sm8850.qnn",
+            "bytes": 803451496,
+            "sha256": "694cb7cc1f2a98b645122ac33cbb437d1177fbf407079438aa4a1c22c01ee0e9",
+            "made": {
+              "by": "pktito-qnn-gigaam 1, libpiquito gigaam-qnn 7415363 (0be2530 after the rebase), from the CPU edition's file",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-12-19",
+              "note": "compiled for SM8850 V81, not yet run on an S26"
+            }
+          }
+        },
+        {
+          "id": "qnn-sc8480xp",
+          "about": "the Snapdragon X2 Elite",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "88,81,8,1,1",
+            "systems": ["windows"],
+            "check": "05373fadff10b08f78625c5e0d6133470c3d91205f1508f14dc815d71d635080"
+          },
+          "model": {
+            "file": "gigaam-multilingual-v2-slim.pkf",
+            "bytes": 17009668,
+            "sha256": "9da9e4b45109ce409089283aa1d6b5f14995c6e8a4fcc8227d4e65f492f4774e",
+            "made": {
+              "by": "piquito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "gigaam-multilingual-v2-sc8480xp.qnn",
+            "bytes": 803451496,
+            "sha256": "bc6515ebbd54886149ea73787c2029d060472a94c3dad7a6f0bb8dac0d8c8039",
+            "made": {
+              "by": "pktito-qnn-gigaam 1, libpiquito gigaam-qnn 7415363 (0be2530 after the rebase), from the CPU edition's file",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-12-19",
+              "note": "run on an X2 Elite laptop (X2E-84-100), 2026-12-19: AliceBench 169.4x with two calls in flight, 115 words (0.43%) from the CPU's"
+            }
+          }
         }
       ],
       "family": "gigaam-rnnt",
@@ -1409,6 +1525,11 @@
           "x": 146.4,
           "on": "an iPhone 16e (A18)",
           "from": "Alice chapter 1, the app, docs/GIGAAM.md, 2026-12-19"
+        },
+        "npu-qnn": {
+          "x": 77.0,
+          "on": "a Snapdragon X Elite laptop (X1E-78-100)",
+          "from": "AliceBench, two calls in flight, tools/qnn/CLIMB.md, 2026-12-19"
         },
         "gpu": {
           "x": 51.5,

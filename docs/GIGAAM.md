@@ -956,44 +956,49 @@ rather than Cohere's continuous-batching decoder:
    (`make QNN=1`, `npu/qnn.c`, measured through `tools/qnn/gacheck_adb.py`;
    item 3 above): `100.9x` on AliceBench on the S24 against its CPU's
    `13.8x`, with graphs compiled for `sm8650`, `sm8750`, `sm8850`,
-   `x1e80100` and `sc8480xp`, all but the S26's run on their chips. Still
-   left: the `qnn-*` editions in `models.json`, and the `sm8850` graph on
-   an S26. The editions take the slim file,
-   `gigaam-multilingual-v2-slim.pkf` (17.0 MB; "The slim file for the NPU
-   editions"), in place of the whole 792 MB `.pkf`. (CUDA
-   `gpu/cu_gigaam.c` and Vulkan `gpu/vk_gigaam.c` are
-   complete.)
+   `x1e80100` and `sc8480xp`, all but the S26's run on their chips; all
+   but the X Elite's are the catalog's `qnn-*` editions (item 4), which
+   take the slim file, `gigaam-multilingual-v2-slim.pkf` (17.0 MB; "The
+   slim file for the NPU editions"), in place of the whole 792 MB `.pkf`.
+   Still left: the `sm8850` graph on an S26. (CUDA `gpu/cu_gigaam.c` and
+   Vulkan `gpu/vk_gigaam.c` are complete.)
 4. **Catalog (`models.json`, `core/editions.h`)**: done, with a `cpu`
-   edition (the whole `.pkf`) and a `coreml` edition (the slim file and
+   edition (the whole `.pkf`), a `coreml` edition (the slim file and
    `gigaam-f3072.mlmodelc` as `gigaam-multilingual-v2-encoder.mlmodelc.aar`,
-   701.2 MB), needing 1.1.0; the files are not uploaded yet. `ed_best`
-   (core/editions.h, the rule of accuracy units and speed bolts) on the
-   everyday rates of an internal set of everyday recordings (2026-12-19)
-   recommends it for the 11 CIS languages it alone covers, on every
-   device, and for `ru` (3.58%; Ultra 5.83%, 4 units) and `ro` (4.42%;
-   Ultra 9.18%, 3 units) where it runs well: Core ML (146x on the 16e) and
-   a GPU (51.5x on a Surface Pro 8's Iris Xe, below). Elsewhere those get
-   Ultra: a computer's CPU, where the class's floor, the same Surface, runs
-   it at 12.2x (an i9-10850K at 22.6x); phones that run it on their CPU (13.8x
-   on the S24, below), where their QNN runs Ultra at 146x, which a QNN
-   edition of GigaAM would change; and small computers, where neither runs
-   well and Ultra is the faster. In Portuguese it has 4 units to nano's 3
-   and is recommended where the 2B is slow and it is not (a 6 GB iPhone's
-   Core ML). Its units: 5 in `de`, `fr`, `ru`, `ro` and its CIS languages,
-   4 in `en`, `es`, `it` and `pt`, 3 in `pl`. Peak RSS is `~971 MB`, so
-   devices with >= 2 GB RAM. The catalog lists 20 of its 21 languages, all
-   but Dutch (`nl`): on broadcast and conversational Dutch it writes
-   parliamentary speaker labels no one said, real ministers' names among
-   them ("De voorzitter:", "Minister Van Gennip:"; 56 of 157 broadcast
-   clips, 39 of 70 conversational), and on broadcast it makes 19.09% errors
-   against Ultra's 8.45%, last of the five models. An ordinary error costs
-   a word; an invented name puts words in a real person's mouth, so a
-   ranking that lists it last is not enough. These rates and units predate
-   the retry's two fixes above (word starts and copies) and the broadcast
-   cells rebuilt on 2026-12-19, and are refreshed when those are scored.
-   The files carry their card and `pktito_min` 1.1.0 ("The files'
-   metadata"), and the catalog names its maker, Sber, which publishes it
-   under the ai-sage organization on Hugging Face.
+   701.2 MB) and four `qnn-*` editions, `sm8650`, `sm8750`, `sm8850` and
+   `sc8480xp` (the slim file and the chip's graph,
+   `gigaam-multilingual-v2-<chip>.qnn`, 800.0 to 803.5 MB; the `sm8850`
+   one compiled, not yet run on an S26, and noted so), needing 1.1.0; the
+   files are not uploaded yet. The `x1e80100` graph becomes the fifth when
+   its run of `tools/qnn/check.wav` on an X Elite gives its check; until
+   then an X Elite runs GigaAM on its CPU, and Ultra is recommended there
+   for `ru` and `ro`. `ed_best` (core/editions.h, the rule of accuracy units
+   and speed bolts) on the everyday rates of an internal set of everyday
+   recordings (2026-12-19) recommends it for the 11 CIS languages it alone
+   covers, on every device, and for `ru` (3.58%; Ultra 5.83%, 4 units) and
+   `ro` (4.42%; Ultra 9.18%, 3 units) where it runs well: Core ML (146x on the
+   16e), QNN (77.0x on a Snapdragon X Elite laptop, the slowest of the four
+   chips its graphs ran on; tools/qnn/CLIMB.md, 2026-12-19) and a GPU (51.5x
+   on a Surface Pro 8's Iris Xe, below). Elsewhere those get Ultra: a
+   computer's CPU, where the class's floor, the same Surface, runs it at 12.2x
+   (an i9-10850K at 22.6x); phones that run it on their CPU (13.8x on the S24,
+   below); and small computers, where neither runs well and Ultra is the
+   faster. In Portuguese it has 4 units to nano's 3 and is recommended where
+   the 2B is slow and it is not (a 6 GB iPhone's Core ML). Its units: 5 in
+   `de`, `fr`, `ru`, `ro` and its CIS languages, 4 in `en`, `es`, `it` and
+   `pt`, 3 in `pl`. Peak RSS is `~971 MB`, so devices with >= 2 GB RAM. The
+   catalog lists 20 of its 21 languages, all but Dutch (`nl`): on broadcast
+   and conversational Dutch it writes parliamentary speaker labels no one
+   said, real ministers' names among them ("De voorzitter:", "Minister Van
+   Gennip:"; 56 of 157 broadcast clips, 39 of 70 conversational), and on
+   broadcast it makes 19.09% errors against Ultra's 8.45%, last of the five
+   models. An ordinary error costs a word; an invented name puts words in a
+   real person's mouth, so a ranking that lists it last is not enough. These
+   rates and units predate the retry's two fixes above (word starts and
+   copies) and the broadcast cells rebuilt on 2026-12-19, and are refreshed
+   when those are scored. The files carry their card and `pktito_min` 1.1.0
+   ("The files' metadata"), and the catalog names its maker, Sber, which
+   publishes it under the ai-sage organization on Hugging Face.
 5. **Optional native streaming API**: Expose GigaAM's cached 160/320/640 ms
    Zapformer streaming mode through `pk_stream` for true sub-second live
    transcription.

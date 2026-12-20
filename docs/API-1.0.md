@@ -308,9 +308,9 @@ and the fastest or smallest of those with 5; the 2B for Chinese, Greek,
 Polish, Portuguese and Arabic where it runs well (Core ML on an 8 GB
 device, QNN, a GPU: 22.7x to 51.8x at their slowest), and nano elsewhere
 (21.7x on a Pi 5), or GigaAM for Portuguese on a 6 GB iPhone; GigaAM for
-Russian and Romanian where it runs well (Core ML, a GPU), and Parakeet
-Ultra elsewhere (a computer's CPU, where GigaAM runs at 12.2x on a
-Surface Pro 8; a phone's; a small computer, where Ultra is the faster of
+Russian and Romanian where it runs well (Core ML, QNN, a GPU), and
+Parakeet Ultra elsewhere (a computer's CPU, where GigaAM runs at 12.2x on
+a Surface Pro 8; a phone's CPU; a small computer, where Ultra is the faster of
 two that do not run well); GigaAM alone for its eleven CIS languages;
 Ultra for the European languages only Parakeet lists. The 2B's Core ML
 edition carries `fast_memory` 7: an 8 GB iPhone or iPad

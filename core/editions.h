@@ -261,10 +261,13 @@ typedef struct {
  * GPU (44.1x on a Surface Pro 8's Iris Xe), and 1 on a computer's CPU
  * (18.5x on the same Surface), a small computer's (5.3x on a Pi 5) and a
  * phone's (8.3x on the S24). GigaAM has 3 on Core ML (146x on an iPhone
- * 16e), 2 on a GPU (51.5x on the Surface's Iris Xe), and 1 on a computer's
- * CPU (12.2x on the same Surface), a small computer's (8.5x estimated) and
- * a phone's (13.8x on the S24); it has no QNN edition yet. On a small
- * computer nano has 2 (21.7x on a Pi 5) and every other model 1. An NPU
+ * 16e) and QNN (77.0x on a Snapdragon X Elite laptop, the slowest of the
+ * four chips its graphs ran on: the S24 100.4x, the S25 131.6x, an X2
+ * Elite 169.4x; tools/qnn/CLIMB.md, 2026-12-19), 2 on a GPU (51.5x on the
+ * Surface's Iris Xe), and 1 on a computer's CPU (12.2x on the same
+ * Surface), a small computer's (8.5x estimated) and a phone's (13.8x on
+ * the S24). Its X Elite graph is not an edition yet (its check.wav run
+ * there is still to come), so an X Elite runs GigaAM on its CPU. On a small computer nano has 2 (21.7x on a Pi 5) and every other model 1. An NPU
  * edition below its fast_memory counts 1: the 2B's Core ML edition asks
  * 7 GiB, the 8 GB iPhones and iPads, whose oldest chips are the M1 and the
  * A17 Pro; on the 16e it peaks at 2,468 MB with 1,173 MB of the app's
@@ -283,8 +286,8 @@ typedef struct {
  * the fastest or smallest of those with 5); the 2B for Chinese, Greek,
  * Polish, Portuguese and Arabic where it runs well, and nano elsewhere
  * (GigaAM for Portuguese on a 6 GB iPhone's Core ML, 4 units to nano's 3);
- * GigaAM for Russian and Romanian where it runs well, Core ML and a GPU,
- * and Ultra elsewhere; GigaAM alone for its eleven CIS languages; Parakeet
+ * GigaAM for Russian and Romanian where it runs well, Core ML, QNN and a
+ * GPU, and Ultra elsewhere; GigaAM alone for its eleven CIS languages; Parakeet
  * Ultra for the European languages only Parakeet lists, the size of v3 and
  * released later. Parakeet v3 and Ultra are not offered for Greek, at ~35%
  * errors and a bad failure in half the recordings, and that is the model's
