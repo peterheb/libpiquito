@@ -1099,10 +1099,9 @@ rather than Cohere's continuous-batching decoder:
    models. An ordinary error costs a word; an invented name puts words in a
    real person's mouth, so a ranking that lists it last is not enough. These
    rates and units are GigaAM's with the retry's three fixes above (word
-   starts, f498953; copies, 96ed2ef; and a word's late mark, 4df83ac, with
-   the copies 96ed2ef's rerun had missed in two broadcast cells: 136 fewer
-   errors over its 63 cells, 34,407 to 34,271, no units moved) and the broadcast cells as they stood on
-   2026-12-19, nineteen new ones among them. The files carry their card and
+   starts, f498953; copies, 96ed2ef; and a word's late mark, 4df83ac: 136
+   fewer errors over the set, 34,407 to 34,271, no units moved), over the
+   set's recordings as they stood on 2026-12-20. The files carry their card and
    `pktito_min` 1.1.0 ("The files' metadata"), and the catalog names its
    maker, Sber, which publishes it under the ai-sage organization on Hugging
    Face.
