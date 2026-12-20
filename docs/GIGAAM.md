@@ -308,7 +308,9 @@ Bashkir, Tajik, Azerbaijani, Turkmen and Uzbek by the letters of their
 alphabets that the 25 European languages do not write (Uzbek by its `o'`
 and `g'`), before the commonest words are counted. A text is a language's
 when two of its words, and a twentieth of them, hold a letter that tells it,
-and few hold a letter it does not write; among those that pass, the language
+and few hold a letter it does not write (for the Cyrillic alphabets, no more
+than half of its words are in Latin letters, which those alphabets do not
+write but the nine's texts use for names); among those that pass, the language
 with the fewest letters wins, since a Kyrgyz text, for example, passes for
 Kazakh, Tatar and Bashkir too. The guess column above counts each recording
 alone, one sentence of about 10 to 20 words, where the rule needs two words

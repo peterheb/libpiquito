@@ -917,6 +917,16 @@ int main(int argc, char **argv) {
              * stretch's end, the stretch's stays */
             const int32_t comma = piece(m, ","), lone = piece(m, sp);
             CHECK(comma >= 0 && lone >= 0, "late marks: the model has a comma and a space");
+            /* such a lone space and the mark it took are a word with no
+             * letter: said is where it ends, and no stretch runs from the
+             * space to the mark as from a word's letters (stretches) */
+            if (comma >= 0 && lone >= 0 && the >= 0) {
+                const pk_ftok sm[3] = { { the, 0, 1 }, { lone, 5, 1 }, { comma, 9, 1 } };
+                pk_fword fw[3];
+                CHECK(pk_fwords(m, sm, 3, fw) == 2 && pk_fword_letters(m, sm, &fw[0]) == 0
+                          && pk_fword_letters(m, sm, &fw[1]) == -1,
+                      "late marks: a lone space is no word's letter");
+            }
             if (sr.ws && sr.st && comma >= 0 && lone >= 0 && nd >= 0 && stop >= 0) {
                 const pk_ftok own[3] = { { the, 0, 1 }, { comma, 9, 1 }, { no, 10, 1 } };
                 const pk_ftok again[2] = { { nd, 0, 1 }, { stop, 2, 1 } };
@@ -1021,6 +1031,48 @@ int main(int argc, char **argv) {
         }
         free(sr.t);
         free(sr.w);
+    }
+
+    /* a chunk the seam lengthens: its first word the last chunk's sixth
+     * past its cut, the five before it put back before it (seam), so 63
+     * tokens become 68 words, which take_chunk's buffers hold (stretches
+     * counts them all); sized for the chunk's own tokens alone, 64 words,
+     * under ASan pk_fwords wrote past them */
+    {
+        const char *sp = "\xe2\x96\x81";
+        char b[3][16];
+        const char *words[3] = { "the", "was", "no" };
+        int32_t id[3];
+        for (int k = 0; k < 3; k++) {
+            snprintf(b[k], sizeof b[k], "%s%s", sp, words[k]);
+            id[k] = piece(m, b[k]);
+        }
+        const int64_t spf = llround(pk_model_frame_seconds(m) * pk_model_rate(m));
+        pk_seg ch = { 100 * spf, 400 * spf };
+        run sr = { 0 };
+        sr.m = m;
+        sr.c = sr.win = &ch, sr.nc = 1, sr.ctx = 1;
+        sr.lock = pk_lock_new();
+        CHECK(id[0] >= 0 && id[1] >= 0 && id[2] >= 0 && sr.lock, "seam's length: the model has the test's pieces");
+        if (id[0] >= 0 && id[1] >= 0 && id[2] >= 0 && sr.lock) {
+            sr.nseam = 6;
+            for (int q = 0; q < 6; q++) {
+                sr.seam[q] = (pk_ftok){ q < 5 ? id[0] : id[2], 0, 1 };
+                sr.seam_at[q] = ch.start + (q < 5 ? 2 * q : 20) * spf;
+                sr.seam_word[q + 1] = q + 1;
+            }
+            pk_ftok toks[63];
+            toks[0] = (pk_ftok){ id[2], 20, 1 };
+            for (int q = 1; q < 63; q++)
+                toks[q] = (pk_ftok){ id[q % 2], 20 + q, 1 };
+            CHECK(!take_chunk(&sr, toks, 63) && sr.n == 68 && sr.t[0].id == id[0] && sr.t[5].id == id[2]
+                      && sr.t[6].id == id[1],
+                  "seam's length: the last chunk's five words before the chunk's first");
+            CHECK(sr.wcap >= sr.n && sr.stcap >= sr.n + 2,
+                  "seam's length: room for a word and a stretch before each of its tokens and after them");
+        }
+        pk_lock_free(sr.lock);
+        free(sr.t), free(sr.ws), free(sr.w), free(sr.st), free(sr.text);
     }
 
     /* the cuts as the recording comes: its probabilities in runs of any

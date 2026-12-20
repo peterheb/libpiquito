@@ -406,11 +406,14 @@ int pk_asr_use_qnn(pk_asr *a, int on, const char *cache, char *err, size_t errle
     pk_qnn *e = NULL;
     if (on && !(e = pk_qnn_open(a->m, 0, cache, err, errlen)))
         return -1;
-    /* GigaAM's takes the language as an input of its own (pk_gigaam_cond) */
+    /* GigaAM's takes the language as an input of its own (pk_gigaam_cond),
+     * which has to be the length the model's FiLM layers and fusion give */
     if (a->ga && pk_gigaam_set_qnn(a->ga, e)) {
-        if (err && errlen)
+        if (err && errlen && pk_qnn_cond_len(e) != pk_gigaam_cond_len(a->m))
             snprintf(err, errlen, "the QNN graph's language input is %u long, this model's %u",
-                     e ? pk_qnn_cond_len(e) : 0, pk_gigaam_cond_len(a->m));
+                     pk_qnn_cond_len(e), pk_gigaam_cond_len(a->m));
+        else if (err && errlen)
+            snprintf(err, errlen, "out of memory");
         pk_qnn_free(e);
         return -1;
     }

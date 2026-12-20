@@ -746,8 +746,10 @@ static long ga_frontend(pk_gigaam *g, const float *feat, uint32_t T0) {
     const uint32_t F0 = m->n_mels, F2 = (F0 - 3) / 2 + 1, F3 = (F2 - 3) / 2 + 1;
     const uint32_t T1 = (T0 + 1) / 2, T2 = (T1 + 1) / 2;
     const uint32_t C1 = w->fe_c1, C2 = w->fe_c2, C3 = w->fe_c3;
-    const size_t patch_floats = (size_t)F2 * 9 * C2 > (size_t)F3 * 9 * C2
-                                    ? (size_t)F2 * 9 * C2
+    /* a patch row is 3x3 of the convolution's input channels: conv2's
+     * C1, conv3's C2, which bind_gigaam lets be either the larger */
+    const size_t patch_floats = (size_t)F2 * 9 * C1 > (size_t)F3 * 9 * C2
+                                    ? (size_t)F2 * 9 * C1
                                     : (size_t)F3 * 9 * C2;
     for (int i = 0; i < g->nth; i++)
         if (ga_grow((void **)&g->tws[i].patch, &g->tws[i].patch_cap, patch_floats * sizeof(float)))
@@ -992,16 +994,18 @@ static int ensure_enc_bufs(pk_gigaam *g, uint32_t T_orig) {
     const pk_gigaamw *w = g->w;
     const uint32_t T_pad = (T_orig + w->max_ds - 1) / w->max_ds * w->max_ds;
     const uint32_t D = m->d_model;
-    uint32_t max_Ds = D, max_Ts = T_pad, max_in = D, max_U = w->fusion_hidden;
+    uint32_t max_Ds = D, max_Ts = T_pad, max_U = w->fusion_hidden;
     size_t max_kp = 0, max_vp = 0, max_Tp = 0;
     for (uint32_t s = 0; s < w->n_stacks; s++) {
         const pk_ga_stack *st = &w->stacks[s];
         const uint32_t Ts = T_pad / st->ds, Tp = up16(Ts), in_d = st->ds * D;
         if (st->dim > max_Ds) max_Ds = st->dim;
         if (Ts > max_Ts) max_Ts = Ts;
-        if (in_d > max_in) max_in = in_d;
         if (st->ff_dim > max_U) max_U = st->ff_dim;
         if (3 * st->dim > max_U) max_U = 3 * st->dim;
+        /* a float or two-part proj_t adds its product through u, Ts rows
+         * of ds * D (ga_product_add) */
+        if (in_d > max_U) max_U = in_d;
         const size_t ksz = (size_t)st->heads * Tp * w->q_dim;
         const size_t vsz = (size_t)st->heads * Ts * w->v_dim;
         if (ksz > max_kp) max_kp = ksz;
