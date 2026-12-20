@@ -515,14 +515,42 @@ static int64_t speech_in(const pk_seg *sp, size_t ns, int64_t from, int64_t to, 
     return h;
 }
 
+/* Whether frames [f0, f1) of chunk ch, in r->buf, are speech to hear again:
+ * for Cohere CO_RETRY_SPEECH_S of Silero's speech, for the others `enough`
+ * of it no quieter than floor (power, with stretches()'s `open`) */
+static int dropped(run *r, const pk_seg *ch, int64_t f0, int64_t f1, int64_t enough, double floor,
+                   int64_t open) {
+    const pk_model *m = r->m;
+    const int64_t spf = llround(pk_model_frame_seconds(m) * pk_model_rate(m));
+    const int64_t s0 = ch->start + f0 * spf;
+    const int64_t s1 = ch->start + f1 * spf < ch->end ? ch->start + f1 * spf : ch->end;
+    if (m->co)
+        return speech_in(r->sp, r->ns, s0, s1, open) >= (int64_t)(CO_RETRY_SPEECH_S * pk_model_rate(m));
+    int64_t heard;
+    const double e = power(r->buf, ch->start, r->sp, r->ns, s0, s1, open, &heard);
+    return heard >= enough && e >= floor * (double)heard;
+}
+
 /* Chunk i's stretches to hear again, into r->st, none in its first head
  * frames, which the last chunk's words cover: their count, or -1 if memory
- * runs out. Each is charged to the budget as it is heard, if it gives
- * nothing. With `most`, of a recording still being read, the stretches
- * there may be once it has ended: its speech is not louder than nothing
- * yet, the floor not being known, and the segments from `open` on taken
- * for all speech (power). Every stretch the recording's end leaves is one
- * of those, since the floor and the segments' ends only take away. */
+ * runs out. A stretch is the time between two words, or from a word's
+ * letters to the first mark the model wrote after them, which can come at
+ * the end of speech the model dropped: on the Neural Engine GigaAM wrote
+ * the comma of "возраста" 10.12 s after its letters, just before the next
+ * word, and the 14 words said between were lost, the stretch measured from
+ * the word's end, its comma's, leaving none. A mark 2 s or more after its
+ * letters is rare: 0.89% of GigaAM's words over the FLEURS sets run
+ * together, 0.17% over an internal set of everyday recordings, Ultra's
+ * 0.26% and 0.04% (536 of those), and about as many on the Neural Engine;
+ * none of Cohere's, whose marks have no time of their own (docs/GIGAAM.md,
+ * "A word's mark written late"). A word's second stretch needs its second
+ * token, so r->st's nt + 2 hold them all. Each is charged to the budget as
+ * it is heard, if it gives nothing. With `most`, of a recording still
+ * being read, the stretches there may be once it has ended: its speech is
+ * not louder than nothing yet, the floor not being known, and the segments
+ * from `open` on taken for all speech (power). Every stretch the
+ * recording's end leaves is one of those, since the floor and the
+ * segments' ends only take away. */
 static long stretches(run *r, const pk_seg *ch, const pk_ftok *t, long nt, int64_t head, int most,
                       int64_t open) {
     const double all = most ? 0 : r->floor;
@@ -563,29 +591,34 @@ static long stretches(run *r, const pk_seg *ch, const pk_ftok *t, long nt, int64
     int64_t at = head;
     int after_break = 1;        /* a chunk's start follows a break */
     for (size_t j = 0; j <= nw; j++) {
-        const int64_t f0 = at, f1 = j < nw ? r->w[j].start : frames;
-        if (f1 > f0) {
-            const int64_t s0 = ch->start + f0 * spf;
-            const int64_t s1 = ch->start + f1 * spf < ch->end ? ch->start + f1 * spf : ch->end;
-            int ok;
-            if (m->co) {
-                ok = speech_in(r->sp, r->ns, s0, s1, open) >= co_min;
-            } else {
-                const int64_t enough = after_break || f1 == frames ? at_break : inside;
-                int64_t heard;
-                const double e = power(r->buf, ch->start, r->sp, r->ns, s0, s1, open, &heard);
-                ok = heard >= enough && e >= floor * (double)heard;
-            }
-            if (ok) {
-                r->st[k][0] = (int32_t)f0, r->st[k][1] = (int32_t)f1;
-                k++;
-            }
+        const int64_t f1 = j < nw ? r->w[j].start : frames;
+        if (f1 > at && dropped(r, ch, at, f1, after_break || f1 == frames ? at_break : inside, floor, open)) {
+            r->st[k][0] = (int32_t)at, r->st[k][1] = (int32_t)f1;
+            k++;
         }
         if (j < nw) {
-            at = r->w[j].end > at ? r->w[j].end : at;
-            const int e = ends_sentence(r, t, &r->w[j]);
+            const pk_fword *w = &r->w[j];
+            const int e = ends_sentence(r, t, w);
             if (e < 0)
                 return -1;
+            /* from its letters' end to its first mark after them (above),
+             * a stretch with 2 s of speech, as inside a sentence whatever
+             * the mark, which comes after it. With the 1 s that follows a
+             * sentence's end where the mark ends one, GigaAM's retry changed
+             * 67 recordings of the internal set (40 with fewer errors, 17
+             * more) where it now changes 29 (21, 6), and wrote English
+             * words into v3's Spanish, Italian and Portuguese sets run
+             * together, 5 more errors where now none change (docs/GIGAAM.md,
+             * "A word's mark written late") */
+            const int32_t l = pk_fword_letters(m, t, w);
+            if (l >= 0 && l + 1 < w->tok + w->ntok) {
+                const int64_t m0 = t[l].frame + t[l].dur > at ? t[l].frame + t[l].dur : at, m1 = t[l + 1].frame;
+                if (m1 > m0 && dropped(r, ch, m0, m1, inside, floor, open)) {
+                    r->st[k][0] = (int32_t)m0, r->st[k][1] = (int32_t)m1;
+                    k++;
+                }
+            }
+            at = w->end > at ? w->end : at;
             after_break = e;
         }
     }
@@ -944,7 +977,8 @@ static void finish(run *r) {
 
 /* Of a GigaAM stretch heard again from frame f0 to f1, toks[0, count), the
  * tokens before its last words where those are the words the chunk writes
- * from f1, the last of them whole or its start, and start within
+ * from f1 (or from its first word after f1, where the stretch ends at a
+ * word's late mark), the last of them whole or its start, and start within
  * RETRY_SAME_S before them (RETRY_SAME_WORDS): their count, or -1 if
  * memory runs out */
 static long before_same(run *r, const pk_ftok *toks, long count, int32_t f0, int32_t f1) {
@@ -961,8 +995,8 @@ static long before_same(run *r, const pk_ftok *toks, long count, int32_t f0, int
     /* a stretch's decode may end in a space with no word after it */
     while (ns && !any_letter(m, toks + r->w[ns - 1].tok, r->w[ns - 1].ntok))
         ns--;
-    size_t j = 0;               /* the chunk's word at the stretch's end */
-    while (j < nc && cw[j].start != f1)
+    size_t j = 0;               /* the chunk's word at the stretch's end, or after the late mark there */
+    while (j < nc && cw[j].start < f1)
         j++;
     for (size_t k = RETRY_SAME_WORDS; k > 0; k--) {
         if (k > ns || j + k > nc)
@@ -975,19 +1009,46 @@ static long before_same(run *r, const pk_ftok *toks, long count, int32_t f0, int
                 && (i + 1 < k || !part_of(m, ta, a->ntok, tb, b->ntok, 1)))
                 break;
         }
-        if (i == k && ((int64_t)f1 - (f0 + r->w[ns - k].start)) * spf <= near)
+        if (i == k && ((int64_t)cw[j].start - (f0 + r->w[ns - k].start)) * spf <= near)
             return r->w[ns - k].tok;
     }
     return count;
 }
 
+/* Of a stretch heard again up to frame f1, toks[0, count), the tokens
+ * before its closing marks and lone spaces where the chunk writes a
+ * closing mark at f1, a word's late mark (stretches): their count. The
+ * chunk's mark stays, after the stretch's words, where the stretch's own
+ * came before it ("ночь., когда"), and where a lone space, which GigaAM's
+ * decode can end in, took it from them ("რომ , გამოთქმა") */
+static long before_marks(run *r, const pk_ftok *toks, long count, int32_t f1) {
+    const pk_model *m = r->m;
+    size_t len;
+    int late = 0;
+    for (size_t q = 0; q < r->own && !late; q++) {
+        const char *p = pk_piece(m, r->t[q].id, &len);
+        late = r->t[q].frame == f1 && pk_punct_piece(p, len) == 1;
+    }
+    long c = count;
+    while (late && c > 0) {
+        const char *p = pk_piece(m, toks[c - 1].id, &len);
+        if (pk_punct_piece(p, len) != 1 && !(len == 3 && !memcmp(p, "\xe2\x96\x81", 3)))
+            break;
+        c--;
+    }
+    return c;
+}
+
 /* A stretch heard again, at: its count tokens into the chunk's, their
  * frames from the chunk's start, less the words the chunk writes after it
- * (before_same), and the stretch charged to the budget if it gave none.
- * 0, or -1 if memory runs out. */
+ * (before_same) and the closing marks it writes after it (before_marks),
+ * and the stretch charged to the budget if it gave none. 0, or -1 if
+ * memory runs out. */
 static int heard_again(run *r, const pk_seg *at, const pk_ftok *toks, long count) {
     const int32_t f0 = r->st[r->k][0], f1 = r->st[r->k][1];
     count = before_same(r, toks, count, f0, f1);
+    if (count > 0)
+        count = before_marks(r, toks, count, f1);
     if (count < 0 || grow((void **)&r->t, &r->tcap, r->n + (size_t)count, sizeof *r->t)
         || grow((void **)&r->ws, &r->wscap, r->n + (size_t)count, 1))
         return -1;

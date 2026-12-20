@@ -874,6 +874,52 @@ int main(int argc, char **argv) {
                 CHECK(!heard_again(&sr, &at, c[0].t, c[0].n) && sr.n == 6, "same words: Parakeet's stay");
             }
             sr.m = m;
+            /* a stretch heard again up to the chunk's mark, a word's mark
+             * written late (stretches): the stretch's own closing mark goes
+             * and the chunk's stays, as GigaAM's "полярная ночь., когда"
+             * became "полярная ночь, когда", and so does a lone space it
+             * ends in, which left the chunk's mark a word of its own
+             * ("რომ , გამოთქმა"); where the chunk writes no mark at the
+             * stretch's end, the stretch's stays */
+            const int32_t comma = piece(m, ","), lone = piece(m, sp);
+            CHECK(comma >= 0 && lone >= 0, "late marks: the model has a comma and a space");
+            if (sr.ws && sr.st && comma >= 0 && lone >= 0 && nd >= 0 && stop >= 0) {
+                const pk_ftok own[3] = { { the, 0, 1 }, { comma, 9, 1 }, { no, 10, 1 } };
+                const pk_ftok again[2] = { { nd, 0, 1 }, { stop, 2, 1 } };
+                pk_hbuf hb = { 0 };
+                pk_heard h;
+                memcpy(sr.t, own, sizeof own);
+                sr.n = sr.own = 3, sr.first = 0, sr.k = 0;
+                starts(&sr);
+                sr.st[0][0] = 1, sr.st[0][1] = 9;
+                const pk_seg up = { ch.start + 1 * spf, ch.start + 9 * spf };
+                CHECK(!heard_again(&sr, &up, again, 2) && sr.n == 4, "late marks: up to the chunk's mark, the stretch's goes");
+                finish(&sr);
+                CHECK(!pk_heard_of(m, "en", sr.t, (long)sr.n, sr.ws, &hb, &h) && h.text
+                          && !strcmp(h.text, "the and, no"),
+                      "late marks: the chunk's mark after the stretch's words");
+                const pk_ftok spaced[2] = { { nd, 0, 1 }, { lone, 2, 1 } };
+                memcpy(sr.t, own, sizeof own);
+                sr.n = sr.own = 3, sr.k = 0;
+                starts(&sr);
+                CHECK(!heard_again(&sr, &up, spaced, 2) && sr.n == 4, "late marks: a lone space before the chunk's mark goes");
+                finish(&sr);
+                CHECK(!pk_heard_of(m, "en", sr.t, (long)sr.n, sr.ws, &hb, &h) && h.text
+                          && !strcmp(h.text, "the and, no"),
+                      "late marks: the chunk's mark on the stretch's last word");
+                memcpy(sr.t, own, sizeof own);
+                sr.t[1].frame = 1;
+                sr.n = sr.own = 3, sr.k = 0;
+                starts(&sr);
+                sr.st[0][0] = 2, sr.st[0][1] = 10;
+                const pk_seg to = { ch.start + 2 * spf, ch.start + 10 * spf };
+                CHECK(!heard_again(&sr, &to, again, 2) && sr.n == 5, "late marks: up to the next word, the stretch's stays");
+                finish(&sr);
+                CHECK(!pk_heard_of(m, "en", sr.t, (long)sr.n, sr.ws, &hb, &h) && h.text
+                          && !strcmp(h.text, "the, and. no"),
+                      "late marks: the stretch's mark before the next word");
+                pk_hbuf_free(&hb);
+            }
             free(sr.ws);
             free(sr.st);
             sr.ws = NULL, sr.st = NULL, sr.n = 0;
@@ -907,6 +953,32 @@ int main(int argc, char **argv) {
                 sr.ns = 0;
                 CHECK(stretches(&sr, &ch, sr.t, 2, 0, 1, ch.start) == 2, "retry: and where the speech is not known yet");
                 sr.ns = 1;
+                if (q == 0 && comma >= 0 && stop >= 0) {
+                    /* a word's mark written long after its letters, just
+                     * before the next word, as GigaAM writes one at the end
+                     * of speech it dropped ("возраста," its comma 10.12 s
+                     * after its letters): the time between is a stretch, up
+                     * to the mark, where measured from the word's end there
+                     * was none */
+                    sr.t[0] = (pk_ftok){ the, 0, 50 };
+                    sr.t[1] = (pk_ftok){ comma, 199, 1 };
+                    sr.t[2] = (pk_ftok){ no, 200, 50 };
+                    CHECK(stretches(&sr, &ch, sr.t, 3, 0, 0, INT64_MAX) == 1 && sr.st[0][0] == 50
+                              && sr.st[0][1] == 199,
+                          "retry: from a word's letters to its late mark, heard again");
+                    /* a mark beside its letters, as nearly all are: from its end */
+                    sr.t[1] = (pk_ftok){ comma, 52, 1 };
+                    CHECK(stretches(&sr, &ch, sr.t, 3, 0, 0, INT64_MAX) == 1 && sr.st[0][0] == 53
+                              && sr.st[0][1] == 200,
+                          "retry: past a mark beside its letters, from its end");
+                    /* a sentence's mark 1.5 s after its letters: 2 s of
+                     * speech before it, as inside a sentence, and the 1 s
+                     * after a sentence's end from the mark on */
+                    sr.t[1] = (pk_ftok){ stop, 69, 1 };
+                    CHECK(stretches(&sr, &ch, sr.t, 3, 0, 0, INT64_MAX) == 1 && sr.st[0][0] == 70
+                              && sr.st[0][1] == 200,
+                          "retry: before a sentence's late mark, 2 s of speech");
+                }
             }
             free(xs);
             free(sr.buf);

@@ -172,6 +172,16 @@ size_t pk_fwords(const pk_model *m, const pk_ftok *t, size_t n, pk_fword *out) {
     return fwords(m, t, n, NULL, out);
 }
 
+int32_t pk_fword_letters(const pk_model *m, const pk_ftok *t, const pk_fword *w) {
+    for (int32_t j = w->tok + w->ntok; j-- > w->tok;) {
+        size_t len;
+        const char *p = pk_piece(m, t[j].id, &len);
+        if (!pk_punct_piece(p, len))
+            return j;
+    }
+    return -1;
+}
+
 /* ------------------------------------------------------------ what was heard --- */
 
 int32_t pk_model_step(const pk_model *m) {
@@ -259,15 +269,8 @@ int pk_heard_of(const pk_model *m, const char *language, const pk_ftok *t, long 
         for (size_t j = at + 1; !found && wl && j + wl <= (size_t)len; j++)
             if (!memcmp(b->text + j, ws, wl))
                 at = j, found = 1;
-        int32_t said = f->end;              /* where its last token with a letter or a digit ends */
-        for (int32_t j = f->tok + f->ntok; j-- > f->tok;) {
-            size_t pl;
-            const char *p = pk_piece(m, t[j].id, &pl);
-            if (!pk_punct_piece(p, pl)) {
-                said = t[j].frame + t[j].dur;
-                break;
-            }
-        }
+        const int32_t l = pk_fword_letters(m, t, f);
+        const int32_t said = l < 0 ? f->end : t[l].frame + t[l].dur;
         b->w[k] = (pk_word){ (int32_t)at, found ? (int32_t)wl : 0, f->start * step, f->end * step, said * step,
                              f->tok, f->ntok };
         if (found)

@@ -638,6 +638,25 @@ the text, such copies went from 56 to 12 and WER from 15.85% to 15.83%
 stretches and nano's at none of 3, so theirs stay whole (docs/GIGAAM.md, "A
 stretch heard again ends before the chunk's next word").
 
+A word's mark can come long after its letters, at the end of speech the
+model dropped: on a Snapdragon X Elite's NPU and on the Neural Engine,
+GigaAM wrote the comma of "возраста" 10.12 s after it, just before the next
+word, and the 14 words between were lost, since the time no word covers
+was measured from the word's end, its comma's. So a stretch also runs from
+a word's letters to its first mark after them, heard again with 2 s of
+Silero's speech in it whatever the mark, as inside a sentence, and where
+the chunk writes a closing mark at a stretch's end the stretch's own
+closing marks go, so that it reads `ночь, когда` and not `ночь., когда`. A
+mark 2 s or more late is rare: 0.17% of GigaAM's words over an internal
+set of everyday recordings, 0.04% of Ultra's and 0.06% of v3's over 536 of
+them, none of Cohere's, whose marks have no time of their own. GigaAM's
+errors went from 34,368 to 34,271 over 12,772 everyday recordings (29
+changed: 21 fewer, 6 more) and from 6,499 to 6,425 over its 21 sets run
+together, where Uzbek's rose from 448 to 487, new stretches that gave
+nothing using up the budget before later ones that gave words; v3 gained 3
+recordings, and Ultra's transcripts are unchanged (docs/GIGAAM.md, "A
+word's mark written late").
+
 Cohere Transcribe 2 drops speech where the recording changes language
 inside a chunk, 4 to 11 s at a time, and that speech can be far under the
 recording's level, so for Cohere a stretch of 4 s or more of Silero's
