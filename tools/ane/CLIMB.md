@@ -1114,7 +1114,7 @@ The first build took Parakeet's split (2026-10-31): y / (1 + exp(-x)) in
 the gates, the convolution module and the frontend, Core ML's sigmoid in
 the feed-forwards (--act mix). Over the 1,400 it changed 90 transcripts
 against the CPU's, and on short recordings it was far from float64: on
-cv-tk's tk-read-0058 (2.7 s, 68 encoder frames) 17.2%, against 2.8% on the
+cv-tk's 2.7 s Turkmen clip (68 encoder frames) 17.2%, against 2.8% on the
 27 s one. Each stack alone on the reference's input was 0.99%, 2.6% and
 2.6%; chained, 0.99%, 3.7% and 17.2%. Stack 2 did not amplify noise of
 the size stack 1 left (2.59% with random noise of that size, 2.58%
@@ -1124,12 +1124,12 @@ frame: a bias. With the exp form in the feed-forwards as well (--act exp)
 it was 0.90% on that recording and 0.29% on the 27 s one, for 128 ms a
 30.72 s chunk where mix took 123:
 
-| program | tk-read-0058 (2.7 s) vs float64 | 2961-960-0000 (27 s) vs float64 | ms a 30.72 s chunk |
-| ------- | ------------------------------- | ------------------------------- | ------------------ |
-| mix     | 17.2%, cosine min 0.873         | 2.78%, cosine min 0.971         | 123                |
-| exp     | 0.90%, cosine min 0.9993        | 0.29%, cosine min 0.9998        | 128                |
+| program | the 2.7 s Turkmen clip vs float64 | 2961-960-0000 (27 s) vs float64 | ms a 30.72 s chunk |
+| ------- | --------------------------------- | ------------------------------- | ------------------ |
+| mix     | 17.2%, cosine min 0.873           | 2.78%, cosine min 0.971         | 123                |
+| exp     | 0.90%, cosine min 0.9993          | 0.29%, cosine min 0.9998        | 128                |
 
-The CPU's int8 path is 2.5% from float64 on tk-read-0058: the exp program
+The CPU's int8 path is 2.5% from float64 on the Turkmen clip: the exp program
 is nearer float64 than the CPU is, its int8 weights being the CPU's and its
 activations fp16, not int8.
 
@@ -1164,7 +1164,7 @@ And against float32 (4.86%), as tools/gigaam_quantcheck.py measures the
 
 The exp program is as far from float32 as the CPU's int8 is, nearer it by
 dlogp, and part of its distance from the CPU is the CPU's own, its int8
-activations: on tk-read-0058 (above) the CPU is 2.5% from float64, the
+activations: on the Turkmen clip (above) the CPU is 2.5% from float64, the
 Neural Engine 0.90%. Of its 41 changed transcripts, 22 differ in
 punctuation or case alone; of the other 19, 4 are nearer the references,
 10 farther and 5 level, 5 errors more in 25,441 words. Every set is
