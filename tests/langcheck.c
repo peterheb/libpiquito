@@ -118,6 +118,11 @@ static void fixtures(void) {
                "yaşıyor.", "az");
     expect_not("je taktiež východiskom pre výstup na sopku Nyiragongo a jedným", "tk");
     expect("The dog's bowl and the frog's pond were by the log's end, so the dog's owner went there.", "en");
+    /* nor in English with two Kyrgyz words, a twentieth: its ASCII words
+     * are letters the Russian-script alphabets do not write */
+    expect("We spent the whole week walking through the mountains near the border, and every evening the guide "
+           "told us stories about the old villages, the long winters and the people who still live there, and "
+           "then he said өлкө көп.", "en");
     /* folding and punctuation: "Über" is "über", "«die»" is "die" */
     char buf[WORD_MAX];
     if (!normal("\xC2\xAB" "Die" "\xC2\xBB,", buf) || strcmp(buf, "die") || !normal("\xC3\x9C" "ber", buf) ||

@@ -256,9 +256,11 @@ static const char *by_script(const pk_tword *w, size_t n) {
  * and more; Azerbaijani, Turkmen and Uzbek ASCII's and more. A text is a
  * language's when two of its words at least, and a twentieth, hold a
  * letter that tells it, and the words holding a letter it does not write
- * are a sixth as many at the most; of the languages that pass, the one
- * with the fewest letters, as a Kyrgyz text, whose ң ө ү Kazakh, Tatar and
- * Bashkir write too, passes for all four; two as few are no answer.
+ * are a sixth as many at the most, and for a Russian-script alphabet half
+ * its words at the most are in Latin letters; of the languages that pass,
+ * the one with the fewest letters, as a Kyrgyz text, whose ң ө ү Kazakh,
+ * Tatar and Bashkir write too, passes for all four; two as few are no
+ * answer.
  * Belarusian's і is Ukrainian's too, so a Belarusian text needs a word
  * with ў, ы or э, which Ukrainian does not write, and Turkmen's ý is
  * Czech's and Slovak's, so ň and ş tell it alone: else short Ukrainian
@@ -285,6 +287,16 @@ static const char *by_script(const pk_tword *w, size_t n) {
 #define TELL_MIN   2            /* words with a letter that tells, at the least */
 #define TELL_SHARE 20           /* and a twentieth of the text's */
 #define MISFIT     6            /* words with a letter it does not write: a sixth of those at the most */
+/* A Russian-script alphabet writes none of ASCII's letters, but a word in
+ * them is no misfit (MISFIT): the nine's texts write names and terms in
+ * Latin letters, and counted as misfits those words left 719 of the 742
+ * references told, 7 more of the 1,062 called another language, and 306
+ * of GigaAM's 311 transcripts, 2 more called another. A text whose words
+ * in Latin letters are more than half is none of those languages', where
+ * 40 words of English with two Kyrgyz ones in it passed for Kyrgyz; that
+ * changed no text above, nor any of the 25's held-out ones
+ * (tests/langcheck --guess, 2026-12-20). */
+#define LATIN_SHARE 2
 
 typedef struct {
     const char    *code;
@@ -372,11 +384,11 @@ static int apostrophe(uint32_t c) {
 }
 
 static const char *by_letters(const pk_tword *w, size_t n) {
-    size_t words = 0, tell[ALPHABETS_N] = { 0 }, misfit[ALPHABETS_N] = { 0 }, need[ALPHABETS_N] = { 0 };
+    size_t words = 0, latin = 0, tell[ALPHABETS_N] = { 0 }, misfit[ALPHABETS_N] = { 0 }, need[ALPHABETS_N] = { 0 };
     for (size_t i = 0; i < n; i++) {
         const unsigned char *s = (const unsigned char *)(w[i].text ? w[i].text : "");
         size_t len, left = strlen((const char *)s);
-        int letters = 0, uz = 0, s_next = 0;
+        int letters = 0, uz = 0, s_next = 0, ascii = 0;
         unsigned told = 0, odd = 0, needed = 0;     /* a bit a language */
         uint32_t c1 = 0, c2 = 0;                    /* the two before */
         for (; left; s += len, left -= len) {
@@ -394,8 +406,10 @@ static const char *by_letters(const pk_tword *w, size_t n) {
             if (!is)
                 continue;
             letters++;
-            if (c < 0x80)
+            if (c < 0x80) {
+                ascii = 1;
                 continue;
+            }
             for (size_t l = 0; l < ALPHABETS_N; l++) {
                 const alphabet *a = &ALPHABETS[l];
                 told |= (unsigned)AMONG(a->tells, c) << l;
@@ -406,6 +420,7 @@ static const char *by_letters(const pk_tword *w, size_t n) {
         if (!letters)
             continue;
         words++;
+        latin += ascii;             /* a word with ASCII's letters (LATIN_SHARE) */
         for (size_t l = 0; l < ALPHABETS_N; l++) {
             tell[l] += (told >> l & 1) || (ALPHABETS[l].apostrophe && uz);
             misfit[l] += odd >> l & 1;
@@ -420,7 +435,7 @@ static const char *by_letters(const pk_tword *w, size_t n) {
     for (size_t l = 0; l < ALPHABETS_N; l++) {
         const alphabet *a = &ALPHABETS[l];
         if (tell[l] < TELL_MIN || tell[l] * TELL_SHARE < words || misfit[l] * MISFIT > tell[l]
-            || (a->needs[0] && !need[l]))
+            || (a->needs[0] && !need[l]) || (a->russian && latin * LATIN_SHARE > words))
             continue;
         const size_t size = letters_of(a);
         if (!best || size < fewest)
