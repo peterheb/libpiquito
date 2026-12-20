@@ -992,8 +992,8 @@ rather than Cohere's continuous-batching decoder:
    the retry's two fixes above (word starts and copies) and the broadcast
    cells rebuilt on 2026-12-19, and are refreshed when those are scored.
    The files carry their card and `pktito_min` 1.1.0 ("The files'
-   metadata"), and the catalog names the vendor as the model card does,
-   ai-sage, the Hugging Face organization it is published under.
+   metadata"), and the catalog names its maker, Sber, which publishes it
+   under the ai-sage organization on Hugging Face.
 5. **Optional native streaming API**: Expose GigaAM's cached 160/320/640 ms
    Zapformer streaming mode through `pk_stream` for true sub-second live
    transcription.
