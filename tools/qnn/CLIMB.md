@@ -2205,3 +2205,35 @@ tiny GigaAM model: 24,198 cases.
 
 The S26's graph on its chip; `qnn-*` editions in models.json; a second
 length; the HTP profile of the tanh graph.
+
+## 2026-12-20 — one call at a time on a graph: GigaAM's retries beside the call in flight
+
+`ga_qnn_chunks` (two calls in flight, above) sends chunk i + 1's call on a
+thread of its own and then runs chunk i's `each`, whose retries of dropped
+speech encode on this thread (`pk_retry_run`, `pk_gigaam_run`,
+`pk_qnn_encode_cond`) on the same `pk_qnn`: one graph, one set of client
+buffers, one clock vote. Two calls at once could write each other's
+inputs and read each other's frames (found in review of libpiquito PR
+#11). Cohere's retry joins its pool first (`pk_retry_run`); the Neural
+Engine's synchronous calls have a slot of their own (`PK_ANE_SLOTS - 1`);
+Parakeet's QNN path keeps no call in flight. Now `pk_qnn` holds a mutex
+across each encode (copy in, `graphExecute`, copy out), so a retry waits
+only for the call out.
+
+On x2elite (X2 Elite, the sc8480xp graph, Windows on Arm), a 10-minute
+recording from an internal set of everyday recordings, whose retries take
+five of its chunks, `--language en`:
+
+| build             | runs                             | transcript | time        |
+| ----------------- | -------------------------------- | ---------- | ----------- |
+| 12-19's, no mutex | 5 two in flight, 2 one at a time | one, all 7 | 4.98 s      |
+| 608fc62 + mutex   | 5 two in flight                  | one, all 5 | 4.83–4.93 s |
+| 608fc62 + mutex   | 2 `PIQUITO_QNN_INFLIGHT=1`       | the same   | 5.42–5.45 s |
+
+The race did not show before: by the time a retry starts, the call out
+has read its inputs, and QNN runs a second `graphExecute` after the
+first, which leaves only the copy of its frames to collide with. The two
+builds differ by one line (a retried "Yep" the newer one keeps), from the
+retry's changes between them, not the mutex. Built by llvm-mingw 20260922
+(clang 23.1.2) with QAIRT 2.51.0.260929 on the 9950X, 0 warnings;
+npu/qnn.o compiles with NDK r30, QNN=1, 0 warnings.
