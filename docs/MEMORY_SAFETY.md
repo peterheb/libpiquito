@@ -186,11 +186,13 @@ header, then QNN's binary of the context (npu/qnn.c's cache_head).
 read_cache measures the file and copies the header into a local struct.
 Before QNN sees a byte of the binary, check_head holds the header to these:
 
-- **the magic and the key**: the magic PK_QNN_GRAPH, and the key (the
-  model's checkpoint and conversion, the length and the layers), each
-  exactly what this build writes for this model, padded with zeros to the
-  end of its field. A graph of another model, length or layers is refused,
-  and so is one of an older format.
+- **the magic and the key**: the magic PK_QNN_GRAPH (GigaAM's graph,
+  PK_QNN_GIGAAM_GRAPH), and the key (the model's checkpoint and conversion,
+  the length and the layers, and for GigaAM a sigmoid's form other than the
+  default's, `PIQUITO_QNN_SIGMOID`), each exactly what this build writes
+  for this model, padded with zeros to the end of its field. A graph of
+  another model, length, layers or form is refused, and so is one of an
+  older format or another recognizer's.
 - **the strings**: the chip, made and built, each NUL-terminated within its
   field and NUL-padded. A chip of another Hexagon than this NPU's is
   refused, and the message names both.
@@ -199,7 +201,9 @@ Before QNN sees a byte of the binary, check_head holds the header to these:
   - no name or id twice;
   - each rank and shape exactly those of libpiquito's own buffer for it
     (io_shape: the features [1][T0][n_mels][1], the masks, the stream
-    [T3][d_model]), with the dims past the rank zero.
+    [T3][d_model]; GigaAM's the features, its masks at 10, 20 and 40 ms,
+    the language's vectors [1][n_cond] and the stream [T2][d_model]), with
+    the dims past the rank zero.
 - **the binary's size**: at least a byte and under 4 GiB, and with the
   header's 616 exactly the file's length. All of this is known before
   anything is allocated. The bound is checked first, so the sum can't wrap.

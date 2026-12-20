@@ -25,6 +25,7 @@
 #endif
 #ifdef PK_QNN
 #include "qnn.h"
+#include <pthread.h>
 #endif
 
 static size_t up16z(size_t x) { return (x + 15) & ~(size_t)15; }
@@ -405,6 +406,14 @@ int pk_asr_use_qnn(pk_asr *a, int on, const char *cache, char *err, size_t errle
     pk_qnn *e = NULL;
     if (on && !(e = pk_qnn_open(a->m, 0, cache, err, errlen)))
         return -1;
+    /* GigaAM's takes the language as an input of its own (pk_gigaam_cond) */
+    if (a->ga && pk_gigaam_set_qnn(a->ga, e)) {
+        if (err && errlen)
+            snprintf(err, errlen, "the QNN graph's language input is %u long, this model's %u",
+                     e ? pk_qnn_cond_len(e) : 0, pk_gigaam_cond_len(a->m));
+        pk_qnn_free(e);
+        return -1;
+    }
     pk_qnn_free(a->qnn);
     a->qnn = e;
     if (a->co)
@@ -496,6 +505,8 @@ void pk_asr_free(pk_asr *a) {
     pk_pool_free(a->pool);
 #ifdef PK_ANE
     pk_ane_free(a->ane);
+#endif
+#if defined(PK_ANE) || defined(PK_QNN)
     for (int k = 0; k < 4; k++) {
         free(a->ane_feat[k]);
         free(a->ane_x[k]);
@@ -1103,6 +1114,21 @@ static int ane_depth(void) {
 }
 #endif
 
+#ifdef PK_QNN
+static int ga_qnn_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t most, pk_each_fn each,
+                         void *arg);
+
+/* GigaAM's NPU calls a run keeps in flight: 2, the next chunk's call
+ * beside this one's search (ga_qnn_chunks), or 1, one after the other
+ * (run_one), PIQUITO_QNN_INFLIGHT=1, for measuring. Two take a quarter off
+ * AliceBench on the Galaxy S24 Ultra (118.5 and 119.6 s against 157.1 and
+ * 160.2; tools/qnn/CLIMB.md, 2026-12-19). QNN runs one call at a time, so
+ * more is not more. */
+static int qnn_depth(void) {
+    return pk_env_int("PIQUITO_QNN_INFLIGHT", 2);
+}
+#endif
+
 /* A run's chunks one at a time, each one's search beside the next one's
  * encoder (above). Of a source, the next chunk is asked for before this
  * one's search starts, and the source may wait for it. */
@@ -1647,6 +1673,10 @@ int pk_run_chunks_with(pk_asr *a, const pk_audio *x, const pk_seg *c, size_t n,
         return a->ga ? ga_ane_chunks(a, x, &l, most, ane_depth(), each, arg)
                      : ane_chunks(a, x, &l, most, ane_depth(), each, arg);
 #endif
+#ifdef PK_QNN
+    if (a->qnn && a->ga && n > 1 && qnn_depth() > 1)
+        return ga_qnn_chunks(a, x, &l, most, each, arg);
+#endif
     const int has_gpu = !a->ane && !a->qnn && pk_asr_ensure_gpu(a);
     const int gbatch = has_gpu ? gpu_batch_max(a) : 1;
     if (has_gpu && n > 1 && gbatch > 1 && !pk_env_on("PIQUITO_GPU_CHECK"))
@@ -1690,9 +1720,130 @@ int pk_run_source_with(pk_asr *a, const pk_audio *x, const pk_chunk_src *src, si
         return a->ga ? ga_ane_chunks(a, x, &l, most, ane_depth(), each, arg)
                      : ane_chunks(a, x, &l, most, ane_depth(), each, arg);
 #endif
+#ifdef PK_QNN
+    if (a->qnn && a->ga && qnn_depth() > 1)
+        return ga_qnn_chunks(a, x, &l, most, each, arg);
+#endif
     const int has_accel = a->ane || a->qnn || pk_asr_ensure_gpu(a);
     return run_chunks(a, x, &l, most, longest, has_accel ? 1 : a->lanes, each, arg);
 }
+
+#ifdef PK_QNN
+/* A chunk's call to the NPU for GigaAM, in a slot of its own: its
+ * features in, its frames out (a->ane_feat, a->ane_x) */
+typedef struct {
+    pk_asr *a;
+    int slot, cpu, running;          /* cpu: the CPU's encoder takes it (ga_qnn_take) */
+    uint32_t T0;
+    long Te;
+    pthread_t th;
+} qnn_call;
+
+static void *ga_qnn_run(void *arg) {
+    qnn_call *k = arg;
+    const uint32_t Te = pk_qnn_encode_cond(k->a->qnn, k->a->ane_feat[k->slot], k->T0, pk_gigaam_cond(k->a->ga),
+                                           k->a->ane_x[k->slot]);
+    k->Te = (long)Te;
+    k->cpu = !Te;
+    return NULL;
+}
+
+/* chunk c's features into its slot on this thread, and its call started
+ * on a thread of its own; Te -1 where its samples cannot be read, cpu
+ * where it is longer than the graph takes */
+static void ga_qnn_send(pk_asr *a, const pk_audio *x, const pk_seg *c, qnn_call *k) {
+    const size_t n = (size_t)(c->end - c->start);
+    k->T0 = (uint32_t)pk_gigaam_mel_frames(a->m, n);
+    k->cpu = k->T0 > pk_qnn_frames(a->qnn);
+    k->Te = 0;
+    k->running = 0;
+    if (k->T0 && (n > a->pcm_cap || pk_audio_read(x, c->start, a->pcm, n)
+                  || pk_gigaam_mel(a->ga, a->pcm, n, a->ane_feat[k->slot]) != (long)k->T0))
+        k->Te = -1;
+    if (k->T0 == 0 || k->Te < 0 || k->cpu)
+        return;
+    if (pthread_create(&k->th, NULL, ga_qnn_run, k))
+        k->cpu = 1;
+    else
+        k->running = 1;
+}
+
+static void ga_qnn_wait(qnn_call *k) {
+    if (k->running)
+        pthread_join(k->th, NULL);
+    k->running = 0;
+}
+
+/* chunk k's tokens searched on this thread, its call waited for: their
+ * count, -1 if not */
+static long ga_qnn_take(pk_asr *a, qnn_call *k, const pk_ftok **toks) {
+    ga_qnn_wait(k);
+    *toks = NULL;
+    if (k->Te < 0 || k->T0 == 0)
+        return k->Te;
+    long Te = k->Te;
+    if (k->cpu)
+        Te = pk_gigaam_encode_cpu(a->ga, a->ane_feat[k->slot], k->T0, a->ane_x[k->slot]);
+    if (Te <= 0)
+        return Te;
+    PROF(PK_P_DEC, Te = pk_gigaam_decode_enc(a->ga, a->ane_x[k->slot], (uint32_t)Te, toks));
+    return Te;
+}
+
+/* GigaAM's chunks with the NPU's call for chunk i + 1 running while chunk
+ * i's tokens are searched here, as ga_ane_chunks keeps the Neural
+ * Engine's: the call on a thread of its own, which waits on the HTP, and
+ * the search, whose joint projection takes the pool, on this one. QNN
+ * runs one call at a time, so chunk i + 1's goes out once chunk i's is
+ * back. The chunks are taken in order, so the tokens are run_one's. A
+ * thread a call costs nothing measurable: one thread kept for every call
+ * gave the same 118.9 and 119.6 s on AliceBench. */
+static int ga_qnn_chunks(pk_asr *a, const pk_audio *x, const chunk_list *l, size_t most, pk_each_fn each,
+                         void *arg) {
+    const pk_model *m = a->m;
+    if (a->ane_cap < most) {
+        for (int k = 0; k < 4; k++) {
+            free(a->ane_feat[k]);
+            free(a->ane_x[k]);
+            a->ane_feat[k] = a->ane_x[k] = NULL;
+        }
+        a->ane_cap = most;
+    }
+    const size_t Tc = pk_gigaam_enc_frames((uint32_t)a->ane_cap);
+    for (int k = 0; k < 2; k++) {
+        if (!a->ane_feat[k])
+            a->ane_feat[k] = malloc(a->ane_cap * m->n_mels * sizeof(float));
+        if (!a->ane_x[k])
+            a->ane_x[k] = malloc(Tc * m->d_model * sizeof(float));
+        if (!a->ane_feat[k] || !a->ane_x[k])
+            return -1;
+    }
+    qnn_call call[2] = { { .a = a, .slot = 0 }, { .a = a, .slot = 1 } };
+    pk_os_throttle was = pk_os_unthrottle();
+    pk_seg c;
+    int more = chunk_get(l, 0, a->pool, &c);
+    size_t sent = 0;
+    if (more == 1)
+        ga_qnn_send(a, x, &c, &call[sent++ % 2]);
+    int rc = more < 0 ? -1 : 0;
+    for (size_t i = 0; i < sent && rc == 0; i++) {
+        qnn_call *k = &call[i % 2];
+        ga_qnn_wait(k);
+        /* the NPU is free: chunk i + 1's call goes out before chunk i's
+         * search starts */
+        if (more == 1 && (more = chunk_get(l, i + 1, a->pool, &c)) == 1)
+            ga_qnn_send(a, x, &c, &call[sent++ % 2]);
+        const pk_ftok *toks;
+        const long nt = ga_qnn_take(a, k, &toks);
+        rc = nt < 0 || more < 0 ? -1 : each(arg, i, toks, nt, NULL);
+    }
+    /* a call still out holds its slot's buffers */
+    for (int k = 0; k < 2; k++)
+        ga_qnn_wait(&call[k]);
+    pk_os_rethrottle(was);
+    return rc;
+}
+#endif
 
 #ifdef PK_ANE
 /* A chunk's call to the Neural Engine, in a slot of its own */

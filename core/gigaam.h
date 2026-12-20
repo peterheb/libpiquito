@@ -37,8 +37,9 @@ uint32_t     pk_gigaam_enc_frames(uint32_t T0);
 long         pk_gigaam_mel(pk_gigaam *g, const float *x, size_t n, float *out);
 const float *pk_gigaam_feat_ptr(const pk_gigaam *g);
 long         pk_gigaam_encode_cpu(pk_gigaam *g, const float *feat, uint32_t T0, float *x_out);
-/* feat's encoder frames into x_out [T2][d_model]: the Neural Engine's
- * where g has its encoder and it takes T0 frames, else the CPU's */
+/* feat's encoder frames into x_out [T2][d_model]: the Neural Engine's or
+ * the Hexagon NPU's where g has its encoder and it takes T0 frames, else
+ * the CPU's */
 long         pk_gigaam_encode(pk_gigaam *g, const float *feat, uint32_t T0, float *x_out);
 long         pk_gigaam_decode_enc(pk_gigaam *g, const float *enc, uint32_t T, const pk_ftok **toks);
 
@@ -46,6 +47,18 @@ long         pk_gigaam_decode_enc(pk_gigaam *g, const float *enc, uint32_t T, co
  * (npu/ane.h, pk_ane_cond_len): its FiLM layers' gamma and beta and its
  * late fusion's bias; 0 for a model without languages */
 uint32_t    pk_gigaam_cond_len(const pk_model *m);
+#ifdef PK_QNN
+struct pk_qnn;
+/* The encoder on the Hexagon NPU (npu/qnn.c's GigaAM graph), as
+ * pk_gigaam_set_ane's: every encode after this tries it first. 0, or -1
+ * if its language input is not m's length or memory runs out. */
+int         pk_gigaam_set_qnn(pk_gigaam *g, struct pk_qnn *e);
+#endif
+#if defined(PK_ANE) || defined(PK_QNN)
+/* The language input as the language last set makes it, for a call of
+ * one's own (core/asr.c's calls in flight); NULL without an encoder */
+const float *pk_gigaam_cond(const pk_gigaam *g);
+#endif
 #ifdef PK_ANE
 struct pk_ane;
 /* The encoder on the Neural Engine (tools/ane/gigaam_encoder.py's), or
@@ -54,9 +67,6 @@ struct pk_ane;
  * caller keeps e alive. 0, or -1 if its language input is not m's length
  * or memory runs out, g then as it was. */
 int         pk_gigaam_set_ane(pk_gigaam *g, struct pk_ane *e);
-/* The language input as the language last set makes it, for a call of
- * one's own (core/asr.c's calls in flight); NULL without an encoder */
-const float *pk_gigaam_cond(const pk_gigaam *g);
 #endif
 
 /* Run GigaAM Multilingual v2 on n 16 kHz samples: 64-bin HTK log-mel
