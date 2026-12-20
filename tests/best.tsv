@@ -224,3 +224,10 @@ xx	macos	26.0	-	12	arm	-	16	-	-	-	-	-
 xx	android	36.0	57,75,8,1,0	8	arm	-	-	-	-	-	-	-
 xx	linux	0.0	-	32	-	-	-	-	-	-	-	-
 xx	linux	0.0	-	4	arm	-	-	-	-	-	-	-
+# More than 32 languages: a model's cover and the lacks past the 32nd
+# language (ED_MAX_LANGUAGES, 64), 33 of them and all of the catalog's 41,
+# where 32 bits gave no model at all. Parakeet Ultra covers the most, 24.
+en,ar,de,el,es,fr,it,ja,ko,nl,pl,pt,vi,zh,bg,hr,cs,da,et,fi,hu,lv,lt,mt,ro,sk,sl,sv,ru,uk,kk,ky,uz	macos	26.0	-	12	arm	-	16	parakeet-ultra	accurate	4	3	ar,el,ja,ko,vi,zh,kk,ky,uz
+en,ar,de,el,es,fr,it,ja,ko,nl,pl,pt,vi,zh,bg,hr,cs,da,et,fi,hu,lv,lt,mt,ro,sk,sl,sv,ru,uk,kk,ky,uz	linux	0.0	-	32	-	-	-	parakeet-ultra	accurate	4	2	ar,el,ja,ko,vi,zh,kk,ky,uz
+ru,ar,de,el,en,es,fr,it,ja,ko,nl,pl,pt,vi,zh,bg,hr,cs,da,et,fi,hu,lv,lt,mt,ro,sk,sl,sv,uk,kk,ky,uz,be,ba,ka,hy,tk,az,tg,tt	macos	26.0	-	12	arm	-	16	parakeet-ultra	accurate	4	3	ar,el,ja,ko,vi,zh,kk,ky,uz,be,ba,ka,hy,tk,az,tg,tt
+ru,ar,de,el,en,es,fr,it,ja,ko,nl,pl,pt,vi,zh,bg,hr,cs,da,et,fi,hu,lv,lt,mt,ro,sk,sl,sv,uk,kk,ky,uz,be,ba,ka,hy,tk,az,tg,tt	android	36.0	57,75,8,1,0	8	arm	-	-	parakeet-ultra	accurate	4	3	ar,el,ja,ko,vi,zh,kk,ky,uz,be,ba,ka,hy,tk,az,tg,tt

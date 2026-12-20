@@ -199,8 +199,10 @@ int ed_bolts(const ed_model *m, const ed_edition *e, const ed_device *d);
  * it has none. */
 int ed_units(const ed_model *m, const char *language);
 
-/* The most languages ed_best is asked about at once: lacks is a bit each */
-#define ED_MAX_LANGUAGES 32
+/* The most languages ed_best is asked about at once: lacks is a bit each,
+ * and so is each model's cover of them. models.json offers 41 and an app
+ * lets every one be chosen; 32 bits shifted past their width at the 33rd. */
+#define ED_MAX_LANGUAGES 64
 
 /* Why ed_best recommends its model, for an app to say in a sentence:
  * ED_WHY_ONLY, no other model is offered for the languages here;
@@ -222,7 +224,7 @@ enum { ED_WHY_ONLY, ED_WHY_RUNS_WELL, ED_WHY_ACCURATE, ED_WHY_FASTER, ED_WHY_SMA
 typedef struct {
     const ed_model *model;
     int why;
-    unsigned lacks;
+    uint64_t lacks;
 } ed_pick;
 
 /* The transcriber to start on for the languages someone speaks, the first
