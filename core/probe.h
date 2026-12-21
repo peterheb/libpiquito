@@ -31,8 +31,7 @@
  *
  * NPUs (Core ML ANE, Qualcomm QNN) are not probed at runtime: models.json's
  * NPU figures are one reference device's per NPU (the iPhone 16e for Core
- * ML, the Galaxy S24 Ultra for QNN; Cohere 2B on Core ML still the M1 iPad
- * Pro's), and a list's bolts weigh them beside the probed CPU and GPU
+ * ML, the Galaxy S24 Ultra for QNN), and a list's bolts weigh them beside the probed CPU and GPU
  * estimates (pk_probe_bolts; piquito-c's ed_device.probed carries these
  * estimates into ed_speed and ed_best, core/editions.h). */
 #ifndef PK_PROBE_H

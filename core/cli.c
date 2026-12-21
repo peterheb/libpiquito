@@ -643,7 +643,7 @@ static int language_chose, language_unasked;
 /* The edition each model find_model found runs from in this run, for
  * ed_best to rank it by, which otherwise takes the best this build has
  * for the machine: an NPU's for a whole .pkf whose encoder is not there,
- * or under --cpu, would rank the 2B by Core ML's 22.7x, which runs well,
+ * or under --cpu, would rank the 2B by Core ML's 82.6x, which runs well,
  * where a computer's CPU gives it 18.5x (models.json's speed), which does
  * not, and give it Chinese where nano is the CPU's answer. A
  * slim file runs its NPU's encoder; a whole .pkf its NPU's where that sits

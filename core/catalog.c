@@ -715,7 +715,7 @@ const ed_model ed_catalog[] = {
         .n_everyday = 14,
         .measured = measured1,
         .n_measured = 14,
-        .speed = { 22.7, 51.8, 44.1, 18.5, 5.3, 8.3 },
+        .speed = { 82.6, 51.8, 44.1, 18.5, 5.3, 8.3 },
     },
     {
         .name = "parakeet-ultra",

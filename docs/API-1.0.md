@@ -314,7 +314,8 @@ On models.json (2026-12-20) that is nano for English, German, Spanish,
 French, Italian, Dutch, Japanese, Korean and Vietnamese, 5 units in each
 and the fastest or smallest of those with 5; the 2B for Chinese, Greek,
 Polish, Portuguese and Arabic where it runs well (Core ML on an 8 GB
-device, QNN, a GPU: 22.7x to 51.8x at their slowest), and nano elsewhere
+device, QNN, a GPU: 82.6x on an iPhone 16e, 51.8x on an S24, 44.1x on a
+Surface Pro 8's Iris Xe), and nano elsewhere
 (21.7x on a Pi 5), or GigaAM for Portuguese on a 6 GB iPhone and on a
 computer's CPU; GigaAM for Russian and Romanian where it runs well (Core
 ML, QNN, a GPU, a computer's CPU: 27.7x on a Surface Pro 8), and Parakeet

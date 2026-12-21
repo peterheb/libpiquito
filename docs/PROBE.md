@@ -88,10 +88,11 @@ for the person's languages, each at `ed_speed`: the probe's estimate for a
 model the device runs from its CPU edition, and `models.json`'s figure for
 one it runs from an NPU edition. Those NPU figures are one reference
 device's per NPU, so that they compare with each other: the iPhone 16e for
-Core ML and the Galaxy S24 Ultra for QNN. The one exception is Cohere 2B on
-Core ML, whose figure is still the M1 iPad Pro's `22.7x` until the 16e runs
-it. Where the probe has not run, the lists show `ed_bolts`' absolute
-count, as before.
+Core ML and the Galaxy S24 Ultra for QNN; every model's is measured there
+but Parakeet v2's and v3's, which are Ultra's (the same encoder). Cohere
+2B's Core ML figure was the M1 iPad Pro's `22.7x` until the 16e ran it at
+`82.6x` (tools/ane/CLIMB.md, 2026-12-20). Where the probe has not run, the
+lists show `ed_bolts`' absolute count, as before.
 
 `ed_best` takes the probe's estimates too (`ed_device.probed`, read by
 `ed_speed`), but it still asks "runs well" in absolute terms, `20x` or
@@ -296,9 +297,9 @@ NPUs are intentionally **not probed at runtime**:
   `models.json` (`ed_speed` for `npu-coreml` and `npu-qnn`, plus
   `fast_memory` gating 6 GB iPhones out of Cohere 2B).
 - `models.json`'s NPU figures are one reference device's per NPU (the
-  iPhone 16e for Core ML, the Galaxy S24 Ultra for QNN; Cohere 2B on Core
-  ML is still the M1 iPad Pro's), so the lists can compare them with the
-  probed CPU and GPU estimates (`pk_probe_bolts`, above).
+  iPhone 16e for Core ML, the Galaxy S24 Ultra for QNN), so the lists can
+  compare them with the probed CPU and GPU estimates (`pk_probe_bolts`,
+  above).
 
 ## Maintenance: adding models, kernel changes, and refitting
 

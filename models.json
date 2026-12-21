@@ -763,9 +763,9 @@
       },
       "speed": {
         "npu-coreml": {
-          "x": 22.7,
-          "on": "an M1 iPad Pro",
-          "from": "the whole book on the Neural Engine, tools/ane/CLIMB.md, 2026-12-15"
+          "x": 82.6,
+          "on": "an iPhone 16e (A18)",
+          "from": "Alice ch. 1 on the Neural Engine, the app's bench, 2026-12-20 (82.6x and 89.5x in two runs; the lower kept)"
         },
         "npu-qnn": {
           "x": 51.8,

@@ -305,12 +305,13 @@ typedef struct {
  * where it has run on d (d->probed) for the CPU's editions, so that a
  * strong computer's CPU or GPU runs well what its class's slowest device
  * does not; the figures below are models.json's, what a device the probe
- * has not run on is given, and there the bolts a list shows are these. A CPU class's figure is its slowest device's,
- * and an NPU's its reference device's, the iPhone 16e for Core ML and the
- * S24 for QNN, but for the 2B on Core ML, whose figure is still the M1 iPad
- * Pro's (models.json's speed has each figure's record). The 2B has 2 on
- * Core ML (22.7x on the M1 iPad Pro, the whole book), QNN (51.8x on the
- * S24) and a GPU (44.1x on a Surface Pro 8's Iris Xe), and 1 on a
+ * has not run on is given, and there the bolts a list shows are these. A
+ * CPU class's figure is its slowest device's, and an NPU's its reference
+ * device's, the iPhone 16e for Core ML and the S24 for QNN (models.json's
+ * speed has each figure's record). The 2B has 3 on Core ML (82.6x on the
+ * 16e, Alice's first chapter, 2026-12-20; it was the M1 iPad Pro's 22.7x
+ * over the whole book before), 2 on QNN (51.8x on the S24) and a GPU
+ * (44.1x on a Surface Pro 8's Iris Xe), and 1 on a
  * computer's CPU (18.5x on the same Surface), a small computer's (5.3x on
  * a Pi 5) and a phone's (8.3x on the S24). GigaAM has 3 on Core ML (146x on
  * an iPhone 16e) and QNN (100.4x on the S24, of the four chips its graphs
