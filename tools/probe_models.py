@@ -11,7 +11,10 @@ encoder input:
   - enc_work   n_layers * d_model^2 (for pk_cohere_dec_threads)
   - dec_layers Cohere decoder layer count
   - dec_w_gb   Cohere decoder + head Q8 weight GB per step
-  - gpu_mb     minimum GPU Q8 weight footprint in MiB
+  - enc_mb     MiB of int8 weights a GPU encoder uploads (Tier 2; FP16 tiers
+               twice), the tensors gpu/'s estimate_weight_elems counts
+  - dec_mb     MiB of int8 weights a Cohere decoder adds on the GPU (bridge,
+               head, decoder layers: vk_cohere.c's estimate_dec_weight_elems)
 
 Usage:
     python3 tools/probe_models.py --check              # check MODELS[] vs models.json & models/*.pkf
@@ -137,7 +140,8 @@ def analyze_pkf(path: pathlib.Path) -> dict:
             "enc_work": 0,
             "dec_layers": 0,
             "dec_w_gb": 0.0,
-            "gpu_mb": round(gpu_q8_bytes / (1024 * 1024)),
+            "enc_mb": round(gpu_q8_bytes / (1024 * 1024)),
+            "dec_mb": 0,
         }
 
     if arch == "cohere-asr":
@@ -150,12 +154,18 @@ def analyze_pkf(path: pathlib.Path) -> dict:
         enc_macs_s = 0.0
         dec_q8_bytes = 0
         gpu_q8_bytes = 0
+        gpu_dec_bytes = 0
         for t in tensors:
             if t["type"] != PK_Q8:
                 continue
             tn = t["name"]
             if tn.startswith(("l", "sub.", "enc.")) or tn == "bridge":
-                gpu_q8_bytes += t["bytes"]
+                # the bridge runs per encoder frame, but the GPU uploads it
+                # with the decoder (estimate_dec_weight_elems)
+                if tn == "bridge":
+                    gpu_dec_bytes += t["bytes"]
+                else:
+                    gpu_q8_bytes += t["bytes"]
                 macs = float(t["rows"]) * float(t["cols"])
                 if tn.endswith(".att.pos"):
                     enc_macs_s += macs * (2.0 * T - 1.0) / CHUNK_S
@@ -166,7 +176,7 @@ def analyze_pkf(path: pathlib.Path) -> dict:
                 else:
                     enc_macs_s += macs * fps
             elif tn.startswith(("dec.", "head.")):
-                gpu_q8_bytes += t["bytes"]
+                gpu_dec_bytes += t["bytes"]
                 if tn.endswith((".cross.k", ".cross.v")):
                     enc_macs_s += float(t["rows"]) * float(t["cols"]) * fps
                 else:
@@ -189,7 +199,8 @@ def analyze_pkf(path: pathlib.Path) -> dict:
             "enc_work": L * D * D,
             "dec_layers": dec_L,
             "dec_w_gb": dec_q8_bytes * 1e-9,
-            "gpu_mb": round(gpu_q8_bytes / (1024 * 1024)),
+            "enc_mb": round(gpu_q8_bytes / (1024 * 1024)),
+            "dec_mb": round(gpu_dec_bytes / (1024 * 1024)),
         }
 
     if arch == "gigaam-rnnt":
@@ -248,7 +259,8 @@ def analyze_pkf(path: pathlib.Path) -> dict:
             "enc_work": 0,
             "dec_layers": 0,
             "dec_w_gb": 0.0,
-            "gpu_mb": round(gpu_q8_bytes / (1024 * 1024)),
+            "enc_mb": round(gpu_q8_bytes / (1024 * 1024)),
+            "dec_mb": 0,
         }
 
     raise ValueError(f"{path}: unsupported transcriber arch {arch!r}")
@@ -262,13 +274,13 @@ def parse_probe_models() -> dict[str, dict]:
     rows: dict[str, dict] = {}
     for line in m.group(1).splitlines():
         rm = re.match(
-            r'\s*\{\s*"([^"]+)",\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^}]+)\},',
+            r'\s*\{\s*"([^"]+)",\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^}]+)\},',
             line,
         )
         if not rm:
             continue
         name = rm.group(1)
-        vals = [rm.group(i).strip().rstrip("uUL") for i in range(2, 14)]
+        vals = [rm.group(i).strip().rstrip("uUL") for i in range(2, 15)]
         rows[name] = {
             "speech": float(vals[0]),
             "q8_gmac": float(vals[1]),
@@ -281,7 +293,8 @@ def parse_probe_models() -> dict[str, dict]:
             "dec_layers": int(vals[8]),
             "dec_w_gb": float(vals[9]),
             "dec_tok_s": float(vals[10]),
-            "gpu_mb": int(vals[11]),
+            "enc_mb": int(vals[11]),
+            "dec_mb": int(vals[12]),
         }
     return rows
 
@@ -330,10 +343,13 @@ def check() -> int:
                 f"{PROBE_C}: {name} enc_work/dec_layers ({row['enc_work']}/{row['dec_layers']}) "
                 f"!= {p.name} ({info['enc_work']}/{info['dec_layers']})"
             )
-        if abs(info["gpu_mb"] - row["gpu_mb"]) > max(64, 0.15 * info["gpu_mb"]):
-            sys.exit(
-                f"{PROBE_C}: {name}.gpu_mb = {row['gpu_mb']} differs from {p.name} ({info['gpu_mb']})"
-            )
+        # The footprints decide, as the runtime's opens do, whether a model
+        # fits a GPU at all, so they hold to the MiB.
+        for field in ("enc_mb", "dec_mb"):
+            if abs(info[field] - row[field]) > 1:
+                sys.exit(
+                    f"{PROBE_C}: {name}.{field} = {row[field]} differs from {p.name} ({info[field]})"
+                )
 
     print(
         f"probe_models: OK ({len(stable_transcribers)} catalog transcribers present, "
@@ -351,7 +367,7 @@ def main() -> int:
             f'    {{ "{info["name"]}", 1.0000, {info["q8_gmac"]:.2f}, '
             f"{info['att_gfmac']:.3f}, {info['vec_l128']:.3f}, {info['ga_l128']:.3f}, "
             f"{info['sub_mul']:.2f}, {info['is_cohere']}, {info['enc_work']}u, "
-            f"{info['dec_layers']}, {info['dec_w_gb']:.4f}, 0.000, {info['gpu_mb']}u }},"
+            f"{info['dec_layers']}, {info['dec_w_gb']:.4f}, 0.000, {info['enc_mb']}u, {info['dec_mb']}u }},"
         )
     return 0
 

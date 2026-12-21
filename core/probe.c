@@ -103,7 +103,14 @@ static int lane_share(int nth, int j, int k) { return nth / k + (j < nth % k); }
  *   dec_layers  Cohere decoder layer count (4 nano, 8 2B)
  *   dec_w_gb    Cohere decoder + tied head Q8 weights in GB per batched step
  *   dec_tok_s   AliceBench generated tokens per second of book audio
- *   gpu_mb      minimum GPU Q8 weight footprint in MiB (Tier 2) */
+ *   enc_mb      MiB of int8 weights the GPU encoder uploads (rows x cols of
+ *               the tensors gpu/'s estimate_weight_elems counts; FP16 tiers
+ *               twice that)
+ *   dec_mb      MiB of int8 weights a Cohere decoder adds on the GPU: bridge,
+ *               head and decoder layers (vk_cohere.c's
+ *               estimate_dec_weight_elems; cu_cohere.c counts them with the
+ *               encoder). tools/probe_models.py --check holds both to the
+ *               .pkf to the MiB. */
 typedef struct {
     const char *name;
     double   speech;
@@ -117,24 +124,25 @@ typedef struct {
     int      dec_layers;
     double   dec_w_gb;
     double   dec_tok_s;
-    uint64_t gpu_mb;
+    uint64_t enc_mb;
+    uint64_t dec_mb;
 } model_spec;
 
 static const model_spec MODELS[] = {
     /* Parakeet family: 24L Conformer, D=1024, FF=4096, 80 ms frames (12.5 fps).
      * 24 * 24M * 12.5 = 7.20 GMAC + att.pos (R=2T: +0.315) + sub/misc (+0.425) = 7.94.
      * Rel-pos attention: 3 * T^2 * D * 24 / 28.6 s at T=358 = 0.330 GFMAC/s. */
-    { "parakeet-ultra",             1.0438,  7.94, 0.330, 2.344, 0.000, 1.00, 0,        0u, 0, 0.0000, 0.000,  580u },
-    { "parakeet-tdt-0.6b-v3",       1.0520,  7.94, 0.330, 2.344, 0.000, 1.00, 0,        0u, 0, 0.0000, 0.000,  580u },
-    { "parakeet-tdt-0.6b-v2",       1.0525,  7.94, 0.330, 2.344, 0.000, 1.00, 0,        0u, 0, 0.0000, 0.000,  580u },
+    { "parakeet-ultra",             1.0438,  7.94, 0.330, 2.344, 0.000, 1.00, 0,        0u, 0, 0.0000, 0.000,  580u,   0u },
+    { "parakeet-tdt-0.6b-v3",       1.0520,  7.94, 0.330, 2.344, 0.000, 1.00, 0,        0u, 0, 0.0000, 0.000,  580u,   0u },
+    { "parakeet-tdt-0.6b-v2",       1.0525,  7.94, 0.330, 2.344, 0.000, 1.00, 0,        0u, 0, 0.0000, 0.000,  580u,   0u },
     /* GigaAM Multilingual v2: 3-stack Zapformer (7L D=1024 @ 40 ms, 12L D=1280 @ 80 ms,
      * 6L D=1024 @ 40 ms). Q8 = 13.68 + 0.32 fe/proj/fusion = 14.00 GMAC/s.
      * Attention: 13L@T=700 (0.466) + 12L@T=350 (0.134) = 0.600 GFMAC/s. */
-    { "gigaam-multilingual-v2",     1.0536, 14.00, 0.600, 0.000, 4.004, 1.15, 0,        0u, 0, 0.0000, 0.000,  780u },
+    { "gigaam-multilingual-v2",     1.0536, 14.00, 0.600, 0.000, 4.004, 1.15, 0,        0u, 0, 0.0000, 0.000,  734u,   0u },
     /* Cohere Transcribe 2 nano: 24L D=768 FF=2304 @ 80 ms + 4L D=1024 decoder (74.4 MB). */
-    { "cohere-transcribe-2.0-nano", 0.9970,  4.67, 0.161, 1.758, 0.000, 1.45, 1, 14155776u, 4, 0.0744, 3.691,  421u },
+    { "cohere-transcribe-2.0-nano", 0.9970,  4.67, 0.161, 1.758, 0.000, 1.45, 1, 14155776u, 4, 0.0744, 3.691,  341u,  81u },
     /* Cohere Transcribe 2 2B: 48L D=1280 FF=3840 @ 80 ms + 8L D=1024 decoder (132.0 MB). */
-    { "cohere-transcribe-2.0",      0.9970, 25.03, 0.538, 5.859, 0.000, 1.45, 1, 78643200u, 8, 0.1320, 3.689, 2025u },
+    { "cohere-transcribe-2.0",      0.9970, 25.03, 0.538, 5.859, 0.000, 1.45, 1, 78643200u, 8, 0.1320, 3.689, 1880u, 145u },
 };
 
 static const size_t N_MODELS = sizeof MODELS / sizeof *MODELS;
@@ -621,6 +629,36 @@ static void estimate_cpu(pk_probe_result *out) {
     refresh_bolts(out);
 }
 
+/* Whether model ms's weights fit this GPU as the runtime's open decides,
+ * which rejects need > cap (cap 85% of the available bytes) and sends the
+ * model to the CPU:
+ *   CUDA counts int8 weights, a Cohere model's decoder with its encoder
+ *   (cu_cohere.c's estimate_weight_bytes), with 192 MiB of headroom for
+ *   Parakeet (cu_parakeet.c) and 256 MiB for GigaAM and Cohere
+ *   (cu_gigaam.c, cu_cohere.c), and decodes Cohere on the GPU;
+ *   Vulkan counts the encoder's int8 weights on Tier 2 and twice them on
+ *   Tier 1 and Tier 3, which upload FP16, with 256 MiB of headroom
+ *   (vk_parakeet.c, vk_gigaam.c, vk_cohere.c), and puts a Cohere decoder
+ *   on the GPU only on Tier 2 where encoder and decoder fit together
+ *   (*dec_fits; vk_cohere.c's want_dec).
+ * Where FP16 does not fit, Vulkan steps a model down to Tier 2 if the
+ * device has dot4x8 and no tier is pinned. The tier race keeps only its
+ * winner's rate, so the probe cannot price that step and leaves such a
+ * model on the CPU, below what the runtime may give; Tier 3 is chosen only
+ * where Tier 2 did not run (vk_device.c), so it never steps down. */
+static int gpu_fits(const model_spec *ms, int is_cuda, int is_t2, uint64_t cap, int *dec_fits) {
+    const uint64_t mib = 1024ull * 1024ull;
+    const uint64_t enc = ms->enc_mb * mib, dec = ms->dec_mb * mib;
+    if (is_cuda) {
+        const uint64_t headroom = (strncmp(ms->name, "parakeet", 8) ? 256ull : 192ull) * mib;
+        *dec_fits = 1;
+        return enc + dec + headroom <= cap;
+    }
+    const uint64_t headroom = 256ull * mib;
+    *dec_fits = is_t2 && enc + dec + headroom <= cap;
+    return (is_t2 ? enc : 2ull * enc) + headroom <= cap;
+}
+
 /* Estimate GPU speeds from pk_gpu_asr_probe's verdict + available VRAM.
  *
  * Uses the 3-constant universal Amdahl + Cohere decode/align model fitted and
@@ -674,20 +712,19 @@ void pk_probe_apply_gpu(pk_probe_result *r, const pk_gpu_info *gi, uint64_t vram
     const double t_cpu_ov = r->rates.sub_ms_s > 0.0
                           ? (2.0 * r->rates.sub_ms_s * 1e-3)
                           : (0.05 / cpu_ultra);
-    /* 85% usable VRAM cap, matching gpu/vk_cohere.c and gpu/cu_cohere.c */
+    /* 85% usable VRAM cap, as every GPU open in gpu/ computes it */
     const uint64_t cap_vram = (vram_bytes / 100ull) * 85ull;
-    const uint64_t headroom = 256ull * 1024ull * 1024ull;
 
     for (size_t i = 0; i < N_MODELS && (int)i < r->n; i++) {
         const model_spec *ms = &MODELS[i];
         pk_probe_est *e = &r->est[i];
-        /* Where the Q8 weights will not fit, the runtime keeps this model on
-         * the CPU. A cap of 0 fits nothing: every GPU open rejects
+        /* Where the weights will not fit (gpu_fits), the runtime keeps this
+         * model on the CPU. A cap of 0 fits nothing: every GPU open rejects
          * need > cap, and the available bytes read 0 for a lost CUDA device
          * or a failed bind (pk_cu_avail_bytes) and a spent Vulkan heap
          * budget (pk_vk_avail_bytes). */
-        const uint64_t need = ms->gpu_mb * 1024ull * 1024ull + headroom;
-        if (need > cap_vram)
+        int dec_fits = 0;
+        if (!gpu_fits(ms, is_cuda, is_t2, cap_vram, &dec_fits))
             continue;
 
         const double gmac = ms->speech * ms->q8_gmac;
@@ -695,7 +732,7 @@ void pk_probe_apply_gpu(pk_probe_result *r, const pk_gpu_info *gi, uint64_t vram
         double t_wall = t_enc;
         if (ms->is_cohere) {
             const double dec_ov = PR_GPU_DEC * (ms->dec_w_gb / 0.0744);
-            const int vk_gpu_dec = is_cuda || (is_t2 && (!is_unified
+            const int vk_gpu_dec = is_cuda || (is_t2 && dec_fits && (!is_unified
                 ? (gi->cpu_gmac <= 0.0 || gi->gpu_gmac >= gi->cpu_gmac * 2.0)
                 : (gi->gpu_gmac >= 4000.0 && ms->dec_layers > 4)));
             if (!vk_gpu_dec) {

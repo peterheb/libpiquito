@@ -240,10 +240,23 @@ pipelines:
   `probe.rs`) compares its own size with it and skips the probe where they
   differ, so a field added on one side leaves the catalog's figures rather
   than writing past the caller's struct.
-- **Per-model VRAM fallback:** if `gpu_mb + 256 MB` exceeds 85% of
-  available VRAM (matching `gpu/vk_cohere.c` / `gpu/cu_cohere.c`), that
-  model leaves `gpu_x = 0` and stays on `cpu_x` (e.g., Cohere 2B on a 2 GB
-  GPU).
+- **Per-model VRAM fallback:** a model whose weights the runtime would not
+  open on the adopted GPU leaves `gpu_x = 0` and stays on `cpu_x`. The probe
+  makes the check the runtime's GPU opens in `gpu/` make: the weights plus
+  headroom against 85% of the available bytes, rejecting `need > cap`, so a
+  cap of 0 fits nothing. CUDA counts int8 weights, a Cohere model's decoder with its
+  encoder, with 192 MiB of headroom for Parakeet and 256 MiB for the
+  others. Vulkan counts the encoder's int8 weights on Tier 2 and twice them
+  on Tier 1 and Tier 3, which upload FP16, with 256 MiB, and decodes Cohere
+  on the GPU only on Tier 2 where encoder and decoder fit together.
+  `MODELS[]`'s `enc_mb` and `dec_mb` are those weights, held to each
+  `.pkf` to the MiB by `tools/probe_models.py --check`: Parakeet 580 + 0,
+  GigaAM 734 + 0, nano 341 + 81, 2B 1880 + 145. So the 2B stays on the CPU
+  on a 2 GB GPU of any tier, and on a 3 GB one of Tier 1 or Tier 3 (FP16
+  needs 4,016 MiB of its 2,611). Where FP16 does not fit, Vulkan steps the
+  model down to Tier 2 if the device has dot4x8 and no tier is pinned; the
+  tier race keeps only its winner's rate, so the probe leaves such a model
+  on the CPU, below what the runtime may give.
 - **Diarizer-only GPUs (`asr == 0`):** `pk_gpu_asr_probe` declines them so
   all transcribers stay on `cpu_x`.
 

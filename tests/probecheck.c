@@ -7,8 +7,10 @@
  *      RTX 5090, and every row of tests/hybrid.tsv (the file named, or that
  *      one from the tree's top), which the apps' editions.rs reads too.
  *   3. pk_probe_apply_gpu matches expected speeds, bolts, low-VRAM fallback
- *      (2 GB GPU -> Cohere 2B on CPU; 0 bytes -> every model on CPU), and
- *      declined / diarizer-only GPUs
+ *      (2 GB GPU -> Cohere 2B on CPU; 0 bytes -> every model on CPU), the
+ *      runtime's footprint per API and tier (FP16 on Vulkan Tier 1 and 3,
+ *      the Cohere decoder with the encoder on CUDA, Parakeet's 192 MiB of
+ *      CUDA headroom), and declined / diarizer-only GPUs
  *      (asr == 0 -> all on CPU).
  *   4. pk_probe_gpu runs cleanly on this host without crashing.
  *   5. pk_probe takes no error buffer (NULL, or a length of 0). */
@@ -285,6 +287,81 @@ static void check_gpu_models(const pk_probe_result *base) {
         for (int i = 0; i < r.n; i++)
             if (r.est[i].gpu_x != 0.0 || r.est[i].x != r.est[i].cpu_x)
                 die("a zero VRAM cap must leave every model on cpu_x");
+    }
+
+    /* 3c. What fits is what the runtime's open counts, per API and tier
+     *     (probe.c's gpu_fits). The 2B is 1880 MiB of encoder and 145 of
+     *     decoder; a cap is 85% of the bytes: 2611.2 MiB of 3 GiB, 2176.0 of
+     *     2.5 GiB, 807.5 of 950 MiB. */
+    {
+        static const struct {
+            const char *api, *tier;
+            uint64_t    vram_mib;
+            int         ultra, nano, b2; /* 1: on the GPU */
+        } T[] = {
+            /* Tier 2 uploads int8: the 2B's 2136 MiB fits 3 GiB and 2.5 GiB */
+            { "vulkan", "tier2-q8 (dot4x8, exact)", 3072, 1, 1, 1 },
+            { "vulkan", "tier2-q8 (dot4x8, exact)", 2560, 1, 1, 1 },
+            /* Tier 1 and Tier 3 upload FP16: the 2B's 4016 MiB fits neither,
+             * nano's 938 and Ultra's 1416 fit both */
+            { "vulkan", "tier1-w8a16 (coop_matrix)", 3072, 1, 1, 0 },
+            { "vulkan", "tier3-w8a16 (fp16)", 2560, 1, 1, 0 },
+            /* CUDA counts the 2B's decoder with its encoder: 2281 MiB */
+            { "cuda", "tier1-q8-tc (mma.sync)", 3072, 1, 1, 1 },
+            { "cuda", "tier1-q8-tc (mma.sync)", 2560, 1, 1, 0 },
+            /* Parakeet's CUDA headroom is 192 MiB, Vulkan's 256: Ultra's 772
+             * MiB fits 807.5 on CUDA, its 836 does not on Vulkan */
+            { "cuda", "tier1-q8-tc (mma.sync)", 950, 1, 1, 0 },
+            { "vulkan", "tier2-q8 (dot4x8, exact)", 950, 0, 1, 0 },
+        };
+        for (size_t t = 0; t < sizeof T / sizeof *T; t++) {
+            pk_probe_result r = *base;
+            pk_gpu_info gi;
+            memset(&gi, 0, sizeof gi);
+            gi.status = PK_GPU_ACTIVE;
+            gi.asr = 1;
+            gi.gpu_gmac = 20000.0;
+            snprintf(gi.api, sizeof gi.api, "%s", T[t].api);
+            snprintf(gi.device, sizeof gi.device, "a discrete GPU");
+            snprintf(gi.driver, sizeof gi.driver, "(discrete)");
+            snprintf(gi.tier, sizeof gi.tier, "%s", T[t].tier);
+            pk_probe_apply_gpu(&r, &gi, T[t].vram_mib << 20);
+            const int on[3] = { find_est(&r, "parakeet-ultra")->gpu_x > 0.0,
+                                find_est(&r, "cohere-transcribe-2.0-nano")->gpu_x > 0.0,
+                                find_est(&r, "cohere-transcribe-2.0")->gpu_x > 0.0 };
+            if (on[0] != T[t].ultra || on[1] != T[t].nano || on[2] != T[t].b2) {
+                fprintf(stderr, "probecheck: %s %s %llu MiB: Ultra %d nano %d 2B %d on the GPU\n",
+                        T[t].api, T[t].tier, (unsigned long long)T[t].vram_mib, on[0], on[1], on[2]);
+                die("a model's GPU fit differs from the runtime's");
+            }
+        }
+
+        /* Tier 2 decodes the 2B on the GPU where encoder and decoder fit
+         * together (2281 MiB, 3 GiB), and on the CPU, overlapped, where only
+         * the encoder does (2.5 GiB): with a slow CPU decoder that is slower */
+        double b2_x[2];
+        for (int k = 0; k < 2; k++) {
+            pk_probe_result r = *base;
+            memset(&r.rates, 0, sizeof r.rates);
+            for (int i = 0; i < r.n; i++) {
+                if (!strcmp(r.est[i].model, "cohere-transcribe-2.0")) r.est[i].cpu_x = 5.0;
+                r.est[i].x = r.est[i].cpu_x;
+                r.est[i].decoder = 0.0;
+            }
+            pk_gpu_info gi;
+            memset(&gi, 0, sizeof gi);
+            gi.status = PK_GPU_ACTIVE;
+            gi.asr = 1;
+            gi.gpu_gmac = 20000.0;
+            gi.cpu_gmac = 1000.0;
+            snprintf(gi.api, sizeof gi.api, "vulkan");
+            snprintf(gi.driver, sizeof gi.driver, "Vulkan 1.4.0 (discrete)");
+            snprintf(gi.tier, sizeof gi.tier, "tier2-q8 (dot4x8, exact)");
+            pk_probe_apply_gpu(&r, &gi, (k ? 2560ull : 3072ull) << 20);
+            b2_x[k] = find_est(&r, "cohere-transcribe-2.0")->gpu_x;
+        }
+        if (!(b2_x[0] > 0.0 && b2_x[1] > 0.0 && b2_x[1] < b2_x[0]))
+            die("Tier 2 should decode the 2B on the GPU only where its decoder fits too");
     }
 
     /* 4. Diarizer-only GPU (asr == 0, e.g. Vega 8): all transcribers stay on CPU */
