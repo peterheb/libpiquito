@@ -2631,3 +2631,52 @@ diarizer also gains 1.06–1.09×).
     on CPU (`0.48× < 1.50×`, `gpucheck` ok).
   - **macOS M4 Pro:** `python3 gpu/gen_spv.py --check`, `./scripts/fmt.sh --check`,
     `make check-c`, and `make check-qwen` all pass.
+
+### Intel Arc 140V (Lunar Lake) listed: the race read 1.5x, whole files 2-3x (2026-12-20)
+
+`k13`: a GMKtec NucBox K13, Core Ultra 7 256V (four Lion Cove and four
+Skymont low-power cores, no hyperthreading, 16 GB LPDDR5X on the package),
+Arc 140V (eight Xe2 cores), Windows 11 Pro 26300, Intel `32.0.101.9261`,
+Vulkan `1.4.364`. libpiquito 976f569 (feat/speed-probe; `gpu/` as main's),
+llvm-mingw clang 23.1.4, built on the 9950X.
+
+- **`vkcheck`:** **197/197 ok** (`T1=0 T2=1 T3=1`).
+- **The race:** `tier2-q8 (dot4x8, exact)` at `2,165-2,407 GMAC/s` against
+  the CPU's (`avx2-vnni`, 8 threads) `1,380-1,582 GMAC/s`, **1.4-1.7x**. As
+  an unlisted unified GPU on scalar `dot4x8` it needs 2.80x for the
+  recognizers, so `auto` gave it the diarizer and kept them on the CPU. The
+  2026-12-16 entry above counted the Arc 130V/140V among the GPUs that
+  adopt unlisted; the 140V does not.
+- **Whole files, `--cpu` against `--gpu`** (`ch01.wav`, 640.5 s; `bench`'s
+  best of 5, or of 3 for Cohere; three rounds, the 2B two):
+
+| Model  |        CPU |          GPU |  GPU/CPU |
+| ------ | ---------: | -----------: | -------: |
+| Ultra  | 62.4-63.0x | 154.7-174.1x | 2.5-2.8x |
+| GigaAM | 34.6-34.9x |   80.9-83.1x | 2.3-2.4x |
+| nano   | 82.4-87.7x | 167.4-174.5x | 1.9-2.1x |
+| 2B     | 19.2-20.1x |   54.4-57.3x | 2.7-3.0x |
+
+On the 60 s `test.wav`, `bench` gave Ultra 62.0-67.7x against
+145.4-148.9x and nano 76.6-78.8x against 158.4-173.2x; a whole run with
+the driver's start (PowerShell's `Measure-Command`, Ultra) took 1.21 s on
+the CPU and 1.19 s on the GPU, so a minute is about where it breaks even.
+
+- **The CPU's distance** (`ch01.wav`, `--json`, `--cpu` against `--gpu`):
+  Ultra the same 2,193 words, 32 of them a frame earlier or later; nano the
+  same 2,187, 36 moved; the 2B the same 2,184, 57 moved; GigaAM 7 of 2,178
+  words (0.32%: "Earth." for "earth.", "hand in hand" for "hand-in-hand",
+  "key" for "quay").
+- **Why the race misjudges it:** a short timing runs a Lunar Lake CPU at its
+  burst; a whole file runs it at what it sustains. `piquito-c probe`, which
+  times the CPU's kernels for 50 ms the same way, put Ultra at 89x where
+  the chapter ran at 63x. The GPU's timing holds up over a file. The rule's
+  2.80x was set where AMD's AVX2-only CPUs read low and their GPUs high (the
+  680M's race 4.3-4.9x for 2.5x on files), the opposite error.
+- **Kept:** `"140V"` in `k_unified_devs[]` with the recognizers and the
+  diarizer, Vulkan 1.4+ and 1 GB of UMA, as Iris Xe is listed, and `"130V"`
+  beside it (seven of the 140V's eight Xe cores, a slower CPU of the same
+  kind; not measured). Arrow Lake's 130T/140T (Xe-LPG+) are not listed.
+- **Not taken up:** the 140V's tier 2 runs `dot4x8`, not the XMX GEMM the
+  Arc Pro B50 runs (`tier2-q8 (xmx, exact)`); whether its driver offers the
+  8x16x32 int8 matrices, and whether they would win here, is still to look at.

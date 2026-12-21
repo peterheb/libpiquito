@@ -1835,6 +1835,17 @@ static const pk_vk_unified_dev k_unified_devs[] = {
      * flipping across the timed probe threshold (diarizer also gains 1.06-1.09x). */
     { 0x8086u, "Xe Graphics", PK_VK_U_DIAR | PK_VK_U_ASR,                  PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 1500.0,
       "gpu/CLIMB.md: Iris Xe (T2 dot4x8 exact, Vk 1.4+, >=1 GB UMA; ASR 1.4-2.3x, diar 1.06-1.09x)" },
+    /* Intel Arc 140V and 130V (Lunar Lake, Xe2, eight and seven Xe cores):
+     * the timed race reads the 140V at only 1.4-1.7x its CPU, under the 2.80x
+     * an unlisted exact dot4x8 iGPU needs, because a Lunar Lake CPU's short
+     * burst outruns its sustained speed. On whole files the 140V ran Ultra
+     * 2.6x, GigaAM 2.4x, nano 2.0x and the 2B 2.8x as fast as the CPU, the
+     * same words but GigaAM's 7 of 2,178 (gpu/CLIMB.md, 2026-12-20). The 130V
+     * has seven of its eight Xe cores beside a slower CPU of the same kind. */
+    { 0x8086u, "140V",        PK_VK_U_DIAR | PK_VK_U_ASR,                  PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 2300.0,
+      "gpu/CLIMB.md: Arc 140V Lunar Lake (T2 dot4x8 exact, Vk 1.4+, >=1 GB UMA; ASR 2.0-2.8x)" },
+    { 0x8086u, "130V",        PK_VK_U_DIAR | PK_VK_U_ASR,                  PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 2000.0,
+      "gpu/CLIMB.md: Arc 130V Lunar Lake (as the 140V, seven Xe cores)" },
     /* Snapdragon X1/X2 Adreno: inexact T2, 0.13x probe vs Oryon CPU, 2.5 s TDR;
      * listed so pk_vk_asr_never() skips the ~0.5 s startup probe. --gpu still works. */
     { 0x5143u, "X1-",     0,                                               PK_VK_TIER_2_Q8_DOT4X8, 0u,   251.0,
