@@ -2686,3 +2686,11 @@ the CPU and 1.19 s on the GPU, so a minute is about where it breaks even.
   entry whose verified tier 2 is `dot4x8`, and the listed path then takes no
   matrix GEMM; the 140V and 130V carry it. The Arc Pro B50, a discrete Xe2,
   still wins on XMX (`42.0x`, above).
+- **Verified, b4adc78 on `k13`:** `vkcheck` 197/197, `gpucheck` ok (auto
+  `active (asr 1, diar 1)`, and off with `PIQUITO_GPU=0`), `lostcheck` ok
+  for Ultra and nano. The default, no flag, runs `tier2-q8 (dot4x8, exact);
+verified unified GPU`: Ultra 139.5-148.0x, GigaAM 72.9-76.2x, nano
+  176.1-184.0x, the 2B 56.2-57.5x (two rounds), three `--json` runs of each
+  alike and the same bytes as `--gpu` before the entry. With no race to run,
+  a whole run of the 60 s `test.wav` (Ultra) took 0.92 s, where the CPU
+  took 1.21 s.
