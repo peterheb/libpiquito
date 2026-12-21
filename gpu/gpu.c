@@ -225,6 +225,61 @@ void pk_gpu_probe(pk_gpu_info *out) {
 
 void pk_gpu_describe(pk_gpu_info *out) { pk_gpu_probe(out); }
 
+int pk_gpu_asr_probe(pk_gpu_info *out, uint64_t *vram_out) {
+    if (out)
+        memset(out, 0, sizeof *out);
+    if (vram_out)
+        *vram_out = 0;
+#if defined(PK_CUDA) || defined(PK_VULKAN)
+    if (env_off(out))
+        return 0;
+#endif
+#ifdef PK_CUDA
+    pk_gpu_info ci;
+    memset(&ci, 0, sizeof ci);
+    pk_cu_enter();
+    pk_cu_ctx *cc = pk_cu_acquire(0, &ci);
+    uint64_t cv = (cc && ci.status == PK_GPU_ACTIVE && ci.asr) ? pk_cu_avail_bytes(cc) : 0;
+    pk_cu_leave();
+    if (cc && ci.status == PK_GPU_ACTIVE && ci.asr) {
+        if (out)
+            *out = ci;
+        if (vram_out)
+            *vram_out = cv;
+        return 1;
+    }
+#endif
+#ifdef PK_VULKAN
+    pk_gpu_info vi;
+    memset(&vi, 0, sizeof vi);
+    if (!pk_vk_asr_never(&vi)) {
+        pk_vk_ctx *vc = pk_vk_acquire(PK_GPU_MODE_AUTO, &vi);
+        if (vc && vi.status == PK_GPU_ACTIVE && vi.asr) {
+            if (out)
+                *out = vi;
+            if (vram_out)
+                *vram_out = pk_vk_avail_bytes(vc);
+            return 1;
+        }
+    }
+#endif
+#if defined(PK_CUDA) && defined(PK_VULKAN)
+    tell(out, &ci, &vi);
+#elif defined(PK_CUDA)
+    if (out)
+        *out = ci;
+#elif defined(PK_VULKAN)
+    if (out)
+        *out = vi;
+#else
+    if (out) {
+        out->status = PK_GPU_OFF;
+        snprintf(out->reason, sizeof out->reason, "built without GPU support");
+    }
+#endif
+    return 0;
+}
+
 size_t pk_gpu_note(char *buf, size_t cap) {
     if (!buf || !cap) return 0;
     buf[0] = '\0';

@@ -763,9 +763,9 @@
       },
       "speed": {
         "npu-coreml": {
-          "x": 22.7,
-          "on": "an M1 iPad Pro",
-          "from": "the whole book on the Neural Engine, tools/ane/CLIMB.md, 2026-12-15"
+          "x": 82.6,
+          "on": "an iPhone 16e (A18)",
+          "from": "Alice ch. 1 on the Neural Engine, the app's bench, 2026-12-20 (82.6x and 89.5x in two runs; the lower kept)"
         },
         "npu-qnn": {
           "x": 51.8,
@@ -1561,9 +1561,9 @@
           "from": "Alice chapter 1, the app, docs/GIGAAM.md, 2026-12-19"
         },
         "npu-qnn": {
-          "x": 77.0,
-          "on": "a Snapdragon X Elite laptop (X1E-78-100)",
-          "from": "AliceBench, two calls in flight, tools/qnn/CLIMB.md, 2026-12-19"
+          "x": 100.4,
+          "on": "a Galaxy S24 Ultra (SM8650)",
+          "from": "AliceBench, two calls in flight, from a cool start, tools/qnn/CLIMB.md (\"Four chips\"), 2026-12-19"
         },
         "gpu": {
           "x": 51.5,

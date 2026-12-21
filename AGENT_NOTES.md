@@ -316,8 +316,10 @@ Node.
 
 Which transcriber a person starts on is core/editions.h's `ed_best`, which
 the apps mirror: of the models offered for their languages, those that run
-well on the device (2 bolts or more: 20x real time on the slowest device
-measured in the edition's class, models.json's `speed`), then the most
+well on the device (2 bolts or more: 20x real time at the speed probe's
+estimate for an edition on the CPU or GPU, where the apps have run it on
+the device, else models.json's `speed`, a CPU class's slowest device or an
+NPU's reference device: docs/PROBE.md), then the most
 accurate by units, which count only the part of a model's gap to the best
 that an internal set of everyday recordings is sure of (models.json's
 `meter`, written by that set's tools/everyday.py), then the fastest, then
@@ -325,7 +327,13 @@ the smaller download; where none runs well, the fastest, then the most
 accurate. It replaced, in 1.1, a rule of the smallest download
 stepped up for 1.5 fewer errors in 100 where a larger model ran fast,
 whose German list showed nano recommended at 4 dots above three 5-dot
-models; tests/best.tsv has its answer on each device.
+models; tests/best.tsv has its answer on each device. The bolts the lists
+show are `pk_probe_bolts` (core/probe.h): a model's speed beside the
+fastest of the list's, with absolute guardrails, where the probe has run,
+so that a Pi does not show every model at 1 bolt nor an M4 Pro every model
+at 3 (docs/PROBE.md, "Display bolts vs. runs_well"); "runs well" stays
+20x, and "the fastest" of the most accurate is counted in those bolts, so
+the reason agrees with the list beside it.
 
 On a Mac the Command Line Tools are enough: `make ANE=1`, then
 `./piquito-c models`. The first time a program runs the encoder, Core ML

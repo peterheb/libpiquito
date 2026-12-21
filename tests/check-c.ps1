@@ -69,6 +69,7 @@ run 'tests\editioncheck.exe tests\editions-rules.tsv'
 run 'tests\editioncheck.exe --best tests\best.tsv'
 run 'tests\editioncheck.exe --best-rules tests\best-rules.tsv'
 run 'tests\editioncheck.exe --bolts tests\bolts.tsv'
+run 'tests\probecheck.exe tests\hybrid.tsv'
 run 'tests\chunkcheck.exe'
 $wasGpu = $env:PIQUITO_GPU
 $env:PIQUITO_GPU = '0'

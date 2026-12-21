@@ -1290,3 +1290,24 @@ tests/gacheck over the 1,400 on the new whole file (M4 Pro, ANE=1):
 
 The ANE run shared the board with another agent's batch of piquito-c
 (400 to 560% CPU), so its time is not a measurement.
+
+# 2026-12-20 - Cohere 2B's Core ML figure on the iPhone 16e
+
+## 82.6x on Alice's first chapter (kept, as models.json's figure)
+
+The catalog's Core ML figures are the iPhone 16e's, the reference device
+for Core ML (docs/PROBE.md), but the 2B's was still the M1 iPad Pro's
+22.7x over the whole book (2026-12-15, above). The 16e ran it with the
+app's `-bench` on Alice chapter 1 (640.5 s), from an rc2 debug build (app
+f146f95, libpiquito 9bc99c5), 2026-12-20:
+
+| run    | prepare | speed |
+| ------ | ------- | ----- |
+| first  | 43.3 s  | 82.6x |
+| second | -       | 89.5x |
+
+The first run came just after the prepare. models.json's npu-coreml speed
+for cohere-transcribe-2.0 is now the lower, 82.6x, on "an iPhone 16e
+(A18)"; its fast_memory, 7 GiB, is unchanged, so a 6 GB iPhone still
+counts 1 bolt for it. At 82.6x the 2B has 3 absolute bolts on Core ML
+where it had 2.

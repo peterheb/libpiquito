@@ -62,7 +62,11 @@ A model has:
   that sure is over. core/editions.c's ed_best recommends by the units;
 - speed, a transcriber's real-time factor on each class of device
   (core/editions.h's ed_class: npu-coreml, npu-qnn, gpu, cpu-computer,
-  cpu-small, cpu-phone), the slowest device measured in it: x, and the
+  cpu-small, cpu-phone): for a CPU class the slowest device measured in
+  it, for an NPU class its reference device, the iPhone 16e for Core ML
+  and the Galaxy S24 Ultra for QNN, where the model is measured there
+  (the speed probe tells a CPU class's devices apart, docs/PROBE.md, and
+  probes no NPU): x, and the
   device (on) and the record (from), or in place of those two, estimated,
   how it was estimated where nothing was measured. The four classes of
   the CPU's edition, and the NPU's class of each NPU edition it has,

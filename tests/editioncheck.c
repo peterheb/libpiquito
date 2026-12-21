@@ -11,8 +11,9 @@
  * And ed_best, the transcriber for the languages someone speaks:
  * tests/best.tsv's rows on models.json, tests/best-rules.tsv's on the
  * made-up models, whose units, speeds, sizes, languages and editions hold
- * each clause of the rule; and ed_bolts, each model's speed on each kind
- * of device, tests/bolts.tsv's on models.json.
+ * each clause of the rule, best.tsv's last rows on devices the speed
+ * probe has measured; ed_bolts, each model's speed on each kind of
+ * device, tests/bolts.tsv's on models.json.
  *
  *     tests/editioncheck tests/editions.tsv
  *     tests/editioncheck --best tests/best.tsv
@@ -140,11 +141,33 @@ static int device_of(char *const f[7], const char *path, ed_device *d) {
 
 static const char *const WHY[] = { "only", "runs_well", "accurate", "faster", "smaller", "fastest" };
 
+/* speeds the probe measured, "model=x,model=x" ("-" for none), into
+ * d->probed from probed's cap: 1, or 0 having said what was wrong. The
+ * names point into the line. */
+static int probed_of(char *list, const char *path, ed_probed *probed, int cap, ed_device *d) {
+    d->probed = probed, d->n_probed = 0;
+    if (!strcmp(list, "-"))
+        return 1;
+    for (char *t = strtok(list, ","); t; t = strtok(NULL, ",")) {
+        char *eq = strchr(t, '=');
+        if (eq)
+            *eq = '\0';
+        if (!eq || d->n_probed == cap || !ed_find(t)) {
+            fprintf(stderr, "editioncheck: %s: speeds %s is not a catalog model's name=x\n", path, t);
+            return 0;
+        }
+        probed[d->n_probed++] = (ed_probed){ t, atof(eq + 1) };
+    }
+    return 1;
+}
+
 /* a table of languages (comma-separated, the first the one spoken most),
  * the device (device_of's seven), then what ed_best gives over catalog's n
  * models: the model, why, its units in the first language and its bolts
- * there, and the languages it lacks ("-" for none of each). 0, 1 having
- * said which rows were wrong, or 2 */
+ * there, and the languages it lacks ("-" for none of each); and where a
+ * row has a fourteenth column, the speeds the probe measured on the
+ * device (probed_of), which ed_speed takes for its CPU editions. 0, 1
+ * having said which rows were wrong, or 2 */
 static int best(const char *path, const ed_model *catalog, int n) {
     FILE *in = fopen(path, "r");
     char line[1024], *f[MAX_COLS];
@@ -152,14 +175,16 @@ static int best(const char *path, const ed_model *catalog, int n) {
     while (in && fgets(line, sizeof line, in)) {
         if (line[0] == '#' || line[0] == '\n')
             continue;
-        if (fields(line, f) != 13) {
+        const int width = fields(line, f);
+        if (width != 13 && width != 14) {
             fprintf(stderr, "editioncheck: %s: a line of the wrong width: %s\n", path, f[0]);
             return 2;
         }
         if (!head++)
             continue;
         ed_device d;
-        if (!device_of(&f[1], path, &d))
+        ed_probed probed[16];
+        if (!device_of(&f[1], path, &d) || (width == 14 && !probed_of(f[13], path, probed, 16, &d)))
             return 2;
         char list[256], *langs[ED_MAX_LANGUAGES];
         int nl = 0;

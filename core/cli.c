@@ -37,6 +37,7 @@
 #include "qnn.h"
 #endif
 #include "editions.h"
+#include "probe.h"
 #include "gpu.h"
 #include "kernels.h"
 #include "os.h"
@@ -148,6 +149,8 @@ static const char *usage =
     "                                          the diarizer's\n"
     "       piquito-c models [--all]           the model files for this machine, and\n"
     "                                          where to get them; --all every one\n"
+    "       piquito-c probe [--cpu] [-t N] [-v] each transcriber's speed here, estimated\n"
+    "                                          before any is downloaded\n"
     "FILE is WAV or AIFF, or - for stdin; several print a line each: name, tab, text.\n"
     "Past --, every argument is a FILE.\n";
 
@@ -387,7 +390,7 @@ static void parse(int argc, char **argv, opts *o) {
         else if (a[0] == '-' && a[1]) bad("unknown option %s", a);
         else if (!o->nin && !strcmp(o->cmd, "text") && (!strcmp(a, "bench") || !strcmp(a, "info")
                  || !strcmp(a, "segments") || !strcmp(a, "probs") || !strcmp(a, "models")
-                 || !strcmp(a, "speakers") || !strcmp(a, "embed")))
+                 || !strcmp(a, "speakers") || !strcmp(a, "embed") || !strcmp(a, "probe")))
             o->cmd = a;
         else o->ins[o->nin++] = a;
     }
@@ -433,7 +436,9 @@ static void parse(int argc, char **argv, opts *o) {
     if (o->model && (spk || (o->speakers && !text && strcmp(o->cmd, "info"))))
         bad("-m is a recognizer's model, and %s%s hears the diarizer alone: --diarizer names its model", o->cmd,
             spk ? "" : " --speakers");
-    if (!o->in && strcmp(o->cmd, "info") && strcmp(o->cmd, "models")) {
+    if (!strcmp(o->cmd, "probe") && (o->nin || o->model || o->speakers || o->dev == DEV_NPU))
+        bad("piquito-c probe takes no file or model, and --cpu or --gpu alone");
+    if (!o->in && strcmp(o->cmd, "info") && strcmp(o->cmd, "models") && strcmp(o->cmd, "probe")) {
         fputs(usage, stderr);
         fputs(usage_options, stderr);
         exit(2);
@@ -638,7 +643,7 @@ static int language_chose, language_unasked;
 /* The edition each model find_model found runs from in this run, for
  * ed_best to rank it by, which otherwise takes the best this build has
  * for the machine: an NPU's for a whole .pkf whose encoder is not there,
- * or under --cpu, would rank the 2B by Core ML's 22.7x, which runs well,
+ * or under --cpu, would rank the 2B by Core ML's 82.6x, which runs well,
  * where a computer's CPU gives it 18.5x (models.json's speed), which does
  * not, and give it Chinese where nano is the CPU's answer. A
  * slim file runs its NPU's encoder; a whole .pkf its NPU's where that sits
@@ -3551,6 +3556,78 @@ static int cohere(const opts *o, pk_model *m) {
     return rc;
 }
 
+/* piquito-c probe: each transcriber's speed on this machine (CPU, plus GPU
+ * when adopted) as core/probe.h estimates it, beside models.json's figure. */
+static int probe(const opts *o) {
+    pk_probe_result r;
+    char err[256];
+    const int want_gpu = o->dev != DEV_CPU;
+    if (pk_probe(want_gpu, o->threads, &r, err, sizeof err))
+        die("the probe failed: %s", err);
+    printf("backend   %s, %d threads (%d %s)\n", r.backend, r.threads, r.lanes, r.lanes == 1 ? "lane" : "lanes");
+    if (want_gpu && r.gpu_active) {
+        if (r.gpu_vram > 0)
+            printf("gpu       %s, %s, %.0f GMAC/s, %.1f GB avail (probed in %.3f s)\n",
+                   r.gpu, r.gpu_tier, r.gpu_gmac, (double)r.gpu_vram / (1024.0 * 1024.0 * 1024.0), r.gpu_seconds);
+        else
+            printf("gpu       %s, %s, %.0f GMAC/s (probed in %.3f s)\n",
+                   r.gpu, r.gpu_tier, r.gpu_gmac, r.gpu_seconds);
+    } else if (want_gpu && r.gpu[0]) {
+        printf("gpu       %s (probed in %.3f s; using CPU)\n", r.gpu, r.gpu_seconds);
+    }
+    if (o->verbose) {
+        const pk_probe_rates *rt = &r.rates;
+        printf("rates     q8 %.0f GMAC/s, att %.0f GFMAC/s, vec %.2f ms/L, ga %.2f ms/L, sub %.2f ms/s, dec %.1f GB/s (%dt), xatt %.3f ms/L\n",
+               rt->q8_gmac_s, rt->att_gfmac_s, rt->vec_ms_l128, rt->ga_ms_l128, rt->sub_ms_s,
+               rt->dec_gb_s, rt->dec_threads, rt->dec_xatt_ms);
+    }
+    ed_device d = *device();
+    /* Note NPU editions if this device has one in the catalog (apps use
+     * models.json's precalculated NPU ratings rather than probing an NPU). */
+    const ed_model *ultra = ed_find("parakeet-ultra");
+    const ed_edition *best_ed = ultra ? ed_choose(ultra, &d, NULL, 0) : NULL;
+    if (best_ed && best_ed->kind != ED_CPU)
+        printf("npu       %s edition available (precalculated in catalog; not probed)\n",
+               best_ed->kind == ED_COREML ? "Core ML" : "QNN");
+
+    ed_device dcat = d;
+    dcat.gpu = r.gpu_active;
+    if (r.gpu_active) {
+        double max_cpu = 0.0;
+        for (int i = 0; i < r.n; i++)
+            if (r.est[i].cpu_x > max_cpu)
+                max_cpu = r.est[i].cpu_x;
+        printf("%-28s %9s %5s %9s %5s %9s %5s\n", "model", "here", "bolts", "cpu", "bolts", "catalog", "bolts");
+        for (int i = 0; i < r.n; i++) {
+            const pk_probe_est *e = &r.est[i];
+            const ed_model *m = ed_find(e->model);
+            const ed_edition *c = m ? ed_cpu(m) : NULL;
+            printf("%-28s %8.1fx %5d %8.1fx %5d %8.1fx %5d%s\n",
+                   e->model, e->x, e->bolts,
+                   e->cpu_x, pk_probe_bolts(e->cpu_x, max_cpu),
+                   c ? ed_speed(m, c, &dcat) : 0.0, c ? ed_bolts(m, c, &dcat) : 0,
+                   e->gpu_x > 0.0 ? "" : "  (cpu: vram)");
+        }
+    } else {
+        printf("%-28s %9s %5s %9s %5s  %s\n", "model", "here", "bolts", "catalog", "bolts",
+               "encoder, decoder (s a minute)");
+        for (int i = 0; i < r.n; i++) {
+            const pk_probe_est *e = &r.est[i];
+            const ed_model *m = ed_find(e->model);
+            const ed_edition *c = m ? ed_cpu(m) : NULL;
+            printf("%-28s %8.1fx %5d %8.1fx %5d  %.2f, %.2f\n",
+                   e->model, e->x, e->bolts,
+                   c ? ed_speed(m, c, &dcat) : 0.0, c ? ed_bolts(m, c, &dcat) : 0,
+                   e->encoder, e->decoder);
+        }
+    }
+    if (want_gpu)
+        printf("time      %.3f s (cpu %.3f s, gpu %.3f s)\n", r.seconds, r.cpu_seconds, r.gpu_seconds);
+    else
+        printf("time      %.3f s\n", r.seconds);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     opts o;
     pk_os_stdio();
@@ -3568,6 +3645,11 @@ int main(int argc, char **argv) {
     want_language = o.language;
     if (!strcmp(o.cmd, "models")) {
         const int rc = models(&o, argv[0]);
+        free(o.ins);
+        return rc;
+    }
+    if (!strcmp(o.cmd, "probe")) {
+        const int rc = probe(&o);
         free(o.ins);
         return rc;
     }

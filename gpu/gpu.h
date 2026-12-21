@@ -18,6 +18,11 @@ typedef struct pk_gpu_gigaam pk_gpu_gigaam;
 
 /* Machine-level probe (lazy, cached once per process). */
 void   pk_gpu_probe(pk_gpu_info *out);
+/* ASR-specific probe (lazy, cached once per process): checks CUDA then Vulkan
+ * for a GPU that auto-adopts transcribers, short-circuiting known slow unified
+ * GPUs without device creation (pk_vk_asr_never). Returns 1 with *out and
+ * available VRAM in *vram_out when an ASR GPU is active, 0 otherwise. */
+int    pk_gpu_asr_probe(pk_gpu_info *out, uint64_t *vram_out);
 /* Optional diagnostic note from the last probe (e.g., small UEFI UMA fallback);
  * returns bytes written (0 when there is no note). */
 size_t pk_gpu_note(char *buf, size_t cap);
