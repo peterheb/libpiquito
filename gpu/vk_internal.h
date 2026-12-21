@@ -30,7 +30,9 @@ enum {
 enum {
     PK_VK_U_DIAR      = 1,
     PK_VK_U_ASR       = 2,
-    PK_VK_U_NEED_WMMA = 4 /* ASR auto-adoption requires verified INT8 WMMA */
+    PK_VK_U_NEED_WMMA = 4, /* ASR auto-adoption requires verified INT8 WMMA */
+    PK_VK_U_SCALAR    = 8  /* the verified tier 2 is scalar dot4x8: its
+                            * matrix GEMM measured slower, so it is not taken */
 };
 
 #define PK_VK_ADOPT_RATIO_DISCRETE           1.35

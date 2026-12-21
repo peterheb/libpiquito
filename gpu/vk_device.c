@@ -1840,11 +1840,14 @@ static const pk_vk_unified_dev k_unified_devs[] = {
      * an unlisted exact dot4x8 iGPU needs, because a Lunar Lake CPU's short
      * burst outruns its sustained speed. On whole files the 140V ran Ultra
      * 2.6x, GigaAM 2.4x, nano 2.0x and the 2B 2.8x as fast as the CPU, the
-     * same words but GigaAM's 7 of 2,178 (gpu/CLIMB.md, 2026-12-20). The 130V
-     * has seven of its eight Xe cores beside a slower CPU of the same kind. */
-    { 0x8086u, "140V",        PK_VK_U_DIAR | PK_VK_U_ASR,                  PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 2300.0,
+     * same words but GigaAM's 7 of 2,178 (gpu/CLIMB.md, 2026-12-20). Its
+     * driver offers XMX int8 matrices, and the race chose dot4x8 over them:
+     * the XMX GEMM ran Ultra at 84x where dot4x8 ran 164x, so PK_VK_U_SCALAR
+     * keeps the listed path off it. The 130V has seven of its eight Xe cores
+     * beside a slower CPU of the same kind. */
+    { 0x8086u, "140V",        PK_VK_U_DIAR | PK_VK_U_ASR | PK_VK_U_SCALAR, PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 2300.0,
       "gpu/CLIMB.md: Arc 140V Lunar Lake (T2 dot4x8 exact, Vk 1.4+, >=1 GB UMA; ASR 2.0-2.8x)" },
-    { 0x8086u, "130V",        PK_VK_U_DIAR | PK_VK_U_ASR,                  PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 2000.0,
+    { 0x8086u, "130V",        PK_VK_U_DIAR | PK_VK_U_ASR | PK_VK_U_SCALAR, PK_VK_TIER_2_Q8_DOT4X8, VK_MAKE_API_VERSION(0, 1, 4, 0), 2000.0,
       "gpu/CLIMB.md: Arc 130V Lunar Lake (as the 140V, seven Xe cores)" },
     /* Snapdragon X1/X2 Adreno: inexact T2, 0.13x probe vs Oryon CPU, 2.5 s TDR;
      * listed so pk_vk_asr_never() skips the ~0.5 s startup probe. --gpu still works. */
@@ -2025,7 +2028,9 @@ static void run_probe_locked(void) {
                 pick_t = ud->pref_tier;
                 pick_g = ud->ref_gmac;
                 pick_ex = (ud->pref_tier == PK_VK_TIER_2_Q8_DOT4X8) ? ex : 0;
-                if (ud->pref_tier == PK_VK_TIER_2_Q8_DOT4X8 && g_ctx.has_coop_i8) {
+                if (ud->flags & PK_VK_U_SCALAR) {
+                    /* dot4x8 as timed: no matrix GEMM (k_unified_devs) */
+                } else if (ud->pref_tier == PK_VK_TIER_2_Q8_DOT4X8 && g_ctx.has_coop_i8) {
                     int ex_w = 0;
                     if (probe_tier(&g_ctx, PK_VK_TIER_2_Q8_DOT4X8, 1, &ex_w, 1) > 0.0 && ex_w) {
                         pick_wmma = 1;

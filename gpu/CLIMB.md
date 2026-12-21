@@ -2677,6 +2677,12 @@ the CPU and 1.19 s on the GPU, so a minute is about where it breaks even.
   diarizer, Vulkan 1.4+ and 1 GB of UMA, as Iris Xe is listed, and `"130V"`
   beside it (seven of the 140V's eight Xe cores, a slower CPU of the same
   kind; not measured). Arrow Lake's 130T/140T (Xe-LPG+) are not listed.
-- **Not taken up:** the 140V's tier 2 runs `dot4x8`, not the XMX GEMM the
-  Arc Pro B50 runs (`tier2-q8 (xmx, exact)`); whether its driver offers the
-  8x16x32 int8 matrices, and whether they would win here, is still to look at.
+- **XMX is slower here:** the 140V's driver offers the 8x16x32 int8
+  matrices, and the race had already chosen `dot4x8` over them. Listed, the
+  140V skipped the race, and the listed path takes a matrix GEMM wherever
+  one passes its sanity check: `tier2-q8 (xmx, exact)` ran Ultra at 84.4x,
+  GigaAM 51.5x, nano 125.9x and the 2B 35.5x, about half of `dot4x8` (the
+  same bytes as `dot4x8`'s, three runs alike). `PK_VK_U_SCALAR` marks an
+  entry whose verified tier 2 is `dot4x8`, and the listed path then takes no
+  matrix GEMM; the 140V and 130V carry it. The Arc Pro B50, a discrete Xe2,
+  still wins on XMX (`42.0x`, above).
