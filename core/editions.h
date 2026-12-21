@@ -9,6 +9,10 @@
 
 #include <stdint.h>
 
+/* the library's bolt thresholds (PK_PROBE_BOLT_3, PK_PROBE_BOLT_2) and the
+ * lists' rule, pk_probe_bolts */
+#include "probe.h"
+
 /* a file models.piquito.net serves, at its base, the first 12 digits of the
  * SHA-256, a slash and the name */
 typedef struct {
@@ -185,10 +189,11 @@ const ed_edition *ed_choose(const ed_model *m, const ed_device *d, int (*can_run
 
 /* A model's speed on a device as bolts: 3 at ED_BOLT_3 times real time or
  * more (an hour in a minute), 2 at ED_BOLT_2 or more (an hour in three
- * minutes), else 1. ED_RUNS_WELL bolts or more run well here, which
- * ed_best asks before it asks which is the most accurate. */
-#define ED_BOLT_3 60.0
-#define ED_BOLT_2 20.0
+ * minutes), else 1: the library's own, which its speed probe counts by.
+ * ED_RUNS_WELL bolts or more run well here, which ed_best asks before it
+ * asks which is the most accurate. */
+#define ED_BOLT_3 PK_PROBE_BOLT_3
+#define ED_BOLT_2 PK_PROBE_BOLT_2
 #define ED_RUNS_WELL 2
 
 /* The class of device d's edition e is of (ED_NPU_COREML ... ED_CPU_PHONE):
@@ -217,34 +222,11 @@ double ed_speed(const ed_model *m, const ed_edition *e, const ed_device *d);
  * same on every device: ed_best asks it, and the lists' "slow". */
 int ed_bolts(const ed_model *m, const ed_edition *e, const ed_device *d);
 
-/* The bolts a list shows for a model at x times real time, beside the
- * fastest of the list's models at max_x (the models offered for one of
- * the languages, each at ed_speed): 3 at 60% of max_x or more, 2 at 30%,
- * else 1; then never more than 2 under ED_BOLT_2 nor fewer than 2 at
- * ED_HYBRID_FAST or more, and 1 under real time. Speeds the bolts at
- * ED_BOLT_2 and ED_BOLT_3 alone would flatten tell the models apart:
- * every model of the four is 3 on an M4 Pro's CPU (nano 346x to the 2B
- * 88x) and 1 on a Pi 3B+'s (1.8x to 0.4x), and here 3 3 2 1 and 2 2 1 1
- * (docs/PROBE.md, "Display bolts vs. runs_well"). Where max_x is 0 or
- * less, ed_bolts' count of x. The apps show these where the probe has
- * run, and ed_bolts' where it has not. Inline, so that the library's
- * probe (core/probe.c, pk_probe_bolts) counts by it without linking
- * editions.c, which is piquito-c's and not the library's. */
-#define ED_HYBRID_3 0.60
-#define ED_HYBRID_2 0.30
-#define ED_HYBRID_FAST 120.0
-static inline int ed_hybrid_bolts(double x, double max_x) {
-    if (max_x <= 0)
-        return x >= ED_BOLT_3 ? 3 : x >= ED_BOLT_2 ? 2 : 1;
-    int b = x >= ED_HYBRID_3 * max_x ? 3 : x >= ED_HYBRID_2 * max_x ? 2 : 1;
-    if (x < 1)
-        b = 1;
-    else if (x < ED_BOLT_2 && b == 3)
-        b = 2;
-    if (x >= ED_HYBRID_FAST && b == 1)
-        b = 2;
-    return b;
-}
+/* The bolts a list shows are the library's pk_probe_bolts (core/probe.h):
+ * a model's ed_speed beside the fastest of the list's, the models offered
+ * for one of the languages, where the speed probe has run, so that a Pi's
+ * list is not all 1 bolt nor an M4 Pro's all 3; ed_bolts' where it has
+ * not. */
 
 /* m's accuracy units in a language, 1 to 5 (models.json's meter); 0 where
  * it has none. */

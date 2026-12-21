@@ -41,8 +41,7 @@ run ./tests/editioncheck tests/editions-rules.tsv
 run ./tests/editioncheck --best tests/best.tsv
 run ./tests/editioncheck --best-rules tests/best-rules.tsv
 run ./tests/editioncheck --bolts tests/bolts.tsv
-run ./tests/editioncheck --hybrid tests/hybrid.tsv
-run ./tests/probecheck
+run ./tests/probecheck tests/hybrid.tsv
 run ./tests/chunkcheck
 run env PIQUITO_GPU=0 ./tests/transcheck "$MODEL" tests/data/test.wav
 run env PIQUITO_GPU=0 ./tests/growcheck "$MODEL" tests/data/test.wav

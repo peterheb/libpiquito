@@ -1,8 +1,8 @@
-# ed_hybrid_bolts: the bolts a list shows for a model at x times real time
-# beside the fastest of the list's models at max_x (0: no list, ed_bolts'
-# count of x at 20x and 60x). 3 at 60% of max_x or more, 2 at 30%, else 1;
-# never more than 2 under 20x nor fewer than 2 at 120x, and 1 under real
-# time (core/editions.h). The thresholds first, then the guardrails, then
+# pk_probe_bolts: the bolts a list shows for a model at x times real time
+# beside the fastest of the list's models at max_x (0: no list, the
+# absolute count of x at 20x and 60x). 3 at 60% of max_x or more, 2 at
+# 30%, else 1; never more than 2 under 20x nor fewer than 2 at 120x, and 1
+# under real time (core/probe.h). tests/probecheck reads it. The thresholds first, then the guardrails, then
 # nano, Ultra, GigaAM and the 2B on a Pi 3B+'s CPU (AliceBench), a Pi 5's,
 # an S24's and a Surface Pro 8's (models.json), an M4 Pro's (piquito-c
 # probe, 2026-12-20) and an RTX 5090 (docs/PROBE.md). Both test suites

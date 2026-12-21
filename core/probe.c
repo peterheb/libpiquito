@@ -28,7 +28,6 @@
 #include "probe.h"
 #include "asr.h"
 #include "cohere.h"
-#include "editions.h"
 #include "gpu.h"
 #include "kernels.h"
 #include "os.h"
@@ -537,12 +536,21 @@ static int measure_dec(const int8_t *w, const float *ws, const int8_t *pat, int 
 /* ------------------------------------------- CPU + GPU estimation math --- */
 
 int pk_probe_abs_bolts(double x) {
-    return x >= ED_BOLT_3 ? 3 : x >= ED_BOLT_2 ? 2 : 1;
+    return x >= PK_PROBE_BOLT_3 ? 3 : x >= PK_PROBE_BOLT_2 ? 2 : 1;
 }
 
-/* the lists' rule, editions' (ed_hybrid_bolts), so the CLI and the apps
- * count alike */
-int pk_probe_bolts(double x, double max_x) { return ed_hybrid_bolts(x, max_x); }
+int pk_probe_bolts(double x, double max_x) {
+    if (max_x <= 0)
+        return pk_probe_abs_bolts(x);
+    int b = x >= PK_PROBE_HYBRID_3 * max_x ? 3 : x >= PK_PROBE_HYBRID_2 * max_x ? 2 : 1;
+    if (x < 1)
+        b = 1;
+    else if (x < PK_PROBE_BOLT_2 && b == 3)
+        b = 2;
+    if (x >= PK_PROBE_HYBRID_FAST && b == 1)
+        b = 2;
+    return b;
+}
 
 static void refresh_bolts(pk_probe_result *r) {
     double max_x = 0.0;
@@ -551,7 +559,7 @@ static void refresh_bolts(pk_probe_result *r) {
             max_x = r->est[i].x;
     for (int i = 0; i < r->n; i++) {
         r->est[i].bolts = pk_probe_bolts(r->est[i].x, max_x);
-        r->est[i].runs_well = r->est[i].x >= ED_BOLT_2 ? 1 : 0;
+        r->est[i].runs_well = r->est[i].x >= PK_PROBE_BOLT_2 ? 1 : 0;
     }
 }
 

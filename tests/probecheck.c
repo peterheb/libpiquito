@@ -4,7 +4,8 @@
  *      consistent relative ordering (nano > Ultra > 2B, Ultra > GigaAM).
  *   2. Hybrid max+caps display bolts (pk_probe_bolts) and absolute 20x/60x
  *      bolts (pk_probe_abs_bolts) match expected ratings from Pi 3B+ through
- *      RTX 5090.
+ *      RTX 5090, and every row of tests/hybrid.tsv (the file named, or that
+ *      one from the tree's top), which the apps' editions.rs reads too.
  *   3. pk_probe_apply_gpu matches expected speeds, bolts, low-VRAM fallback
  *      (2 GB GPU -> Cohere 2B on CPU), and declined / diarizer-only GPUs
  *      (asr == 0 -> all on CPU).
@@ -50,6 +51,37 @@ static void check_hybrid_bolts(void) {
         || pk_probe_bolts(75.0, 0.0) != 3 || pk_probe_abs_bolts(20.0) != 2
         || pk_probe_abs_bolts(60.0) != 3)
         die("absolute bolt fallback mismatch");
+}
+
+/* tests/hybrid.tsv: x, max_x and the bolts pk_probe_bolts gives x in a
+ * list whose fastest is max_x; # comments, then a header line. Returns the
+ * rows checked. */
+static int check_hybrid_table(const char *path) {
+    FILE *in = fopen(path, "r");
+    if (!in)
+        die("cannot open the hybrid table (tests/hybrid.tsv)");
+    char line[256];
+    int rows = 0, head = 0;
+    while (fgets(line, sizeof line, in)) {
+        if (line[0] == '#' || line[0] == '\n')
+            continue;
+        if (!head++)
+            continue;
+        double x, max_x;
+        int want;
+        if (sscanf(line, "%lf\t%lf\t%d", &x, &max_x, &want) != 3)
+            die("a hybrid table row is not x, max_x, bolts");
+        if (pk_probe_bolts(x, max_x) != want) {
+            fprintf(stderr, "probecheck: FAIL: %gx beside %gx shows %d bolts, not %d\n", x, max_x,
+                    pk_probe_bolts(x, max_x), want);
+            exit(1);
+        }
+        rows++;
+    }
+    fclose(in);
+    if (!rows)
+        die("the hybrid table has no rows");
+    return rows;
 }
 
 static void check_cpu_result(const pk_probe_result *r) {
@@ -253,11 +285,12 @@ static void check_gpu_models(const pk_probe_result *base) {
     }
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     pk_probe_result r_def, r_one;
     char err[256];
 
     check_hybrid_bolts();
+    const int hybrid_rows = check_hybrid_table(argc > 1 ? argv[1] : "tests/hybrid.tsv");
 
     if (pk_probe(0, 0, &r_def, err, sizeof err) != 0)
         die(err);
@@ -274,8 +307,8 @@ int main(void) {
     /* Live GPU probe (no-op on CPU-only builds, cached on CUDA/Vulkan) */
     (void)pk_probe_gpu(&r_def);
 
-    printf("probecheck: ok (cpu %.0f ms, %d threads/%d lanes, Ultra %.1fx, GigaAM %.1fx, nano %.1fx, 2B %.1fx)\n",
-           r_def.cpu_seconds * 1e3, r_def.threads, r_def.lanes,
+    printf("probecheck: ok (%d hybrid rows; cpu %.0f ms, %d threads/%d lanes, Ultra %.1fx, GigaAM %.1fx, nano %.1fx, 2B %.1fx)\n",
+           hybrid_rows, r_def.cpu_seconds * 1e3, r_def.threads, r_def.lanes,
            find_est(&r_def, "parakeet-ultra")->cpu_x,
            find_est(&r_def, "gigaam-multilingual-v2")->cpu_x,
            find_est(&r_def, "cohere-transcribe-2.0-nano")->cpu_x,

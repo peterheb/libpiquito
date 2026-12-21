@@ -13,14 +13,12 @@
  * made-up models, whose units, speeds, sizes, languages and editions hold
  * each clause of the rule, best.tsv's last rows on devices the speed
  * probe has measured; ed_bolts, each model's speed on each kind of
- * device, tests/bolts.tsv's on models.json; and ed_hybrid_bolts, the
- * bolts a list shows for a speed beside its fastest, tests/hybrid.tsv's.
+ * device, tests/bolts.tsv's on models.json.
  *
  *     tests/editioncheck tests/editions.tsv
  *     tests/editioncheck --best tests/best.tsv
  *     tests/editioncheck --best-rules tests/best-rules.tsv
- *     tests/editioncheck --bolts tests/bolts.tsv
- *     tests/editioncheck --hybrid tests/hybrid.tsv */
+ *     tests/editioncheck --bolts tests/bolts.tsv */
 #include "editions.h"
 #include "piquito.h"
 
@@ -227,40 +225,6 @@ static int best(const char *path, const ed_model *catalog, int n) {
     return bad ? 1 : 0;
 }
 
-/* a table of speeds as times real time, x, beside the fastest of a list,
- * max_x, and the bolts the list shows for x (ed_hybrid_bolts): 0, 1 having
- * said which rows were wrong, or 2 */
-static int hybrid(const char *path) {
-    FILE *in = fopen(path, "r");
-    char line[1024], *f[MAX_COLS];
-    int rows = 0, bad = 0, head = 0;
-    while (in && fgets(line, sizeof line, in)) {
-        if (line[0] == '#' || line[0] == '\n')
-            continue;
-        if (fields(line, f) != 3) {
-            fprintf(stderr, "editioncheck: %s: a line of the wrong width: %s\n", path, f[0]);
-            return 2;
-        }
-        if (!head++)
-            continue;
-        const int got = ed_hybrid_bolts(atof(f[0]), atof(f[1])), want = atoi(f[2]);
-        rows++;
-        if (got != want) {
-            printf("editioncheck: FAIL - %sx beside %sx shows %d bolts, not %d\n", f[0], f[1], got, want);
-            bad++;
-        }
-    }
-    if (in)
-        fclose(in);
-    if (!rows) {
-        fprintf(stderr, "editioncheck: %s: no rows\n", path);
-        return 2;
-    }
-    if (!bad)
-        printf("editioncheck: %d speeds, each one's bolts in a list as %s says\n", rows, path);
-    return bad ? 1 : 0;
-}
-
 /* a table of devices (a name, then device_of's seven) and each model's bolts
  * on it from the edition it runs (ed_bolts, ed_choose), "-" for a model it
  * runs nothing of unasked: 0, 1 having said which were wrong, or 2 */
@@ -315,8 +279,6 @@ int main(int argc, char **argv) {
         return bolts(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "--best"))
         return best(argv[2], ed_catalog, ed_n_models);
-    if (argc == 3 && !strcmp(argv[1], "--hybrid"))
-        return hybrid(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "--best-rules")) {
         const int rc = best(argv[2], ed_rules_catalog, ed_rules_n_models);
         return rc ? rc : !aligners();
@@ -324,7 +286,7 @@ int main(int argc, char **argv) {
     FILE *in = argc == 2 ? fopen(argv[1], "r") : NULL;
     if (!in) {
         fprintf(stderr, "usage: editioncheck tests/editions.tsv | --best tests/best.tsv | --best-rules tests/best-rules.tsv"
-                        " | --bolts tests/bolts.tsv | --hybrid tests/hybrid.tsv\n");
+                        " | --bolts tests/bolts.tsv\n");
         return 2;
     }
     char line[1024], head[1024], *h[MAX_COLS] = { 0 }, *f[MAX_COLS];

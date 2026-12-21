@@ -7,8 +7,9 @@
  * three absolute guardrails (< 1x -> 1, < 20x -> max 2, >= 120x -> min 2)
  * so neither slow boards (Pi 5) nor fast desktops (M4 Pro, RTX 5090) flatten
  * every model to the same rating. Absolute recommendation gating (runs_well:
- * x >= 20x, ED_BOLT_2 in core/editions.h) stays separate so ed_best still
- * picks the most accurate model once speeds are comfortable.
+ * x >= PK_PROBE_BOLT_2, 20x, which core/editions.h's ED_BOLT_2 is) stays
+ * separate so ed_best still picks the most accurate model once speeds are
+ * comfortable.
  *
  * CPU path (~35-50 ms on a desktop, ~70-150 ms on a Pi, ~23-33 MB peak):
  * runs short, lane-scheduled micro-benchmarks of the actual engine kernels
@@ -32,8 +33,8 @@
  * NPU figures are one reference device's per NPU (the iPhone 16e for Core
  * ML, the Galaxy S24 Ultra for QNN; Cohere 2B on Core ML still the M1 iPad
  * Pro's), and a list's bolts weigh them beside the probed CPU and GPU
- * estimates (ed_hybrid_bolts, core/editions.h; ed_device.probed carries
- * these estimates into ed_speed and ed_best). */
+ * estimates (pk_probe_bolts; piquito-c's ed_device.probed carries these
+ * estimates into ed_speed and ed_best, core/editions.h). */
 #ifndef PK_PROBE_H
 #define PK_PROBE_H
 
@@ -52,7 +53,7 @@ typedef struct {
     double gpu_x;             /* GPU estimate when adopted and fits in VRAM, else 0 */
     double encoder, decoder;  /* CPU encoder and decoder seconds per minute of audio */
     int    bolts;             /* hybrid display bolts (1..3, relative to device max + caps) */
-    int    runs_well;         /* 1 when x >= ED_BOLT_2 (20x), for ed_best gating */
+    int    runs_well;         /* 1 when x >= PK_PROBE_BOLT_2 (20x), for ed_best gating */
 } pk_probe_est;
 
 /* Raw CPU kernel rates measured by the micro-probe (for diagnostics and for
@@ -99,14 +100,34 @@ int pk_probe_gpu(pk_probe_result *r);
  * touching any GPU driver (pure arithmetic; used by pk_probe_gpu and tests). */
 void pk_probe_apply_gpu(pk_probe_result *r, const pk_gpu_info *gi, uint64_t vram_bytes);
 
-/* Hybrid display lightning bolts (1..3): ed_hybrid_bolts (core/editions.h),
- * relative to max_x (the fastest model on the list the user sees, the
- * models offered for their chosen language(s): >= 60% -> 3, >= 30% -> 2,
- * else 1) with absolute guardrails (< 1x -> 1, < 20x -> max 2, >= 120x ->
- * min 2). If max_x <= 0, falls back to pk_probe_abs_bolts(x). */
+/* A speed as absolute bolts: 3 at PK_PROBE_BOLT_3 times real time or more
+ * (an hour in a minute), 2 at PK_PROBE_BOLT_2 (an hour in three minutes),
+ * else 1. piquito-c's ed_bolts counts by them (core/editions.h's ED_BOLT_3
+ * and ED_BOLT_2 are these), and 2 bolts is "runs well" to ed_best on every
+ * device. */
+#define PK_PROBE_BOLT_3 60.0
+#define PK_PROBE_BOLT_2 20.0
+
+/* A list's bolts, relative: 3 at PK_PROBE_HYBRID_3 of the list's fastest or
+ * more, 2 at PK_PROBE_HYBRID_2, else 1, and never fewer than 2 at
+ * PK_PROBE_HYBRID_FAST times real time (pk_probe_bolts). */
+#define PK_PROBE_HYBRID_3 0.60
+#define PK_PROBE_HYBRID_2 0.30
+#define PK_PROBE_HYBRID_FAST 120.0
+
+/* The bolts a list shows (1..3) for a model at x times real time beside
+ * the fastest of the list's models at max_x (the models offered for the
+ * person's languages, each at piquito-c's ed_speed): >= 60% -> 3, >= 30%
+ * -> 2, else 1, with absolute guardrails (< 1x -> 1, < 20x -> max 2,
+ * >= 120x -> min 2). Speeds that absolute bolts flatten tell the models
+ * apart: nano, Ultra, GigaAM and the 2B are all 3 on an M4 Pro's CPU and
+ * all 1 on a Pi 3B+'s, and here 3 3 2 1 and 2 2 1 1 (docs/PROBE.md,
+ * "Display bolts vs. runs_well"). If max_x <= 0, pk_probe_abs_bolts(x).
+ * tests/hybrid.tsv holds it (tests/probecheck), and the apps' editions.rs
+ * mirror it from that file. */
 int pk_probe_bolts(double x, double max_x);
 
-/* Absolute 20x/60x bolts matching core/editions.h (ED_BOLT_2 / ED_BOLT_3). */
+/* Absolute 20x/60x bolts (PK_PROBE_BOLT_2 / PK_PROBE_BOLT_3). */
 int pk_probe_abs_bolts(double x);
 
 #endif /* PK_PROBE_H */

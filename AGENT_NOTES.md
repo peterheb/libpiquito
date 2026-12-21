@@ -328,10 +328,11 @@ accurate. It replaced, in 1.1, a rule of the smallest download
 stepped up for 1.5 fewer errors in 100 where a larger model ran fast,
 whose German list showed nano recommended at 4 dots above three 5-dot
 models; tests/best.tsv has its answer on each device. The bolts the lists
-show are `ed_hybrid_bolts`: a model's speed beside the fastest of the
-list's, with absolute guardrails, where the probe has run, so that a Pi
-does not show every model at 1 bolt nor an M4 Pro every model at 3
-(docs/PROBE.md, "Display bolts vs. runs_well"); "runs well" stays 20x.
+show are `pk_probe_bolts` (core/probe.h): a model's speed beside the
+fastest of the list's, with absolute guardrails, where the probe has run,
+so that a Pi does not show every model at 1 bolt nor an M4 Pro every model
+at 3 (docs/PROBE.md, "Display bolts vs. runs_well"); "runs well" stays
+20x.
 
 On a Mac the Command Line Tools are enough: `make ANE=1`, then
 `./piquito-c models`. The first time a program runs the encoder, Core ML

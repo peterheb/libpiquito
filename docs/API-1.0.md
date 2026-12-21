@@ -295,8 +295,8 @@ published models go ("What of it is built" below). The shape:
   A device can carry the speed probe's estimates (`ed_device.probed`,
   core/probe.h), which `ed_speed` takes over models.json's for the CPU's
   editions; "runs well" is still 20x of that speed. A list then shows
-  `ed_hybrid_bolts` of each model's speed beside the fastest of the list's
-  (docs/PROBE.md). core/editions.c holds the rule and tests/editioncheck
+  the library's `pk_probe_bolts` of each model's speed beside the fastest
+  of the list's (core/probe.h, docs/PROBE.md). core/editions.c holds the rule and tests/editioncheck
   holds it to tables, as it does `ed_choose`, so piquito-c and the apps
   recommend the same model on the same speeds:
 
@@ -306,7 +306,6 @@ ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, in
 int ed_units(const ed_model *m, const char *language);
 double ed_speed(const ed_model *m, const ed_edition *e, const ed_device *d);
 int ed_bolts(const ed_model *m, const ed_edition *e, const ed_device *d);
-int ed_hybrid_bolts(double x, double max_x);
 ```
 
 On models.json (2026-12-20) that is nano for English, German, Spanish,
