@@ -87,7 +87,8 @@ typedef struct {
 
 /* Probe CPU speed for every catalog transcriber; if gpu != 0, also calls
  * pk_probe_gpu(out) to populate GPU estimates where an ASR GPU is adopted.
- * threads <= 0 uses pk_os_cores(). Returns 0, or -1 with reason in err. */
+ * threads <= 0 uses pk_os_cores(). Returns 0, or -1 with the reason in err
+ * where err is not NULL and errlen not 0. */
 int pk_probe(int gpu, int threads, pk_probe_result *out, char *err, size_t errlen);
 
 /* sizeof(pk_probe_result) as this library was built: a binding that mirrors

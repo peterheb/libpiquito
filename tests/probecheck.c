@@ -9,7 +9,8 @@
  *   3. pk_probe_apply_gpu matches expected speeds, bolts, low-VRAM fallback
  *      (2 GB GPU -> Cohere 2B on CPU), and declined / diarizer-only GPUs
  *      (asr == 0 -> all on CPU).
- *   4. pk_probe_gpu runs cleanly on this host without crashing. */
+ *   4. pk_probe_gpu runs cleanly on this host without crashing.
+ *   5. pk_probe takes no error buffer (NULL, or a length of 0). */
 #include "probe.h"
 
 #include <math.h>
@@ -303,6 +304,22 @@ int main(int argc, char **argv) {
     check_cpu_result(&r_one);
     if (r_one.threads != 1 || r_one.lanes != 1)
         die("threads=1 probe should use 1 thread and 1 lane");
+
+    /* The error buffer is optional, as pk_model_load's: NULL with 0 or with
+     * a length, and a failure (no result to fill) leaves it unwritten. */
+    {
+        pk_probe_result r_quiet;
+        if (pk_probe(0, 1, &r_quiet, NULL, 0) != 0 || pk_probe(0, 1, &r_quiet, NULL, 64) != 0)
+            die("pk_probe with no error buffer should succeed");
+        check_cpu_result(&r_quiet);
+        if (pk_probe(0, 1, NULL, NULL, 0) != -1 || pk_probe(0, 1, NULL, NULL, 64) != -1)
+            die("pk_probe with no result should fail");
+        char e0[8] = "x";
+        if (pk_probe(0, 1, NULL, e0, 0) != -1 || strcmp(e0, "x"))
+            die("pk_probe must not write a zero-length error buffer");
+        if (pk_probe(0, 1, NULL, err, sizeof err) != -1 || !err[0])
+            die("pk_probe with no result should say why");
+    }
 
     check_gpu_models(&r_def);
 

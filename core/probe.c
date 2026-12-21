@@ -738,9 +738,17 @@ int pk_probe_gpu(pk_probe_result *r) {
 
 /* ------------------------------------------- public CPU+GPU entry point --- */
 
+/* err may be NULL or errlen 0, as pk_model_load allows (core/model.c's
+ * fail): a caller that wants only the return value passes neither. */
+static int probe_fail(char *err, size_t errlen, const char *msg) {
+    if (err && errlen)
+        snprintf(err, errlen, "%s", msg);
+    return -1;
+}
+
 int pk_probe(int gpu, int threads, pk_probe_result *out, char *err, size_t errlen) {
     if (!out)
-        return -1;
+        return probe_fail(err, errlen, "no result to fill");
     memset(out, 0, sizeof *out);
     const double wall0 = pk_os_now();
     const pk_os_throttle was = pk_os_unthrottle();
@@ -768,8 +776,7 @@ int pk_probe(int gpu, int threads, pk_probe_result *out, char *err, size_t errle
         || abuf_alloc(&bmisc, misc_f * sizeof(float))) {
         free(pat); abuf_free(&bw); abuf_free(&bws); abuf_free(&bmisc);
         pk_os_rethrottle(was);
-        snprintf(err, errlen, "out of memory");
-        return -1;
+        return probe_fail(err, errlen, "out of memory");
     }
 
     uint64_t seed = 20261220;
@@ -862,8 +869,7 @@ int pk_probe(int gpu, int threads, pk_probe_result *out, char *err, size_t errle
 
     int rc = 0;
     if (oom) {
-        snprintf(err, errlen, "out of memory");
-        rc = -1;
+        rc = probe_fail(err, errlen, "out of memory");
     } else {
         const double q8_u  = run_phase(outer, c, PR_PHASE_Q8,  0.010, 0.025);
         const double att_u = run_phase(outer, c, PR_PHASE_ATT, 0.006, 0.018);
@@ -874,8 +880,7 @@ int pk_probe(int gpu, int threads, pk_probe_result *out, char *err, size_t errle
         const int dth = pk_cohere_dec_threads(nth, 0u);
         double dec_gb_s = 0.0, xatt_ms = 0.0;
         if (measure_dec(c->w, c->ws, pat, dth, &dec_gb_s, &xatt_ms)) {
-            snprintf(err, errlen, "out of memory");
-            rc = -1;
+            rc = probe_fail(err, errlen, "out of memory");
         } else {
             out->threads = nth;
             out->lanes = n_lanes;
