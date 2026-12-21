@@ -5,8 +5,10 @@ The apps show each model's speed as one to three lightning bolts, and
 run well (`>= 20x` real time). Static class-floor figures in `models.json`
 (`cpu-computer`, `cpu-small`, `cpu-phone`, `gpu`) are right for the slowest
 machine in each class and wrong for fast ones: a GB10's CPU runs Parakeet
-Ultra at 219x where its class says 15.8x, and an i9-12900HK runs GigaAM at
-24x where its class says 12.2x.
+Ultra at 219x where its class says 15.8x (`AGENT_NOTES.md`'s table at
+1.0.0-rc.1), and an M4 Pro's CPU runs GigaAM at 133x where a computer's CPU
+says 27.7x (`docs/GIGAAM.md`'s `piquito-c bench --cpu` on `test.wav`; the
+class's figure is a Surface Pro 8's).
 
 The earlier `exp/speed-probe` experiment built four synthetic `.pkf` images
 in memory (up to 248 MB) and ran 16 full engine passes over 20 s chunks. It
@@ -33,18 +35,18 @@ picker — and did not estimate GPU speeds.
   the precalculated ratings in `models.json` (`ed_speed`).
 
 ```
-$ piquito-c probe --cpu -v         # on an Apple M4 Pro (in use)
+$ piquito-c probe --cpu -v         # on an Apple M4 Pro (in use), 2026-12-20
 backend   neon-sme (NEON and SME2: SMOPA int8, FMOPA fp32 products), 12 threads (3 lanes)
-rates     q8 2798 GMAC/s, att 853 GFMAC/s, vec 0.14 ms/L, ga 0.29 ms/L, sub 0.10 ms/s, dec 59.7 GB/s (2t), xatt 0.011 ms/L
+rates     q8 2764 GMAC/s, att 847 GFMAC/s, vec 0.15 ms/L, ga 0.18 ms/L, sub 0.09 ms/s, dec 56.5 GB/s (2t), xatt 0.010 ms/L
 npu       Core ML edition available (precalculated in catalog; not probed)
 model                             here bolts   catalog bolts  encoder, decoder (s a minute)
-parakeet-ultra                  261.7x     3     51.8x     2  0.23, 0.00
-parakeet-tdt-0.6b-v3            259.7x     3     51.8x     2  0.23, 0.00
-parakeet-tdt-0.6b-v2            259.5x     3     51.8x     2  0.23, 0.00
-gigaam-multilingual-v2          136.0x     2     12.2x     1  0.44, 0.00
-cohere-transcribe-2.0-nano      371.1x     3     80.6x     3  0.16, 0.08
-cohere-transcribe-2.0            87.0x     1     18.5x     1  0.69, 0.33
-time      0.046 s
+parakeet-ultra                  259.6x     3     51.8x     2  0.23, 0.00
+parakeet-tdt-0.6b-v3            257.6x     3     51.8x     2  0.23, 0.00
+parakeet-tdt-0.6b-v2            257.5x     3     51.8x     2  0.23, 0.00
+gigaam-multilingual-v2          143.7x     2     27.7x     2  0.42, 0.00
+cohere-transcribe-2.0-nano      350.7x     3     80.6x     3  0.16, 0.09
+cohere-transcribe-2.0            82.1x     1     18.5x     1  0.70, 0.35
+time      0.045 s
 ```
 
 ## Display bolts vs. `runs_well`
