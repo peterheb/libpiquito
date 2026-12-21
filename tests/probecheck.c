@@ -7,7 +7,8 @@
  *      RTX 5090, and every row of tests/hybrid.tsv (the file named, or that
  *      one from the tree's top), which the apps' editions.rs reads too.
  *   3. pk_probe_apply_gpu matches expected speeds, bolts, low-VRAM fallback
- *      (2 GB GPU -> Cohere 2B on CPU), and declined / diarizer-only GPUs
+ *      (2 GB GPU -> Cohere 2B on CPU; 0 bytes -> every model on CPU), and
+ *      declined / diarizer-only GPUs
  *      (asr == 0 -> all on CPU).
  *   4. pk_probe_gpu runs cleanly on this host without crashing.
  *   5. pk_probe takes no error buffer (NULL, or a length of 0). */
@@ -263,6 +264,27 @@ static void check_gpu_models(const pk_probe_result *base) {
         const pk_probe_est *b2 = find_est(&r, "cohere-transcribe-2.0");
         if (b2->gpu_x != 0.0 || b2->x != b2->cpu_x)
             die("2 GB GPU should fall back to CPU for Cohere 2B");
+    }
+
+    /* 3b. No VRAM to be had (0 bytes available: a lost device, a spent
+     *     budget): the runtime opens no model there, so every one stays on
+     *     its CPU speed, with the GPU still the adopted one */
+    {
+        pk_probe_result r = *base;
+        pk_gpu_info gi;
+        memset(&gi, 0, sizeof gi);
+        gi.status = PK_GPU_ACTIVE;
+        gi.asr = 1;
+        gi.gpu_gmac = 62600.0;
+        snprintf(gi.api, sizeof gi.api, "cuda");
+        snprintf(gi.device, sizeof gi.device, "NVIDIA GeForce RTX 5090");
+        snprintf(gi.tier, sizeof gi.tier, "tier1-q8-tc (mma.sync)");
+        pk_probe_apply_gpu(&r, &gi, 0);
+        if (!r.gpu_active)
+            die("a zero cap leaves the GPU adopted");
+        for (int i = 0; i < r.n; i++)
+            if (r.est[i].gpu_x != 0.0 || r.est[i].x != r.est[i].cpu_x)
+                die("a zero VRAM cap must leave every model on cpu_x");
     }
 
     /* 4. Diarizer-only GPU (asr == 0, e.g. Vega 8): all transcribers stay on CPU */

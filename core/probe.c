@@ -681,10 +681,13 @@ void pk_probe_apply_gpu(pk_probe_result *r, const pk_gpu_info *gi, uint64_t vram
     for (size_t i = 0; i < N_MODELS && (int)i < r->n; i++) {
         const model_spec *ms = &MODELS[i];
         pk_probe_est *e = &r->est[i];
-        /* If available VRAM is known and the Q8 weights will not fit, the
-         * runtime falls back to the CPU for this model. */
+        /* Where the Q8 weights will not fit, the runtime keeps this model on
+         * the CPU. A cap of 0 fits nothing: every GPU open rejects
+         * need > cap, and the available bytes read 0 for a lost CUDA device
+         * or a failed bind (pk_cu_avail_bytes) and a spent Vulkan heap
+         * budget (pk_vk_avail_bytes). */
         const uint64_t need = ms->gpu_mb * 1024ull * 1024ull + headroom;
-        if (cap_vram > 0 && need > cap_vram)
+        if (need > cap_vram)
             continue;
 
         const double gmac = ms->speech * ms->q8_gmac;
