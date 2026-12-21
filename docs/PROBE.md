@@ -271,7 +271,14 @@ pipelines:
   needs 4,016 MiB of its 2,611). Where FP16 does not fit, Vulkan steps the
   model down to Tier 2 if the device has dot4x8 and no tier is pinned; the
   tier race keeps only its winner's rate, so the probe leaves such a model
-  on the CPU, below what the runtime may give.
+  on the CPU, below what the runtime may give. Likewise where the probe's
+  GPU is CUDA's: `gpu/gpu.c` opens each model on CUDA first and, where that
+  fails (its footprint past CUDA's cap, say), on Vulkan on the same device,
+  but the probe checks CUDA's fit alone, so a model that CUDA cannot hold
+  and Vulkan can is shown on the CPU. Pricing it would take Vulkan's tier
+  and rate on a device measured through CUDA, which the probe does not have,
+  so only an NVIDIA GPU with too little free memory for CUDA's footprint
+  is shown below what it gives, never above.
 - **Diarizer-only GPUs (`asr == 0`):** `pk_gpu_asr_probe` declines them so
   all transcribers stay on `cpu_x`.
 

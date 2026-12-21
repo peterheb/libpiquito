@@ -735,6 +735,13 @@ void pk_probe_apply_gpu(pk_probe_result *r, const pk_gpu_info *gi, uint64_t vram
          * need > cap, and the available bytes read 0 for a lost CUDA device
          * or a failed bind (pk_cu_avail_bytes) and a spent Vulkan heap
          * budget (pk_vk_avail_bytes). */
+        /* Where CUDA's footprint does not fit, gpu/gpu.c opens the model on
+         * Vulkan on the same device next (pk_gpu_asr_open, pk_gpu_cohere_open,
+         * pk_gpu_gigaam_open: CUDA's open first, then Vulkan's), but this is
+         * CUDA's fit alone: Vulkan's tier and rate on a device measured
+         * through CUDA are not known here, so such a model is shown on the
+         * CPU, below what the runtime gives and never above it, as with
+         * gpu_fits's Tier 1 to Tier 2 step. */
         int dec_fits = 0;
         if (!gpu_fits(ms, is_cuda, is_t2, cap_vram, &dec_fits))
             continue;
