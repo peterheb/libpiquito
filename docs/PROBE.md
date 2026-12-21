@@ -99,8 +99,15 @@ more: a recommendation means an hour in three minutes or less on this
 device, whatever the other models do. Strong devices therefore get
 recommendations their class's slowest device would not, such as the 2B
 on a computer whose CPU runs it at `20x` or more where the Surface Pro
-8's runs it at `18.5x`. `tests/best.tsv`'s rows that end in a `speeds`
-column hold this.
+8's runs it at `18.5x`. Among the most accurate of those that run well,
+its tie-break and its reason's "faster" count the bolts the list shows, so
+that the reason agrees with the bolts beside it: on an M4 Pro's CPU the 2B
+at `83.5x` and nano at `356.5x` both have the absolute 3, and nano's reason
+read "the smaller of the fastest" beside the 2B's 1 bolt; counted as the
+list counts, it is "the faster". Of 35 languages on four probed devices
+(the M4 Pro on macOS 14 and 26, the 12900HK's Iris Xe, an RTX 5090) no
+pick changed and 12 reasons went from the smaller to the faster.
+`tests/best.tsv`'s rows that end in a `speeds` column hold this.
 
 ## CPU path: multi-primitive lane micro-probe
 
@@ -227,6 +234,11 @@ pipelines:
   `x` once the GPU driver responds.
 - **One-shot API:** `pk_probe(1, 0, &r, ...)` runs both and reports
   `cpu_seconds` and `gpu_seconds` separately.
+- **Bindings:** `pk_probe_result_size()` is `sizeof(pk_probe_result)` as the
+  library was built. A binding that mirrors the struct (the app's
+  `probe.rs`) compares its own size with it and skips the probe where they
+  differ, so a field added on one side leaves the catalog's figures rather
+  than writing past the caller's struct.
 - **Per-model VRAM fallback:** if `gpu_mb + 256 MB` exceeds 85% of
   available VRAM (matching `gpu/vk_cohere.c` / `gpu/cu_cohere.c`), that
   model leaves `gpu_x = 0` and stays on `cpu_x` (e.g., Cohere 2B on a 2 GB

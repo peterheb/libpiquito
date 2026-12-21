@@ -289,6 +289,8 @@ int main(int argc, char **argv) {
     pk_probe_result r_def, r_one;
     char err[256];
 
+    if (pk_probe_result_size() != sizeof(pk_probe_result))
+        die("pk_probe_result_size differs from sizeof(pk_probe_result)");
     check_hybrid_bolts();
     const int hybrid_rows = check_hybrid_table(argc > 1 ? argv[1] : "tests/hybrid.tsv");
 

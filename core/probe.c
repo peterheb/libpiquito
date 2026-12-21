@@ -535,6 +535,8 @@ static int measure_dec(const int8_t *w, const float *ws, const int8_t *pat, int 
 
 /* ------------------------------------------- CPU + GPU estimation math --- */
 
+size_t pk_probe_result_size(void) { return sizeof(pk_probe_result); }
+
 int pk_probe_abs_bolts(double x) {
     return x >= PK_PROBE_BOLT_3 ? 3 : x >= PK_PROBE_BOLT_2 ? 2 : 1;
 }

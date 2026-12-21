@@ -91,6 +91,12 @@ typedef struct {
  * threads <= 0 uses pk_os_cores(). Returns 0, or -1 with reason in err. */
 int pk_probe(int gpu, int threads, pk_probe_result *out, char *err, size_t errlen);
 
+/* sizeof(pk_probe_result) as this library was built: a binding that mirrors
+ * the struct (the Piquito app's probe.rs) compares its own size with it
+ * and does not call pk_probe where they differ, so that a field added on
+ * one side is a probe skipped, not memory written past the caller's. */
+size_t pk_probe_result_size(void);
+
 /* Probe for an adopted ASR GPU (lazy, cached once per process) and update r's
  * GPU estimates in place. Safe to run on a background thread after an instant
  * pk_probe(0, 0, &r, ...). Returns 1 if an ASR GPU is active, 0 otherwise. */

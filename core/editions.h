@@ -245,7 +245,8 @@ int ed_units(const ed_model *m, const char *language);
  * of those that run well (where none does, the fastest and the most
  * accurate); ED_WHY_FASTER, it is as accurate as another and faster;
  * ED_WHY_SMALLER, it is as accurate and as fast as another and the
- * smaller download. One the same size (ED_SAME_SIZE), behind it only by
+ * smaller download. Faster and as fast are the bolts the list shows,
+ * where some run well (ed_best). One the same size (ED_SAME_SIZE), behind it only by
  * its release, adds no reason of its own: Parakeet Ultra's CPU download is
  * 256 bytes larger than v3's, and "the smaller" would be false of it. Where
  * no other sets one, the pick is ED_WHY_ACCURATE, which is true of it: no
@@ -272,9 +273,17 @@ typedef struct {
  * on, so that every one left covers the same languages.
  *
  * Of those, the ones that run well here, ED_RUNS_WELL bolts or more
- * (ed_bolts). Of those, the most accurate: the most units (ed_units) in
+ * (ed_bolts, absolute, so that a recommendation is comfortable on this
+ * device). Of those, the most accurate: the most units (ed_units) in
  * the first of the languages they cover, then the most over the others.
- * Then the most bolts, then the smaller download (the chosen edition's
+ * Then the most bolts the list shows (pk_probe_bolts beside the fastest
+ * of the models offered for one of the languages, where the probe has run
+ * on d; ed_bolts' where it has not), so that the reason line agrees with
+ * the bolts beside it: on an M4 Pro's CPU the 2B at 83.5x has ed_bolts'
+ * 3, as nano at 356.5x does, and nano's reason was "the smaller of the
+ * fastest" beside the 2B's 1 bolt in the list; counted as the list counts,
+ * nano is "the faster", and of 35 languages on four probed devices no
+ * pick changed (tests/best.tsv's probed rows). Then the smaller download (the chosen edition's
  * files, ED_SAME_SIZE apart one size), then the later released (a model
  * with no date before any with one), then the first. Where none runs well,
  * the fastest (ed_speed), then the most accurate, then the smaller
@@ -296,7 +305,7 @@ typedef struct {
  * where it has run on d (d->probed) for the CPU's editions, so that a
  * strong computer's CPU or GPU runs well what its class's slowest device
  * does not; the figures below are models.json's, what a device the probe
- * has not run on is given. A CPU class's figure is its slowest device's,
+ * has not run on is given, and there the bolts a list shows are these. A CPU class's figure is its slowest device's,
  * and an NPU's its reference device's, the iPhone 16e for Core ML and the
  * S24 for QNN, but for the 2B on Core ML, whose figure is still the M1 iPad
  * Pro's (models.json's speed has each figure's record). The 2B has 2 on

@@ -285,8 +285,8 @@ published models go ("What of it is built" below). The shape:
   most of the languages, the first language breaking a tie; of those, the
   ones that run well here, 2 bolts or more (20x real time; 3 at 60x); of
   those the most accurate, by its units in the first language, then over
-  the others; then the most bolts, the smaller download (within 1% one
-  size), the later released. Where none runs well, the fastest, then the
+  the others; then the most bolts the list shows (below), the smaller
+  download (within 1% one size), the later released. Where none runs well, the fastest, then the
   most accurate. The result says why (the only model, a more accurate one
   slow here, the fastest where none runs well, the most accurate, the
   fastest of the most accurate, the smallest of those) and names the
@@ -296,9 +296,11 @@ published models go ("What of it is built" below). The shape:
   core/probe.h), which `ed_speed` takes over models.json's for the CPU's
   editions; "runs well" is still 20x of that speed. A list then shows
   the library's `pk_probe_bolts` of each model's speed beside the fastest
-  of the list's (core/probe.h, docs/PROBE.md). core/editions.c holds the rule and tests/editioncheck
-  holds it to tables, as it does `ed_choose`, so piquito-c and the apps
-  recommend the same model on the same speeds:
+  of the list's (core/probe.h, docs/PROBE.md), and those are the bolts
+  `ed_best` breaks a tie by and calls one model faster than another by,
+  so the reason agrees with the list. core/editions.c holds the rule and
+  tests/editioncheck holds it to tables, as it does `ed_choose`, so
+  piquito-c and the apps recommend the same model on the same speeds:
 
 ```c
 ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, int n_languages,

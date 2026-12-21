@@ -406,9 +406,10 @@ tests/capcheck: tests/capcheck.c core/captions.c core/language.c core/langwords.
 tests/langcheck: tests/langcheck.c core/language.c core/langwords.h core/piquito.h
 	$(CC) $(CFLAGS) $(INC) -o $@ tests/langcheck.c $(LDLIBS)
 # editioncheck holds core/editions.c to tests/editions.tsv, which the Piquito app's
-# own copy of the rule reads too
-tests/editioncheck: tests/editioncheck.c core/editions.c core/catalog.c tests/rules-catalog.c core/editions.h
-	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/editioncheck.c core/editions.c core/catalog.c tests/rules-catalog.c $(LDLIBS)
+# own copy of the rule reads too; with the library, whose pk_probe_bolts
+# ed_best counts a list's bolts by
+tests/editioncheck: tests/editioncheck.c core/editions.c core/catalog.c tests/rules-catalog.c core/editions.h $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/editioncheck.c core/editions.c core/catalog.c tests/rules-catalog.c $(LIB_OBJ) $(LDLIBS)
 tests/markcheck: tests/markcheck.c core/marks.c core/piquito.h
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/markcheck.c core/marks.c $(LDLIBS)
 tests/probecheck: tests/probecheck.c $(LIB_OBJ)

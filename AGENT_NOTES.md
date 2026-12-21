@@ -332,7 +332,8 @@ show are `pk_probe_bolts` (core/probe.h): a model's speed beside the
 fastest of the list's, with absolute guardrails, where the probe has run,
 so that a Pi does not show every model at 1 bolt nor an M4 Pro every model
 at 3 (docs/PROBE.md, "Display bolts vs. runs_well"); "runs well" stays
-20x.
+20x, and "the fastest" of the most accurate is counted in those bolts, so
+the reason agrees with the list beside it.
 
 On a Mac the Command Line Tools are enough: `make ANE=1`, then
 `./piquito-c models`. The first time a program runs the encoder, Core ML
