@@ -133,9 +133,9 @@ static const model_spec MODELS[] = {
      * Attention: 13L@T=700 (0.466) + 12L@T=350 (0.134) = 0.600 GFMAC/s. */
     { "gigaam-multilingual-v2",     1.0536, 14.00, 0.600, 0.000, 4.004, 1.15, 0,        0u, 0, 0.0000, 0.000,  780u },
     /* Cohere Transcribe 2 nano: 24L D=768 FF=2304 @ 80 ms + 4L D=1024 decoder (74.4 MB). */
-    { "cohere-transcribe-2.0-nano", 0.9970,  4.67, 0.161, 1.758, 0.000, 1.45, 1, 14155776u, 4, 0.0744, 3.691,  320u },
+    { "cohere-transcribe-2.0-nano", 0.9970,  4.67, 0.161, 1.758, 0.000, 1.45, 1, 14155776u, 4, 0.0744, 3.691,  421u },
     /* Cohere Transcribe 2 2B: 48L D=1280 FF=3840 @ 80 ms + 8L D=1024 decoder (132.0 MB). */
-    { "cohere-transcribe-2.0",      0.9970, 25.03, 0.538, 5.859, 0.000, 1.45, 1, 78643200u, 8, 0.1320, 3.689, 1620u },
+    { "cohere-transcribe-2.0",      0.9970, 25.03, 0.538, 5.859, 0.000, 1.45, 1, 78643200u, 8, 0.1320, 3.689, 2025u },
 };
 
 static const size_t N_MODELS = sizeof MODELS / sizeof *MODELS;
@@ -540,18 +540,9 @@ int pk_probe_abs_bolts(double x) {
     return x >= ED_BOLT_3 ? 3 : x >= ED_BOLT_2 ? 2 : 1;
 }
 
-int pk_probe_bolts(double x, double max_x) {
-    if (max_x <= 0.0)
-        return pk_probe_abs_bolts(x);
-    int b = x >= 0.60 * max_x ? 3 : (x >= 0.30 * max_x ? 2 : 1);
-    if (x < 1.0)
-        b = 1;
-    else if (x < ED_BOLT_2 && b == 3)
-        b = 2;
-    if (x >= 120.0 && b == 1)
-        b = 2;
-    return b;
-}
+/* the lists' rule, editions' (ed_hybrid_bolts), so the CLI and the apps
+ * count alike */
+int pk_probe_bolts(double x, double max_x) { return ed_hybrid_bolts(x, max_x); }
 
 static void refresh_bolts(pk_probe_result *r) {
     double max_x = 0.0;

@@ -78,14 +78,28 @@ Across the hardware range (`nano / Ultra / GigaAM / Cohere 2B`):
 | Surface Pro 8 (CPU)     | `81 / 52 / 28 / 18`        |   `3 2 2 1`   |        `3 3 2 1`        |
 | Surface Pro 8 (Iris Xe) | `162 / 92 / 52 / 44`       |   `3 3 2 2`   |        `3 2 2 1`        |
 | Apple M4 Pro (CPU)      | `346 / 246 / 126 / 88`     |   `3 3 3 3`   |        `3 3 2 1`        |
-| RTX 5090 (CUDA)         | `1739 / 1937 / 1200 / 925` |   `3 3 3 3`   |        `3 3 2 2`        |
+| RTX 5090 (CUDA)         | `1739 / 1937 / 1200 / 925` |   `3 3 3 3`   |        `3 3 3 2`        |
 
-Do **not** mix `models.json`'s NPU class-floor figures into probed CPU/GPU
-`max_x` shares: `models.json`'s `npu-coreml` column records the slowest
-measured chip per model (e.g., M1 iPad Pro `22.7x` for Cohere 2B alongside
-iPhone 16e `146.4x` for GigaAM), so dividing one by another or by a live
-Mac CPU probe compares different hardware. Keep NPU catalog bolts on their
-own unless a matched single-device set is provided.
+The rule is `ed_hybrid_bolts` in `core/editions.c` (`pk_probe_bolts` calls
+it), and the apps' `editions.rs` mirrors it; `tests/hybrid.tsv` holds both
+to the same counts. A list's `max_x` is the fastest of the models it shows
+for the person's languages, each at `ed_speed`: the probe's estimate for a
+model the device runs from its CPU edition, and `models.json`'s figure for
+one it runs from an NPU edition. Those NPU figures are one reference
+device's per NPU, so that they compare with each other: the iPhone 16e for
+Core ML and the Galaxy S24 Ultra for QNN. The one exception is Cohere 2B on
+Core ML, whose figure is still the M1 iPad Pro's `22.7x` until the 16e runs
+it. Where the probe has not run, the lists show `ed_bolts`' absolute
+count, as before.
+
+`ed_best` takes the probe's estimates too (`ed_device.probed`, read by
+`ed_speed`), but it still asks "runs well" in absolute terms, `20x` or
+more: a recommendation means an hour in three minutes or less on this
+device, whatever the other models do. Strong devices therefore get
+recommendations their class's slowest device would not, such as the 2B
+on a computer whose CPU runs it at `20x` or more where the Surface Pro
+8's runs it at `18.5x`. `tests/best.tsv`'s rows that end in a `speeds`
+column hold this.
 
 ## CPU path: multi-primitive lane micro-probe
 
@@ -268,9 +282,10 @@ NPUs are intentionally **not probed at runtime**:
 - Every supported NPU chip family is already a small, known set in
   `models.json` (`ed_speed` for `npu-coreml` and `npu-qnn`, plus
   `fast_memory` gating 6 GB iPhones out of Cohere 2B).
-- Keep NPU catalog bolts separate from probed CPU/GPU shares because
-  `models.json`'s NPU column stores the slowest measured chip per model
-  rather than one common device.
+- `models.json`'s NPU figures are one reference device's per NPU (the
+  iPhone 16e for Core ML, the Galaxy S24 Ultra for QNN; Cohere 2B on Core
+  ML is still the M1 iPad Pro's), so the lists can compare them with the
+  probed CPU and GPU estimates (`ed_hybrid_bolts`, above).
 
 ## Maintenance: adding models, kernel changes, and refitting
 

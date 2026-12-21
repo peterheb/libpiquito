@@ -28,11 +28,12 @@
  * GPU) can run pk_probe(0, 0, ...) first for instant CPU estimates and then
  * call pk_probe_gpu(&r) on a background thread.
  *
- * NPUs (Core ML ANE, Qualcomm QNN) are not probed at runtime. Because
- * models.json's NPU figures record the slowest measured chip per model (e.g.
- * M1 iPad Pro for Cohere 2B, iPhone 16e for GigaAM), apps should keep NPU
- * catalog bolts separate rather than mixing cross-device NPU class floors
- * into probed CPU/GPU shares. */
+ * NPUs (Core ML ANE, Qualcomm QNN) are not probed at runtime: models.json's
+ * NPU figures are one reference device's per NPU (the iPhone 16e for Core
+ * ML, the Galaxy S24 Ultra for QNN; Cohere 2B on Core ML still the M1 iPad
+ * Pro's), and a list's bolts weigh them beside the probed CPU and GPU
+ * estimates (ed_hybrid_bolts, core/editions.h; ed_device.probed carries
+ * these estimates into ed_speed and ed_best). */
 #ifndef PK_PROBE_H
 #define PK_PROBE_H
 
@@ -98,11 +99,11 @@ int pk_probe_gpu(pk_probe_result *r);
  * touching any GPU driver (pure arithmetic; used by pk_probe_gpu and tests). */
 void pk_probe_apply_gpu(pk_probe_result *r, const pk_gpu_info *gi, uint64_t vram_bytes);
 
-/* Hybrid display lightning bolts (1..3): relative to max_x (the fastest model
- * on the list the user sees — e.g. models offered for their chosen language(s):
- * >= 60% -> 3, >= 30% -> 2, else 1) with absolute guardrails (< 1x -> 1,
- * < 20x -> max 2, >= 120x -> min 2). If max_x <= 0, falls back to
- * pk_probe_abs_bolts(x). */
+/* Hybrid display lightning bolts (1..3): ed_hybrid_bolts (core/editions.h),
+ * relative to max_x (the fastest model on the list the user sees, the
+ * models offered for their chosen language(s): >= 60% -> 3, >= 30% -> 2,
+ * else 1) with absolute guardrails (< 1x -> 1, < 20x -> max 2, >= 120x ->
+ * min 2). If max_x <= 0, falls back to pk_probe_abs_bolts(x). */
 int pk_probe_bolts(double x, double max_x);
 
 /* Absolute 20x/60x bolts matching core/editions.h (ED_BOLT_2 / ED_BOLT_3). */

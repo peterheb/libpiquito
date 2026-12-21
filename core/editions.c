@@ -165,6 +165,10 @@ int ed_class(const ed_edition *e, const ed_device *d) {
 double ed_speed(const ed_model *m, const ed_edition *e, const ed_device *d) {
     if (e->kind != ED_CPU && e->fast_memory && d->memory && d->memory < e->fast_memory)
         return 0;
+    if (e->kind == ED_CPU)
+        for (int i = 0; i < d->n_probed; i++)
+            if (d->probed[i].x > 0 && !strcmp(d->probed[i].model, m->name))
+                return d->probed[i].x;
     return m->speed[ed_class(e, d)];
 }
 
@@ -172,6 +176,7 @@ int ed_bolts(const ed_model *m, const ed_edition *e, const ed_device *d) {
     const double x = ed_speed(m, e, d);
     return x >= ED_BOLT_3 ? 3 : x >= ED_BOLT_2 ? 2 : 1;
 }
+
 
 static uint64_t download(const ed_edition *e) { return e->model.bytes + (e->encoder.file ? e->encoder.bytes : 0); }
 

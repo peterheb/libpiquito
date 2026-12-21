@@ -271,8 +271,10 @@ published models go ("What of it is built" below). The shape:
   aggregate table and named by the file's `everyday` block (what measured
   them, and the day). `speed` is a transcriber's real-time factor on each
   class of device (an NPU, Core ML's or QNN's; a GPU; a computer's CPU of
-  8 logical CPUs or more, a smaller one's, a phone's), the slowest device
-  measured in it, with its record, or an estimate marked as one. An Arm
+  8 logical CPUs or more, a smaller one's, a phone's): a CPU class's
+  slowest device measured, an NPU class's reference device (the iPhone 16e
+  for Core ML, the Galaxy S24 Ultra for QNN), with its record, or an
+  estimate marked as one. An Arm
   computer that is not a Mac, with no GPU a transcriber runs on and no NPU
   QNN runs on, is a small one whatever its count. An NPU
   edition may carry `fast_memory`, the GiB a device must report for the
@@ -290,9 +292,13 @@ published models go ("What of it is built" below). The shape:
   fastest of the most accurate, the smallest of those) and names the
   languages it lacks, so an app can say why in a sentence; `ed_units` and
   `ed_bolts` give the figures an app's list shows for every model.
-  core/editions.c holds the rule and tests/editioncheck holds it to
-  tables, as it does `ed_choose`, so piquito-c and the apps recommend the
-  same model:
+  A device can carry the speed probe's estimates (`ed_device.probed`,
+  core/probe.h), which `ed_speed` takes over models.json's for the CPU's
+  editions; "runs well" is still 20x of that speed. A list then shows
+  `ed_hybrid_bolts` of each model's speed beside the fastest of the list's
+  (docs/PROBE.md). core/editions.c holds the rule and tests/editioncheck
+  holds it to tables, as it does `ed_choose`, so piquito-c and the apps
+  recommend the same model on the same speeds:
 
 ```c
 ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, int n_languages,
@@ -300,6 +306,7 @@ ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, in
 int ed_units(const ed_model *m, const char *language);
 double ed_speed(const ed_model *m, const ed_edition *e, const ed_device *d);
 int ed_bolts(const ed_model *m, const ed_edition *e, const ed_device *d);
+int ed_hybrid_bolts(double x, double max_x);
 ```
 
 On models.json (2026-12-20) that is nano for English, German, Spanish,
