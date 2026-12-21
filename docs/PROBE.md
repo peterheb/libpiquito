@@ -245,7 +245,16 @@ pipelines:
   answer keys it on `pk_probe_gpu_info`'s GPU, the one `pk_probe_gpu`
   measures on (`pk_gpu_asr_probe`'s), not on `pk_gpu_describe`'s: where
   CUDA takes the GPU but not the recognizers, that one names CUDA's device
-  and tier while Vulkan's run them.
+  and tier while Vulkan's run them. It keeps the answer from before the fit
+  rather than after it: the free bytes the fit reads change from launch to
+  launch with what else holds the GPU (a vLLM worker on a GB10 leaves about
+  9.2 GB, and that moves), so a key holding them would almost never match.
+  It keeps each estimate's `model`, `cpu_x` and `decoder`, the `rates` and
+  the `pk_gpu_info`, and at each launch rebuilds the result and fits it
+  again with `pk_probe_apply_gpu` against the bytes `pk_probe_gpu_info`
+  reads free then, as the runtime's open does when it opens a model. The
+  function matches each estimate to its model by name, so the order the
+  binding kept them in does not matter (tests/probecheck's 3d).
 - **Per-model VRAM fallback:** a model whose weights the runtime would not
   open on the adopted GPU leaves `gpu_x = 0` and stays on `cpu_x`. The probe
   makes the check the runtime's GPU opens in `gpu/` make: the weights plus

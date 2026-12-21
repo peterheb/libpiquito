@@ -364,6 +364,45 @@ static void check_gpu_models(const pk_probe_result *base) {
             die("Tier 2 should decode the 2B on the GPU only where its decoder fits too");
     }
 
+    /* 3d. A kept answer fitted again, as a binding that keeps the probe's
+     *     answer does with the bytes free at each launch (probe.h): the
+     *     result rebuilt in another order fits each model as the library's
+     *     own does, by name; fitted again with less free memory the 2B goes
+     *     back to the CPU at its CPU speed, and with the first bytes again
+     *     every speed is the first fit's, bit for bit. */
+    {
+        pk_gpu_info gi;
+        memset(&gi, 0, sizeof gi);
+        gi.status = PK_GPU_ACTIVE;
+        gi.asr = 1;
+        gi.gpu_gmac = 20000.0;
+        snprintf(gi.api, sizeof gi.api, "vulkan");
+        snprintf(gi.device, sizeof gi.device, "a discrete GPU");
+        snprintf(gi.driver, sizeof gi.driver, "(discrete)");
+        snprintf(gi.tier, sizeof gi.tier, "tier2-q8 (dot4x8, exact)");
+        pk_probe_result first = *base, back = *base;
+        for (int i = 0; i < base->n; i++)
+            back.est[i] = base->est[base->n - 1 - i];
+        pk_probe_apply_gpu(&first, &gi, 3072ull << 20);
+        pk_probe_apply_gpu(&back, &gi, 3072ull << 20);
+        for (int i = 0; i < base->n; i++) {
+            const pk_probe_est *a = &first.est[i], *b = find_est(&back, a->model);
+            if (memcmp(&a->gpu_x, &b->gpu_x, sizeof(double)) || a->bolts != b->bolts)
+                die("a result rebuilt in another order should fit each model as the library's own");
+        }
+        pk_probe_result r = first;
+        pk_probe_apply_gpu(&r, &gi, 2048ull << 20);
+        const pk_probe_est *b2 = find_est(&r, "cohere-transcribe-2.0");
+        if (find_est(&first, "cohere-transcribe-2.0")->gpu_x <= 0.0 || b2->gpu_x != 0.0 || b2->x != b2->cpu_x)
+            die("the 2B should go back to the CPU fitted again in 2 GiB of a Tier 2 GPU");
+        if (find_est(&r, "parakeet-ultra")->gpu_x <= 0.0 || find_est(&r, "cohere-transcribe-2.0-nano")->gpu_x <= 0.0)
+            die("Ultra and nano should stay on the GPU in 2 GiB of a Tier 2 GPU");
+        pk_probe_apply_gpu(&r, &gi, 3072ull << 20);
+        for (int i = 0; i < r.n; i++)
+            if (memcmp(&r.est[i].x, &first.est[i].x, sizeof(double)) || r.est[i].bolts != first.est[i].bolts)
+                die("fitted again with the first bytes, every speed should be the first fit's");
+    }
+
     /* 4. Diarizer-only GPU (asr == 0, e.g. Vega 8): all transcribers stay on CPU */
     {
         pk_probe_result r = *base;
@@ -426,14 +465,26 @@ int main(int argc, char **argv) {
      * pk_probe_gpu_info naming the GPU it measured on, or none */
     {
         pk_gpu_info gi;
-        const int on = pk_probe_gpu_info(&gi);
+        uint64_t vram = 1;
+        const int on = pk_probe_gpu_info(&gi, &vram);
         const int measured = pk_probe_gpu(&r_def);
         if (on != measured || on != r_def.gpu_active)
             die("pk_probe_gpu_info should say whether pk_probe_gpu measured a GPU");
         if (on && (strcmp(r_def.gpu_tier, gi.tier) || !strstr(r_def.gpu, gi.device)))
             die("pk_probe_gpu_info should name the GPU pk_probe_gpu measured on");
-        if (pk_probe_gpu_info(NULL) != on)
-            die("pk_probe_gpu_info(NULL) should give the same answer");
+        if (!on && vram != 0)
+            die("pk_probe_gpu_info should give 0 free bytes where it gives no GPU");
+        if (pk_probe_gpu_info(NULL, NULL) != on)
+            die("pk_probe_gpu_info(NULL, NULL) should give the same answer");
+        /* pk_probe_gpu's answer fitted again on pk_probe_gpu_info's GPU
+         * and the bytes it was fitted against is that answer, bit for bit */
+        if (on) {
+            pk_probe_result again = r_def;
+            pk_probe_apply_gpu(&again, &gi, r_def.gpu_vram);
+            for (int i = 0; i < r_def.n; i++)
+                if (memcmp(&again.est[i].x, &r_def.est[i].x, sizeof(double)))
+                    die("pk_probe_gpu's answer fitted again should be the same");
+        }
     }
 
     printf("probecheck: ok (%d hybrid rows; cpu %.0f ms, %d threads/%d lanes, Ultra %.1fx, GigaAM %.1fx, nano %.1fx, 2B %.1fx)\n",

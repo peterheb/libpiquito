@@ -147,6 +147,14 @@ static const model_spec MODELS[] = {
 
 static const size_t N_MODELS = sizeof MODELS / sizeof *MODELS;
 
+/* The spec of the catalog transcriber named name, or NULL */
+static const model_spec *spec_of(const char *name) {
+    for (size_t i = 0; name && i < N_MODELS; i++)
+        if (!strcmp(MODELS[i].name, name))
+            return &MODELS[i];
+    return NULL;
+}
+
 /* ------------------------------------------- multi-lane CPU micro-probe --- */
 
 enum {
@@ -706,7 +714,7 @@ void pk_probe_apply_gpu(pk_probe_result *r, const pk_gpu_info *gi, uint64_t vram
      * cpu_ultra when raw CPU rates were not populated. */
     double cpu_ultra = 1.0;
     for (int i = 0; i < r->n; i++) {
-        if (!strcmp(r->est[i].model, "parakeet-ultra") && r->est[i].cpu_x > 1.0)
+        if (r->est[i].model && !strcmp(r->est[i].model, "parakeet-ultra") && r->est[i].cpu_x > 1.0)
             cpu_ultra = r->est[i].cpu_x;
     }
     const double t_cpu_ov = r->rates.sub_ms_s > 0.0
@@ -715,9 +723,13 @@ void pk_probe_apply_gpu(pk_probe_result *r, const pk_gpu_info *gi, uint64_t vram
     /* 85% usable VRAM cap, as every GPU open in gpu/ computes it */
     const uint64_t cap_vram = (vram_bytes / 100ull) * 85ull;
 
-    for (size_t i = 0; i < N_MODELS && (int)i < r->n; i++) {
-        const model_spec *ms = &MODELS[i];
+    for (int i = 0; i < r->n; i++) {
+        /* by name, not by place: a binding that kept its answer rebuilds r
+         * from what it kept (probe.h), in whatever order it kept it */
         pk_probe_est *e = &r->est[i];
+        const model_spec *ms = spec_of(e->model);
+        if (!ms)
+            continue;
         /* Where the weights will not fit (gpu_fits), the runtime keeps this
          * model on the CPU. A cap of 0 fits nothing: every GPU open rejects
          * need > cap, and the available bytes read 0 for a lost CUDA device
@@ -776,13 +788,16 @@ int pk_probe_gpu(pk_probe_result *r) {
     return active && r->gpu_active;
 }
 
-int pk_probe_gpu_info(pk_gpu_info *out) {
+int pk_probe_gpu_info(pk_gpu_info *out, uint64_t *vram_out) {
     pk_gpu_info gi;
     uint64_t vram = 0;
     const int active = pk_gpu_asr_probe(&gi, &vram);
+    const int on = active && gi.status == PK_GPU_ACTIVE && gi.asr && gi.gpu_gmac > 0.0;
     if (out)
         *out = gi;
-    return active && gi.status == PK_GPU_ACTIVE && gi.asr && gi.gpu_gmac > 0.0;
+    if (vram_out)
+        *vram_out = on ? vram : 0;
+    return on;
 }
 
 /* ------------------------------------------- public CPU+GPU entry point --- */

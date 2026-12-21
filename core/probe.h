@@ -108,11 +108,22 @@ int pk_probe_gpu(pk_probe_result *r);
  * keeps the probe's answer keys it on this GPU's api, device and tier, not
  * on pk_gpu_describe's machine-wide one: where CUDA takes the GPU but not
  * the recognizers, that one names CUDA's device and tier while Vulkan's
- * run them and the probe measures them (gpu/gpu.c, pk_gpu_probe). */
-int pk_probe_gpu_info(pk_gpu_info *out);
+ * run them and the probe measures them (gpu/gpu.c, pk_gpu_probe).
+ * *vram_out, where not NULL, is the bytes that GPU has free now (0 where
+ * none is given), read at each call as each GPU open reads them
+ * (pk_cu_avail_bytes, pk_vk_avail_bytes): they change from run to run with
+ * what else holds the GPU, so a binding keeps the probe's answer without
+ * them and fits it again against them (pk_probe_apply_gpu) before it shows
+ * it. Either pointer may be NULL. */
+int pk_probe_gpu_info(pk_gpu_info *out, uint64_t *vram_out);
 
 /* Apply a GPU probe verdict and available VRAM to a CPU-probed result without
- * touching any GPU driver (pure arithmetic; used by pk_probe_gpu and tests). */
+ * touching any GPU driver (pure arithmetic; used by pk_probe_gpu and tests).
+ * It reads each estimate's model, cpu_x and decoder, and r's rates and n,
+ * and matches an estimate to its model by name, so a binding that kept
+ * those and gi may rebuild r from them, in any order, and fit it again
+ * against the VRAM free now (pk_probe_gpu_info) as the runtime's open
+ * does: a model that no longer fits goes back to the CPU. */
 void pk_probe_apply_gpu(pk_probe_result *r, const pk_gpu_info *gi, uint64_t vram_bytes);
 
 /* A speed as absolute bolts: 3 at PK_PROBE_BOLT_3 times real time or more
