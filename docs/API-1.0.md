@@ -271,8 +271,10 @@ published models go ("What of it is built" below). The shape:
   aggregate table and named by the file's `everyday` block (what measured
   them, and the day). `speed` is a transcriber's real-time factor on each
   class of device (an NPU, Core ML's or QNN's; a GPU; a computer's CPU of
-  8 logical CPUs or more, a smaller one's, a phone's), the slowest device
-  measured in it, with its record, or an estimate marked as one. An Arm
+  8 logical CPUs or more, a smaller one's, a phone's): a CPU class's
+  slowest device measured, an NPU class's reference device (the iPhone 16e
+  for Core ML, the Galaxy S24 Ultra for QNN), with its record, or an
+  estimate marked as one. An Arm
   computer that is not a Mac, with no GPU a transcriber runs on and no NPU
   QNN runs on, is a small one whatever its count. An NPU
   edition may carry `fast_memory`, the GiB a device must report for the
@@ -283,16 +285,22 @@ published models go ("What of it is built" below). The shape:
   most of the languages, the first language breaking a tie; of those, the
   ones that run well here, 2 bolts or more (20x real time; 3 at 60x); of
   those the most accurate, by its units in the first language, then over
-  the others; then the most bolts, the smaller download (within 1% one
-  size), the later released. Where none runs well, the fastest, then the
+  the others; then the most bolts the list shows (below), the smaller
+  download (within 1% one size), the later released. Where none runs well, the fastest, then the
   most accurate. The result says why (the only model, a more accurate one
   slow here, the fastest where none runs well, the most accurate, the
   fastest of the most accurate, the smallest of those) and names the
   languages it lacks, so an app can say why in a sentence; `ed_units` and
   `ed_bolts` give the figures an app's list shows for every model.
-  core/editions.c holds the rule and tests/editioncheck holds it to
-  tables, as it does `ed_choose`, so piquito-c and the apps recommend the
-  same model:
+  A device can carry the speed probe's estimates (`ed_device.probed`,
+  core/probe.h), which `ed_speed` takes over models.json's for the CPU's
+  editions; "runs well" is still 20x of that speed. A list then shows
+  the library's `pk_probe_bolts` of each model's speed beside the fastest
+  of the list's (core/probe.h, docs/PROBE.md), and those are the bolts
+  `ed_best` breaks a tie by and calls one model faster than another by,
+  so the reason agrees with the list. core/editions.c holds the rule and
+  tests/editioncheck holds it to tables, as it does `ed_choose`, so
+  piquito-c and the apps recommend the same model on the same speeds:
 
 ```c
 ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, int n_languages,
@@ -306,7 +314,8 @@ On models.json (2026-12-20) that is nano for English, German, Spanish,
 French, Italian, Dutch, Japanese, Korean and Vietnamese, 5 units in each
 and the fastest or smallest of those with 5; the 2B for Chinese, Greek,
 Polish, Portuguese and Arabic where it runs well (Core ML on an 8 GB
-device, QNN, a GPU: 22.7x to 51.8x at their slowest), and nano elsewhere
+device, QNN, a GPU: 82.6x on an iPhone 16e, 51.8x on an S24, 44.1x on a
+Surface Pro 8's Iris Xe), and nano elsewhere
 (21.7x on a Pi 5), or GigaAM for Portuguese on a 6 GB iPhone and on a
 computer's CPU; GigaAM for Russian and Romanian where it runs well (Core
 ML, QNN, a GPU, a computer's CPU: 27.7x on a Surface Pro 8), and Parakeet

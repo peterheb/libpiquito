@@ -316,8 +316,10 @@ Node.
 
 Which transcriber a person starts on is core/editions.h's `ed_best`, which
 the apps mirror: of the models offered for their languages, those that run
-well on the device (2 bolts or more: 20x real time on the slowest device
-measured in the edition's class, models.json's `speed`), then the most
+well on the device (2 bolts or more: 20x real time at the speed probe's
+estimate for an edition on the CPU or GPU, where the apps have run it on
+the device, else models.json's `speed`, a CPU class's slowest device or an
+NPU's reference device: docs/PROBE.md), then the most
 accurate by units, which count only the part of a model's gap to the best
 that an internal set of everyday recordings is sure of (models.json's
 `meter`, written by that set's tools/everyday.py), then the fastest, then
@@ -325,7 +327,13 @@ the smaller download; where none runs well, the fastest, then the most
 accurate. It replaced, in 1.1, a rule of the smallest download
 stepped up for 1.5 fewer errors in 100 where a larger model ran fast,
 whose German list showed nano recommended at 4 dots above three 5-dot
-models; tests/best.tsv has its answer on each device.
+models; tests/best.tsv has its answer on each device. The bolts the lists
+show are `pk_probe_bolts` (core/probe.h): a model's speed beside the
+fastest of the list's, with absolute guardrails, where the probe has run,
+so that a Pi does not show every model at 1 bolt nor an M4 Pro every model
+at 3 (docs/PROBE.md, "Display bolts vs. runs_well"); "runs well" stays
+20x, and "the fastest" of the most accurate is counted in those bolts, so
+the reason agrees with the list beside it.
 
 On a Mac the Command Line Tools are enough: `make ANE=1`, then
 `./piquito-c models`. The first time a program runs the encoder, Core ML
@@ -402,15 +410,21 @@ on its own, where the GPU wins for it, by the same rules on both APIs:
 
 - **A discrete GPU** is adopted for all three when it beats the CPU by 1.35
   times or more.
-- **A unified GPU recorded in `gpu/CLIMB.md`** runs a 2 ms correctness
-  check on its tier and takes each model it beats the CPU on: NVIDIA's GB10
-  and N1X the recognizers and the diarizer, AMD's Strix Halo and Vega 8 the
-  diarizer only. Intel's Iris Xe stays on the CPU: its diarizer measured
-  1.06 to 1.08 times on the GPU, either side of the bar from one run to the
-  next. There `--gpu` pays only for long recordings or a model kept loaded
-  (gpu/CLIMB.md, 2026-12-11).
-- **An unlisted unified GPU** takes the diarizer when it beats the CPU by
-  1.50 times or more, and leaves the recognizers on the CPU.
+- **A unified GPU recorded in `gpu/CLIMB.md`** (`k_unified_devs` in
+  `gpu/vk_device.c`) runs a 2 ms correctness check on its tier, with no
+  timed race, so its verdict does not move with the load: NVIDIA's GB10 and
+  N1X, AMD's Strix Halo, 880M, 780M and 680M, Intel's Iris Xe (Vulkan 1.4
+  and 1 GB of UMA, 1.4 to 2.3 times on the recognizers; gpu/CLIMB.md,
+  2026-12-16) and Arc 140V and 130V (2.0 to 2.8 times; 2026-12-20) take the
+  recognizers and the diarizer, AMD's Vega 8 the diarizer only, and
+  Snapdragon's Adreno X1 and X2 nothing.
+- **An unlisted unified GPU** with Vulkan 1.4 and 1 GB of UMA takes the
+  diarizer when its timed race beats the CPU by 1.50 times or more, and the
+  recognizers too when that race is 1.50 times on matrix cores (tier 1, or
+  an exact tier 2 on WMMA) or 2.80 times on scalar `dot4x8`. The race is
+  short, and a laptop CPU's burst can outrun its sustained speed: Lunar
+  Lake's read 1.5 times against its Arc 140V and lost to it 2.6 times on a
+  whole chapter, which is why the 140V is listed.
 
 The encoders run end to end on the GPU (`gpu/vk_parakeet.c`,
 `gpu/vk_cohere.c`, `gpu/vk_diar.c`), chunks batched up to 4 and the CPU's

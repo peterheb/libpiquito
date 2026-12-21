@@ -38,6 +38,9 @@
 /tests/lostcheck
 /tests/sentcheck
 /tests/editioncheck
+/tests/probecheck
+/tests/probecheck-san
+/tests/probecheck-tsan
 /tests/fftcheck
 /examples/transcribe
 __pycache__/

@@ -165,6 +165,10 @@ int ed_class(const ed_edition *e, const ed_device *d) {
 double ed_speed(const ed_model *m, const ed_edition *e, const ed_device *d) {
     if (e->kind != ED_CPU && e->fast_memory && d->memory && d->memory < e->fast_memory)
         return 0;
+    if (e->kind == ED_CPU)
+        for (int i = 0; i < d->n_probed; i++)
+            if (d->probed[i].x > 0 && !strcmp(d->probed[i].model, m->name))
+                return d->probed[i].x;
     return m->speed[ed_class(e, d)];
 }
 
@@ -172,6 +176,7 @@ int ed_bolts(const ed_model *m, const ed_edition *e, const ed_device *d) {
     const double x = ed_speed(m, e, d);
     return x >= ED_BOLT_3 ? 3 : x >= ED_BOLT_2 ? 2 : 1;
 }
+
 
 static uint64_t download(const ed_edition *e) { return e->model.bytes + (e->encoder.file ? e->encoder.bytes : 0); }
 
@@ -193,7 +198,8 @@ typedef struct {
     const ed_edition *e;
     uint64_t bytes;
     double x;
-    int bolts;
+    int bolts;                        /* ed_bolts', which "runs well" asks */
+    int shown;                        /* the bolts the list shows: ed_best's tie-break */
 } candidate;
 
 /* the languages of the n_languages m is offered for, as bits read from the
@@ -206,16 +212,36 @@ static uint64_t covers(const ed_model *m, const char *const *languages, int n_la
     return has;
 }
 
+/* The fastest at ed_speed of the transcribers d may run an edition of
+ * unasked that are offered for one of the languages, the rows a list draws
+ * bolts on, where the probe has run on d (d->probed): what the bolts the
+ * list shows are counted beside (pk_probe_bolts). 0 where it has not, and
+ * pk_probe_bolts counts as ed_bolts does. */
+static double list_max(const ed_model *catalog, int n, const char *const *languages, int n_languages,
+                       const ed_device *d, int (*can_run)(const ed_edition *)) {
+    double max_x = 0;
+    for (int i = 0; d->n_probed && i < n; i++) {
+        const ed_model *m = &catalog[i];
+        const ed_edition *e = m->task == ED_TRANSCRIBE ? ed_choose(m, d, can_run, 0) : NULL;
+        if (e && covers(m, languages, n_languages) && ed_speed(m, e, d) > max_x)
+            max_x = ed_speed(m, e, d);
+    }
+    return max_x;
+}
+
 /* m as a candidate of ed_best's, where it transcribes, d may run an edition
- * of it unasked, and it covers want: 1, or 0 */
+ * of it unasked, and it covers want, its bolts in the list counted beside
+ * max_x (list_max): 1, or 0 */
 static int candidate_of(const ed_model *m, const char *const *languages, int n_languages, uint64_t want,
-                        const ed_device *d, int (*can_run)(const ed_edition *), candidate *c) {
+                        const ed_device *d, int (*can_run)(const ed_edition *), double max_x,
+                        candidate *c) {
     if (m->task != ED_TRANSCRIBE)
         return 0;
     const ed_edition *e = ed_choose(m, d, can_run, 0);
     if (!e || covers(m, languages, n_languages) != want)
         return 0;
-    *c = (candidate){ m, e, download(e), ed_speed(m, e, d), ed_bolts(m, e, d) };
+    const double x = ed_speed(m, e, d);
+    *c = (candidate){ m, e, download(e), x, ed_bolts(m, e, d), pk_probe_bolts(x, max_x) };
     return 1;
 }
 
@@ -245,7 +271,7 @@ static int same_size(uint64_t a, uint64_t b) {
 }
 
 /* Whether c comes before b in ed_best's order: where both run well, the
- * more accurate, then the more bolts; where neither does (well 0), the
+ * more accurate, then the more bolts the list shows; where neither does (well 0), the
  * faster, then the more accurate; then the smaller download, then, one
  * size, the later released. 1, or 0 where b stays */
 static int before(const candidate *c, const candidate *b, const char *const *languages, int n_languages,
@@ -255,8 +281,8 @@ static int before(const candidate *c, const candidate *b, const char *const *lan
         return c->x > b->x;
     if (a)
         return a > 0;
-    if (well && c->bolts != b->bolts)
-        return c->bolts > b->bolts;
+    if (well && c->shown != b->shown)
+        return c->shown > b->shown;
     if (!same_size(c->bytes, b->bytes))
         return c->bytes < b->bytes;
     return newer(c->m->released, b->m->released) > 0;
@@ -287,13 +313,14 @@ ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, in
     /* of those that cover it, the ones that run well here, or all where
      * none does; of those the first in before's order, which where none
      * runs well puts the fastest first */
+    const double max_x = list_max(catalog, n, languages, n_languages, d, can_run);
     candidate c, best = { 0 };
     int any_well = 0, count = 0;
     for (int i = 0; i < n; i++)
-        if (candidate_of(&catalog[i], languages, n_languages, want, d, can_run, &c))
+        if (candidate_of(&catalog[i], languages, n_languages, want, d, can_run, max_x, &c))
             any_well |= c.bolts >= ED_RUNS_WELL, count++;
     for (int i = 0; i < n; i++)
-        if (candidate_of(&catalog[i], languages, n_languages, want, d, can_run, &c)
+        if (candidate_of(&catalog[i], languages, n_languages, want, d, can_run, max_x, &c)
             && (!any_well || c.bolts >= ED_RUNS_WELL)
             && (!best.m || before(&c, &best, languages, n_languages, want, any_well)))
             best = c;
@@ -303,14 +330,16 @@ ed_pick ed_best(const ed_model *catalog, int n, const char *const *languages, in
      * accurate and slower (left out as slow, or kept), or none, the most
      * accurate: one more accurate would have been best, or slow_better,
      * so one alike but for its release (same_size), which says nothing,
-     * leaves the pick the most accurate jointly. Speed is bolts where some
-     * run well, and the times real time where none does. */
+     * leaves the pick the most accurate jointly. Speed is the bolts the
+     * list shows where some run well, so that the reason agrees with the
+     * bolts beside it, and the times real time where none does. */
     int slow_better = 0, level = 0, level_slower = 0;
     for (int i = 0; count > 1 && i < n; i++) {
-        if (&catalog[i] == best.m || !candidate_of(&catalog[i], languages, n_languages, want, d, can_run, &c))
+        if (&catalog[i] == best.m
+            || !candidate_of(&catalog[i], languages, n_languages, want, d, can_run, max_x, &c))
             continue;
         const int a = accuracy(c.m, best.m, languages, n_languages, want);
-        const int slower = any_well ? c.bolts < best.bolts : c.x < best.x;
+        const int slower = any_well ? c.shown < best.shown : c.x < best.x;
         if (a > 0)
             slow_better = 1;
         else if (!a && !slower && !same_size(c.bytes, best.bytes))

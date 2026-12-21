@@ -1140,8 +1140,9 @@ rather than Cohere's continuous-batching decoder:
    recordings (2026-12-20) recommends it for the 11 CIS languages it alone
    covers, on every device, and for `ru` (3.58%; Ultra 5.83%, 4 units) and
    `ro` (4.41%; Ultra 9.18%, 3 units) where it runs well: Core ML (146x on the
-   16e), QNN (77.0x on a Snapdragon X Elite laptop, the slowest of the four
-   chips its graphs ran on; tools/qnn/CLIMB.md, 2026-12-19), a GPU (51.5x
+   16e), QNN (100.4x on the Galaxy S24 Ultra, the reference device for QNN;
+   of the four chips its graphs ran on the X Elite was the slowest at 77.0x;
+   tools/qnn/CLIMB.md, 2026-12-19), a GPU (51.5x
    on a Surface Pro 8's Iris Xe, below) and a computer's CPU (27.7x on the
    same Surface, the class's floor, since its swishes and gates run in the
    kernels, below). Elsewhere those get Ultra: phones that run it on their

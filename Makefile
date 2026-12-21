@@ -153,7 +153,8 @@ LIB_SRC := core/model.c core/env.c core/os.c core/pool.c core/passes.c core/mel.
            core/tokens.c core/asr.c core/transcribe.c core/vad.c core/segment.c core/wav.c core/resample.c core/captions.c core/sentences.c \
            core/language.c core/marks.c core/embed.c core/voices.c gpu/gpu.c \
            core/cohere.c core/cohere_encoder.c core/cohere_decoder.c core/cohere_align.c \
-           core/qwen.c core/qwen_encoder.c core/qwen_decoder.c core/qwen_text.c core/gigaam.c
+           core/qwen.c core/qwen_encoder.c core/qwen_decoder.c core/qwen_text.c core/gigaam.c \
+           core/probe.c
 BACK_OBJ := $(foreach b,$(BACKENDS) ref,backend/$(b)/kernels.o) backend/kernels.o
 LIB_OBJ := $(LIB_SRC:.c=.o) $(BACK_OBJ)
 HAVE := $(foreach b,$(BACKENDS),-DPK_HAVE_$(subst -,_,$(b)))
@@ -316,7 +317,7 @@ TINY_COHERE := tests/data/tiny-cohere.pkf
 TINY_GIGAAM := tests/data/tiny-gigaam.pkf
 TESTS := tests/cocheck tests/gacheck tests/kcheck tests/vkcheck tests/cucheck tests/q8check tests/mathcheck tests/pkfcheck tests/wavcheck tests/capcheck tests/langcheck \
          tests/chunkcheck tests/pathcheck tests/transcheck tests/growcheck tests/holdcheck tests/gpucheck tests/sentcheck tests/streamcheck \
-         tests/editioncheck tests/voicecheck tests/markcheck tests/poolcheck tests/lostcheck
+         tests/editioncheck tests/voicecheck tests/markcheck tests/poolcheck tests/lostcheck tests/probecheck
 BENCHES := tests/q8bench tests/gemmbench tests/spinbench
 
 # kcheck holds every backend of the build that this CPU can run to ref, bit
@@ -405,11 +406,14 @@ tests/capcheck: tests/capcheck.c core/captions.c core/language.c core/langwords.
 tests/langcheck: tests/langcheck.c core/language.c core/langwords.h core/piquito.h
 	$(CC) $(CFLAGS) $(INC) -o $@ tests/langcheck.c $(LDLIBS)
 # editioncheck holds core/editions.c to tests/editions.tsv, which the Piquito app's
-# own copy of the rule reads too
-tests/editioncheck: tests/editioncheck.c core/editions.c core/catalog.c tests/rules-catalog.c core/editions.h
-	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/editioncheck.c core/editions.c core/catalog.c tests/rules-catalog.c $(LDLIBS)
+# own copy of the rule reads too; with the library, whose pk_probe_bolts
+# ed_best counts a list's bolts by
+tests/editioncheck: tests/editioncheck.c core/editions.c core/catalog.c tests/rules-catalog.c core/editions.h $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/editioncheck.c core/editions.c core/catalog.c tests/rules-catalog.c $(LIB_OBJ) $(LDLIBS)
 tests/markcheck: tests/markcheck.c core/marks.c core/piquito.h
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/markcheck.c core/marks.c $(LDLIBS)
+tests/probecheck: tests/probecheck.c $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/probecheck.c $(LIB_OBJ) $(LDLIBS)
 
 # The int8 product alone, for the kernel climbs, and not part of any check:
 # q8bench on one thread (backend/avx2/CLIMB.md's numbers), gemmbench over
@@ -471,6 +475,8 @@ tests/rscheck: tests/rscheck.c core/resample.o core/os.o $(BACK_OBJ)
 COHERE_GOLDEN ?= models/corpus/cohere-nano-nodither.jsonl
 check-python: piquito-c $(PYTESTS) tests/cocheck
 	@$(PYTHON) tools/catalog.py --check || exit 1
+	@$(PYTHON) tools/probe_fit.py --check || exit 1
+	@$(PYTHON) tools/probe_models.py --check || exit 1
 	@if [ -n "$(SILERO)" ]; then SILERO=$(SILERO) $(PYNEMO) -W ignore tests/segcheck.py tests/segcheck || exit 1; \
 	else echo "segcheck: no silero-vad checkout in $(SRC) - skipped"; fi
 	@$(PYNEMO) -W ignore tests/rscheck.py tests/rscheck || exit 1
@@ -520,7 +526,10 @@ check-sanitize: $(if $(filter 1,$(ANE)),tests/ane-san.o)
 	  tests/wavcheck.c core/wav.c core/os.c $(LDLIBS)
 	$(CC) $(SAN) -std=c11 -ffp-contract=off -Wall -Wextra $(PLATFLAGS) $(INC) -o tests/poolcheck-san \
 	  tests/poolcheck.c core/pool.c core/os.c $(LDLIBS)
+	$(CC) $(SAN) -std=c11 -ffp-contract=off -Wall -Wextra $(PLATFLAGS) $(INC) $(SAN_ANE) $(SAN_QNN) -o tests/probecheck-san \
+	  tests/probecheck.c $(LIB_SRC) backend/ref/kernels.c backend/kernels.c $(LDLIBS)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/poolcheck-san
+	ASAN_OPTIONS=detect_leaks=0 ./tests/probecheck-san
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_DIAR)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_EMBED)
@@ -546,6 +555,7 @@ check-tsan:
 	$(foreach b,$(BACKENDS) ref,$(CC) $(TSAN) $(ISA_$(b)) -c backend/$(b)/kernels.c -o tests/tsan-$(b).o &&) true
 	$(CC) $(TSAN) $(HAVE) -o tests/piquito-c-tsan core/cli.c core/editions.c core/catalog.c $(LIB_SRC) \
 	  backend/kernels.c $(foreach b,$(BACKENDS) ref,tests/tsan-$(b).o) $(LDLIBS)
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan probe --cpu > /dev/null
 	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan -t 6 -m $(MODEL) tests/data/test.wav > /dev/null
 	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan -t 6 --stream -m $(MODEL) tests/data/test.wav > /dev/null
 	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan -t 8 --max-chunk 4 -m $(MODEL) tests/data/test.wav > /dev/null

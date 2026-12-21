@@ -715,7 +715,7 @@ const ed_model ed_catalog[] = {
         .n_everyday = 14,
         .measured = measured1,
         .n_measured = 14,
-        .speed = { 22.7, 51.8, 44.1, 18.5, 5.3, 8.3 },
+        .speed = { 82.6, 51.8, 44.1, 18.5, 5.3, 8.3 },
     },
     {
         .name = "parakeet-ultra",
@@ -753,7 +753,7 @@ const ed_model ed_catalog[] = {
         .withheld = withheld3,
         .everyday = everyday3,
         .n_everyday = 20,
-        .speed = { 146.4, 77.0, 51.5, 27.7, 8.5, 13.8 },
+        .speed = { 146.4, 100.4, 51.5, 27.7, 8.5, 13.8 },
     },
     {
         .name = "parakeet-tdt-0.6b-v2",

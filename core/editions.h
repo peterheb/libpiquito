@@ -9,6 +9,10 @@
 
 #include <stdint.h>
 
+/* the library's bolt thresholds (PK_PROBE_BOLT_3, PK_PROBE_BOLT_2) and the
+ * lists' rule, pk_probe_bolts */
+#include "probe.h"
+
 /* a file models.piquito.net serves, at its base, the first 12 digits of the
  * SHA-256, a slash and the name */
 typedef struct {
@@ -104,9 +108,10 @@ typedef struct {
     const ed_rate *everyday;          /* a transcriber's rate a language, on everyday speech */
     int n_everyday;
     double speed[ED_N_CLASSES];       /* a transcriber's real-time factor on each class of
-                                         device, the slowest device measured in it (or an
-                                         estimate models.json marks as one); 0: none, as for
-                                         an NPU it has no edition for */
+                                         device: a CPU class's slowest device measured, an
+                                         NPU's reference device (ed_speed), or an estimate
+                                         models.json marks as one; 0: none, as for an NPU it
+                                         has no edition for */
 } ed_model;
 
 /* core/catalog.c, written from models.json by tools/catalog.py */
@@ -115,11 +120,21 @@ extern const char ed_everyday_by[], ed_everyday_at[];  /* what measured the ever
 extern const ed_model ed_catalog[];
 extern const int ed_n_models;
 
+/* A transcriber's speed measured on this device, as times real time: the
+ * speed probe's estimate (core/probe.h, pk_probe_est.x: the GPU's where
+ * one is adopted and the model fits it, else the CPU's). */
+typedef struct {
+    const char *model;                /* the catalog's name */
+    double x;
+} ed_probed;
+
 /* a device as the rule sees it: its system (as Rust's std::env::consts::OS
  * names them), its version, QNN's name for its NPU ("" for none), its
  * logical CPUs (0 for not known), whether they are Arm's (aarch64), whether
- * a transcriber left to choose runs on its GPU (pk_gpu_info.asr), and its
- * memory in GiB as it reports it, rounded down (0 for not known) */
+ * a transcriber left to choose runs on its GPU (pk_gpu_info.asr), its
+ * memory in GiB as it reports it, rounded down (0 for not known), and the
+ * speeds the probe measured here (n_probed of them, none where it has not
+ * run), which ed_speed takes over models.json's for the CPU's editions */
 typedef struct {
     char system[16];
     int os[2];
@@ -128,6 +143,8 @@ typedef struct {
     int arm;
     int gpu;
     int memory;
+    const ed_probed *probed;
+    int n_probed;
 } ed_device;
 
 /* A computer with this many logical CPUs or more is of the class
@@ -172,10 +189,11 @@ const ed_edition *ed_choose(const ed_model *m, const ed_device *d, int (*can_run
 
 /* A model's speed on a device as bolts: 3 at ED_BOLT_3 times real time or
  * more (an hour in a minute), 2 at ED_BOLT_2 or more (an hour in three
- * minutes), else 1. ED_RUNS_WELL bolts or more run well here, which
- * ed_best asks before it asks which is the most accurate. */
-#define ED_BOLT_3 60.0
-#define ED_BOLT_2 20.0
+ * minutes), else 1: the library's own, which its speed probe counts by.
+ * ED_RUNS_WELL bolts or more run well here, which ed_best asks before it
+ * asks which is the most accurate. */
+#define ED_BOLT_3 PK_PROBE_BOLT_3
+#define ED_BOLT_2 PK_PROBE_BOLT_2
 #define ED_RUNS_WELL 2
 
 /* The class of device d's edition e is of (ED_NPU_COREML ... ED_CPU_PHONE):
@@ -186,14 +204,29 @@ const ed_edition *ed_choose(const ed_model *m, const ed_device *d, int (*can_run
 int ed_class(const ed_edition *e, const ed_device *d);
 
 /* m's speed on d from e, the edition d runs it from (ed_choose), as times
- * real time: models.json's figure for e's class; 0 where m has none, and
- * where e is an NPU's that asks more memory (fast_memory) than d reports,
- * whose speed there is not known. */
+ * real time. For the CPU's edition, the probe's speed for m where d has
+ * one (d->probed): a class's figure is its slowest device's, and the
+ * probe tells the devices of a class apart, the M4 Pro's CPU running
+ * GigaAM at 146x (piquito-c probe, 2026-12-20) where the computer class's
+ * figure is the Surface Pro 8's 27.7x. Else models.json's figure for e's
+ * class. An NPU's edition is not probed (docs/PROBE.md, "NPU path"): its
+ * class's figure is one reference device's, the iPhone 16e for Core ML
+ * and the Galaxy S24 Ultra for QNN, where models.json has it measured
+ * there (models.json's speed names each figure's device). 0 where m has
+ * none, and where e is an NPU's that asks more memory (fast_memory) than
+ * d reports, whose speed there is not known. */
 double ed_speed(const ed_model *m, const ed_edition *e, const ed_device *d);
 
 /* m's bolts on d from e: ed_speed as ED_BOLT_3 and ED_BOLT_2 count it, 1
- * where it is 0. */
+ * where it is 0. Absolute, so that "runs well" (ED_RUNS_WELL) means the
+ * same on every device: ed_best asks it, and the lists' "slow". */
 int ed_bolts(const ed_model *m, const ed_edition *e, const ed_device *d);
+
+/* The bolts a list shows are the library's pk_probe_bolts (core/probe.h):
+ * a model's ed_speed beside the fastest of the list's, the models offered
+ * for one of the languages, where the speed probe has run, so that a Pi's
+ * list is not all 1 bolt nor an M4 Pro's all 3; ed_bolts' where it has
+ * not. */
 
 /* m's accuracy units in a language, 1 to 5 (models.json's meter); 0 where
  * it has none. */
@@ -212,7 +245,8 @@ int ed_units(const ed_model *m, const char *language);
  * of those that run well (where none does, the fastest and the most
  * accurate); ED_WHY_FASTER, it is as accurate as another and faster;
  * ED_WHY_SMALLER, it is as accurate and as fast as another and the
- * smaller download. One the same size (ED_SAME_SIZE), behind it only by
+ * smaller download. Faster and as fast are the bolts the list shows,
+ * where some run well (ed_best). One the same size (ED_SAME_SIZE), behind it only by
  * its release, adds no reason of its own: Parakeet Ultra's CPU download is
  * 256 bytes larger than v3's, and "the smaller" would be false of it. Where
  * no other sets one, the pick is ED_WHY_ACCURATE, which is true of it: no
@@ -239,9 +273,17 @@ typedef struct {
  * on, so that every one left covers the same languages.
  *
  * Of those, the ones that run well here, ED_RUNS_WELL bolts or more
- * (ed_bolts). Of those, the most accurate: the most units (ed_units) in
+ * (ed_bolts, absolute, so that a recommendation is comfortable on this
+ * device). Of those, the most accurate: the most units (ed_units) in
  * the first of the languages they cover, then the most over the others.
- * Then the most bolts, then the smaller download (the chosen edition's
+ * Then the most bolts the list shows (pk_probe_bolts beside the fastest
+ * of the models offered for one of the languages, where the probe has run
+ * on d; ed_bolts' where it has not), so that the reason line agrees with
+ * the bolts beside it: on an M4 Pro's CPU the 2B at 83.5x has ed_bolts'
+ * 3, as nano at 356.5x does, and nano's reason was "the smaller of the
+ * fastest" beside the 2B's 1 bolt in the list; counted as the list counts,
+ * nano is "the faster", and of 35 languages on four probed devices no
+ * pick changed (tests/best.tsv's probed rows). Then the smaller download (the chosen edition's
  * files, ED_SAME_SIZE apart one size), then the later released (a model
  * with no date before any with one), then the first. Where none runs well,
  * the fastest (ed_speed), then the most accurate, then the smaller
@@ -259,18 +301,25 @@ typedef struct {
  * a point behind (0.59 to 0.87), and v3 at 4 (7.48, surely 2.02 behind);
  * in Chinese nano is 2.93 behind the 2B and surely 2.65, 3 units.
  *
- * Bolts are a model's speed on the slowest device measured in its class
- * (models.json's speed has each figure's record). The 2B has 2 on Core ML
- * (22.7x on the M1 iPad Pro, the whole book), QNN (51.8x on the S24) and a
- * GPU (44.1x on a Surface Pro 8's Iris Xe), and 1 on a computer's CPU
- * (18.5x on the same Surface), a small computer's (5.3x on a Pi 5) and a
- * phone's (8.3x on the S24). GigaAM has 3 on Core ML (146x on an iPhone
- * 16e) and QNN (77.0x on a Snapdragon X Elite laptop, the slowest of the
- * four chips its graphs ran on: the S24 100.4x, the S25 131.6x, an X2
- * Elite 169.4x; tools/qnn/CLIMB.md, 2026-12-19), 2 on a GPU (51.5x on the
- * Surface's Iris Xe) and a computer's CPU (27.7x on the same Surface, its
- * swishes and gates in the kernels: docs/GIGAAM.md), and 1 on a small
- * computer's (8.5x estimated) and a phone's (13.8x on the S24). On a small
+ * Bolts here are ed_bolts': absolute, of ed_speed, which is the probe's
+ * where it has run on d (d->probed) for the CPU's editions, so that a
+ * strong computer's CPU or GPU runs well what its class's slowest device
+ * does not; the figures below are models.json's, what a device the probe
+ * has not run on is given, and there the bolts a list shows are these. A
+ * CPU class's figure is its slowest device's, and an NPU's its reference
+ * device's, the iPhone 16e for Core ML and the S24 for QNN (models.json's
+ * speed has each figure's record). The 2B has 3 on Core ML (82.6x on the
+ * 16e, Alice's first chapter, 2026-12-20; it was the M1 iPad Pro's 22.7x
+ * over the whole book before), 2 on QNN (51.8x on the S24) and a GPU
+ * (44.1x on a Surface Pro 8's Iris Xe), and 1 on a
+ * computer's CPU (18.5x on the same Surface), a small computer's (5.3x on
+ * a Pi 5) and a phone's (8.3x on the S24). GigaAM has 3 on Core ML (146x on
+ * an iPhone 16e) and QNN (100.4x on the S24, of the four chips its graphs
+ * ran on the X Elite slowest at 77.0x, the S25 131.6x, an X2 Elite 169.4x;
+ * tools/qnn/CLIMB.md, 2026-12-19), 2 on a GPU (51.5x on the Surface's Iris
+ * Xe) and a computer's CPU (27.7x on the same Surface, its swishes and
+ * gates in the kernels: docs/GIGAAM.md), and 1 on a small computer's (8.5x
+ * estimated) and a phone's (13.8x on the S24). On a small
  * computer nano has 2 (21.7x on a Pi 5) and every other model 1. An NPU
  * edition below its fast_memory counts 1: the 2B's Core ML edition asks
  * 7 GiB, the 8 GB iPhones and iPads, whose oldest chips are the M1 and the
