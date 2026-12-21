@@ -102,6 +102,15 @@ size_t pk_probe_result_size(void);
  * pk_probe(0, 0, &r, ...). Returns 1 if an ASR GPU is active, 0 otherwise. */
 int pk_probe_gpu(pk_probe_result *r);
 
+/* The GPU pk_probe_gpu measures on: pk_gpu_asr_probe's answer (lazy, cached
+ * once per process), 1 with it in *out where a transcriber is given one
+ * (pk_probe_gpu's condition), else 0 with *out saying why. A binding that
+ * keeps the probe's answer keys it on this GPU's api, device and tier, not
+ * on pk_gpu_describe's machine-wide one: where CUDA takes the GPU but not
+ * the recognizers, that one names CUDA's device and tier while Vulkan's
+ * run them and the probe measures them (gpu/gpu.c, pk_gpu_probe). */
+int pk_probe_gpu_info(pk_gpu_info *out);
+
 /* Apply a GPU probe verdict and available VRAM to a CPU-probed result without
  * touching any GPU driver (pure arithmetic; used by pk_probe_gpu and tests). */
 void pk_probe_apply_gpu(pk_probe_result *r, const pk_gpu_info *gi, uint64_t vram_bytes);

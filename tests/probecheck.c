@@ -422,8 +422,19 @@ int main(int argc, char **argv) {
 
     check_gpu_models(&r_def);
 
-    /* Live GPU probe (no-op on CPU-only builds, cached on CUDA/Vulkan) */
-    (void)pk_probe_gpu(&r_def);
+    /* Live GPU probe (no-op on CPU-only builds, cached on CUDA/Vulkan), and
+     * pk_probe_gpu_info naming the GPU it measured on, or none */
+    {
+        pk_gpu_info gi;
+        const int on = pk_probe_gpu_info(&gi);
+        const int measured = pk_probe_gpu(&r_def);
+        if (on != measured || on != r_def.gpu_active)
+            die("pk_probe_gpu_info should say whether pk_probe_gpu measured a GPU");
+        if (on && (strcmp(r_def.gpu_tier, gi.tier) || !strstr(r_def.gpu, gi.device)))
+            die("pk_probe_gpu_info should name the GPU pk_probe_gpu measured on");
+        if (pk_probe_gpu_info(NULL) != on)
+            die("pk_probe_gpu_info(NULL) should give the same answer");
+    }
 
     printf("probecheck: ok (%d hybrid rows; cpu %.0f ms, %d threads/%d lanes, Ultra %.1fx, GigaAM %.1fx, nano %.1fx, 2B %.1fx)\n",
            hybrid_rows, r_def.cpu_seconds * 1e3, r_def.threads, r_def.lanes,

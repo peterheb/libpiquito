@@ -241,7 +241,11 @@ pipelines:
   library was built. A binding that mirrors the struct (the app's
   `probe.rs`) compares its own size with it and skips the probe where they
   differ, so a field added on one side leaves the catalog's figures rather
-  than writing past the caller's struct.
+  than writing past the caller's struct. A binding that keeps the probe's
+  answer keys it on `pk_probe_gpu_info`'s GPU, the one `pk_probe_gpu`
+  measures on (`pk_gpu_asr_probe`'s), not on `pk_gpu_describe`'s: where
+  CUDA takes the GPU but not the recognizers, that one names CUDA's device
+  and tier while Vulkan's run them.
 - **Per-model VRAM fallback:** a model whose weights the runtime would not
   open on the adopted GPU leaves `gpu_x = 0` and stays on `cpu_x`. The probe
   makes the check the runtime's GPU opens in `gpu/` make: the weights plus

@@ -776,6 +776,15 @@ int pk_probe_gpu(pk_probe_result *r) {
     return active && r->gpu_active;
 }
 
+int pk_probe_gpu_info(pk_gpu_info *out) {
+    pk_gpu_info gi;
+    uint64_t vram = 0;
+    const int active = pk_gpu_asr_probe(&gi, &vram);
+    if (out)
+        *out = gi;
+    return active && gi.status == PK_GPU_ACTIVE && gi.asr && gi.gpu_gmac > 0.0;
+}
+
 /* ------------------------------------------- public CPU+GPU entry point --- */
 
 /* err may be NULL or errlen 0, as pk_model_load allows (core/model.c's
