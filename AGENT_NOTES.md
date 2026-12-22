@@ -14,14 +14,16 @@ Moondream's post-training of NVIDIA's Parakeet TDT 0.6B v3). Parakeet TDT
 on v2 and v3 and are kept where they are the evidence a current rule rests
 on; new decisions rest on nano, the 2B and Ultra. For 1.1, GigaAM Multilingual
 v2 (ai-sage, Sber's Hugging Face organization; 21 languages, 20 of them offered) joins them for Russian and
-Romanian where it runs well, and for eleven CIS languages (docs/GIGAAM.md). Speakers come from
+Romanian where it runs well, and for eleven CIS languages (docs/GIGAAM.md). For
+1.2, Haas-ja-v1.5 (Third Intelligence) joins them for Japanese, which is all it
+writes (docs/HAAS.md). Speakers come from
 NVIDIA's Nemotron 3 Diarization, and saved voices are told apart across
 recordings with ReDimNet2 B4 (docs/VOICES.md).
 
 ## What this is
 
 - **Models:** Cohere Transcribe 2 nano (479 MB) and 2B (2,186 MB), Parakeet
-  Ultra (648 MB), GigaAM Multilingual v2 (792 MB), Parakeet TDT 0.6B v2
+  Ultra (648 MB), GigaAM Multilingual v2 (792 MB), Haas-ja-v1.5 (626 MB), Parakeet TDT 0.6B v2
   (624 MB) and v3 (648 MB); Nemotron 3
   Diarization (100 MB); ReDimNet2 B4 (9 MB). models.json is the catalog;
   `./piquito-c models --all` lists it.

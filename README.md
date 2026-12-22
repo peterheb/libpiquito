@@ -67,12 +67,15 @@ piquito-c.exe then runs from cmd or PowerShell. Neither shell expands
 | Cohere Transcribe 2 nano    | 14, Chinese, Japanese, Korean and Arabic among them          | 479 MB         |
 | Cohere Transcribe 2 (2B)    | the same 14, larger and more accurate than nano              | 2,186 MB       |
 | Parakeet Ultra              | 24 European languages                                        | 648 MB         |
+| GigaAM Multilingual v2      | 20, Russian, Kazakh, Uzbek and Georgian among them           | 792 MB         |
+| Haas-ja-v1.5                | Japanese alone, the most accurate in it                      | 626 MB         |
 | Parakeet TDT 0.6B v2 and v3 | English (v2), or 24 European languages (v3); still supported | 624 and 648 MB |
 | Nemotron 3 Diarization      | who speaks when, up to 8 speakers                            | 100 MB         |
 
 Start with nano, or with Parakeet Ultra for a European language nano does
-not cover; the 2B is more accurate than nano and two to four times
-slower. The models run in int8, and the CPU gives the same transcript, to
+not cover, GigaAM for Russian and the languages of Central Asia and the
+Caucasus, and Haas where all of it is Japanese; the 2B is more accurate than
+nano and two to four times slower. The models run in int8, and the CPU gives the same transcript, to
 the byte, on every machine and backend; a GPU, Apple's Neural Engine or a
 Snapdragon's NPU gives one within about a word in a thousand of it.
 
@@ -133,7 +136,8 @@ For questions, ideas and news, join Piquito's
 The code is MIT (LICENSE). Each model file carries its own licence and its
 notices in its metadata (`piquito-c info`): Cohere Transcribe 2 is Cohere's,
 under Apache-2.0; Parakeet Ultra (Moondream's) and Parakeet v2 and v3
-(NVIDIA's) are under CC-BY-4.0; Nemotron 3 Diarization is NVIDIA's, under
+(NVIDIA's) are under CC-BY-4.0; GigaAM Multilingual v2 is ai-sage's, under
+MIT; Haas-ja-v1.5 is Third Intelligence's, under Apache-2.0; Nemotron 3 Diarization is NVIDIA's, under
 OpenMDW-1.1; ReDimNet2 B4, which tells voices apart across recordings, is
 Palabra.ai's, under MIT; and Silero VAD, inside each recognizer's file, is
 MIT.

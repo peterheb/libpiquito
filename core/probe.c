@@ -135,6 +135,9 @@ static const model_spec MODELS[] = {
     { "parakeet-ultra",             1.0438,  7.94, 0.330, 2.344, 0.000, 1.00, 0,        0u, 0, 0.0000, 0.000,  580u,   0u },
     { "parakeet-tdt-0.6b-v3",       1.0520,  7.94, 0.330, 2.344, 0.000, 1.00, 0,        0u, 0, 0.0000, 0.000,  580u,   0u },
     { "parakeet-tdt-0.6b-v2",       1.0525,  7.94, 0.330, 2.344, 0.000, 1.00, 0,        0u, 0, 0.0000, 0.000,  580u,   0u },
+    /* Haas-ja-v1.5: Parakeet's encoder and chunks; its prediction network's step
+     * is 6 us on an M4 Pro (backend/neon-dp/CLIMB.md), five a second of speech. */
+    { "haas-ja-v1.5",               1.0438,  7.94, 0.330, 2.344, 0.000, 1.00, 0,        0u, 0, 0.0000, 0.000,  580u,   0u },
     /* GigaAM Multilingual v2: 3-stack Zapformer (7L D=1024 @ 40 ms, 12L D=1280 @ 80 ms,
      * 6L D=1024 @ 40 ms). Q8 = 13.68 + 0.32 fe/proj/fusion = 14.00 GMAC/s.
      * Attention: 13L@T=700 (0.466) + 12L@T=350 (0.134) = 0.600 GFMAC/s. */

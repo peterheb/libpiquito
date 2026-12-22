@@ -99,7 +99,7 @@ def analyze_pkf(path: pathlib.Path) -> dict:
     hop = float(p.get("hop_length", 160))
     mel_fps = sr / hop  # 100 fps at 16 kHz / 160
 
-    if arch == "parakeet-tdt":
+    if arch in ("parakeet-tdt", "haas-tdt"):
         L = int(p["n_layers"])
         D = int(p["d_model"])
         fps = mel_fps / 8.0  # 8x subsampling -> 12.5 fps

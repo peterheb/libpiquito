@@ -1,6 +1,6 @@
 /* Sanity and unit checks for core/probe.h:
  *   1. CPU micro-probe runs cleanly at default threads and at 1 thread,
- *      returns all 6 catalog transcribers with positive finite speeds and
+ *      returns all 7 catalog transcribers with positive finite speeds and
  *      consistent relative ordering (nano > Ultra > 2B, Ultra > GigaAM).
  *   2. Hybrid max+caps display bolts (pk_probe_bolts) and absolute 20x/60x
  *      bolts (pk_probe_abs_bolts) match expected ratings from Pi 3B+ through
@@ -89,8 +89,8 @@ static int check_hybrid_table(const char *path) {
 }
 
 static void check_cpu_result(const pk_probe_result *r) {
-    if (r->n != 6)
-        die("expected 6 catalog models");
+    if (r->n != 7)
+        die("expected 7 catalog models");
     if (r->threads < 1 || r->lanes < 1)
         die("invalid threads or lanes");
     if (!r->backend[0])

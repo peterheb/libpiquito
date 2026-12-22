@@ -309,6 +309,23 @@ same on every machine.
 | **Core i9-12900HK** (6P + 8E)            | CPU `avx2-vnni` (14 threads; `avx2`: 43.7x)         |         0.754 s (79.6x) |                                                   — |                  1.00x | `kcheck` 3,502/3,502 `ref`'s bits                                                |
 | **Raspberry Pi 5** (4x Cortex-A76)       | CPU `neon-dp-a76` (4 threads)                       |         3.432 s (17.5x) |                                                   — |                  1.00x | `kcheck` 3,502/3,502 `ref`'s bits                                                |
 
+### On two phones and a Pi, by the file 1.2.0 ships (2026-12-22)
+
+`ja_long600.wav`, best of five, the CPU's transcript the same bytes on all
+three and on the M4 Pro:
+
+| Device                      | CPU   | NPU    | Characters of 3,938 from the CPU's |
+| --------------------------- | ----- | ------ | ---------------------------------- |
+| Galaxy S24 Ultra (SM8650)   | 35.1x | 200.0x | 9                                  |
+| Galaxy S25 Ultra (SM8750)   | 52.9x | 269.4x | 7                                  |
+| Raspberry Pi 5 (Cortex-A76) | 17.6x | none   |                                    |
+
+The five QNN graphs were compiled on the 9950X from that file (QAIRT
+2.51.0.260929, 51 to 95 s and 4.4 to 4.6 GB each). `tools/qnn/check.wav` is
+English, which Haas writes as letters that make no word; each graph writes
+its own the same way every time, so the text still tells a graph that runs
+right from one that does not.
+
 ### Hill-climb summary (kept and rejected)
 
 1. **Vectorized `pk_k_kda_step` in NEON (`backend/neon/kernels.c` — KEPT,

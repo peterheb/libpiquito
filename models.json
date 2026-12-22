@@ -2,7 +2,7 @@
   "base": "https://models.piquito.net/",
   "everyday": {
     "by": "an internal set of everyday recordings",
-    "measured": "2026-12-20"
+    "measured": "2026-12-22"
   },
   "models": [
     {
@@ -324,12 +324,12 @@
       "everyday": {
         "ar": 0.1729,
         "de": 0.0568,
-        "el": 0.085,
+        "el": 0.0848,
         "en": 0.0977,
         "es": 0.0441,
         "fr": 0.0969,
         "it": 0.0754,
-        "ja": 0.128,
+        "ja": 0.1119,
         "ko": 0.0778,
         "nl": 0.1537,
         "pl": 0.0631,
@@ -379,7 +379,7 @@
           "units": 5
         },
         "el": {
-          "sure": 0.0131,
+          "sure": 0.0128,
           "units": 4
         },
         "en": {
@@ -399,8 +399,8 @@
           "units": 5
         },
         "ja": {
-          "sure": 0.0048,
-          "units": 5
+          "sure": 0.0127,
+          "units": 4
         },
         "ko": {
           "sure": 0.0079,
@@ -748,12 +748,12 @@
       "everyday": {
         "ar": 0.1476,
         "de": 0.0476,
-        "el": 0.0691,
+        "el": 0.0692,
         "en": 0.0901,
         "es": 0.0379,
         "fr": 0.0849,
         "it": 0.0713,
-        "ja": 0.1193,
+        "ja": 0.1043,
         "ko": 0.0681,
         "nl": 0.1426,
         "pl": 0.0446,
@@ -823,7 +823,7 @@
           "units": 5
         },
         "ja": {
-          "sure": 0.0,
+          "sure": 0.005,
           "units": 5
         },
         "ko": {
@@ -1685,6 +1685,173 @@
           "units": 5
         },
         "uz": {
+          "sure": 0.0,
+          "units": 5
+        }
+      }
+    },
+    {
+      "name": "haas-ja-v1.5",
+      "task": "transcribe",
+      "status": "stable",
+      "needs": "1.2.0",
+      "about": "Japanese alone, the most accurate in it",
+      "languages": ["ja"],
+      "by": "Third Intelligence",
+      "license": "Apache-2.0",
+      "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
+      "source": "https://huggingface.co/third-intelligence/Haas-ja-v1.5",
+      "changes": "int8",
+      "includes": [
+        {
+          "name": "Silero VAD",
+          "task": "vad",
+          "by": "Silero Team",
+          "license": "MIT",
+          "license_url": "https://github.com/snakers4/silero-vad/blob/master/LICENSE",
+          "source": "https://github.com/snakers4/silero-vad",
+          "notice": "Copyright (c) 2020-present Silero Team"
+        }
+      ],
+      "editions": [
+        {
+          "id": "cpu",
+          "about": "any CPU",
+          "runtime": {
+            "kind": "cpu"
+          },
+          "model": {
+            "file": "haas-ja-v1.5.pkf",
+            "bytes": 626432004,
+            "sha256": "f340e48a10e805986d1150e706081349b2aaf2f8a16b8df2bd59c9c4aa076aee",
+            "made": {
+              "by": "piquito-tools haas, from third-intelligence/Haas-ja-v1.5 47249ad and Silero VAD; the file names its converter piquito-tools 1.2.0-beta.1 4b6e34d"
+            }
+          }
+        },
+        {
+          "id": "coreml",
+          "about": "Apple's Neural Engine",
+          "runtime": {
+            "kind": "coreml",
+            "macos": [15, 0],
+            "ios": [18, 0]
+          },
+          "model": {
+            "file": "haas-ja-v1.5-slim.pkf",
+            "bytes": 14067332,
+            "sha256": "2a7c4a08a5ea76c74bf5b51e2cb4df35b6387413ed50779f83939f35c39c3504",
+            "made": {
+              "by": "piquito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "haas-ja-v1.5-encoder.mlmodelc.aar",
+            "bytes": 553067374,
+            "sha256": "506ef2a5476a183d3f020dcf388bc87c50c283b9acddcbd1c24114bdc4554496",
+            "made": {
+              "by": "tools/ane/encoder.py --scale 16, then aa archive",
+              "with": "coremltools 9.0",
+              "on": "2026-12-22",
+              "note": "440 recordings against float32 on an M4 Pro: 165 of 19,825 decisions other in formal speech, 68 of 11,375 in read, the CPU's int8 175 and 79 (tools/ane/CLIMB.md)"
+            }
+          }
+        },
+        {
+          "id": "qnn-sm8650",
+          "about": "the Snapdragon 8 Gen 3 (Galaxy S24)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "57,75,8,1,0",
+            "systems": ["android"],
+            "check": "82eeaa9868671fc64ea59643cbcddc8006807f367e9504d782ae60dd1c90d1a2"
+          },
+          "model": {
+            "file": "haas-ja-v1.5-slim.pkf",
+            "bytes": 14067332,
+            "sha256": "2a7c4a08a5ea76c74bf5b51e2cb4df35b6387413ed50779f83939f35c39c3504",
+            "made": {
+              "by": "piquito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "haas-ja-v1.5-sm8650.qnn",
+            "bytes": 714506856,
+            "sha256": "9a7aa9678a16f6bcc206753aab984e75a21c7a09f8b2201f13bb74e18980cc57",
+            "made": {
+              "by": "pktito-qnn-graph 2, libpiquito feat/haas 4b6e34d, from the CPU edition's file",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-12-22",
+              "note": "run on the S24, 2026-12-22: 10 minutes of Japanese 200.0x, 9 of 3,938 characters from the CPU's"
+            }
+          }
+        },
+        {
+          "id": "qnn-sm8750",
+          "about": "the Snapdragon 8 Elite (Galaxy S25)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "69,79,8,1,0",
+            "systems": ["android"],
+            "check": "19969ba342c11a15fc57655c5377605dc5834e382888da372ef3a93fa89a771e"
+          },
+          "model": {
+            "file": "haas-ja-v1.5-slim.pkf",
+            "bytes": 14067332,
+            "sha256": "2a7c4a08a5ea76c74bf5b51e2cb4df35b6387413ed50779f83939f35c39c3504",
+            "made": {
+              "by": "piquito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "haas-ja-v1.5-sm8750.qnn",
+            "bytes": 713568872,
+            "sha256": "d6f2310faafd0eba5845f8d4dbd1171d272effdddd20790b6f40773a9ac0cf0b",
+            "made": {
+              "by": "pktito-qnn-graph 2, libpiquito feat/haas 4b6e34d, from the CPU edition's file",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-12-22",
+              "note": "run on the S25 Ultra, 2026-12-22: 10 minutes of Japanese 269.4x, 7 of 3,938 characters from the CPU's"
+            }
+          }
+        }
+      ],
+      "family": "haas-tdt",
+      "released": "2026-12-17",
+      "speed": {
+        "npu-coreml": {
+          "x": 227.9,
+          "estimated": "Parakeet Ultra's, whose encoder it has; to be measured"
+        },
+        "npu-qnn": {
+          "x": 200.0,
+          "on": "a Galaxy S24 Ultra (SM8650)",
+          "from": "10 minutes of Japanese, piquito-c bench, best of five, 2026-12-22"
+        },
+        "gpu": {
+          "x": 91.8,
+          "estimated": "Parakeet Ultra's, whose encoder it has; to be measured"
+        },
+        "cpu-computer": {
+          "x": 51.8,
+          "estimated": "Parakeet Ultra's, whose encoder it has; to be measured"
+        },
+        "cpu-small": {
+          "x": 17.6,
+          "on": "a Raspberry Pi 5",
+          "from": "10 minutes of Japanese, piquito-c bench, best of five, 2026-12-22"
+        },
+        "cpu-phone": {
+          "x": 35.1,
+          "on": "a Galaxy S24 Ultra's CPU",
+          "from": "10 minutes of Japanese, piquito-c bench, best of five, 2026-12-22"
+        }
+      },
+      "everyday": {
+        "ja": 0.0912
+      },
+      "meter": {
+        "ja": {
           "sure": 0.0,
           "units": 5
         }
