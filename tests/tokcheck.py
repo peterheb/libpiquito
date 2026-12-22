@@ -72,12 +72,21 @@ def main():
                 % (s, ours.decode(s), text)
             )
             return 1
-        want.append(pat.sub(r"\2", text))
+        # C's NUL-terminated output skips decoded 0x00 bytes (core/tokens.c)
+        want.append(pat.sub(r"\2", text).replace("\x00", ""))
     inp = "".join(" ".join(map(str, s)) + "\n" for s in seqs)
     r = subprocess.run(
         [tok, pkf_path], input=inp.encode(), stdout=subprocess.PIPE, check=True
     )
-    got = r.stdout.decode("utf-8").split("\n")[:-1]
+    raw = r.stdout
+    got, pos = [], 0
+    while pos < len(raw):
+        colon = raw.index(b":", pos)
+        nb = int(raw[pos:colon])
+        start = colon + 1
+        got.append(raw[start : start + nb].decode("utf-8"))
+        assert raw[start + nb : start + nb + 1] == b"\n"
+        pos = start + nb + 1
     bad = [(s, g, w) for s, g, w in zip(seqs, got, want) if g != w]
     if len(got) != len(want) or bad:
         for s, g, w in bad[:5]:

@@ -12,6 +12,7 @@ TINY_DIAR=tests/data/tiny-diar.pkf
 TINY_EMBED=tests/data/tiny-embed.pkf
 TINY_COHERE=tests/data/tiny-cohere.pkf
 TINY_GIGAAM=tests/data/tiny-gigaam.pkf
+TINY_HAAS=tests/data/tiny-haas.pkf
 # A --json document without the one line a release changes, the engine's
 # version: what tests/data's documents are kept as
 doc() { grep -v '^  "engine": '; }
@@ -31,6 +32,7 @@ run ./tests/pkfcheck $TINY_DIAR
 run ./tests/pkfcheck $TINY_EMBED
 run ./tests/pkfcheck $TINY_COHERE
 run ./tests/pkfcheck $TINY_GIGAAM
+run ./tests/pkfcheck $TINY_HAAS
 run ./tests/wavcheck tests/wavcheck.tmp
 run ./tests/pathcheck $TINY
 run ./tests/capcheck
@@ -114,6 +116,13 @@ fi
   && ./piquito-c -m $TINY_COHERE tests/data/test.wav tests/data/test.wav > /dev/null \
   && echo "piquito-c: the tiny Cohere model's words and times are ref's" \
   || { echo "piquito-c: FAIL - the tiny Cohere model's differ from tests/data/test.tiny-cohere.json"; exit 1; }
+# A Haas TDT model's, the tiny one's, in its clean style: the bytes ref
+# wrote, on every thread, on one, and with a lane a chunk
+./piquito-c --cpu --clean -m $TINY_HAAS --json tests/data/test.wav | doc | cmp -s - tests/data/test.tiny-haas.json \
+  && ./piquito-c --cpu -t 1 --clean -m $TINY_HAAS --json tests/data/test.wav | doc | cmp -s - tests/data/test.tiny-haas.json \
+  && ./piquito-c --cpu -t 12 --clean -m $TINY_HAAS --json tests/data/test.wav | doc | cmp -s - tests/data/test.tiny-haas.json \
+  && echo "piquito-c: the tiny Haas model's words and times are ref's" \
+  || { echo "piquito-c: FAIL - the tiny Haas model's differ from tests/data/test.tiny-haas.json"; exit 1; }
 # On the CPU a chunk takes the slot of one handed over (core/cohere.c,
 # co_run_chunks_cpu). Eight-second chunks of test.wav, more than the slots:
 # through five slots on two lanes, two slots on one thread and three on one

@@ -720,7 +720,8 @@ static void cmd_conv2d(pk_vk_ctx *c, VkCommandBuffer cmd, VkDescriptorSet ds,
 /* ----------------------------------------------------------- public API --- */
 
 static int model_supported(const pk_model *m) {
-    if (!m || m->diar || m->encoder_coreml || m->n_layers == 0) return 0;
+    if (!m || m->diar || m->embedder || m->co || m->qwen || m->ga || m->encoder_coreml || m->n_layers == 0)
+        return 0;
     const uint32_t F0 = m->n_mels, C = m->sub_channels, D = m->d_model, F = m->ff_dim;
     const uint32_t H = m->n_heads, dk = H ? D / H : 0;
     if (F0 < 8 || (F0 & 7u) != 0) return 0;

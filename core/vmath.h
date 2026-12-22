@@ -300,4 +300,28 @@ static inline float pk_logf(float x) {
     return (float)(2 * s * p + e * PK_LN2_D);
 }
 
+/* log(1 + exp(x)) without cancellation, matching fla's threshold at 20:
+ * above 20 exp(x) + 1 is exp(x) to float precision so softplus(x) = x;
+ * below -17.3 (u < 2^-25) log(1 + u) = u to float precision; in between,
+ * 1 + (double)pk_expf(x) keeps all 24 mantissa bits of u in 53-bit double
+ * before the same frexp + atanh series as pk_logf. */
+static inline float pk_softplusf(float x) {
+    if (!(x <= 20.0f))
+        return x;
+    float u = pk_expf(x);
+    if (u < 0x1p-25f)
+        return u;
+    int e;
+    double m = frexp(1.0 + (double)u, &e);
+    if (m < 0x1.6a09e667f3bcdp-1) {
+        m *= 2;
+        e -= 1;
+    }
+    double s = (m - 1) / (m + 1), s2 = s * s;
+    double p = 1.0 / 23;
+    for (int k = 21; k >= 3; k -= 2) p = p * s2 + 1.0 / k;
+    p = p * s2 + 1.0;
+    return (float)(2 * s * p + e * PK_LN2_D);
+}
+
 #endif /* PK_VMATH_H */

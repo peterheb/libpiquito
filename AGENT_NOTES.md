@@ -611,6 +611,7 @@ its words. So the high level hears a stretch again, once, when:
 
 - no word of the chunk covers it, and Silero heard at least 2 s of speech
   in it, or 1 s where it follows the end of a sentence or ends the chunk.
+  A sentence's end is . ? or !, or a mark a script has of its own (。 ？ ؟).
   At 1 s inside a sentence, a FLEURS Polish "km" left a second that gave its
   words twice; at 2 s between sentences, six of AliceBench's chunks lost
   words that 1 s gets back.
@@ -643,7 +644,8 @@ it (`Gracias,Pues`, `ойлайды.Бұған`). Over GigaAM's 20 FLEURS and Co
 Voice sets run together (not English) that split 179 words, and WER fell
 from 31.70% to 30.42%. Parakeet's and Cohere's first pieces carry their
 space, and their JSON is as before (docs/GIGAAM.md, "A stretch heard again
-starts a word").
+starts a word"). Haas's carry it into Japanese, which has none, and the joined
+text leaves it out there (docs/HAAS.md, "Stretches joined").
 
 A stretch ends where the chunk's next word starts as the model wrote it,
 and GigaAM writes the first word after a pause late: against Parakeet

@@ -3337,8 +3337,9 @@ static int info(pk_model *m) {
                    mi.pred_hidden, mi.pred_layers, mi.joint_hidden, mi.vocab,
                    pk_model_frame_seconds(m) * 1e3);
         } else {
-            printf("decoder   %u-unit LSTM x %u, joint %u; %u tokens and blank; durations",
-                   mi.pred_hidden, mi.pred_layers, mi.joint_hidden, mi.vocab);
+            const char *kind = (caps.family && !strcmp(caps.family, "haas-tdt")) ? "KDA" : "LSTM";
+            printf("decoder   %u-unit %s x %u, joint %u; %u tokens and blank; durations",
+                   mi.pred_hidden, kind, mi.pred_layers, mi.joint_hidden, mi.vocab);
             for (uint32_t i = 0; i < mi.n_durations; i++)
                 printf(" %u", mi.durations[i]);
             printf("\n");

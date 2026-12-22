@@ -128,11 +128,13 @@ static int opener(uint32_t c) {
  * its full-width forms, Arabic's ؟ and ۔, Armenian's ։ */
 static int full_stop(uint32_t c) { return c == 0x3002 || c == 0xFF0E || c == 0x6D4 || c == 0x589; }
 static int full_query(uint32_t c) { return c == 0xFF1F || c == 0xFF01 || c == 0x61F; }
+int pk_ends_sentence(uint32_t c) { return full_stop(c) || full_query(c); }
 
 /* and what ends a part of one: 、 ， ； ： Arabic's ، ؛ and Armenian's ՝ */
 static int full_part(uint32_t c) {
     return c == 0x3001 || c == 0xFF0C || c == 0xFF1B || c == 0xFF1A || c == 0x60C || c == 0x61B || c == 0x55D;
 }
+int pk_ends_part(uint32_t c) { return full_part(c); }
 
 /* Armenian's other marks: ՚ ՛ ՜ ՞ ՟, written on a word's letters, and ֊ */
 static int armenian_mark(uint32_t c) { return (c >= 0x55A && c <= 0x55F) || c == 0x58A; }

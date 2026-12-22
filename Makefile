@@ -315,7 +315,8 @@ TINY_DIAR := tests/data/tiny-diar.pkf
 TINY_EMBED := tests/data/tiny-embed.pkf
 TINY_COHERE := tests/data/tiny-cohere.pkf
 TINY_GIGAAM := tests/data/tiny-gigaam.pkf
-TESTS := tests/cocheck tests/gacheck tests/kcheck tests/vkcheck tests/cucheck tests/q8check tests/mathcheck tests/pkfcheck tests/wavcheck tests/capcheck tests/langcheck \
+TINY_HAAS := tests/data/tiny-haas.pkf
+TESTS := tests/cocheck tests/gacheck tests/haascheck tests/kcheck tests/vkcheck tests/cucheck tests/q8check tests/mathcheck tests/pkfcheck tests/wavcheck tests/capcheck tests/langcheck \
          tests/chunkcheck tests/pathcheck tests/transcheck tests/growcheck tests/holdcheck tests/gpucheck tests/sentcheck tests/streamcheck \
          tests/editioncheck tests/voicecheck tests/markcheck tests/poolcheck tests/lostcheck tests/probecheck
 BENCHES := tests/q8bench tests/gemmbench tests/spinbench
@@ -341,6 +342,9 @@ tests/cocheck: tests/cocheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/cocheck.c $(LIB_OBJ) $(LDLIBS)
 tests/gacheck: tests/gacheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/gacheck.c $(LIB_OBJ) $(LDLIBS)
+# haascheck includes core/decoder.c itself, for its static parts
+tests/haascheck: tests/haascheck.c core/decoder.c $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/haascheck.c $(filter-out core/decoder.o,$(LIB_OBJ)) $(LDLIBS)
 tests/chunkcheck: tests/chunkcheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/chunkcheck.c $(LIB_OBJ) $(LDLIBS)
 tests/growcheck: tests/growcheck.c $(LIB_OBJ)
@@ -535,6 +539,7 @@ check-sanitize: $(if $(filter 1,$(ANE)),tests/ane-san.o)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_EMBED)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_COHERE)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_GIGAAM)
+	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_HAAS)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/wavcheck-san tests/wavcheck.tmp
 	# piquito-c down a pipe, transcribed as it is read: a chunk's speech and
 	# words are kept past pk_asr_transcribe's fn there (core/cli.c, keep_late)
@@ -543,6 +548,7 @@ check-sanitize: $(if $(filter 1,$(ANE)),tests/ane-san.o)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --json -m $(TINY) - < tests/data/test.wav > /dev/null
 	cat tests/data/test.wav | ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --json -m $(TINY) - > /dev/null
 	cat tests/data/test.wav | ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --json -m $(TINY_GIGAAM) - > /dev/null
+	cat tests/data/test.wav | ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --clean --json -m $(TINY_HAAS) - > /dev/null
 
 # The thread pool and every pass split over it, under ThreadSanitizer: a
 # transcription and a stream on six threads, and a transcription in chunks
@@ -581,6 +587,8 @@ check-tsan:
 	  ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 -m $(TINY_COHERE) - > /dev/null
 	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 \
 	  -m $(TINY_GIGAAM) tests/data/test.wav > /dev/null
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 --clean \
+	  -m $(TINY_HAAS) tests/data/test.wav > /dev/null
 	@# Qwen's batched decoder and multi-lane encode+prefill and aligner, on
 	@# default threads, on 3 lanes of 12 threads, and down a pipe
 	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan $(QWEN_TINY) tests/data/test.wav > /dev/null
@@ -670,6 +678,7 @@ fuzz-corpus: $(FUZZ_DIR)/seeds
 	cp $(TINY_DIAR) $(FUZZ_CORPUS)/pkf_bytes/tiny-diar.pkf
 	cp $(TINY_COHERE) $(FUZZ_CORPUS)/pkf_bytes/tiny-cohere.pkf
 	cp $(TINY_GIGAAM) $(FUZZ_CORPUS)/pkf_bytes/tiny-gigaam.pkf
+	cp $(TINY_HAAS) $(FUZZ_CORPUS)/pkf_bytes/tiny-haas.pkf
 	$(FUZZ_DIR)/seeds $(FUZZ_CORPUS)
 
 fuzz: $(FUZZ_BINS) fuzz-corpus

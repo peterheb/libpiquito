@@ -2281,3 +2281,52 @@ builds differ by one line (a retried "Yep" the newer one keeps), from the
 retry's changes between them, not the mutex. Built by llvm-mingw 20260922
 (clang 23.1.2) with QAIRT 2.51.0.260929 on the 9950X, 0 warnings;
 npu/qnn.o compiles with NDK r30, QNN=1, 0 warnings.
+
+## 2026-12-22 — Haas-ja-v1.5 (`haas-tdt`) on Hexagon V81 (`X2E-84-100`) and Hexagon V73 (`X1E-78-100`)
+
+### Residual stream scale `16.0f` for `xscaling = 32` (`npu/qnn.c`, kept)
+
+Haas-ja-v1.5 (`haas-tdt`) shares Parakeet TDT 0.6B's 24-layer FastConformer
+encoder (`d_model = 1024, n_heads = 8, ff_dim = 4096, conv_kernel = 9`), with
+`xscaling = sqrt(1024) = 32` folded offline into `sub.out.{w,b}`. In
+`npu/qnn.c`'s `make_graph()`, carrying the residual stream divided by
+`scale = (m->kda && m->kda->xscaling) ? 16.0f : PK_QNN_SCALE` (`16.0f` for Haas
+vs `8.0f` for Parakeet, matching `tools/ane/encoder.py`'s `--scale 16.0`) keeps
+early-layer residual variance sums inside HTP fp16 without losing `ln_eps *
+c.s * c.s = 3.90625e-8` precision. No other change to `npu/qnn.c` is needed.
+
+- Built natively on Windows 11 ARM64 (`x2elite.local`) with `llvm-mingw-20261117`
+  (`clang 23.1.6`) against QAIRT `2.51.0.260929`, `QNN=1 VULKAN=1`, **0 warnings**.
+- `make ANE=1 QNN=1 check-sanitize` on macOS M4 Pro: **`34,734` cases** on
+  `tests/data/tiny-haas.pkf` (`1,004` QNN graph header cases + slim model
+  validation), 100% clean under ASan and UBSan.
+- `kcheck.exe tests\data\tiny-haas.pkf`: `3,502` cases, **every one `ref`'s
+  bits** across all 5 ARM backends (`neon-sve` .. `neon`) on `x2elite` and all 4
+  supported backends (`neon-i8mm` .. `neon`, `neon-sve` skipped cleanly) on
+  `snappy`.
+
+### Two Snapdragon laptops (Hexagon V81 and Hexagon V73)
+
+Graphs compiled on-device (`QnnHtpPrepare.dll` 2.51.0.260929) and benchmarked
+from each laptop's unlocked desktop session on AC power (`SetThreadExecutionState`
+holding display & system awake), comparing `haas-ja-v1.5.pkf` (626.4 MB) and
+`haas-ja-v1.5-slim.pkf` (14.07 MB, `14,067,268` bytes):
+
+| Chip & Device                                        | Graph File & Bytes                            | `PIQUITO_QNN_CHECK=1` Cosine (`ja_bench60.wav`, 3 chunks) | Clip                     | CPU (`12` threads, `neon-i8mm`) | Hexagon NPU (`whole`) | Hexagon NPU (`slim` 14.1 MB) | NPU / CPU |
+| ---------------------------------------------------- | --------------------------------------------- | --------------------------------------------------------- | ------------------------ | ------------------------------: | --------------------: | ---------------------------: | --------: |
+| **X2E-84-100, Hexagon V81** (`x2elite`, Win11 ARM64) | `haas-ja-v1.5-sc8480xp.qnn` (`714,396,264` B) | mean `0.999879–0.999897`, worst `0.998451`, `0` NaN       | `ja_bench60.wav` (60 s)  |                0.375 s (160.1x) |  **0.246 s (243.6x)** |         **0.248 s (242.2x)** | **1.52x** |
+| **X2E-84-100, Hexagon V81** (`x2elite`, Win11 ARM64) | `haas-ja-v1.5-sc8480xp.qnn` (`714,396,264` B) | (compiled + checked in `78.2 s`)                          | `ja_long600.wav` (600 s) |                5.467 s (109.7x) |  **1.903 s (315.3x)** |         **1.935 s (310.1x)** | **2.87x** |
+| **X1E-78-100, Hexagon V73** (`snappy`, Win11 ARM64)  | `haas-ja-v1.5-x1e80100.qnn` (`714,510,952` B) | mean `0.999881–0.999890`, worst `0.998498`, `0` NaN       | `ja_bench60.wav` (60 s)  |                0.382 s (157.2x) |      0.501 s (119.8x) |             0.504 s (119.0x) |     0.76x |
+| **X1E-78-100, Hexagon V73** (`snappy`, Win11 ARM64)  | `haas-ja-v1.5-x1e80100.qnn` (`714,510,952` B) | —                                                         | `ja_long600.wav` (600 s) |                3.952 s (151.8x) |  **3.858 s (155.5x)** |         **3.846 s (156.0x)** | **1.03x** |
+
+- **Cross-chip determinism:** On `ja_bench60.wav`, Hexagon V81 (`x2elite`) and
+  Hexagon V73 (`snappy`) produced the **exact same raw `--json` SHA-256 to the
+  byte** (`3e586d21aa021ce4` whole, `0d04cdced1205a04` slim, `b2302490fc51c123`
+  with model digest stripped), and both matched the CPU's Japanese transcript
+  character-for-character (`400` characters). Whole and slim files also match
+  byte-for-byte in `--clean` mode on each chip.
+- **V81 over V73 scaling:** Hexagon V81 (`80 TOPS`) runs `2.02x–2.03x` faster
+  than Hexagon V73 (`45 TOPS`) on both `ja_bench60.wav` (`243.6x` vs `119.8x`)
+  and `ja_long600.wav` (`315.3x` vs `155.5x`), and beats `x2elite`'s sustained
+  12-core CPU throughput on 10-minute audio by **2.87x** (`1.903 s` vs
+  `5.467 s`). **KEPT.**

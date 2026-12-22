@@ -98,25 +98,6 @@ static const int32_t *pair_row(const int32_t *t, size_t n, int width, int32_t x,
     return NULL;
 }
 
-/* The code point at s[*i], and *i past it; a byte that starts no character
- * is itself, with *bad set */
-static int32_t utf8_next(const unsigned char *s, size_t n, size_t *i, int *bad) {
-    const unsigned char c = s[*i];
-    const size_t k = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
-    int32_t cp = k == 1 ? c : k == 2 ? c & 0x1F : k == 3 ? c & 0x0F : c & 0x07;
-    *bad = !k || *i + k > n;
-    for (size_t j = 1; !*bad && j < k; j++) {
-        *bad = (s[*i + j] & 0xC0) != 0x80;
-        cp = (cp << 6) | (s[*i + j] & 0x3F);
-    }
-    if (*bad) {
-        *i += 1;
-        return c;
-    }
-    *i += k;
-    return cp;
-}
-
 static size_t utf8_put(int32_t cp, unsigned char *out) {
     if (cp < 0x80) {
         out[0] = (unsigned char)cp;
@@ -140,14 +121,6 @@ static size_t utf8_put(int32_t cp, unsigned char *out) {
     return 4;
 }
 
-/* transformers' _is_chinese_or_japanese_char: a Chinese character or kana */
-static int is_cjk(int32_t c) {
-    return (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x20000 && c <= 0x2A6DF)
-        || (c >= 0x2A700 && c <= 0x2B73F) || (c >= 0x2B740 && c <= 0x2B81F) || (c >= 0x2B820 && c <= 0x2CEAF)
-        || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x2F800 && c <= 0x2FA1F) || (c >= 0x3040 && c <= 0x30FF)
-        || (c >= 0x31F0 && c <= 0x31FF) || (c >= 0xFF66 && c <= 0xFF9F);
-}
-
 /* --------------------------------------------------------------- labels --- */
 
 typedef struct { int32_t cp, cls; } folded;
@@ -169,7 +142,7 @@ static size_t word_labels(const pk_model *m, const unsigned char *s, size_t n, i
     size_t nc = 0;
     for (size_t i = 0; i < n && nc < WORD_CHARS;) {
         int b;
-        cps[nc] = utf8_next(s, n, &i, &b);
+        cps[nc] = pk_utf8_next(s, n, &i, &b);
         bad[nc++] = (unsigned char)b;
     }
     /* NFC's part of NFKC: a character and the mark after it made one */
@@ -284,33 +257,6 @@ static size_t word_labels(const pk_model *m, const unsigned char *s, size_t n, i
 
 /* ---------------------------------------------------------------- words --- */
 
-/* A piece's bytes as the transcript writes them, without its word mark:
- * how many, at *out; *mark whether it had the mark, *byte whether it is a
- * byte piece's one, a part of a character. 0 for a piece that writes
- * nothing. */
-static size_t piece_bytes(const pk_model *m, uint32_t id, const unsigned char **out, int *byte, int *mark) {
-    *mark = *byte = 0;
-    if (id >= m->n_pieces)
-        return 0;
-    const int type = m->piece_type[id];
-    const unsigned char *s = (const unsigned char *)m->piece_text + m->piece_off[id];
-    size_t n = m->piece_off[id + 1] - m->piece_off[id];
-    if (type == PK_PIECE_BYTE) {
-        *byte = 1;
-        *out = s;
-        return n;
-    }
-    if (type != PK_PIECE_NORMAL && type != PK_PIECE_USER)
-        return 0;
-    if (n >= 3 && s[0] == 0xE2 && s[1] == 0x96 && s[2] == 0x81) {
-        *mark = 1;
-        s += 3;
-        n -= 3;
-    }
-    *out = s;
-    return n;
-}
-
 /* Whether the transcript is written without spaces, so that its tokens
  * are timed and not its words: Japanese or Chinese by the prompt, or with
  * no language given, most of its letters Chinese characters or kana. */
@@ -324,13 +270,13 @@ static int no_spaces(const pk_model *m, const char *language, const void *ids, s
         const unsigned char *s;
         int byte, mark;
         const uint32_t id = *(const uint32_t *)(const void *)((const char *)ids + i * stride);
-        const size_t len = piece_bytes(m, id, &s, &byte, &mark);
+        const size_t len = pk_piece_bytes(m, id, &s, &byte, &mark);
         for (size_t j = 0; j < len;) {
             int bad;
-            const int32_t cp = utf8_next(s, len, &j, &bad);
+            const int32_t cp = pk_utf8_next(s, len, &j, &bad);
             if (!bad && (class_of(&m->co->al, cp) & CLASS_LETTER)) {
                 letters++;
-                cjk += (size_t)is_cjk(cp);
+                cjk += (size_t)pk_is_cjk(cp);
             }
         }
     }
@@ -338,83 +284,10 @@ static int no_spaces(const pk_model *m, const char *language, const void *ids, s
 }
 
 /* The words co_words makes, from tokens that carry their times
- * (token_times): a word's first token starts it and its last ends it.
- * The language is not known here, so text is taken to be without spaces
- * by its letters alone.
- *
- * Without spaces a word is a token, as transformers times them, but for
- * what would leave a word that cannot stand alone: the later bytes of a
- * character written in byte pieces (a word of half a character has no
- * text: of FLEURS's 60 Chinese recordings 29 have such a character, and
- * each lost its chunk's words' texts from there on, 2026-12-08); marks
- * that close a word ("、" "。" "」"), which go with the word before them as a
- * comma does in English, and marks that open one, with the word after;
- * and a piece of Latin letters or digits after another ("20" "19", "Net"
- * "flix"), a point, comma, colon or apostrophe between them too ("7" "."
- * "4"): as a word of its own "7." ended a sentence, and "4の地震" began the
- * next. */
+ * (token_times). The language is not known here, so text is taken to be
+ * without spaces by its letters alone. */
 size_t co_tok_words(const pk_model *m, const pk_ftok *t, size_t n, pk_fword *out) {
-    const int each = no_spaces(m, NULL, t, sizeof *t, n);
-    size_t k = 0;
-    int text = 0;                           /* the open word has a byte written, */
-    int opens = 0;                          /* all of them marks that open, */
-    int last_cjk = 0;                       /* previous non-punct token was CJK/kana */
-    unsigned char last = 0;                 /* this its last one, */
-    int inner = 0;                          /* and that a mark after a letter or digit, */
-                                            /* as inside a number or a Latin word */
-    for (size_t i = 0; i < n; i++) {
-        const unsigned char *s;
-        int is_byte, mark;
-        const size_t pn = piece_bytes(m, (uint32_t)t[i].id, &s, &is_byte, &mark);
-        const int punct = pn && !is_byte ? pk_punct_piece((const char *)s, pn) : 0;
-        int cur_cjk = 0;
-        if (pn && !is_byte) {
-            size_t pos = 0;
-            int bad = 0;
-            const int32_t cp = utf8_next(s, pn, &pos, &bad);
-            cur_cjk = !bad && is_cjk(cp);
-        } else if (pn && is_byte) {
-            cur_cjk = s[0] >= 0xE3 && s[0] <= 0xE9;
-        }
-#define ALNUM(c) (((c) >= '0' && (c) <= '9') || (((c) | 32) >= 'a' && ((c) | 32) <= 'z'))
-        const int joins = pn && !mark && (is_byte ? (s[0] & 0xC0) == 0x80
-                                                  : punct == 1 || opens || ((ALNUM(last) || inner) && ALNUM(s[0])));
-        /* a word with nothing written yet, a mark alone or tokens that
-         * write nothing, takes what follows it; in mixed CJK/Latin chunks
-         * (e.g. after a language-switch retry), CJK tokens keep word breaks
-         * even when Latin letters outnumber CJK across the chunk */
-        const int cjk_break = cur_cjk || last_cjk;
-        if (k == 0 || (text && (mark || ((each || cjk_break) && pn && !joins)))) {
-            out[k++] = (pk_fword){ (int32_t)i, 0, t[i].frame, t[i].frame };
-            text = 0;
-        }
-        if (pn && !text) {
-            out[k - 1].start = t[i].frame;
-            text = 1;
-            opens = 1;
-        }
-        if (pn) {
-            opens &= punct == 2;
-            const unsigned char before = pn > 1 ? s[pn - 2] : last;
-            last = s[pn - 1];
-            inner = strchr(".,:'", last) && last && ALNUM(before);
-            if (is_byte) {
-                if ((s[0] & 0xC0) != 0x80)
-                    last_cjk = s[0] >= 0xE3 && s[0] <= 0xE9;
-            } else if (!punct) {
-                last_cjk = cur_cjk;
-            }
-        }
-        out[k - 1].ntok++;
-        out[k - 1].end = t[i].frame + t[i].dur;
-    }
-#undef ALNUM
-    /* with nothing after it to take, a word that wrote nothing is none:
-     * Cohere writes the word mark alone for a chunk with no words in it
-     * (nano and 2B, for the 14.4 s that end a 12.8-minute recording), and
-     * kept, it made a caption and a segment with no text that spanned the
-     * chunk; after a chunk's last word it made an empty word glued to it */
-    return k - (k && !text);
+    return pk_token_words(m, t, n, NULL, no_spaces(m, NULL, t, sizeof *t, n), out);
 }
 
 /* The chunk's tokens as words, each with its labels: c->words, c->labels.
@@ -439,7 +312,7 @@ int co_words(pk_cohere *c, const char *language, const uint32_t *ids, size_t n) 
     for (size_t i = 0; i <= n; i++) {
         const unsigned char *s = NULL;
         int is_byte = 0, mark = 0;
-        const size_t pn = i < n ? piece_bytes(m, ids[i], &s, &is_byte, &mark) : 0;
+        const size_t pn = i < n ? pk_piece_bytes(m, ids[i], &s, &is_byte, &mark) : 0;
         const int writes = i < n && (pn || mark);
         const int starts = writes && (mark || !open || each);
         if (open && (i == n || starts)) {
@@ -1073,12 +946,12 @@ static int place(pk_cohere *c, size_t npos) {
 static int spoken(const pk_model *m, uint32_t id) {
     const unsigned char *s;
     int byte, mark;
-    const size_t len = piece_bytes(m, id, &s, &byte, &mark);
+    const size_t len = pk_piece_bytes(m, id, &s, &byte, &mark);
     if (byte)
         return 1;                           /* a part of a character the vocabulary lacks */
     for (size_t j = 0; j < len;) {
         int bad;
-        const int32_t cp = utf8_next(s, len, &j, &bad);
+        const int32_t cp = pk_utf8_next(s, len, &j, &bad);
         const int cl = bad ? 0 : class_of(&m->co->al, cp);
         if (cl & CLASS_LETTER || (cl & 7) == CLASS_DIGIT)
             return 1;

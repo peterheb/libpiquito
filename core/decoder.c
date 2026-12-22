@@ -62,10 +62,58 @@ static void gemv(pk_asr *a, float *out, const pk_q8 *w, const float *bias, const
         pk_k_gemm_q8(out, 0, w->q, w->s, bias, w->rows, act, add);
 }
 
-/* g = prediction(label): the embedding up through the LSTMs, each layer's
- * state stepped in place; then the joint's half of it, a->gp */
+static void predict_kda(pk_asr *a, uint32_t label) {
+    const pk_model *m = a->m;
+    const pk_kdaw *kd = m->kda;
+    const uint32_t P = m->pred_hidden;
+    const uint32_t H = kd->heads, kh = kd->head_dim, vh = kd->v_dim, W = kd->conv_size;
+    const uint32_t K = H * kh, V_d = H * vh, C = 2 * K + V_d;
+    float *x = a->dx;
+    const float *emb = m->embed + (size_t)label * P;
+    const float *clean = (a->ask.style == PK_STYLE_CLEAN && kd->mode_clean) ? kd->mode_clean : NULL;
+    if (clean) {
+        for (uint32_t j = 0; j < P; j++)
+            x[j] = emb[j] + clean[j];
+    } else {
+        memcpy(x, emb, P * sizeof *x);
+    }
+
+    float *normed = a->gates;
+    float *in_out = normed + P;
+    float *g_raw  = in_out + kd->in_pad;
+    float *gate   = g_raw + K;
+    float *o      = gate + V_d;
+    float *qkv    = o + V_d;
+
+    for (uint32_t l = 0; l < m->pred_layers; l++) {
+        const pk_kda_layer *L = &kd->layers[l];
+        float *cs = a->dh + (size_t)l * C * W;
+        float *S  = a->dc + (size_t)l * H * kh * vh;
+        pk_k_layernorm(normed, P, x, P, 1, P, L->norm_w, L->norm_b, 1e-5f);
+        gemv(a, in_out, &L->in_proj, NULL, normed, 0);
+        const float *qkv_in = in_out;
+        const float *f0 = in_out + C;
+        const float *g0 = f0 + vh;
+        const float *b_raw = g0 + vh;
+        gemv(a, g_raw, &L->f1, NULL, f0, 0);
+        gemv(a, gate, &L->g1, L->g1_b, g0, 0);
+        pk_k_kda_step(o, cs, S, qkv, qkv_in, g_raw, gate, b_raw, L->conv_w, L->a, L->dt_bias,
+                      L->o_norm, H, kh, vh, W);
+        gemv(a, x, &L->o_proj, NULL, o, 1);
+    }
+    if (kd->final_nw)
+        pk_k_layernorm(x, P, x, P, 1, P, kd->final_nw, kd->final_nb, 1e-5f);
+    gemv(a, a->gp, &m->jpred, m->jpred_b, x, 0);
+}
+
+/* g = prediction(label): the embedding up through the LSTMs (or KDA blocks),
+ * each layer's state stepped in place; then the joint's half of it, a->gp */
 static void predict(pk_asr *a, uint32_t label) {
     const pk_model *m = a->m;
+    if (m->kda) {
+        predict_kda(a, label);
+        return;
+    }
     const uint32_t P = m->pred_hidden;
     const float *x = m->embed + (size_t)label * P;
     for (uint32_t l = 0; l < m->pred_layers; l++) {
@@ -155,19 +203,49 @@ void pk_joint_frames(pk_asr *a, uint32_t T, float *f) {
     pk_gemm(a, f, m->joint_hidden, &m->jenc, m->jenc_b, &a->act, 0);
 }
 
+static void zero_dec_state(pk_asr *a) {
+    const pk_model *m = a->m;
+    if (m->kda) {
+        const size_t H = m->kda->heads, kh = m->kda->head_dim, vh = m->kda->v_dim;
+        const size_t C = 2 * H * kh + H * vh;
+        memset(a->dh, 0, (size_t)m->pred_layers * C * m->kda->conv_size * sizeof *a->dh);
+        memset(a->dc, 0, (size_t)m->pred_layers * H * kh * vh * sizeof *a->dc);
+    } else {
+        const size_t P = m->pred_hidden;
+        memset(a->dh, 0, (size_t)m->pred_layers * P * sizeof *a->dh);
+        memset(a->dc, 0, (size_t)m->pred_layers * P * sizeof *a->dc);
+    }
+}
+
+/* The tokens' frames, less the ones the model writes them late by. TDT's
+ * loss counts every alignment that writes the words, late or not, and Haas
+ * was trained to stream too, on as little as no frame past the one it
+ * reads: a token written late has heard more of its sound. Its own code
+ * writes them at these frames, and has no times to give. How late is the
+ * weights' own, so their file says (core/pkf.h; docs/HAAS.md, "Word
+ * times"). */
+static void on_time(pk_asr *a, int32_t late) {
+    for (size_t i = 0; i < a->ntoks; i++) {
+        pk_ftok *t = &a->toks[i];
+        const int32_t end = t->frame + t->dur - late;
+        t->frame = t->frame > late ? t->frame - late : 0;
+        t->dur = end > t->frame ? end - t->frame : 0;
+    }
+}
+
 long pk_decode(pk_asr *a, uint32_t T, const float *f, int split) {
     const pk_model *m = a->m;
-    const uint32_t P = m->pred_hidden;
     a->ntoks = 0;
     if (!T)
         return 0;
-    memset(a->dh, 0, (size_t)m->pred_layers * P * sizeof *a->dh);
-    memset(a->dc, 0, (size_t)m->pred_layers * P * sizeof *a->dc);
+    zero_dec_state(a);
     a->dsplit = split;
     if (split)
         pk_pool_set_active(a->pool, PK_DEC_THREADS < a->wide ? PK_DEC_THREADS : a->wide);
     long n = search(a, T, f);
     if (split)
         pk_pool_set_active(a->pool, a->wide);
+    if (m->kda && m->kda->late)
+        on_time(a, (int32_t)m->kda->late);
     return n;
 }

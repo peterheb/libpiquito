@@ -71,6 +71,7 @@ static int g_diar;                /* the tiny model is the diarizer's */
 static int g_embed;               /* the tiny model is the speaker embedder's */
 static int g_cohere;              /* the tiny model is a Cohere Transcribe 2 model's */
 static int g_gigaam;              /* the tiny model is a GigaAM Multilingual v2 model's */
+static int g_haas;                /* the tiny model is a Haas TDT model's */
 
 #define FAIL(...) do { if (g_bad++ < 40) { printf("FAIL "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
@@ -275,7 +276,7 @@ static void valid_cases(const char *path) {
     int pairs = 0;
     while (pk_model_meta_at(m, pairs, &k, &v) == 0) pairs++;
     g_cases++;
-    if (strcmp(pk_model_name(m), g_cohere ? "piquito-tiny-cohere" : g_gigaam ? "piquito-tiny-gigaam" : g_embed ? "piquito-tiny-embed" : g_diar ? "piquito-tiny-diar" : "piquito-tiny") || !pk_model_meta(m, "family")
+    if (strcmp(pk_model_name(m), g_cohere ? "piquito-tiny-cohere" : g_gigaam ? "piquito-tiny-gigaam" : g_haas ? "piquito-tiny-haas" : g_embed ? "piquito-tiny-embed" : g_diar ? "piquito-tiny-diar" : "piquito-tiny") || !pk_model_meta(m, "family")
         || strcmp(pk_model_meta(m, "family"), "tiny") || pk_model_meta(m, "no such key") || pairs < 4)
         FAIL("the tiny model's name or metadata");
     pk_model_free(m);
@@ -288,7 +289,7 @@ static void valid_cases(const char *path) {
     free(f);
     model e = g_m;
     e.meta_n = 0;
-    expect_model("no metadata at all", &e, !g_cohere && !g_gigaam);  /* a Cohere or GigaAM file says what it is (meta_cases) */
+    expect_model("no metadata at all", &e, !g_cohere && !g_gigaam && !g_haas);  /* a Cohere, GigaAM or Haas file says what it is (meta_cases) */
 }
 
 static void truncated_cases(void) {
@@ -461,6 +462,8 @@ static void header_cases(void) {
     }
 }
 
+static void poke(unsigned char *c, int t, size_t i, float v);
+
 /* a recognizer's params alone */
 static void tdt_param_cases(void) {
     CORRUPT("n_mels not a multiple of 8", prm(c, find_param(&g_m, "n_mels"))->v.u = 12);
@@ -481,6 +484,20 @@ static void tdt_param_cases(void) {
     strcpy(e.p[e.np].key, "dur5");
     e.np++;
     expect_model("a duration past n_durations", &e, 0);
+    if (g_haas) {
+        CORRUPT("xscaling 2", prm(c, find_param(&g_m, "xscaling"))->v.u = 2);
+        CORRUPT("kda_heads 0", prm(c, find_param(&g_m, "kda_heads"))->v.u = 0);
+        CORRUPT("kda_heads 65", prm(c, find_param(&g_m, "kda_heads"))->v.u = 65);
+        CORRUPT("kda_head_dim 24", prm(c, find_param(&g_m, "kda_head_dim"))->v.u = 24);
+        CORRUPT("kda_v_dim 48", prm(c, find_param(&g_m, "kda_v_dim"))->v.u = 48);
+        CORRUPT("kda_conv 0", prm(c, find_param(&g_m, "kda_conv"))->v.u = 0);
+        CORRUPT("kda_conv 17", prm(c, find_param(&g_m, "kda_conv"))->v.u = 17);
+        CORRUPT("kda_final_norm 2", prm(c, find_param(&g_m, "kda_final_norm"))->v.u = 2);
+        CORRUPT("has_clean_mode 2", prm(c, find_param(&g_m, "has_clean_mode"))->v.u = 2);
+        CORRUPT("late_frames 17", prm(c, find_param(&g_m, "late_frames"))->v.u = 17);
+        CORRUPT("dec.l0.a zero", poke(c, find_tensor(&g_m, "dec.l0.a"), 0, 0.0f));
+        CORRUPT("dec.l0.a negative", poke(c, find_tensor(&g_m, "dec.l0.a"), 0, -1.0f));
+    }
 }
 
 /* a diarizer's params alone: the stacking, the upsampling and the speaker
@@ -679,6 +696,8 @@ static void vocab_cases(void) {
         /* a byte piece is one byte, and any byte: a piece of three is none */
         CORRUPT("a byte piece of three bytes", *v_type(c, euro) = PK_PIECE_BYTE);
     }
+    if (g_haas)
+        CORRUPT("a byte piece of three bytes", *v_type(c, euro) = PK_PIECE_BYTE);
     {
         /* one piece fewer, the vocab param left at the old count */
         model e = g_m;
@@ -727,7 +746,7 @@ static void meta_cases(void) {
         static const char empty_value[] = "family\0\0";
         e.meta = (const unsigned char *)empty_value;
         e.meta_n = sizeof empty_value - 1;
-        expect_model("metadata with an empty value", &e, !g_cohere && !g_gigaam);
+        expect_model("metadata with an empty value", &e, !g_cohere && !g_gigaam && !g_haas);
     }
     /* pktito_min: a file made for a later release is refused by its
      * number, and one whose number is no version; the first of two wins
@@ -752,7 +771,7 @@ static void meta_cases(void) {
     /* a Cohere file without one of what it must say, or with a digest
      * that is none */
     static const char *NEED[] = { "languages", "license", "source_sha256", "pktito_min" };
-    for (size_t i = 0; (g_cohere || g_gigaam) && i < 5; i++) {
+    for (size_t i = 0; (g_cohere || g_gigaam || g_haas) && i < 5; i++) {
         unsigned char *meta = malloc(g_m.meta_n + 1);
         size_t n = 0;
         for (size_t at = 0; at < g_m.meta_n;) {
@@ -1650,6 +1669,33 @@ static void engine_cases(const pk_model *m, int deep) {
     }
     if (!deep)
         return;
+    if (g_haas) {
+        pk_model_caps caps;
+        pk_model_caps_get(m, &caps);
+        pk_ask clean = { .style = PK_STYLE_CLEAN };
+        pk_ask bad_lang = { .language = "ja" };
+        pk_ask bad_ctx = { .context = "東京" };
+        char err[256] = "";
+        float *cx = audio(3 * 16000);
+        pk_asr *a1 = pk_asr_new(m, 1), *a3 = pk_asr_new(m, 3);
+        pk_heard h1 = { 0 }, h3 = { 0 };
+        g_cases++;
+        if (caps.task != PK_TASK_ASR || strcmp(caps.family, "haas-tdt")
+            || caps.styles != ((1u << PK_STYLE_VERBATIM) | (1u << PK_STYLE_CLEAN))
+            || !caps.fast_mode || !caps.word_times || !caps.streams
+            || pk_asr_check(m, &clean, err, sizeof err) != 0
+            || pk_asr_check(m, &bad_lang, err, sizeof err) != -1 || !err[0]
+            || pk_asr_check(m, &bad_ctx, err, sizeof err) != -1 || !err[0]
+            || !a1 || !a3
+            || pk_asr_run(a1, cx, 3 * 16000, &clean, &h1) < 0
+            || pk_asr_run(a3, cx, 3 * 16000, &clean, &h3) < 0
+            || h1.n_toks != h3.n_toks || h1.text_len != h3.text_len
+            || memcmp(h1.text, h3.text, h1.text_len))
+            FAIL("Haas caps or --clean parity across 1 and 3 threads");
+        pk_asr_free(a1);
+        pk_asr_free(a3);
+        free(cx);
+    }
     size_t len;
     const char *p;
     p = pk_piece(m, -1, &len);
@@ -2766,9 +2812,49 @@ static int cohere_keep(void *arg, const pk_cohere_chunk *c) {
  * one Latin word is one word, though a point or a comma inside it is a
  * mark that closes the word before it alone. As two, "7." ended a sentence
  * and "4の地震" began the next. */
+typedef struct { const char *piece[6]; int words, ntok[6]; const char *what; } word_case;
+
+static int piece_tokens(const pk_model *m, const char *const *piece, size_t most, pk_ftok *t, size_t *n) {
+    for (*n = 0; *n < most && piece[*n]; ++*n) {
+        int32_t id = -1;
+        for (uint32_t i = 0; i < m->n_pieces && id < 0; i++) {
+            size_t len;
+            const char *s = pk_piece(m, (int32_t)i, &len);
+            if (m->piece_type[i] == PK_PIECE_NORMAL && len == strlen(piece[*n]) && !memcmp(s, piece[*n], len))
+                id = (int32_t)i;
+        }
+        if (id < 0)
+            return 0;
+        t[*n] = (pk_ftok){ id, (int32_t)(2 * *n), 1 };
+    }
+    return 1;
+}
+
+static void word_cases(const pk_model *m, const word_case *c, size_t n) {
+    for (size_t k = 0; k < n; k++) {
+        pk_ftok t[6];
+        pk_fword w[6];
+        size_t nt;
+        int ok = piece_tokens(m, c[k].piece, 6, t, &nt);
+        const size_t nw = ok ? pk_fwords(m, t, nt, w) : 0;
+        ok &= nw == (size_t)c[k].words;
+        for (size_t i = 0; ok && i < nw; i++)
+            ok = w[i].ntok == c[k].ntok[i];
+        g_cases++;
+        if (!ok)
+            FAIL("words without spaces, %s: %zu of them", c[k].what, nw);
+    }
+}
+
+#define HI "\xE6\x97\xA5"      /* 日 */
+#define HON "\xE6\x9C\xAC"     /* 本 */
+#define GO "\xE8\xAA\x9E"      /* 語 */
+#define DESU "\xE3\x81\xA7\xE3\x81\x99"   /* です */
+#define MARU "\xE3\x80\x82"    /* 。 */
+#define SP "\xE2\x96\x81"
+
 static void cohere_word_cases(const pk_model *m) {
-    static const char HI[] = "\xE6\x97\xA5", HON[] = "\xE6\x9C\xAC";     /* 日 本 */
-    static const struct { const char *piece[6]; int words, ntok[6]; const char *what; } CASE[] = {
+    static const word_case C[] = {
         { { HI, "3", ".", "5", HON }, 3, { 1, 3, 1 }, "a decimal" },
         { { HI, "3", ",", "5", "5", HON }, 3, { 1, 4, 1 }, "a comma between digits" },
         { { HI, HON, HI, "a", "'", "s" }, 4, { 1, 1, 1, 3 }, "an apostrophe inside a word" },
@@ -2776,29 +2862,41 @@ static void cohere_word_cases(const pk_model *m) {
         { { HI, ".", "5", HON }, 3, { 2, 1, 1 }, "a point after a character" },
         { { HI, "3", "?", "5", HON }, 4, { 1, 2, 1, 1 }, "a question mark after a digit" },
     };
-    for (size_t k = 0; k < sizeof CASE / sizeof *CASE; k++) {
+    word_cases(m, C, sizeof C / sizeof *C);
+}
+
+/* A Haas model's words, and the text of stretches joined: the word mark a
+ * stretch opens with is no space where Japanese goes on, and is one before
+ * a Latin word; a stretch's own text keeps every space, as its decode does */
+static void haas_text_cases(const pk_model *m) {
+    static const word_case C[] = {
+        { { HON, "a", ".", "b", GO }, 3, { 1, 3, 1 }, "a point inside a Latin word" },
+        { { HON, DESU, MARU, GO }, 3, { 1, 2, 1 }, "a mark that closes a word" },
+        { { HON, SP "test", GO }, 3, { 1, 1, 1 }, "a word after a word mark" },
+    };
+    word_cases(m, C, sizeof C / sizeof *C);
+    static const struct { const char *piece[6]; int at; const char *joined, *alone; } T[] = {
+        { { HON, DESU, MARU, SP HI, HON }, 3, HON DESU MARU HI HON, HON DESU MARU " " HI HON },
+        { { HON, DESU, SP, GO }, 2, HON DESU GO, HON DESU " " GO },
+        { { HON, DESU, SP "test", GO }, 2, HON DESU " test" GO, HON DESU " test" GO },
+    };
+    for (size_t k = 0; k < sizeof T / sizeof *T; k++) {
         pk_ftok t[6];
-        pk_fword w[6];
-        size_t n = 0;
-        int ok = 1;
-        for (; n < 6 && CASE[k].piece[n]; n++) {
-            int32_t id = -1;
-            for (uint32_t i = 0; i < m->n_pieces && id < 0; i++) {
-                size_t len;
-                const char *s = pk_piece(m, (int32_t)i, &len);
-                if (len == strlen(CASE[k].piece[n]) && !memcmp(s, CASE[k].piece[n], len))
-                    id = (int32_t)i;
-            }
-            ok &= id >= 0;
-            t[n] = (pk_ftok){ id, (int32_t)(2 * n), 1 };
+        size_t n;
+        unsigned char starts[6] = { 0 };
+        pk_hbuf b = { 0 };
+        pk_heard h;
+        starts[T[k].at] = 1;
+        const int have = piece_tokens(m, T[k].piece, 6, t, &n);
+        for (int j = 0; j < 2; j++) {
+            const char *want = j ? T[k].alone : T[k].joined;
+            g_cases++;
+            if (!have || pk_heard_of(m, "ja", t, (long)n, j ? NULL : starts, &b, &h) || strcmp(h.text, want))
+                FAIL("the text of joined stretches, case %zu%s", k, j ? " alone" : "");
+            else
+                heard_whole(&h, "a Haas model's joined stretches");
         }
-        const size_t nw = ok ? pk_fwords(m, t, n, w) : 0;
-        ok &= nw == (size_t)CASE[k].words;
-        for (size_t i = 0; ok && i < nw; i++)
-            ok = w[i].ntok == CASE[k].ntok[i];
-        g_cases++;
-        if (!ok)
-            FAIL("words without spaces, %s: %zu of them", CASE[k].what, nw);
+        pk_hbuf_free(&b);
     }
 }
 
@@ -3342,6 +3440,7 @@ int main(int argc, char **argv) {
     g_embed = !strcmp(g_m.arch, "redimnet2");
     g_cohere = !strcmp(g_m.arch, "cohere-asr");
     g_gigaam = !strcmp(g_m.arch, "gigaam-rnnt");
+    g_haas = !strcmp(g_m.arch, "haas-tdt");
     if (g_m.nt + 2 > MAXT || g_m.np + 2 > MAXP) {
         printf("pkfcheck: %s is bigger than this test's tables\n", argv[1]);
         return 2;
@@ -3392,6 +3491,8 @@ int main(int argc, char **argv) {
             diar_engine_cases(m, 1);
         else
             engine_cases(m, 1);
+        if (g_haas)
+            haas_text_cases(m);
         pk_model_free(m);
     }
     engine = g_cases - at, at = g_cases;

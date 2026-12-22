@@ -2694,3 +2694,139 @@ verified unified GPU`: Ultra 139.5-148.0x, GigaAM 72.9-76.2x, nano
   alike and the same bytes as `--gpu` before the entry. With no race to run,
   a whole run of the 60 s `test.wav` (Ultra) took 0.92 s, where the CPU
   took 1.21 s.
+
+### Haas-ja-v1.5 GPU support & 1-warp TF32 Tensor-Core `rel_attn_tf32_dk128` on CUDA (2026-12-22, hypothesis)
+
+Haas-ja-v1.5 (`haas-tdt`) shares Parakeet TDT's 24-layer FastConformer encoder
+(`d_model = 1024, n_heads = 8, dk = 128, conv_kernel = 9`), with
+`xscaling = sqrt(d_model) = 32` folded offline into `sub.out.{w,b}`, paired
+with a 2-layer KDA recurrent prediction network. While Vulkan already accelerates
+`dk = 128` Transformer-XL relative attention on FP16 matrix cores
+(`rel_attn_wmma`, `rel_attn_xmx`) and CUDA already accelerates Cohere (`dk = 96,
+128`) and Qwen (`dk = 64, 128`) attention on 1-warp TF32 Tensor Cores
+(`mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32`), CUDA's Conformer
+encoder (`gpu/cu_parakeet.c`) still dispatches scalar FP32 `rel_attn`
+(`enc_attn.cu`, 128 threads, `f4_dot`, loading 63 rows of `P` per 32 keys).
+
+**Hypothesis:**
+
+1. Enable `haas-tdt` across CUDA and Vulkan (`gpu/cu_parakeet.c`,
+   `gpu/vk_parakeet.c`, tightening `model_supported` so non-Conformer families
+   `embedder, co, qw, ga` are rejected cleanly while both `parakeet-tdt` and
+   `haas-tdt` run batched `B <= 4` GPU Conformer encoding overlapped with
+   4-worker CPU decoding in `core/asr.c`).
+2. Add a 1-warp (`32` threads, zero `bar.sync`, `19.0 KB` shared memory) TF32
+   Tensor-Core kernel `rel_attn_tf32_dk128` (`BQ = 16 x BK = 16`) in
+   `gpu/cuda/gemm_q8_mma.cu`:
+   - Holds `(Q + bu) * (scale * log2e)` in 64 TF32 registers (`q[16][4]`),
+     `O[16x128]` in 64 FP32 registers (`o[16][4]`), and `(bv - bu) * (scale *
+log2e)` in 4 FP32 registers (`dv0..3`), matching `cohere_attn_tf32_dk128`'s
+     zero-spill register footprint.
+   - Uses `(Q + bu).K^T + (Q + bv).P^T = (Q + bu).K^T + (Q + bu).P^T +
+(bv - bu).P^T` with a 2-slot ping-pong `sQP[2][16][20]` table in shared
+     memory: because `p_base(j0 + 16) = p_base(j0) + 16`, each `BK = 16` step
+     loads only **one** 16-row tile of `P` via `cp.async.cg`, evaluates
+     `(Q + bu).P^T` on TF32 Tensor Cores + `(bv - bu).P^T` via warp butterfly,
+     and reuses that slot as the low half of the next `j0` step with zero copy.
+   - Fuses `PK_Q8` (`qb = 32`) output quantization in the epilogue.
+3. Also measure whether `B = 4` CUDA Graph Conformer encoding + 4-worker
+   overlapped NEON CPU KDA decoding on DGX Spark GB10 saturates the pipeline
+   (`T_cpu_dec` hidden behind `T_gpu_enc` or vice versa) before adding any
+   separate GPU KDA kernel.
+
+**Predict:**
+
+- `tests/cucheck` passes `rel_attn_tf32_dk128` (`B = 2, T = 105/67`) within
+  `5e-4` of FP32 reference, including fused `PK_Q8` epilogue parity.
+- On DGX Spark GB10 (`sm_121`), `rel_attn_tf32_dk128` reduces Conformer encoder
+  batch latency on both `haas-ja-v1.5.pkf` and `parakeet-tdt-0.6b-v2.pkf`
+  (`PIQUITO_GPU_PROFILE=1`, `PIQUITO_CU_SCALAR_ATTN=1` vs `0`), while keeping
+  `PIQUITO_GPU_CHECK=1` cosine parity `> 0.9999` and the Japanese error rate
+  unchanged.
+
+### Haas-ja-v1.5 GPU support & 1-warp TF32 `rel_attn_tf32_dk128` (2026-12-22, result: GPU support kept; `rel_attn_tf32_dk128` rejected)
+
+#### 1. CUDA & Vulkan `haas-tdt` Support (`gpu/cu_parakeet.c`, `gpu/vk_parakeet.c` — KEPT)
+
+Tightened `asr_model_supported` (`gpu/cu_parakeet.c`) and `model_supported`
+(`gpu/vk_parakeet.c`) to reject `m->embedder || m->co || m->qwen || m->ga` while
+accepting both `parakeet-tdt` and `haas-tdt` (whose `xscaling = sqrt(1024) = 32`
+is folded offline into `sub.out.{w,b}`). `core/asr.c`'s `gpu_chunks` propagates
+`a->ask.style` (`PK_STYLE_VERBATIM` / `PK_STYLE_CLEAN`) to all four overlapped
+CPU KDA decoder workers (`a->gpu_dec[0..3]`).
+
+- **DGX Spark GB10 (`sm_121`, CUDA 13.0 & Vulkan 1.4.312):**
+  - `tests/cucheck`: **228/228 ok**; `tests/vkcheck`: **196/196 ok**;
+    `tests/gpucheck models/haas-ja-v1.5.pkf`: **ok** (`active`).
+  - `PIQUITO_GPU_CHECK=1` on `ja_bench60.wav` (3 chunks):
+    - CUDA (`tier1-q8-tc`): mean cosine **`0.999960–0.999966`**, worst
+      **`0.999845`**, `0 not finite`.
+    - Vulkan (`tier1-w8a16 coop_matrix`): mean cosine **`0.999944–0.999953`**,
+      worst **`0.999812`**, `0 not finite`.
+- **Intel Arc Pro B50 (`xeb50`, Battlemage G21 discrete Xe2 + `i9-10850K` 10c AVX2, Mesa Vulkan `1.4.354`):**
+  - Full `tests/check-c.sh`: **ok** (`rc = 0`, including `lostcheck` 4× GPU loss/recovery);
+    `tests/kcheck`: **3,502/3,502 `ref`'s bits** (`avx2`); `tests/vkcheck`:
+    **197/197 ok**; `tests/gpucheck models/haas-ja-v1.5.pkf`: **ok** (`auto: active`,
+    `tier2-q8 (xmx, exact)`, `GPU 31,434 vs CPU 751 GMAC/s = 41.8x`).
+  - `PIQUITO_GPU_CHECK=1` on `ja_bench60.wav`: mean cosine **`0.999954–0.999965`**,
+    worst **`0.999821`**, max `|diff| 0.04722`, `0 not finite`.
+  - Determinism & parity: `auto`, `--gpu` (`B=4`), and `PIQUITO_GPU_BATCH=1 --gpu`
+    produced raw `--json` SHA-256 **`8356ef01b62ce870`** (identical byte-for-byte
+    tokens and timestamps to `--cpu` `ref`); `--clean` `B=4` == `B=1`
+    (`dca36cbe83b83790`).
+  - `PIQUITO_GPU_PROFILE=1` on `ja_long600.wav`: steady-state `B=4` XMX batches
+    run in **`151.63–165.23 ms` (`37.91–41.31 ms/chunk`)** while 4 AVX2 CPU
+    workers decode KDA-TDT in parallel behind the next GPU batch.
+- **Core i9-12900HK (`Intel Iris Xe ADL GT2`, Mesa Vulkan `1.4.354`):**
+  - `tests/vkcheck`: **164/164 ok**; `tests/gpucheck models/haas-ja-v1.5.pkf`:
+    **ok** (`active`, `tier2-q8 (dot4x8, exact)`).
+  - `PIQUITO_GPU_CHECK=1` on `ja_bench60.wav`: mean cosine
+    **`0.999954–0.999965`**, worst **`0.999847`**, `0 not finite`.
+
+| Board                     | Backend / Tier                                            | Clip                     |   CPU Time (xRT) |                              GPU Time (xRT) |         GPU / CPU |
+| ------------------------- | --------------------------------------------------------- | ------------------------ | ---------------: | ------------------------------------------: | ----------------: |
+| **DGX Spark GB10**        | CUDA `tier1-q8-tc` (`B=4` CUDA Graph)                     | `ja_bench60.wav` (60 s)  | 0.262 s (228.8x) |                      **0.051 s (1,175.8x)** |         **5.14x** |
+| **DGX Spark GB10**        | CUDA `tier1-q8-tc` (`B=4`, `-v` w/ VAD)                   | `ja_long600.wav` (600 s) |  2.64 s (227.3x) |                         **0.61 s (978.1x)** |         **4.30x** |
+| **DGX Spark GB10**        | Vulkan `tier1-w8a16` (`coop_matrix`, `B=4`)               | `ja_bench60.wav` (60 s)  | 0.262 s (228.8x) |                        **0.081 s (743.1x)** |         **3.25x** |
+| **Arc Pro B50 (`xeb50`)** | Vulkan `tier2-q8` (`xmx, exact`, `auto`, `B=4`)           | `ja_bench60.wav` (60 s)  |  0.784 s (76.5x) |                        **0.111 s (539.8x)** |         **7.06x** |
+| **Arc Pro B50 (`xeb50`)** | Vulkan `tier2-q8` (`xmx, exact`, `auto` / `--gpu`, `B=4`) | `ja_long600.wav` (600 s) |  8.462 s (70.9x) | **1.027 s (584.4x)** / **1.013 s (592.1x)** | **8.24x / 8.35x** |
+| **i9-12900HK**            | Vulkan `tier2-q8` (Iris Xe `dot4x8`, `B=1`)               | `ja_bench60.wav` (60 s)  |  0.754 s (79.6x) |                        **0.537 s (111.8x)** |         **1.40x** |
+
+On `ja_long600.wav` (10 min, 23 chunks), `PIQUITO_GPU_PROFILE=1` on GB10 CUDA
+shows steady-state `B=4` Conformer CUDA Graph batches taking **`67.23–67.61 ms`
+(`16.81 ms/chunk`)**, while 4-worker parallel NEON CPU KDA decoding
+(`7.4–7.8 us/step`, ~520 emitted tokens per 4-chunk batch) finishes in ~18–22 ms
+and is **100% hidden** behind the next GPU Conformer batch. Moving sequential
+per-token KDA recurrence onto the single GPU stream would serialize decode
+behind encode (matching 2026-12-16's Parakeet LSTM finding), so the overlapped
+`B=4` GPU Conformer + 4-worker CPU KDA pipeline is kept as optimal.
+
+#### 2. 1-Warp `BQ=16 x BK=16` TF32 `rel_attn_tf32_dk128` (`gpu/cuda/gemm_q8_mma.cu` — REJECTED & REVERTED)
+
+Built `rel_attn_tf32_dk128` and verified mathematical correctness (`cucheck`
+229/229 ok, max abs diff `1.7e-4 < 5e-4`, fused `PK_Q8` epilogue `0` scale diffs
+and max q diff `1`). Note: an initial A/B using `pk_env_on("PIQUITO_CU_SCALAR_ATTN")`
+was confounded because unregistered `PIQUITO_*` names return `0` in `core/env.c`;
+re-tested cleanly with `getenv("PK_SCALAR")` in interleaved ABBA rounds on GB10:
+
+- **`ja_bench60.wav` (`piquito-c bench`, best of 5, 3 interleaved rounds):**
+  - Existing 4-warp `BQ=32 x BK=32` full-FP32 `rel_attn` (`enc_attn.cu`):
+    **`0.051–0.052 s` (`1,175.8x RT`)**
+  - 1-warp `BQ=16 x BK=16` TF32 `rel_attn_tf32_dk128`:
+    `0.057–0.065 s` (`1,061.6x RT`, **~10% slower**)
+- **`ja_long600.wav` (`PIQUITO_GPU_PROFILE=1`, steady-state `B=4` CUDA Graph
+  batches, `T3 = 374..375`):**
+  - Existing 4-warp `BQ=32 x BK=32` FP32 `rel_attn`: **`67.23–67.61 ms/batch`**
+  - 1-warp `BQ=16 x BK=16` TF32 `rel_attn_tf32_dk128`: `71.29–74.61 ms/batch`
+    (**+4–7 ms/batch slower**)
+
+**Why it lost:** At Conformer chunk lengths (`T3 <= 384`), attention is
+L2-bandwidth- and instruction-overhead-bound rather than FP32-FMA-bound. The
+existing 4-warp `BQ=32 x BK=32` kernel shares each loaded `K`, `V`, and 63-row
+`P` tile across **32 queries** in shared memory with direct FP32 register dots,
+whereas a 1-warp `BQ=16` tile halves query reuse (doubling `K`/`V` L2 traffic)
+and pays an extra `ldmatrix` + shared-memory ping-pong `sQP` write/read + warp
+butterfly for `(bv - bu).P^T` on every 16 keys, while also trading IEEE-754
+FP32 precision (`mean cosine 0.999966`) for TF32 (`mean cosine 0.999912`).
+Reverted `rel_attn_tf32_dk128` cleanly so `gpu/kernels_ptx.h` and `enc_attn.cu`
+remain untouched.

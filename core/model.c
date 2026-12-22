@@ -217,11 +217,12 @@ int pk_pkf_validate(const unsigned char *p, size_t n, char *err, size_t errlen) 
         return fail(err, errlen, "the header says %llu bytes and there are %zu",
                     (unsigned long long)h.file_bytes, n);
     if (!name_ok(h.arch, sizeof h.arch)
-        || (strcmp(h.arch, "parakeet-tdt") && strcmp(h.arch, "sortformer") && strcmp(h.arch, "redimnet2")
-            && strcmp(h.arch, "cohere-asr") && strcmp(h.arch, "qwen3-asr") && strcmp(h.arch, "gigaam-rnnt")))
+        || (strcmp(h.arch, "parakeet-tdt") && strcmp(h.arch, "haas-tdt") && strcmp(h.arch, "sortformer")
+            && strcmp(h.arch, "redimnet2") && strcmp(h.arch, "cohere-asr") && strcmp(h.arch, "qwen3-asr")
+            && strcmp(h.arch, "gigaam-rnnt")))
         return fail(err, errlen,
-                    "the architecture is none of parakeet-tdt, sortformer, redimnet2, cohere-asr, qwen3-asr and "
-                    "gigaam-rnnt");
+                    "the architecture is none of parakeet-tdt, haas-tdt, sortformer, redimnet2, cohere-asr, qwen3-asr "
+                    "and gigaam-rnnt");
     /* a diarizer's file and an embedder's have no vocabulary */
     const int diar = !strcmp(h.arch, "sortformer") || !strcmp(h.arch, "redimnet2");
     if (!name_ok(h.name, sizeof h.name))
@@ -273,7 +274,8 @@ int pk_pkf_validate(const unsigned char *p, size_t n, char *err, size_t errlen) 
 
     /* a recognizer's vocabulary; a diarizer has none */
     if (diar ? h.vocab_size != 0
-             : validate_vocab(p + h.vocab_off, h.vocab_size, !strcmp(h.arch, "cohere-asr"),
+             : validate_vocab(p + h.vocab_off, h.vocab_size,
+                              !strcmp(h.arch, "cohere-asr") || !strcmp(h.arch, "haas-tdt"),
                               !strcmp(h.arch, "qwen3-asr"), err, errlen))
         return diar ? fail(err, errlen, "a %s file with a vocabulary", h.arch) : -1;
 
@@ -294,7 +296,7 @@ int pk_pkf_validate(const unsigned char *p, size_t n, char *err, size_t errlen) 
         return fail(err, errlen, "a metadata key with no value");
     if (validate_meta((const char *)p + h.meta_off, (size_t)h.meta_size,
                       !strcmp(h.arch, "cohere-asr") || !strcmp(h.arch, "qwen3-asr")
-                          || !strcmp(h.arch, "gigaam-rnnt"),
+                          || !strcmp(h.arch, "gigaam-rnnt") || !strcmp(h.arch, "haas-tdt"),
                       err, errlen))
         return -1;
 
@@ -1979,6 +1981,95 @@ static int bind_gigaam(pk_file *f, pk_model *m) {
     return all_used(f);
 }
 
+/* A Haas TDT file, "haas-tdt" (docs/HAAS.md) */
+static int bind_haas(pk_file *f, pk_model *m) {
+    if (bind_params(f, m) || bind_slim(f, m))
+        return -1;
+    pk_kdaw *kd = calloc(1, sizeof *kd);
+    if (!kd)
+        return fail(f->err, f->errlen, "out of memory");
+    m->kda = kd;
+
+    uint32_t final_norm = 0, has_clean = 0;
+    if (u32p(f, "xscaling", 0, 1, &kd->xscaling)
+        || u32p(f, "kda_heads", 1, 64, &kd->heads)
+        || u32p(f, "kda_head_dim", 16, 256, &kd->head_dim)
+        || u32p(f, "kda_v_dim", 32, 256, &kd->v_dim)
+        || u32p(f, "kda_conv", 1, 16, &kd->conv_size)
+        || u32p(f, "kda_final_norm", 0, 1, &final_norm)
+        || u32p(f, "has_clean_mode", 0, 1, &has_clean)
+        || u32p(f, "late_frames", 0, 16, &kd->late))
+        return -1;
+    if (kd->head_dim % 16 || kd->v_dim % 32)
+        return fail(f->err, f->errlen, "the KDA prediction network's head dims (%u, %u) are not 16 and 32 wide",
+                    (unsigned)kd->head_dim, (unsigned)kd->v_dim);
+
+    const uint32_t C = m->sub_channels, D = m->d_model, P = m->pred_hidden, J = m->joint_hidden;
+    const uint32_t H = kd->heads, kh = kd->head_dim, vh = kd->v_dim, W = kd->conv_size;
+    const uint32_t K = H * kh, V_d = H * vh;
+    kd->in_rows = 2 * K + V_d + 2 * vh + H;
+    kd->in_pad = (kd->in_rows + 15u) & ~15u;
+
+    if (bind_mel(f, m) || f32t(f, "pos.freq", D / 2, 1, &m->pos_freq)
+        || check_pos_freq(f, m->pos_freq, D / 2))
+        return -1;
+    if (!m->encoder_coreml
+        && (f32t(f, "sub.conv0.w", C, 9, &m->conv0_w) || f32t(f, "sub.conv0.b", C, 1, &m->conv0_b)
+            || f32t(f, "sub.dw1.w", C, 9, &m->dw1_w) || f32t(f, "sub.dw1.b", C, 1, &m->dw1_b)
+            || q8t(f, "sub.pw1.w", C, C, &m->sub_pw1) || f32t(f, "sub.pw1.b", C, 1, &m->pw1_b)
+            || f32t(f, "sub.dw2.w", C, 9, &m->dw2_w) || f32t(f, "sub.dw2.b", C, 1, &m->dw2_b)
+            || q8t(f, "sub.pw2.w", C, C, &m->sub_pw2) || f32t(f, "sub.pw2.b", C, 1, &m->pw2_b)
+            || q8t(f, "sub.out.w", D, C * (m->n_mels / 8), &m->sub_out)
+            || f32t(f, "sub.out.b", D, 1, &m->out_b)))
+        return -1;
+
+    m->layers = m->encoder_coreml ? NULL : calloc(m->n_layers, sizeof *m->layers);
+    kd->layers = calloc(m->pred_layers, sizeof *kd->layers);
+    if ((!m->layers && !m->encoder_coreml) || !kd->layers)
+        return fail(f->err, f->errlen, "out of memory");
+
+    for (uint32_t i = 0; i < m->n_layers && !m->encoder_coreml; i++)
+        if (bind_layer(f, m, i, &m->layers[i]))
+            return -1;
+
+    if (f32t(f, "dec.embed", m->vocab + 1, P, &m->embed))
+        return -1;
+    if (has_clean && f32t(f, "dec.mode.clean", P, 1, &kd->mode_clean))
+        return -1;
+
+    char n[PK_NAME];
+    for (uint32_t i = 0; i < m->pred_layers; i++) {
+        pk_kda_layer *L = &kd->layers[i];
+#define NM(s) (snprintf(n, sizeof n, "dec.l%u." s, (unsigned)i), n)
+        if (f32t(f, NM("norm.w"), P, 1, &L->norm_w) || f32t(f, NM("norm.b"), P, 1, &L->norm_b)
+            || q8t(f, NM("in"), kd->in_pad, P, &L->in_proj)
+            || f32t(f, NM("conv"), 2 * K + V_d, W, &L->conv_w)
+            || q8t(f, NM("f1"), K, vh, &L->f1)
+            || q8t(f, NM("g1"), V_d, vh, &L->g1) || f32t(f, NM("g1.b"), V_d, 1, &L->g1_b)
+            || f32t(f, NM("a"), H, 1, &L->a)
+            || f32t(f, NM("dt_bias"), K, 1, &L->dt_bias)
+            || f32t(f, NM("o_norm"), vh, 1, &L->o_norm)
+            || q8t(f, NM("o_proj"), P, V_d, &L->o_proj))
+            return -1;
+        for (uint32_t h = 0; h < H; h++)
+            if (!(L->a[h] > 0.0f))
+                return fail(f->err, f->errlen, "dec.l%u.a: head %u is not positive", (unsigned)i, (unsigned)h);
+#undef NM
+    }
+    if (final_norm && (f32t(f, "dec.norm.w", P, 1, &kd->final_nw) || f32t(f, "dec.norm.b", P, 1, &kd->final_nb)))
+        return -1;
+
+    if (q8t(f, "joint.enc.w", J, D, &m->jenc) || f32t(f, "joint.enc.b", J, 1, &m->jenc_b)
+        || q8t(f, "joint.pred.w", J, P, &m->jpred) || f32t(f, "joint.pred.b", J, 1, &m->jpred_b)
+        || q8t(f, "joint.out.w", m->n_out_pad, J, &m->jout)
+        || f32t(f, "joint.out.b", m->n_out_pad, 1, &m->jout_b))
+        return -1;
+
+    if (bind_vad(f, &m->vad))
+        return -1;
+    return bind_tail(f, m);
+}
+
 static int bind(pk_file *f, pk_model *m) {
     memcpy(m->arch, f->h.arch, sizeof m->arch);
     for (size_t i = 0; i < sizeof f->h.digest; i++)
@@ -1989,6 +2080,8 @@ static int bind(pk_file *f, pk_model *m) {
         return bind_qwen(f, m);
     if (!strcmp(f->h.arch, "gigaam-rnnt"))
         return bind_gigaam(f, m);
+    if (!strcmp(f->h.arch, "haas-tdt"))
+        return bind_haas(f, m);
     if (!strcmp(f->h.arch, "sortformer"))
         return bind_sortformer(f, m);
     if (!strcmp(f->h.arch, "redimnet2"))
@@ -2131,6 +2224,10 @@ void pk_model_free(pk_model *m) {
         free(m->ga->layers);
         free(m->ga);
     }
+    if (m->kda) {
+        free(m->kda->layers);
+        free(m->kda);
+    }
     for (size_t i = 0; i < m->ew.n_mem; i++) free(m->ew.mem[i]);
     free(m->ew.mem);
     if (m->qwen) {
@@ -2195,6 +2292,16 @@ void pk_model_caps_get(const pk_model *m, pk_model_caps *out) {
         out->streams = 1;
         out->fast_mode = 1;
         out->chunk_s = 30.0;
+        out->retry = 1;
+        out->context = 1;
+        return;
+    }
+    if (m->kda) {
+        out->styles = 1 << PK_STYLE_VERBATIM | (m->kda->mode_clean ? 1 << PK_STYLE_CLEAN : 0);
+        out->word_times = 1;
+        out->streams = 1;
+        out->fast_mode = 1;
+        out->chunk_s = 30.72;
         out->retry = 1;
         out->context = 1;
         return;

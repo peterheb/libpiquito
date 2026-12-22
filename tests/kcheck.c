@@ -156,9 +156,10 @@ static void quant_tiny_case(void) {
         for (uint32_t b = 0; b < nt; b++) {
             float *v = x + (size_t)t * n + (size_t)b * qb;
             for (uint32_t i = 0; i < qb; i++) v[i] = top[b] * frand();
-            v[rnd() % qb] = t ? -top[b] : top[b];
+            const uint32_t pk = rnd() % qb;
             v[(rnd() % (qb / 2)) * 2] = 0.0f;
             v[(rnd() % (qb / 2)) * 2 + 1] = -0.0f;
+            v[pk] = t ? -top[b] : top[b];
         }
     pk_act a1 = { xmalloc((size_t)T * n), xmalloc((size_t)T * n / qb * sizeof(float)), n, qb, T };
     pk_act a2 = { xmalloc((size_t)T * n), xmalloc((size_t)T * n / qb * sizeof(float)), n, qb, T };
@@ -560,24 +561,70 @@ static void model_cases(const char *path, uint32_t qb) {
         g_bad++;
         return;
     }
-    /* the cases below read a Parakeet's layers, which no other file has */
+    /* the cases below read a Parakeet's or Haas's Conformer and prediction layers */
     pk_model_caps caps;
     pk_model_caps_get(m, &caps);
-    if (strcmp(caps.family, "parakeet-tdt")) {
-        printf("kcheck: %s is a %s model: its matrices are taken from a Parakeet's\n", path, caps.family);
+    if (strcmp(caps.family, "parakeet-tdt") && strcmp(caps.family, "haas-tdt")) {
+        printf("kcheck: %s is a %s model: its matrices are taken from a Parakeet's or Haas's\n", path, caps.family);
         g_bad++;
         pk_model_free(m);
         return;
     }
     const pk_layer *L = &m->layers[m->n_layers / 2];
-    const pk_q8 *mats[] = { &L->ff1_up, &L->ff1_down, &L->q, &L->o, &L->pw1, &m->jout, &m->lstm[0].wx };
-    for (size_t i = 0; i < sizeof mats / sizeof mats[0]; i++) {
+    const pk_q8 *mats[8];
+    size_t nmats = 0;
+    mats[nmats++] = &L->ff1_up;
+    mats[nmats++] = &L->ff1_down;
+    mats[nmats++] = &L->q;
+    mats[nmats++] = &L->o;
+    mats[nmats++] = &L->pw1;
+    if (m->jout.q)
+        mats[nmats++] = &m->jout;
+    if (m->lstm)
+        mats[nmats++] = &m->lstm[0].wx;
+    else if (m->kda && m->kda->layers[0].in_proj.q)
+        mats[nmats++] = &m->kda->layers[0].in_proj;
+    for (size_t i = 0; i < nmats; i++) {
         const pk_q8 *q = mats[i];
         uint32_t T = i < 5 ? 1 + rnd() % 13 : 1;
         float *x = xmalloc((size_t)T * q->cols * 4);
         for (size_t k = 0; k < (size_t)T * q->cols; k++) x[k] = awkward(3.0f);
         gemm_q8_case("real", q->rows, q->cols, T, i < 5 ? qb : q->cols, i % 2, i % 3 == 0, q->q, q->s, x);
         xfree(x);
+    }
+    pk_model_free(m);
+}
+
+static void model_kda_cases(const char *path) {
+    char err[256];
+    pk_model *m = pk_model_load(path, err, sizeof err);
+    if (!m)
+        return;
+    if (m->kda) {
+        const pk_kda_layer *kl = &m->kda->layers[0];
+        const uint32_t H = m->kda->heads, kh = m->kda->head_dim, vh = m->kda->v_dim, W = m->kda->conv_size;
+        const uint32_t K = H * kh, Vd = H * vh, C = 2 * K + Vd;
+        float *o1 = xmalloc(Vd * 4), *o2 = xmalloc(Vd * 4);
+        float *cs1 = xmalloc((size_t)C * W * 4), *cs2 = xmalloc((size_t)C * W * 4);
+        float *S1 = xmalloc((size_t)H * kh * vh * 4), *S2 = xmalloc((size_t)H * kh * vh * 4);
+        float *q1 = xmalloc(C * 4), *q2 = xmalloc(C * 4);
+        float *qin = xmalloc(C * 4), *gr = xmalloc(K * 4), *gt = xmalloc(Vd * 4), *br = xmalloc(H * 4);
+        for (int step = 0; step < 6; step++) {
+            for (uint32_t i = 0; i < C; i++) qin[i] = awkward(2.0f);
+            for (uint32_t i = 0; i < K; i++) gr[i] = awkward(6.0f);
+            for (uint32_t i = 0; i < Vd; i++) gt[i] = awkward(6.0f);
+            for (uint32_t i = 0; i < H; i++) br[i] = awkward(4.0f);
+            (kt->kda_step ? kt->kda_step : kr->kda_step)(o1, cs1, S1, q1, qin, gr, gt, br,
+                                                         kl->conv_w, kl->a, kl->dt_bias, kl->o_norm,
+                                                         H, kh, vh, W);
+            kr->kda_step(o2, cs2, S2, q2, qin, gr, gt, br,
+                         kl->conv_w, kl->a, kl->dt_bias, kl->o_norm, H, kh, vh, W);
+            same("kda_step real: out", o1, o2, Vd, 4);
+            same("kda_step real: conv_state", cs1, cs2, (size_t)C * W, 4);
+            same("kda_step real: S", S1, S2, (size_t)H * kh * vh, 4);
+        }
+        xfree(o1); xfree(o2); xfree(cs1); xfree(cs2); xfree(S1); xfree(S2);
+        xfree(q1); xfree(q2); xfree(qin); xfree(gr); xfree(gt); xfree(br);
     }
     pk_model_free(m);
 }
@@ -884,6 +931,49 @@ static void embed_cases(void) {
 }
 #undef EK
 
+static void kda_cases(void) {
+    static const uint32_t shapes[][4] = {
+        { 5, 64, 64, 4 },   /* Haas-ja-v1.5 */
+        { 2, 32, 32, 4 },   /* tiny-haas */
+        { 3, 16, 96, 4 },   /* kh=16, 3 strips of 32 */
+        { 2, 48, 128, 1 },  /* W=1, 4 strips of 32 */
+        { 2, 32, 64, 7 },   /* general W */
+        { 1, 64, 256, 3 },  /* max vh=256 */
+    };
+    for (size_t s = 0; s < sizeof shapes / sizeof shapes[0]; s++) {
+        const uint32_t H = shapes[s][0], kh = shapes[s][1], vh = shapes[s][2], W = shapes[s][3];
+        const uint32_t K = H * kh, Vd = H * vh, C = 2 * K + Vd;
+        float *o1 = xmalloc(Vd * 4), *o2 = xmalloc(Vd * 4);
+        float *cs1 = xmalloc((size_t)C * W * 4), *cs2 = xmalloc((size_t)C * W * 4);
+        float *S1 = xmalloc((size_t)H * kh * vh * 4), *S2 = xmalloc((size_t)H * kh * vh * 4);
+        float *q1 = xmalloc(C * 4), *q2 = xmalloc(C * 4);
+        float *qin = xmalloc(C * 4), *gr = xmalloc(K * 4), *gt = xmalloc(Vd * 4), *br = xmalloc(H * 4);
+        float *cw = xmalloc((size_t)C * W * 4), *a = xmalloc(H * 4);
+        float *dtb = xmalloc(K * 4), *on = xmalloc(vh * 4);
+        for (size_t i = 0; i < (size_t)C * W; i++) cw[i] = awkward(1.0f);
+        for (uint32_t i = 0; i < H; i++) a[i] = 0.05f + 2.0f * (float)(rnd() % 1000) / 1000.0f;
+        for (uint32_t i = 0; i < K; i++) dtb[i] = awkward(8.0f);
+        for (uint32_t i = 0; i < vh; i++) on[i] = awkward(2.0f);
+        for (int step = 0; step < 5; step++) {
+            float sc = step == 4 ? 0.0f : step == 3 ? 40.0f : 3.0f;
+            for (uint32_t i = 0; i < C; i++) qin[i] = sc == 0.0f ? 0.0f : awkward(sc);
+            for (uint32_t i = 0; i < K; i++) gr[i] = awkward(step == 3 ? 35.0f : 5.0f);
+            for (uint32_t i = 0; i < Vd; i++) gt[i] = awkward(step == 3 ? 40.0f : 5.0f);
+            for (uint32_t i = 0; i < H; i++) br[i] = awkward(6.0f);
+            (kt->kda_step ? kt->kda_step : kr->kda_step)(o1, cs1, S1, q1, qin, gr, gt, br,
+                                                         cw, a, dtb, on, H, kh, vh, W);
+            kr->kda_step(o2, cs2, S2, q2, qin, gr, gt, br,
+                         cw, a, dtb, on, H, kh, vh, W);
+            same("kda_step out", o1, o2, Vd, 4);
+            same("kda_step conv_state", cs1, cs2, (size_t)C * W, 4);
+            same("kda_step S", S1, S2, (size_t)H * kh * vh, 4);
+        }
+        xfree(o1); xfree(o2); xfree(cs1); xfree(cs2); xfree(S1); xfree(S2);
+        xfree(q1); xfree(q2); xfree(qin); xfree(gr); xfree(gt); xfree(br);
+        xfree(cw); xfree(a); xfree(dtb); xfree(on);
+    }
+}
+
 static void run(const char *model) {
     /* each rnd() in a statement of its own: the order a compiler evaluates
      * a call's arguments in is its own, and the cases should be the same
@@ -931,6 +1021,9 @@ static void run(const char *model) {
     f32_wide_cases();       /* likewise */
     scores_cases();         /* likewise */
     embed_cases();          /* likewise */
+    kda_cases();            /* likewise */
+    if (model)
+        model_kda_cases(model);
 }
 
 /* Each backend sees the same cases: the generator starts again for each.

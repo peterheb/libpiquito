@@ -33,6 +33,7 @@ $tinydiar = 'tests\data\tiny-diar.pkf'
 $tinyembed = 'tests\data\tiny-embed.pkf'
 $tinycohere = 'tests\data\tiny-cohere.pkf'
 $tinygigaam = 'tests\data\tiny-gigaam.pkf'
+$tinyhaas = 'tests\data\tiny-haas.pkf'
 
 function run([string]$cmd) {
     $cmd
@@ -59,6 +60,7 @@ run "tests\pkfcheck.exe $tinydiar"
 run "tests\pkfcheck.exe $tinyembed"
 run "tests\pkfcheck.exe $tinycohere"
 run "tests\pkfcheck.exe $tinygigaam"
+run "tests\pkfcheck.exe $tinyhaas"
 run 'tests\wavcheck.exe tests\wavcheck.tmp'
 run "tests\pathcheck.exe $tiny"
 run 'tests\capcheck.exe'
@@ -183,6 +185,17 @@ else {
     "cocheck: Chinese and Japanese tokens make whole words, their marks with them, and a lone mark none"
     Remove-Item tests\c.out
 }
+
+# a Haas TDT model's, the tiny one's, in its clean style: ref's bytes on every
+# thread, on one, and with a lane a chunk
+foreach ($t in '', '-t 1 ', '-t 12 ') {
+    cmd /c "piquito-c.exe --cpu $t--clean -m $tinyhaas --json tests\data\test.wav > tests\h.out"
+    if (-not (samedoc tests\h.out tests\data\test.tiny-haas.json)) {
+        "piquito-c: FAIL - the tiny Haas model's differ from tests\data\test.tiny-haas.json"; exit 1
+    }
+}
+"piquito-c: the tiny Haas model's words and times are ref's"
+Remove-Item tests\h.out
 
 # a GigaAM Multilingual RNN-T model's words and times: the tiny model's,
 # ref's bytes on one thread, every core and three lanes, with --fast and --language

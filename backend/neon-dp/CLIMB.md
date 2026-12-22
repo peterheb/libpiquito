@@ -6700,3 +6700,93 @@ the diarizer's race). A 3% margin between competitors, like the one
 against the base, would keep the name from moving here at no cost. It
 would also keep the first of two competitors where a later one is up to 3%
 faster. Not taken: nothing measured gains from it.
+
+## 2026-12-22 — Haas-ja-v1.5 KDA prediction step (`pk_k_kda_step`) in NEON (hypothesis)
+
+Haas-ja-v1.5 (`haas-tdt`) replaces Parakeet's 2-layer LSTM prediction network
+with a 2-layer Kimi Delta Attention (KDA) recurrent network (`H = 5` heads,
+`kh = 64`, `vh = 64`, ShortConv `W = 4`). Each non-blank token runs two calls
+to `pk_k_kda_step`, and each step updates five `64 x 64` float state matrices
+(`80 KB` per layer) with:
+
+1. `C = 960` channels of 4-tap causal ShortConv + SiLU (`3,840` FMAs + `960`
+   sigmoids);
+2. Five 64-wide L2 norms on `q` and `k` (`PK_LANES = 16` unfused lanes);
+3. Channel-wise exponential decay `S[i, j] *= dec[i]` and key readout
+   `ks[j] += k[i] S[i, j]`, followed by `delta[j] = (v[j] - ks[j]) * beta`,
+   rank-1 state update `S[i, j] += k[i] delta[j]`, and query readout
+   `oh[j] += q[i] S[i, j]` (`81,920` FMAs + `20,480` muls per layer);
+4. Five 64-wide RMSNorms with sigmoid output gate (`320` sigmoids).
+
+In `backend/ref`, `k_kda_step` runs scalar loops and reads/writes `ks[64]`,
+`delta[64]`, and `oh[64]` to stack/output arrays on every row `i = 0..63`.
+
+**Hypothesis:** Vectorize `k_kda_step` in `backend/neon/kernels.c`:
+
+- De-interleave 4 channels at a time for `W == 4` via `vld4q_f32`/`vst4q_f32`,
+  accumulating the 4 taps in `ref`'s exact `vfmaq_f32` chain from `+0.0f` and
+  applying `v_silu`; for any other `W`, run each channel's FMA chain followed
+  by `k_silu(qkv, C)`.
+- Run `q`, `k`, and `oh` squared-norm reductions in four `float32x4_t` vectors
+  (`16` unfused lanes, `lanes_sum`), preserving `(q * rq) * q_scale` and
+  `((oh * ro) * o_norm) * v_sigmoid(gate)` rounding order.
+- Precompute `dec[0..kh-1]` once per head via `pk_softplusf` + `pk_expf`, then
+  sweep `j` in 32-column register-resident strips (`8 x float32x4_t`):
+  `ks[0..31]` stays in 8 vector registers across Pass 1, `delta[0..31]` and
+  `oh[0..31]` stay in 16 vector registers across Pass 2 (22 of 32 NEON
+  registers live, zero spills, zero stack memory traffic for `ks` or `delta`,
+  and `Sh` `[16 KB]` hot in L1d).
+
+**Predict:**
+
+- `tests/kcheck` (including multi-step recurrent trajectories and `haas-tdt`
+  model weights) matches `backend/ref` bit-for-bit on M4 Pro (`neon-sme` ..
+  `neon`), DGX Spark GB10 (`neon-sve`), and Pi 5 (`neon-dp-a76`).
+- `k_kda_step` microbenchmark improves by **3.5x–6x** over `backend/ref`, and
+  decoder-heavy / GPU-encoded / ANE-encoded Haas throughput improves while
+  every transcript JSON stays byte-identical to `PIQUITO_KERNELS=ref`.
+
+## 2026-12-22 — Haas-ja-v1.5 KDA prediction step (`pk_k_kda_step`) in NEON (result: kept)
+
+Implemented in `backend/neon/kernels.c` as hypothesized, with `kda_cases()` and
+`model_kda_cases()` added to `tests/kcheck.c` (moving `model_kda_cases()` to
+the end of `run()` and fixing a latent RNG peak-overwrite in
+`quant_tiny_case()`).
+
+**Bit-exact verification (`tests/kcheck` + `--cpu --json` SHA-256):**
+
+- **M4 Pro** (Apple clang 21.0, `neon-sme`, `neon-i8mm`, `neon-dp-a76`,
+  `neon-dp`, `neon`): `3,991` / `3,502` cases, **every one `ref`'s bits**.
+- **M5 Ultra** (Apple clang 21.0, 36 threads, `neon-sme`): `ja_bench60.wav`
+  raw JSON SHA-256 `8356ef01b62ce870`, identical byte-for-byte to M4 Pro and
+  Windows ARM64.
+- **DGX Spark GB10** (GCC 13.3 & Clang 18.1, `neon-sve` .. `neon`): `3,502`
+  cases, **every one `ref`'s bits**.
+- **Snapdragon X2 Elite (`X2E-84-100`) & X Elite (`X1E-78-100`)** (Windows 11
+  ARM64, llvm-mingw clang 23.1.6, `neon-sve` .. `neon`): `3,502` cases,
+  **every one `ref`'s bits**; raw JSON SHA-256 `8356ef01b62ce870`.
+- **Raspberry Pi 5** (GCC 14.2, `neon-dp-a76` .. `neon`): `3,502` cases,
+  **every one `ref`'s bits**.
+- Across M4 Pro (`-t 1,4,8,12` and `PIQUITO_KERNELS=ref`), GB10, Core
+  i9-12900HK, and Pi 5, `ja_bench60.wav` produces identical SHA-256
+  `ac1cdfe4ddb269ac` (verbatim, 279 words) and `23c0a6ca12b5914b`
+  (`--max-chunk 10 --clean`, 256 words).
+
+**Measured (`k_kda_step` microbench `H=5, kh=64, vh=64, W=4` & `piquito-c bench --cpu`):**
+
+| Board                            | Backend, Compiler                 | `k_kda_step` (`ref` → NEON)         |        Speedup | `ja_bench60.wav` (60 s) | `ja_long600.wav` (600 s) |
+| -------------------------------- | --------------------------------- | ----------------------------------- | -------------: | ----------------------: | -----------------------: |
+| **M5 Ultra** (36c)               | `neon-sme`, Apple clang 21        | —                                   |              — |    **0.117 s (514.1x)** |     **0.903 s (664.1x)** |
+| **M4 Pro** (12c)                 | `neon-sme`, Apple clang 21        | `11.756 → 5.760 us`                 |      **2.04x** |    **0.236 s (254.6x)** |     **2.230 s (269.0x)** |
+| **DGX Spark GB10** (20c)         | `neon-sve`, GCC 13.3 / Clang 18.1 | `33.511 → 7.785 us` (`7.382` clang) | **4.30–4.53x** |    **0.262 s (228.8x)** |                        — |
+| **X2 Elite** (`X2E-84-100`, 12c) | `neon-i8mm`, clang 23.1           | —                                   |              — |    **0.375 s (160.1x)** |     **5.467 s (109.7x)** |
+| **Pi 5** (4x A76, 2.4 GHz)       | `neon-dp-a76`, GCC 14.2           | `57.793 → 32.288 us`                |      **1.79x** |     **3.432 s (17.5x)** |                        — |
+
+On GB10 (`X925`) the `4.30x–4.53x` speedup hits the hypothesis's `3.5x–6x`
+band cleanly and keeps 4-worker CPU KDA decoding (`~18–25 ms` per 4-chunk
+batch) completely hidden behind the `67.2 ms` `B=4` CUDA Graph Conformer batch
+(`1,175.8x RT` on `ja_bench60.wav`, `978.1x RT` on `ja_long600.wav`). On M4 Pro
+and Pi 5, `backend/ref` already benefits from AArch64 hardware `fmadd` and wide
+out-of-order execution (`11.8 us` on M4 Pro), so eliminating stack traffic on
+`ks`/`delta` and vectorizing `v_silu` + 32-column state strips yields `2.04x`
+and `1.79x` with zero bit diffs. **KEPT.**

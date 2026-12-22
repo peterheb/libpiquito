@@ -2907,6 +2907,166 @@ static void k_chanscale(float *out, const float *x, size_t P, uint32_t C, const 
     else cs_rows(out, x, P, C, a, a, 0, 0);
 }
 
+/* 16-lane unfused sum of squares over v[0..n), n a multiple of 16 */
+static inline float sq_sum16(const float *v, uint32_t n) {
+    float32x4_t a0 = vdupq_n_f32(0.0f), a1 = a0, a2 = a0, a3 = a0;
+    for (uint32_t i = 0; i < n; i += 16) {
+        float32x4_t v0 = vld1q_f32(v + i), v1 = vld1q_f32(v + i + 4);
+        float32x4_t v2 = vld1q_f32(v + i + 8), v3 = vld1q_f32(v + i + 12);
+        a0 = vaddq_f32(a0, vmulq_f32(v0, v0));
+        a1 = vaddq_f32(a1, vmulq_f32(v1, v1));
+        a2 = vaddq_f32(a2, vmulq_f32(v2, v2));
+        a3 = vaddq_f32(a3, vmulq_f32(v3, v3));
+    }
+    return lanes_sum(a0, a1, a2, a3);
+}
+
+static void k_kda_step(float *out, float *conv_state, float *S, float *qkv,
+                       const float *qkv_in, const float *g_raw, const float *gate, const float *b_raw,
+                       const float *conv_w, const float *a, const float *dt_bias, const float *o_norm,
+                       uint32_t H, uint32_t kh, uint32_t vh, uint32_t W) {
+    const uint32_t K = H * kh, C = 2 * K + H * vh;
+    if (W == 4) {
+        uint32_t c = 0;
+        for (; c + 4 <= C; c += 4) {
+            float32x4x4_t cs = vld4q_f32(conv_state + (size_t)c * 4);
+            const float32x4x4_t cw = vld4q_f32(conv_w + (size_t)c * 4);
+            cs.val[0] = cs.val[1];
+            cs.val[1] = cs.val[2];
+            cs.val[2] = cs.val[3];
+            cs.val[3] = vld1q_f32(qkv_in + c);
+            vst4q_f32(conv_state + (size_t)c * 4, cs);
+            float32x4_t acc = vdupq_n_f32(0.0f);
+            acc = vfmaq_f32(acc, cs.val[0], cw.val[0]);
+            acc = vfmaq_f32(acc, cs.val[1], cw.val[1]);
+            acc = vfmaq_f32(acc, cs.val[2], cw.val[2]);
+            acc = vfmaq_f32(acc, cs.val[3], cw.val[3]);
+            vst1q_f32(qkv + c, v_silu(acc));
+        }
+        for (; c < C; c++) {
+            float *cs = conv_state + (size_t)c * 4;
+            const float *cw = conv_w + (size_t)c * 4;
+            cs[0] = cs[1];
+            cs[1] = cs[2];
+            cs[2] = cs[3];
+            cs[3] = qkv_in[c];
+            float acc = 0.0f;
+            for (uint32_t w = 0; w < 4; w++)
+                acc = pk_fmaf(cs[w], cw[w], acc);
+            qkv[c] = acc * pk_sigmoidf(acc);
+        }
+    } else {
+        for (uint32_t c = 0; c < C; c++) {
+            float *cs = conv_state + (size_t)c * W;
+            const float *cw = conv_w + (size_t)c * W;
+            for (uint32_t w = 0; w + 1 < W; w++)
+                cs[w] = cs[w + 1];
+            cs[W - 1] = qkv_in[c];
+            float acc = 0.0f;
+            for (uint32_t w = 0; w < W; w++)
+                acc = pk_fmaf(cs[w], cw[w], acc);
+            qkv[c] = acc;
+        }
+        k_silu(qkv, C);
+    }
+
+    const float32x4_t qsv = vdupq_n_f32(1.0f / sqrtf((float)kh));
+    float dec[256];
+    for (uint32_t h = 0; h < H; h++) {
+        float *q = qkv + (size_t)h * kh;
+        float *k = qkv + (size_t)(H + h) * kh;
+        const float *v = qkv + (size_t)(2 * K) + (size_t)h * vh;
+        float *Sh = S + (size_t)h * kh * vh;
+        float *oh = out + (size_t)h * vh;
+        const float *gh = g_raw + (size_t)h * kh;
+        const float *dth = dt_bias + (size_t)h * kh;
+        const float *gate_h = gate + (size_t)h * vh;
+
+        const float32x4_t rqv = vdupq_n_f32(1.0f / sqrtf(sq_sum16(q, kh) + 1e-6f));
+        for (uint32_t i = 0; i < kh; i += 4)
+            vst1q_f32(q + i, vmulq_f32(vmulq_f32(vld1q_f32(q + i), rqv), qsv));
+
+        const float32x4_t rkv = vdupq_n_f32(1.0f / sqrtf(sq_sum16(k, kh) + 1e-6f));
+        for (uint32_t i = 0; i < kh; i += 4)
+            vst1q_f32(k + i, vmulq_f32(vld1q_f32(k + i), rkv));
+
+        const float ah = a[h];
+        const float32x4_t betav = vdupq_n_f32(pk_sigmoidf(b_raw[h]));
+        for (uint32_t i = 0; i < kh; i++)
+            dec[i] = pk_expf(-ah * pk_softplusf(gh[i] + dth[i]));
+
+        for (uint32_t j0 = 0; j0 < vh; j0 += 32) {
+            float32x4_t ks0 = vdupq_n_f32(0.0f), ks1 = ks0, ks2 = ks0, ks3 = ks0;
+            float32x4_t ks4 = ks0, ks5 = ks0, ks6 = ks0, ks7 = ks0;
+            for (uint32_t i = 0; i < kh; i++) {
+                const float32x4_t dv = vdupq_n_f32(dec[i]), kv = vdupq_n_f32(k[i]);
+                float *r = Sh + (size_t)i * vh + j0;
+                float32x4_t s0 = vmulq_f32(vld1q_f32(r + 0), dv);
+                float32x4_t s1 = vmulq_f32(vld1q_f32(r + 4), dv);
+                float32x4_t s2 = vmulq_f32(vld1q_f32(r + 8), dv);
+                float32x4_t s3 = vmulq_f32(vld1q_f32(r + 12), dv);
+                float32x4_t s4 = vmulq_f32(vld1q_f32(r + 16), dv);
+                float32x4_t s5 = vmulq_f32(vld1q_f32(r + 20), dv);
+                float32x4_t s6 = vmulq_f32(vld1q_f32(r + 24), dv);
+                float32x4_t s7 = vmulq_f32(vld1q_f32(r + 28), dv);
+                vst1q_f32(r + 0, s0);  ks0 = vfmaq_f32(ks0, kv, s0);
+                vst1q_f32(r + 4, s1);  ks1 = vfmaq_f32(ks1, kv, s1);
+                vst1q_f32(r + 8, s2);  ks2 = vfmaq_f32(ks2, kv, s2);
+                vst1q_f32(r + 12, s3); ks3 = vfmaq_f32(ks3, kv, s3);
+                vst1q_f32(r + 16, s4); ks4 = vfmaq_f32(ks4, kv, s4);
+                vst1q_f32(r + 20, s5); ks5 = vfmaq_f32(ks5, kv, s5);
+                vst1q_f32(r + 24, s6); ks6 = vfmaq_f32(ks6, kv, s6);
+                vst1q_f32(r + 28, s7); ks7 = vfmaq_f32(ks7, kv, s7);
+            }
+            const float32x4_t d0 = vmulq_f32(vsubq_f32(vld1q_f32(v + j0 + 0), ks0), betav);
+            const float32x4_t d1 = vmulq_f32(vsubq_f32(vld1q_f32(v + j0 + 4), ks1), betav);
+            const float32x4_t d2 = vmulq_f32(vsubq_f32(vld1q_f32(v + j0 + 8), ks2), betav);
+            const float32x4_t d3 = vmulq_f32(vsubq_f32(vld1q_f32(v + j0 + 12), ks3), betav);
+            const float32x4_t d4 = vmulq_f32(vsubq_f32(vld1q_f32(v + j0 + 16), ks4), betav);
+            const float32x4_t d5 = vmulq_f32(vsubq_f32(vld1q_f32(v + j0 + 20), ks5), betav);
+            const float32x4_t d6 = vmulq_f32(vsubq_f32(vld1q_f32(v + j0 + 24), ks6), betav);
+            const float32x4_t d7 = vmulq_f32(vsubq_f32(vld1q_f32(v + j0 + 28), ks7), betav);
+            float32x4_t o0 = vdupq_n_f32(0.0f), o1 = o0, o2 = o0, o3 = o0;
+            float32x4_t o4 = o0, o5 = o0, o6 = o0, o7 = o0;
+            for (uint32_t i = 0; i < kh; i++) {
+                const float32x4_t kv = vdupq_n_f32(k[i]), qv = vdupq_n_f32(q[i]);
+                float *r = Sh + (size_t)i * vh + j0;
+                float32x4_t s0 = vfmaq_f32(vld1q_f32(r + 0), kv, d0);
+                float32x4_t s1 = vfmaq_f32(vld1q_f32(r + 4), kv, d1);
+                float32x4_t s2 = vfmaq_f32(vld1q_f32(r + 8), kv, d2);
+                float32x4_t s3 = vfmaq_f32(vld1q_f32(r + 12), kv, d3);
+                float32x4_t s4 = vfmaq_f32(vld1q_f32(r + 16), kv, d4);
+                float32x4_t s5 = vfmaq_f32(vld1q_f32(r + 20), kv, d5);
+                float32x4_t s6 = vfmaq_f32(vld1q_f32(r + 24), kv, d6);
+                float32x4_t s7 = vfmaq_f32(vld1q_f32(r + 28), kv, d7);
+                vst1q_f32(r + 0, s0);  o0 = vfmaq_f32(o0, qv, s0);
+                vst1q_f32(r + 4, s1);  o1 = vfmaq_f32(o1, qv, s1);
+                vst1q_f32(r + 8, s2);  o2 = vfmaq_f32(o2, qv, s2);
+                vst1q_f32(r + 12, s3); o3 = vfmaq_f32(o3, qv, s3);
+                vst1q_f32(r + 16, s4); o4 = vfmaq_f32(o4, qv, s4);
+                vst1q_f32(r + 20, s5); o5 = vfmaq_f32(o5, qv, s5);
+                vst1q_f32(r + 24, s6); o6 = vfmaq_f32(o6, qv, s6);
+                vst1q_f32(r + 28, s7); o7 = vfmaq_f32(o7, qv, s7);
+            }
+            vst1q_f32(oh + j0 + 0, o0);
+            vst1q_f32(oh + j0 + 4, o1);
+            vst1q_f32(oh + j0 + 8, o2);
+            vst1q_f32(oh + j0 + 12, o3);
+            vst1q_f32(oh + j0 + 16, o4);
+            vst1q_f32(oh + j0 + 20, o5);
+            vst1q_f32(oh + j0 + 24, o6);
+            vst1q_f32(oh + j0 + 28, o7);
+        }
+
+        const float32x4_t rov = vdupq_n_f32(1.0f / sqrtf(sq_sum16(oh, vh) / (float)vh + 1e-5f));
+        for (uint32_t j = 0; j < vh; j += 4) {
+            float32x4_t y = vmulq_f32(vld1q_f32(oh + j), rov);
+            y = vmulq_f32(y, vld1q_f32(o_norm + j));
+            vst1q_f32(oh + j, vmulq_f32(y, v_sigmoid(vld1q_f32(gate_h + j))));
+        }
+    }
+}
+
 #if defined(PK_NEON_SME)
 /* SME2 at a streaming vector of 512 bits (core/os.c), where its product
  * measures the faster with every one of the fastest cores on it at once
@@ -2985,6 +3145,7 @@ const pk_kernels pk_kernels_neon = {
     .rmsnorm = k_rmsnorm,
     .swish = k_swish,
     .gate = k_gate,
+    .kda_step = k_kda_step,
     /* .tanh is ref's: the embedder's 51 k values a 4 s clip in NEON were
      * inside pi5a's spread (CLIMB.md, 2026-12-03) */
 };

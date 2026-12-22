@@ -489,6 +489,16 @@ static void chunk(run *r, size_t i, pk_seg *c, pk_seg *win) {
     pk_lock_give(r->lock);
 }
 
+/* The code point UTF-8 has at *s, stepping past it */
+static uint32_t utf8(const char **s, const char *end) {
+    const unsigned c = (unsigned char)*(*s)++;
+    const int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+    uint32_t cp = more ? c & (0x3Fu >> more) : c;
+    for (int k = 0; k < more && *s < end && ((unsigned char)**s & 0xC0) == 0x80; k++)
+        cp = cp << 6 | ((unsigned char)*(*s)++ & 0x3F);
+    return cp;
+}
+
 /* Whether a word's text ends a sentence */
 static int ends_sentence(run *r, const pk_ftok *t, const pk_fword *w) {
     const pk_model *m = r->m;
@@ -499,7 +509,12 @@ static int ends_sentence(run *r, const pk_ftok *t, const pk_fword *w) {
             return -1;
         r->textcap = cap;
     }
-    return len && strchr(".?!", r->text[len - 1]) != NULL;
+    size_t at = len;
+    while (at && ((unsigned char)r->text[--at] & 0xC0) == 0x80)
+        ;
+    const char *s = r->text + at;
+    const uint32_t c = len ? utf8(&s, r->text + len) : 0;
+    return c && ((c < 0x80 && strchr(".?!", (int)c)) || pk_ends_sentence(c));
 }
 
 /* Samples of Silero speech in [from, to) without reading audio samples
@@ -626,17 +641,9 @@ static long stretches(run *r, const pk_seg *ch, const pk_ftok *t, long nt, int64
     return k;
 }
 
-/* The code point UTF-8 has at *s, stepping past it */
-static uint32_t utf8(const char **s, const char *end) {
-    const unsigned c = (unsigned char)*(*s)++;
-    const int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
-    uint32_t cp = more ? c & (0x3Fu >> more) : c;
-    for (int k = 0; k < more && *s < end && ((unsigned char)**s & 0xC0) == 0x80; k++)
-        cp = cp << 6 | ((unsigned char)*(*s)++ & 0x3F);
-    return cp;
+static int punct_char(uint32_t c) {
+    return c && ((c < 0x80 && strchr(".,?!;:\"", (int)c)) || pk_ends_sentence(c) || pk_ends_part(c));
 }
-
-static int punct_char(uint32_t c) { return c && c < 0x80 && strchr(".,?!;:\"", (int)c); }
 
 /* A token of punctuation alone */
 static int punct(const pk_model *m, int32_t id) {

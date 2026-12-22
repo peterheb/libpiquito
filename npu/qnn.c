@@ -790,8 +790,9 @@ static int make_graph(pk_qnn *e, const pk_model *m, char *err, size_t errlen) {
     const uint32_t F0 = m->n_mels, C = m->sub_channels, D = m->d_model;
     const uint32_t F1 = (F0 + 1) / 2, F2 = (F1 + 1) / 2, F3 = (F2 + 1) / 2;
     const uint32_t T2 = e->T2, T3 = e->T3;
+    const float scale = (m->kda && m->kda->xscaling) ? 16.0f : PK_QNN_SCALE;
     common c;
-    c.s = 1.0f / PK_QNN_SCALE;
+    c.s = 1.0f / scale;
     c.eps = m->ln_eps * c.s * c.s;
 
     /* the inputs: the features, padded with zeros; the masks (io_shape) */
@@ -836,7 +837,7 @@ static int make_graph(pk_qnn *e, const pk_model *m, char *err, size_t errlen) {
          * unscaled into the output */
         float *k = keep(&b, sizeof *k);
         if (k)
-            *k = PK_QNN_SCALE;
+            *k = scale;
         const uint32_t one = 1;
         b.block = "out";
         val y = tensor(&b, QNN_TENSOR_TYPE_APP_READ, QNN_DATATYPE_FLOAT_32, x.rank, x.d, NULL, 0);

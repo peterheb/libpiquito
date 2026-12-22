@@ -354,6 +354,34 @@ void pk_k_gate(float *out, const float *a, const float *g, size_t n);
 void pk_k_rmsnorm(float *out, size_t os, const float *x, size_t xs, uint32_t T, uint32_t n,
                   const float *w, float eps);
 
+/* One recurrent step of a Kimi Delta Attention (KDA) prediction layer
+ * ("haas-tdt", core/decoder.c), after its linear projections:
+ *
+ *   1. ShortConv + SiLU over C = H * (2 * kh + vh) channels (q, k, v):
+ *        cs[0..W-2] = cs[1..W-1]; cs[W-1] = qkv_in[c]
+ *        acc = sum_{w=0..W-1} fmaf(cs[w], conv_w[c*W + w], acc)
+ *        qkv[c] = acc * pk_sigmoidf(acc)
+ *   2. Per head h < H (kh a multiple of 16, vh a multiple of 32 <= 256):
+ *        q = (q * (1 / sqrtf(sum16(q^2) + 1e-6f))) * (1 / sqrtf(kh))
+ *        k = k * (1 / sqrtf(sum16(k^2) + 1e-6f))
+ *        beta = pk_sigmoidf(b_raw[h])
+ *        for i = 0 .. kh-1:
+ *            dec = pk_expf(-a[h] * pk_softplusf(g_raw[h*kh + i] + dt_bias[h*kh + i]))
+ *            S[i, j] *= dec;  ks[j] = fmaf(k[i], S[i, j], ks[j])
+ *        delta[j] = (v[j] - ks[j]) * beta
+ *        for i = 0 .. kh-1:
+ *            S[i, j] = fmaf(k[i], delta[j], S[i, j])
+ *            oh[j]   = fmaf(q[i], S[i, j], oh[j])
+ *        ro = 1 / sqrtf(sum16(oh^2) / vh + 1e-5f)
+ *        out[h*vh + j] = ((oh[j] * ro) * o_norm[j]) * pk_sigmoidf(gate[h*vh + j])
+ *
+ * qkv is C floats of caller scratch. All three squared-norm sums use
+ * PK_LANES (16-lane unfused v * v, combined by h = 8, 4, 2, 1). */
+void pk_k_kda_step(float *out, float *conv_state, float *S, float *qkv,
+                   const float *qkv_in, const float *g_raw, const float *gate, const float *b_raw,
+                   const float *conv_w, const float *a, const float *dt_bias, const float *o_norm,
+                   uint32_t H, uint32_t kh, uint32_t vh, uint32_t W);
+
 /* ------------------------------------------------------------ widening --
  *
  * n bfloat16 values made float32: out[i] is the float whose bits are w[i]
@@ -432,6 +460,10 @@ typedef struct {
                     const float *w, float eps);
     void (*swish)(float *x, size_t n, const float *p);
     void (*gate)(float *out, const float *a, const float *g, size_t n);
+    void (*kda_step)(float *out, float *conv_state, float *S, float *qkv,
+                     const float *qkv_in, const float *g_raw, const float *gate, const float *b_raw,
+                     const float *conv_w, const float *a, const float *dt_bias, const float *o_norm,
+                     uint32_t H, uint32_t kh, uint32_t vh, uint32_t W);
     void (*bf16_f32)(float *out, const uint16_t *w, size_t n);   /* ref's alone */
 } pk_kernels;
 

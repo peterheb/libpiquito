@@ -66,7 +66,15 @@ def loads(text):
             continue
         if "\t" in raw[: len(raw) - len(raw.lstrip())]:
             raise ValueError("tab indentation")
-        lines.append((len(raw) - len(raw.lstrip(" ")), raw.strip()))
+        ind, s = len(raw) - len(raw.lstrip(" ")), raw.strip()
+        while s.startswith("- "):
+            rest = s[1:].lstrip(" ")
+            if not (rest.startswith("- ") or rest == "-"):
+                break
+            lines.append((ind, "-"))
+            ind += len(s) - len(rest)
+            s = rest
+        lines.append((ind, s))
     pos = [0]
 
     def block(indent):
@@ -113,7 +121,7 @@ def loads(text):
         out = {}
         while pos[0] < len(lines) and lines[pos[0]][0] == indent:
             line = lines[pos[0]][1]
-            if line.startswith("- "):
+            if line.startswith("- ") or line == "-":
                 break
             kv = _split_key(line)
             if kv is None:
@@ -124,7 +132,10 @@ def loads(text):
                 out[k] = _scalar(v)
             elif pos[0] < len(lines) and (
                 lines[pos[0]][0] > indent
-                or (lines[pos[0]][0] == indent and lines[pos[0]][1].startswith("- "))
+                or (
+                    lines[pos[0]][0] == indent
+                    and (lines[pos[0]][1].startswith("- ") or lines[pos[0]][1] == "-")
+                )
             ):
                 out[k] = block(lines[pos[0]][0])
             else:
