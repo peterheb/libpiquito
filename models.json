@@ -1829,12 +1829,14 @@
           "from": "10 minutes of Japanese, piquito-c bench, best of five, 2026-12-22"
         },
         "gpu": {
-          "x": 91.8,
-          "estimated": "Parakeet Ultra's, whose encoder it has; to be measured"
+          "x": 100.4,
+          "on": "a Surface Pro 8 (Iris Xe, Vulkan)",
+          "from": "10 minutes of Japanese, piquito-c bench, best of five, 2026-12-22"
         },
         "cpu-computer": {
-          "x": 51.8,
-          "estimated": "Parakeet Ultra's, whose encoder it has; to be measured"
+          "x": 65.5,
+          "on": "a Surface Pro 8 (i7-1185G7, 8 logical CPUs)",
+          "from": "10 minutes of Japanese, piquito-c bench, best of five, 2026-12-22"
         },
         "cpu-small": {
           "x": 17.6,

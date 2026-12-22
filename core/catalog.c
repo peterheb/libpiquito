@@ -821,7 +821,7 @@ const ed_model ed_catalog[] = {
         .languages = languages4,
         .everyday = everyday4,
         .n_everyday = 1,
-        .speed = { 227.9, 200.0, 91.8, 51.8, 17.6, 35.1 },
+        .speed = { 227.9, 200.0, 100.4, 65.5, 17.6, 35.1 },
     },
     {
         .name = "parakeet-tdt-0.6b-v2",

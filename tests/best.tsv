@@ -171,7 +171,7 @@ ar	linux	0.0	-	32	-	-	-	cohere-transcribe-2.0-nano	runs_well	4	3	-
 ar	linux	0.0	-	4	arm	-	-	cohere-transcribe-2.0-nano	runs_well	4	2	-
 ja	macos	26.0	-	12	arm	-	16	haas-ja-v1.5	smaller	5	3	-
 ja	android	36.0	57,75,8,1,0	8	arm	-	-	haas-ja-v1.5	faster	5	3	-
-ja	linux	0.0	-	32	-	-	-	haas-ja-v1.5	faster	5	2	-
+ja	linux	0.0	-	32	-	-	-	haas-ja-v1.5	faster	5	3	-
 ja	linux	0.0	-	4	arm	-	-	cohere-transcribe-2.0-nano	runs_well	4	2	-
 ja	ios	26.7	-	6	arm	-	7	haas-ja-v1.5	smaller	5	3	-
 ja	android	34.0	-	8	arm	-	-	haas-ja-v1.5	faster	5	2	-
