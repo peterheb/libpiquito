@@ -2762,6 +2762,46 @@ static int cohere_keep(void *arg, const pk_cohere_chunk *c) {
     return 0;
 }
 
+/* Text without spaces, a word a token: what is written as one number or
+ * one Latin word is one word, though a point or a comma inside it is a
+ * mark that closes the word before it alone. As two, "7." ended a sentence
+ * and "4の地震" began the next. */
+static void cohere_word_cases(const pk_model *m) {
+    static const char HI[] = "\xE6\x97\xA5", HON[] = "\xE6\x9C\xAC";     /* 日 本 */
+    static const struct { const char *piece[6]; int words, ntok[6]; const char *what; } CASE[] = {
+        { { HI, "3", ".", "5", HON }, 3, { 1, 3, 1 }, "a decimal" },
+        { { HI, "3", ",", "5", "5", HON }, 3, { 1, 4, 1 }, "a comma between digits" },
+        { { HI, HON, HI, "a", "'", "s" }, 4, { 1, 1, 1, 3 }, "an apostrophe inside a word" },
+        { { HI, "3", ".", HON, "5" }, 4, { 1, 2, 1, 1 }, "a point that ends a number" },
+        { { HI, ".", "5", HON }, 3, { 2, 1, 1 }, "a point after a character" },
+        { { HI, "3", "?", "5", HON }, 4, { 1, 2, 1, 1 }, "a question mark after a digit" },
+    };
+    for (size_t k = 0; k < sizeof CASE / sizeof *CASE; k++) {
+        pk_ftok t[6];
+        pk_fword w[6];
+        size_t n = 0;
+        int ok = 1;
+        for (; n < 6 && CASE[k].piece[n]; n++) {
+            int32_t id = -1;
+            for (uint32_t i = 0; i < m->n_pieces && id < 0; i++) {
+                size_t len;
+                const char *s = pk_piece(m, (int32_t)i, &len);
+                if (len == strlen(CASE[k].piece[n]) && !memcmp(s, CASE[k].piece[n], len))
+                    id = (int32_t)i;
+            }
+            ok &= id >= 0;
+            t[n] = (pk_ftok){ id, (int32_t)(2 * n), 1 };
+        }
+        const size_t nw = ok ? pk_fwords(m, t, n, w) : 0;
+        ok &= nw == (size_t)CASE[k].words;
+        for (size_t i = 0; ok && i < nw; i++)
+            ok = w[i].ntok == CASE[k].ntok[i];
+        g_cases++;
+        if (!ok)
+            FAIL("words without spaces, %s: %zu of them", CASE[k].what, nw);
+    }
+}
+
 static void cohere_engine_cases(const pk_model *m, int deep) {
     pk_cohere *c = pk_cohere_new(m, deep ? 3 : 1);
     g_cases++;
@@ -3343,7 +3383,7 @@ int main(int argc, char **argv) {
     pk_model *m = pk_model_from_bytes(g_file, g_n, err, sizeof err);
     if (m) {
         if (g_cohere)
-            cohere_engine_cases(m, 1);
+            cohere_engine_cases(m, 1), cohere_word_cases(m);
         else if (g_gigaam)
             gigaam_engine_cases(m, 1);
         else if (g_embed)

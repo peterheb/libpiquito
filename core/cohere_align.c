@@ -350,14 +350,18 @@ static int no_spaces(const pk_model *m, const char *language, const void *ids, s
  * that close a word ("、" "。" "」"), which go with the word before them as a
  * comma does in English, and marks that open one, with the word after;
  * and a piece of Latin letters or digits after another ("20" "19", "Net"
- * "flix"). */
+ * "flix"), a point, comma, colon or apostrophe between them too ("7" "."
+ * "4"): as a word of its own "7." ended a sentence, and "4の地震" began the
+ * next. */
 size_t co_tok_words(const pk_model *m, const pk_ftok *t, size_t n, pk_fword *out) {
     const int each = no_spaces(m, NULL, t, sizeof *t, n);
     size_t k = 0;
     int text = 0;                           /* the open word has a byte written, */
     int opens = 0;                          /* all of them marks that open, */
     int last_cjk = 0;                       /* previous non-punct token was CJK/kana */
-    unsigned char last = 0;                 /* and this its last one */
+    unsigned char last = 0;                 /* this its last one, */
+    int inner = 0;                          /* and that a mark after a letter or digit, */
+                                            /* as inside a number or a Latin word */
     for (size_t i = 0; i < n; i++) {
         const unsigned char *s;
         int is_byte, mark;
@@ -374,8 +378,7 @@ size_t co_tok_words(const pk_model *m, const pk_ftok *t, size_t n, pk_fword *out
         }
 #define ALNUM(c) (((c) >= '0' && (c) <= '9') || (((c) | 32) >= 'a' && ((c) | 32) <= 'z'))
         const int joins = pn && !mark && (is_byte ? (s[0] & 0xC0) == 0x80
-                                                  : punct == 1 || opens || (ALNUM(last) && ALNUM(s[0])));
-#undef ALNUM
+                                                  : punct == 1 || opens || ((ALNUM(last) || inner) && ALNUM(s[0])));
         /* a word with nothing written yet, a mark alone or tokens that
          * write nothing, takes what follows it; in mixed CJK/Latin chunks
          * (e.g. after a language-switch retry), CJK tokens keep word breaks
@@ -392,7 +395,9 @@ size_t co_tok_words(const pk_model *m, const pk_ftok *t, size_t n, pk_fword *out
         }
         if (pn) {
             opens &= punct == 2;
+            const unsigned char before = pn > 1 ? s[pn - 2] : last;
             last = s[pn - 1];
+            inner = strchr(".,:'", last) && last && ALNUM(before);
             if (is_byte) {
                 if ((s[0] & 0xC0) != 0x80)
                     last_cjk = s[0] >= 0xE3 && s[0] <= 0xE9;
@@ -403,6 +408,7 @@ size_t co_tok_words(const pk_model *m, const pk_ftok *t, size_t n, pk_fword *out
         out[k - 1].ntok++;
         out[k - 1].end = t[i].frame + t[i].dur;
     }
+#undef ALNUM
     /* with nothing after it to take, a word that wrote nothing is none:
      * Cohere writes the word mark alone for a chunk with no words in it
      * (nano and 2B, for the 14.4 s that end a 12.8-minute recording), and
