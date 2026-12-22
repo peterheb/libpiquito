@@ -344,7 +344,10 @@ static void check_gpu_models(const pk_probe_result *base) {
             pk_probe_result r = *base;
             memset(&r.rates, 0, sizeof r.rates);
             for (int i = 0; i < r.n; i++) {
-                if (!strcmp(r.est[i].model, "cohere-transcribe-2.0")) r.est[i].cpu_x = 5.0;
+                /* Ultra's too, which the CPU's rate is taken from: a
+                 * sanitizer's build measures it at next to nothing */
+                if (!strcmp(r.est[i].model, "parakeet-ultra")) r.est[i].cpu_x = 30.0;
+                else if (!strcmp(r.est[i].model, "cohere-transcribe-2.0")) r.est[i].cpu_x = 5.0;
                 r.est[i].x = r.est[i].cpu_x;
                 r.est[i].decoder = 0.0;
             }
