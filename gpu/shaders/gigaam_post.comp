@@ -219,6 +219,14 @@ void main() {
             X[base + e + 1u] = v1; Lres[base + e + 1u] = v1;
             X[base + e + 2u] = v2; Lres[base + e + 2u] = v2;
             X[base + e + 3u] = v3; Lres[base + e + 3u] = v3;
+        }
+        /* Bypass on its own, past a barrier no arithmetic needs: without it
+         * AMD's Windows driver (32.0.21042.62, an RDNA 2 iGPU) wrote wrong
+         * values to X, Lres and Bypass alike where q_out is 0, a stack's last
+         * layer, and GigaAM wrote nothing (gpu/CLIMB.md, 2026-12-23;
+         * tests/vkcheck.c, "gigaam_post layer"). */
+        barrier();
+        if (e < D) {
             Bypass[base + e + 0u] += p1 * v0;
             Bypass[base + e + 1u] += p1 * v1;
             Bypass[base + e + 2u] += p1 * v2;

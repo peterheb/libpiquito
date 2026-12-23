@@ -1888,6 +1888,62 @@ static void test_gigaam_ops(vk_runner *r) {
         free(in); free(par); free(oref); free(ogot); free(qgot); free(dgot); free(hgot);
     }
 
+    /* gigaam_post mode 1 every way the encoder asks for it: with FiLM and
+     * without, a next layer's input written as PK_Q8, FP16 or (a stack's last
+     * layer) not at all, over a few frames and a whole chunk's. X, Lres and
+     * Bypass are each read back: a layer reads the first two, and nothing
+     * reads Bypass before the stack ends. */
+    for (int k = 0; k < 24; k++) {
+        const uint32_t D = (k & 1) ? 1280u : 1024u, film = (k >> 1) & 1, T = (k & 4) ? 256u : 9u, q = (uint32_t)k / 8u;
+        const size_t n = (size_t)T * D;
+        const float eps = 1e-6f, rs = 0.92f;
+        float *x = xmalloc(n * 4), *b = xmalloc(n * 4), *l = xmalloc(n * 4), *par = xmalloc((size_t)3u * D * 4);
+        float *xr = xmalloc(n * 4), *br = xmalloc(n * 4), *got = xmalloc(n * 4);
+        for (size_t i = 0; i < n; i++) { x[i] = frand(2.0f); b[i] = frand(2.0f); l[i] = frand(2.0f); }
+        for (size_t i = 0; i < (size_t)3u * D; i++) par[i] = frand(0.5f) + (i < D ? 1.0f : 0.0f);
+        for (uint32_t t = 0; t < T; t++) {
+            float ss = 0.0f;
+            for (uint32_t d = 0; d < D; d++) {
+                const size_t i = (size_t)t * D + d;
+                xr[i] = l[i] + 0.25f * (x[i] - l[i]);
+                ss += xr[i] * xr[i];
+            }
+            const float inv = 1.0f / sqrtf(ss / (float)D + eps);
+            for (uint32_t d = 0; d < D; d++) {
+                const size_t i = (size_t)t * D + d;
+                xr[i] = xr[i] * inv * par[d];
+                if (film) xr[i] = xr[i] * (1.0f + par[D + d]) + par[2u * D + d];
+                br[i] = b[i] + rs * xr[i];
+            }
+        }
+        pk_vk_buf bx, bb, bl, bp, bu, bd;
+        pk_vk_buf_alloc(c, &bx, n * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bb, n * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bl, n * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bp, (size_t)3u * D * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bu, n * 2, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_alloc(c, &bd, n / 32u * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
+        pk_vk_buf_upload(c, &bx, x, n * 4, 0);
+        pk_vk_buf_upload(c, &bb, b, n * 4, 0);
+        pk_vk_buf_upload(c, &bl, l, n * 4, 0);
+        pk_vk_buf_upload(c, &bp, par, (size_t)3u * D * 4, 0);
+        VkBuffer bufs[6] = { bx.buf, bb.buf, bl.buf, bp.buf, bu.buf, bd.buf };
+        pk_vk_pc_ga_post pc = { T, D, 0, film ? D : 0xffffffffu, eps, rs, 1u, q, 0, 0, 0, 0 };
+        run_one(r, &c->pipes.gigaam_post, 6, bufs, &pc, T, 1, 1);
+        struct { const char *name; pk_vk_buf *buf; const float *ref; } out[3] = {
+            { "X", &bx, xr }, { "Lres", &bl, xr }, { "Bypass", &bb, br }
+        };
+        for (int o = 0; o < 3; o++) {
+            char lbl[80];
+            pk_vk_buf_download(c, got, out[o].buf, n * 4, 0);
+            snprintf(lbl, sizeof lbl, "gigaam_post layer %s D=%u T=%u q_out=%u%s", out[o].name, D, T, q, film ? " film" : "");
+            check_close(lbl, got, out[o].ref, n, 5e-5f, 5e-5f);
+        }
+        pk_vk_buf_free(c, &bx); pk_vk_buf_free(c, &bb); pk_vk_buf_free(c, &bl);
+        pk_vk_buf_free(c, &bp); pk_vk_buf_free(c, &bu); pk_vk_buf_free(c, &bd);
+        free(x); free(b); free(l); free(par); free(xr); free(br); free(got);
+    }
+
     /* 5. gigaam_post modes 0, 1 (D=64, 1024, 1280 with FiLM + Q8/FP16), 2, 3 */
     {
         const uint32_t Ds[3] = { 64, 1024, 1280 };

@@ -3110,3 +3110,37 @@ no INT8. Wrong, and every attention runs its scalar shader.
 
 GigaAM, which has no matrix attention, wrote nothing on that Radeon either:
 still open.
+
+### 2026-12-23 — Vulkan: GigaAM's silence on an RDNA 2 Radeon
+
+The open question above. Forced onto the 9950X's Radeon (Raphael, Windows
+driver 32.0.21042.62), GigaAM wrote nothing at any tier or length: its encoder's
+cosine to the CPU's was 0.2207 on 10 s of English. The weights read back from
+the GPU whole. With every step's buffer saved and set beside an RTX 5090's, 200
+steps agreed within 3%, and the first wrong one was the end of stack 0, its
+`Bypass` sum.
+
+`gigaam_post`'s layer mode went wrong where `q_out` is 0 and D is 1024: a
+stack's last layer, whose weight in that sum is 0.92 against 0.04 at most for
+the six before it. X, Lres and Bypass were all wrong; no other combination was.
+`vkcheck` had tried the mode with `q_out` 1 and 2 alone, and passed. It now
+tries 24 combinations and reads back all three buffers (72 checks): 12 fail on
+that Radeon with the old shader, none with the new.
+
+Tried on it:
+
+| Change                                         | `gigaam_post` failures | cosine, 10 s | transcript |
+| ---------------------------------------------- | ---------------------- | ------------ | ---------- |
+| none                                           | 12                     | 0.2207       | empty      |
+| Bypass read first, and written before X        | 12                     | 0.2207       | empty      |
+| the last layer's output quantized all the same | the case is not run    | 0.9994       | the CPU's  |
+| **Bypass added after a barrier of its own**    | **0**                  | **0.9994**   | the CPU's  |
+
+Kept the last: it puts the shader itself right, whoever calls it. (Of 130 s of
+Russian, 193 words to the CPU's 191, from none.) The arithmetic needs no such
+barrier, so this works around the driver's compiler, and `vkcheck` is what will
+say if another version needs more.
+
+Nothing changes where it was right: the same GigaAM transcript on a Radeon 8060S
+(359.9x real time against 351.4x, means of 10, spread 337-380x) and an Arc Pro
+B50 (407.0x against 407.6x). `make check-c` passes on the 8060S and the GB10.
