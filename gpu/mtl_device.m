@@ -763,16 +763,20 @@ static void run_probe_body_locked(void) {
         int want_dev = pk_env_int("PIQUITO_GPU_DEV", 0);
         /* A GPU without Neural Accelerators (M1 to M4) is declined by its
          * family alone, before the shaders are compiled: they are for a run
-         * that asks for the GPU (pk_mtl_acquire compiles them then). */
-        if (tier_env != 1 && !family_apple10(want_dev, info->device, sizeof info->device)) {
-            if (!info->device[0]) {
-                snprintf(info->reason, sizeof info->reason, "no Metal 4 GPU device");
-                return;
-            }
+         * that asks for the GPU (pk_mtl_acquire compiles them then). The
+         * device is named first, so that what goes wrong after it is said of
+         * a GPU that is there (tests/mtlcheck fails on that, and skips where
+         * there is none). */
+        const int has_nax = family_apple10(want_dev, info->device, sizeof info->device);
+        if (!info->device[0]) {
+            snprintf(info->reason, sizeof info->reason, "no Metal 4 GPU device");
+            return;
+        }
+        snprintf(info->api, sizeof info->api, "metal");
+        if (tier_env != 1 && !has_nax) {
             g_best_idx   = want_dev;
             g_best_tier  = PK_MTL_TIER_1_W8_BF16;
             info->status = PK_GPU_REJECTED;
-            snprintf(info->api,    sizeof info->api,    "metal");
             snprintf(info->driver, sizeof info->driver, "Metal 4 (Apple9 or earlier)");
             snprintf(info->reason, sizeof info->reason,
                      "pre-M5 GPU without Neural Accelerators; use --gpu to force");
@@ -780,7 +784,6 @@ static void run_probe_body_locked(void) {
         }
         if (open_device_ctx(g_cur, want_dev) != 0) {
             snprintf(info->reason, sizeof info->reason, "its Metal 4 kernels did not compile");
-            snprintf(info->api, sizeof info->api, "metal");
             info->status = PK_GPU_REJECTED;
             return;
         }
