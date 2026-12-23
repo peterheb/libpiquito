@@ -229,7 +229,9 @@ its 45 ms `4096×1024 T=256` GEMM probe or read from the verified unified
 table), `api`, `tier`, `driver` (unified vs discrete), and available VRAM
 (`pk_cu_avail_bytes` / `pk_mtl_avail_bytes` / `pk_vk_avail_bytes`),
 `core/probe.c` never opens a fake GPU model, never uploads fake weights,
-and never compiles model pipelines:
+and never compiles model pipelines (Metal's kernels are one library, compiled
+when the GPU is opened and cached by the driver after that; a Mac whose GPU has
+no Neural Accelerators is answered without it):
 
 - **Two-phase API for latency-sensitive UIs:** call `pk_probe(0, 0, &r, ...)`
   first (~40 ms, zero GPU driver `dlopen`) to render initial CPU bolts,

@@ -556,12 +556,13 @@ const char *pk_version(void);
 
 /* ------------------------------------------------------------------ GPU --- */
 
-/* Opportunistic GPU acceleration (Vulkan on Linux and Windows by default;
- * compiled out on macOS or with VULKAN=0). A lazy, cached probe adopts
- * discrete GPUs that beat the CPU by >= 1.35x, verified unified GPUs from
- * gpu/CLIMB.md (after a quick correctness check), and unlisted unified GPUs
- * for the diarizer when >= 1.50x; missing drivers, headless servers, or slower
- * GPUs quietly fall back to the CPU. */
+/* Opportunistic GPU acceleration (CUDA and Vulkan on Linux and Windows by
+ * default, Metal 4 on Apple silicon Macs; CUDA=0, VULKAN=0 and METAL=0 compile
+ * them out). A lazy, cached probe adopts discrete GPUs that beat the CPU by
+ * >= 1.35x, verified unified GPUs from gpu/CLIMB.md (after a quick
+ * correctness check), unlisted unified GPUs for the diarizer when >= 1.50x,
+ * and Apple GPUs with Neural Accelerators (M5 and later, macOS 26); missing
+ * drivers, headless servers, or slower GPUs quietly fall back to the CPU. */
 typedef enum {
     PK_GPU_OFF      = 0,  /* built without GPU support, or disabled (--cpu / PIQUITO_GPU=0) */
     PK_GPU_NONE     = 1,  /* no compatible GPU / Vulkan ICD found */
@@ -571,7 +572,7 @@ typedef enum {
 
 typedef struct {
     pk_gpu_status status;
-    char          api[16];     /* "cuda", "vulkan", or "" */
+    char          api[16];     /* "cuda", "metal", "vulkan", or "" */
     char          device[128]; /* e.g. "NVIDIA GeForce RTX 5090" */
     char          driver[64];  /* e.g. "Vulkan 1.4.351 (discrete)" */
     char          tier[64];    /* e.g. "tier2-q8 (dot4x8)" */
@@ -585,7 +586,9 @@ typedef struct {
      * so an About line reads these, not status alone. Both 0 where the
      * machine's status is not PK_GPU_ACTIVE. What one transcriber or
      * diarizer runs is pk_asr_gpu's and pk_diar_gpu's return. */
-    int           asr;         /* 1: Parakeet's encoder */
+    int           asr;         /* 1: Parakeet's encoder; 2: a recognizer's, and faster than the same
+                                * machine's NPU runs its NPU's edition, so the whole model on the GPU is
+                                * the one to have (an Apple GPU of PK_MTL_OVER_ANE_GMAC, gpu/mtl_device.m) */
     int           diar;        /* 1: the diarizer */
 } pk_gpu_info;
 

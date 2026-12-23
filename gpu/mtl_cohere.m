@@ -402,7 +402,8 @@ static void put_co_model(mtl_co_model *cm) {
     if (!cm) return;
     int do_free = 0;
     cache_lock();
-    if (--cm->refs == 0 && cm->released) {
+    /* nothing finds a lost context's copy again: a reopened GPU uploads its own */
+    if (--cm->refs == 0 && (cm->released || atomic_load(&cm->c->lost))) {
         mtl_co_model **pp = &g_co_cache;
         while (*pp && *pp != cm) pp = &(*pp)->next;
         if (*pp == cm) *pp = cm->next;

@@ -199,7 +199,8 @@ static void put_diar_model(mtl_diar_model *dm) {
     if (!dm) return;
     int do_free = 0;
     cache_lock();
-    if (--dm->refs == 0 && dm->released) {
+    /* nothing finds a lost context's copy again: a reopened GPU uploads its own */
+    if (--dm->refs == 0 && (dm->released || atomic_load(&dm->c->lost))) {
         mtl_diar_model **pp = &g_diar_cache;
         while (*pp && *pp != dm) pp = &(*pp)->next;
         if (*pp == dm) *pp = dm->next;

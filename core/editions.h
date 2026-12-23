@@ -131,7 +131,8 @@ typedef struct {
 /* a device as the rule sees it: its system (as Rust's std::env::consts::OS
  * names them), its version, QNN's name for its NPU ("" for none), its
  * logical CPUs (0 for not known), whether they are Arm's (aarch64), whether
- * a transcriber left to choose runs on its GPU (pk_gpu_info.asr), its
+ * a transcriber left to choose runs on its GPU (pk_gpu_info.asr: 1 it does,
+ * 2 and outruns this machine's NPU), its
  * memory in GiB as it reports it, rounded down (0 for not known), and the
  * speeds the probe measured here (n_probed of them, none where it has not
  * run), which ed_speed takes over models.json's for the CPU's editions */
@@ -163,7 +164,8 @@ typedef struct {
 
 /* How well e fits d: 3 Core ML on a system at its floor or later, or QNN
  * for d's chip exactly; 2 QNN for another chip of the same Hexagon with no
- * more VTCM, on one of e's systems; 1 the CPU's, always; 0 none */
+ * more VTCM, on one of e's systems; 1 the CPU's, always, and 4 where a GPU
+ * that outruns the NPU runs it (d->gpu 2); 0 none */
 int ed_fit(const ed_edition *e, const ed_device *d);
 
 /* a's order against b's, as versions: "0.9.10" is above "0.9.8". <0, 0 or

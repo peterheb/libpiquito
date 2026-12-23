@@ -240,7 +240,13 @@ endif
 # stay on CPU/ANE unless forced with --gpu). Zero build-time Xcode Metal
 # Toolchain dependency (MSL 4.0 kernels embedded in gpu/kernels_mtl.h and
 # compiled at runtime). Override with METAL=0 or METAL=1.
-METAL ?= $(if $(and $(filter Darwin,$(UNAME_S)),$(filter arm64 aarch64,$(UNAME_M))),1,0)
+HASH := \#
+# A macOS SDK before 26's (Xcode 25 and earlier) has no Metal 4 to compile
+# against: METAL is 0 there, as a backend the compiler cannot build is left out.
+METAL_SDK = $(shell printf '%s\n' '$(HASH)import <Metal/Metal.h>' 'long x = MTLLanguageVersion4_0 + MTLGPUFamilyMetal4 + MTLGPUFamilyApple10;' | $(CC) -x objective-c -c -o /dev/null - 2>/dev/null && echo 1)
+ifeq ($(origin METAL),undefined)
+METAL := $(if $(and $(filter Darwin,$(UNAME_S)),$(filter arm64 aarch64,$(UNAME_M)),$(METAL_SDK)),1,0)
+endif
 ifeq ($(METAL),1)
   LIB_OBJ += gpu/mtl_device.o gpu/mtl_parakeet.o gpu/mtl_diar.o gpu/mtl_cohere.o gpu/mtl_qwen.o gpu/mtl_gigaam.o
   CFLAGS  += -DPK_METAL

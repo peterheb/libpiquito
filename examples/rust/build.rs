@@ -4,7 +4,8 @@ use std::process::Command;
 // libpiquito.a, from the top of the tree (`make libpiquito.a`) or PIQUITO_LIB_DIR,
 // and what it needs of its own: libm and pthreads, and with an NPU what
 // build.opts, which make writes beside it, says it was built with: Core ML
-// and Foundation for ANE=1, libdl for QNN=1 off Windows. The archive is linked from
+// and Foundation for ANE=1, Metal and Foundation for METAL=1 (a Mac's
+// default), libdl for QNN=1 off Windows. The archive is linked from
 // a copy in OUT_DIR, where nothing else is: given -lpiquito, macOS's linker
 // takes libpiquito.dylib over libpiquito.a beside it, and `make shared` leaves
 // one there.
@@ -31,6 +32,10 @@ fn main() {
     let with = |o| opts.split_whitespace().any(|x| x == o);
     if with("ANE=1") {
         println!("cargo:rustc-link-lib=framework=CoreML");
+        println!("cargo:rustc-link-lib=framework=Foundation");
+    }
+    if with("METAL=1") {
+        println!("cargo:rustc-link-lib=framework=Metal");
         println!("cargo:rustc-link-lib=framework=Foundation");
     }
     if (with("QNN=1") || with("VULKAN=1"))

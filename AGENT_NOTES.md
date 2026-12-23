@@ -197,7 +197,7 @@ M6, GigaAM v2 at 8.50 s / 1,262x, Nemotron-3 Diarization and Qwen3-ASR):
 
 |                         | nano          | 2B           | Ultra         |
 | ----------------------- | ------------- | ------------ | ------------- |
-| Apple M5 Ultra, Metal 4 | 7.12 (1,508x) | 14.65 (733x) | 5.61 (1,914x) |
+| Apple M5 Ultra, Metal 4 | 7.26 (1,478x) | 15.02 (714x) | 5.69 (1,886x) |
 
 On the Neural Engine through the iOS app's debug bench, the iPhone 16e ran
 nano at 255x, the 2B at 50.0x and Ultra at 247x, its transcripts the M4
@@ -212,7 +212,7 @@ the WER between the two, and character edits:
 | the encoder on                       | nano (27,122 words) | 2B (27,106)     | Ultra (27,141) |
 | ------------------------------------ | ------------------- | --------------- | -------------- |
 | an NVIDIA GPU (RTX 5090, GB10, N1X)  | 7, 0.026%, 24       | 7, 0.026%, 29   | 5, 0.018%, 40  |
-| Apple M5 Ultra (Metal 4 NAX)         | 29, 0.107%, 37      | 20, 0.074%, 25  | 36, 0.133%, 59 |
+| Apple M5 Ultra (Metal 4 NAX)         | 32, 0.118%, 43      | 20, 0.074%, 26  | 39, 0.144%, 55 |
 | the Neural Engine (M4 Pro, M5 Ultra) | 18, 0.066%, 165     | 17, 0.063%, 132 | 9, 0.033%, 70  |
 | the X2 Elite's NPU                   | 15, 0.055%, 92      | 9, 0.033%, 38   | 17, 0.063%, 76 |
 | the X Elite's NPU                    | 20, 0.074%, 101     |                 | 11, 0.041%, 72 |
@@ -410,7 +410,10 @@ CPU SME2 from Base M6 to M5 Ultra in `gpu/CLIMB.md`) so transient background
 GPU load cannot flip runs back to the CPU; pre-M5 `Apple9` GPUs (M4) stay on
 CPU/ANE unless forced with `--gpu` or `PIQUITO_GPU_TIER=1` (which also runs the
 timed GMAC/s probe). `ANE=1 METAL=1` builds coexist cleanly (`--npu`, `--gpu`,
-`--cpu`). Like CUDA and Vulkan, Metal bounds every command buffer wait, marks a
+`--cpu`): left to choose, a run takes the Neural Engine's encoder where it is
+beside the model, except on a GPU fast enough to outrun it (`pk_gpu_info.asr`
+2: the M5 Ultra and not the M6; `gpu/CLIMB.md`, 2026-12-23). Like CUDA and
+Vulkan, Metal bounds every command buffer wait, marks a
 stalled device lost without destroying live handles, and reopens up to three
 times per process before falling back to the CPU (`tests/lostcheck`).
 

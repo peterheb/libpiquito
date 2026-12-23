@@ -169,10 +169,11 @@ static const char *usage_options =
     "      --cpu, --gpu, --npu\n"
     "                      where the encoder runs, and nowhere else: piquito-c says\n"
     "                      why and stops where it cannot. Without one it chooses:\n"
-    "                      an NPU's edition that is all here, else a GPU its probe\n"
-    "                      finds faster than the CPU, else the CPU (-v says which)\n"
+    "                      an NPU's edition all here, unless a GPU is faster,\n"
+    "                      else a GPU its probe finds faster than the CPU, else\n"
+    "                      the CPU (-v says which)\n"
     "                        --cpu  the CPU: the same transcript on every machine\n"
-    "                        --gpu  a GPU, through CUDA or Vulkan (Linux and Windows)\n"
+    "                        --gpu  a GPU, through CUDA, Metal or Vulkan\n"
     "                        --npu  the Neural Engine (a build with ANE=1) or a\n"
     "                               Snapdragon's NPU (QNN=1), its encoder the one\n"
     "                               beside the model (piquito-c models); with QNN=1\n"
@@ -913,6 +914,10 @@ static void asr_device(pk_asr *a, const opts *o, const pk_model *m, int encodes)
     const char *npu = o->npu;
     const ed_edition *e = NULL;
     int build = 0;              /* --npu with QNN=1 and no graph beside the model: built here */
+    /* left to choose, a GPU that outruns this machine's NPU runs the whole
+     * model though the NPU's encoder is beside it (an M5 Ultra) */
+    if (!npu && !o->dev && whole && device_gpu()->gpu > 1)
+        return;
     if (!npu && edition_encoder(m, here, sizeof here, &e))
         npu = here;
     else if (!npu && (o->dev == DEV_NPU || !whole)) {

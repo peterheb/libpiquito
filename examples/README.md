@@ -97,12 +97,13 @@ and the same three arguments for the others. What differs from the CPU's:
   `rust/build.rs` reads `VULKAN=1` from `build.opts`). Windows loads
   System32's `vulkan-1.dll` with `LoadLibraryExW` from `kernel32` and needs
   no extra flag.
-  An archive built with ANE=1 calls Core ML and Foundation.
-  go/main.go names both on macOS, which always has them, and a binary of
-  an archive built without loads them unused (cgo refuses the
+  On an Apple silicon Mac the default build (`METAL=1`) calls Metal and
+  Foundation, and one built with ANE=1 Core ML and Foundation. go/main.go
+  names all three on macOS, which always has them, and a binary of an archive
+  built without loads them unused (cgo refuses the
   `-Wl,-dead_strip_dylibs` that would leave them out). rust/build.rs
   names them when build.opts, which make writes beside the archive, says
-  ANE=1. The shared library links them itself, so Python and Node need
+  METAL=1 or ANE=1. The shared library links them itself, so Python and Node need
   nothing more.
 - **The first run.** The first time a program runs the encoder, Core ML
   compiles it for the Mac's Neural Engine, 9 s on an M4 mini, and keeps

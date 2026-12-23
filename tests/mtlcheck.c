@@ -2152,6 +2152,12 @@ int main(void) {
     pk_gpu_info info;
     pk_mtl_ctx *c = pk_mtl_acquire(1, &info);
     if (!c) {
+        /* a device that is there and gave no context: its kernels did not
+         * compile, or its arithmetic is wrong */
+        if (info.device[0]) {
+            printf("mtlcheck: FAILED on %s: %s\n", info.device, info.reason);
+            return 1;
+        }
         printf("mtlcheck: no Metal 4 device (%s) - skipped\n", info.reason);
         return 0;
     }

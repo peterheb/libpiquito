@@ -20,10 +20,10 @@ package main
 #cgo LDFLAGS: ${SRCDIR}/../../libpiquito.a -lm -lpthread
 // dlopen for opportunistic Vulkan GPU loading (VULKAN=1, default on Linux)
 #cgo linux LDFLAGS: -ldl
-// what the archive calls when make ANE=1 built it; every macOS Go runs on
-// has both, and a binary of an archive without the Neural Engine loads them
-// unused
-#cgo darwin LDFLAGS: -framework CoreML -framework Foundation
+// what the archive calls: Metal in a Mac's default build, Core ML when make
+// ANE=1 built it; every macOS Go runs on has them, and a binary of an archive
+// without one loads it unused
+#cgo darwin LDFLAGS: -framework Metal -framework CoreML -framework Foundation
 // static, as the Makefile links ./piquito-c on Windows: winpthreads in the
 // binary rather than MSYS2's DLL, so it runs outside MSYS2's shell
 #cgo windows LDFLAGS: -static

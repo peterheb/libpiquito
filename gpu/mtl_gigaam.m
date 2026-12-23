@@ -303,7 +303,8 @@ static void put_ga_model(mtl_ga_model *am) {
     if (!am) return;
     int do_free = 0;
     cache_lock();
-    if (--am->refs == 0 && am->released) {
+    /* nothing finds a lost context's copy again: a reopened GPU uploads its own */
+    if (--am->refs == 0 && (am->released || atomic_load(&am->c->lost))) {
         mtl_ga_model **pp = &g_ga_cache;
         while (*pp && *pp != am) pp = &(*pp)->next;
         if (*pp == am) *pp = am->next;

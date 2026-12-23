@@ -48,7 +48,7 @@ static int at_least(const int os[2], const int floor[2]) {
 int ed_fit(const ed_edition *e, const ed_device *d) {
     switch (e->kind) {
     case ED_CPU:
-        return 1;
+        return d->gpu > 1 ? 4 : 1;
     case ED_COREML:
         if (!strcmp(d->system, "macos"))
             return at_least(d->os, e->macos) ? 3 : 0;

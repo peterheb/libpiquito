@@ -91,7 +91,7 @@ hours 59 minutes, in seconds and times real time, at 1.0.0-rc.1, the RTX
 |                             | nano         | 2B           | Ultra        |
 | --------------------------- | ------------ | ------------ | ------------ |
 | Apple M4 Pro, Neural Engine | 16.1 (667x)  | 55.5 (193x)  | 23.3 (460x)  |
-| Apple M5 Ultra, Metal 4 NAX | 7.1 (1,508x) | 14.7 (733x)  | 5.6 (1,914x) |
+| Apple M5 Ultra, Metal 4 NAX | 7.3 (1,478x) | 15.0 (714x)  | 5.7 (1,886x) |
 | Ryzen 9 9950X, RTX 5090     | 6.2 (1,739x) | 11.6 (925x)  | 5.5 (1,937x) |
 | Core i7-1185G7 laptop, CPU  | 132 (81x)    | 575 (19x)    | 211 (51x)    |
 | Raspberry Pi 5, CPU         | 479 (22x)    | 1,985 (5.4x) | 683 (16x)    |

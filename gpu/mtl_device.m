@@ -14,7 +14,6 @@
 
 #include <math.h>
 #include <pthread.h>
-#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -169,6 +168,9 @@ static int load_psos(pk_mtl_ctx *c) {
             id<MTLDevice> dev = (__bridge id<MTLDevice>)c->dev;
             MTLCompileOptions *opts = [MTLCompileOptions new];
             opts.languageVersion = MTLLanguageVersion4_0;
+            /* The compiler's default is fast math, which may assume there is
+             * no NaN or infinity and so drop the kernels' isfinite guards. */
+            opts.mathMode = MTLMathModeSafe;
             NSError *err = nil;
             NSString *src = [[NSString alloc] initWithBytes:pk_mtl_src
                                                      length:pk_mtl_src_len
@@ -237,8 +239,15 @@ static int load_psos(pk_mtl_ctx *c) {
 
 /* ----------------------------------------------------- command buffers --- */
 
+/* A wait is bounded, as CUDA's and Vulkan's are (cu_device.c): a submission
+ * that never finishes may not hold a transcript for ever. The first
+ * PK_MTL_SPIN_S is a poll, which ends a decoder step sooner than a wake-up
+ * does; past it the thread sleeps on a semaphore the command buffer's
+ * completion signals, so an encoder pass leaves its core to others
+ * (gpu/CLIMB.md, "Waiting without spinning"). Metal has the timed wait CUDA's
+ * streams lack. */
 #define PK_MTL_WAIT_S       120.0
-#define PK_MTL_SPIN_S       0.002
+#define PK_MTL_SPIN_S       0.0002
 #define PK_MTL_STALL_WAIT_S 0.04
 #define PK_MTL_STALL_ITERS  40000000u
 
@@ -291,24 +300,28 @@ int pk_mtl_cb_commit_wait(pk_mtl_ctx *c, void *cb_retained) {
     @autoreleasepool {
         id<MTLCommandBuffer> cb = (id<MTLCommandBuffer>)CFBridgingRelease(cb_retained);
         const double bound = wait_bound(c, cb);
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> b) {
+            (void)b;
+            dispatch_semaphore_signal(done);
+        }];
         const double t0 = pk_os_now();
         [cb commit];
-        for (;;) {
-            MTLCommandBufferStatus st = cb.status;
-            if (st == MTLCommandBufferStatusCompleted)
-                return 0;
-            if (st == MTLCommandBufferStatusError) {
-                pk_mtl_mark_lost(c, "it failed a submission");
-                return -1;
-            }
-            const double t = pk_os_now() - t0;
-            if (t > bound) {
+        while (cb.status < MTLCommandBufferStatusCompleted && pk_os_now() - t0 < PK_MTL_SPIN_S)
+            ;
+        if (cb.status < MTLCommandBufferStatusCompleted) {
+            const double left = bound - (pk_os_now() - t0);
+            if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(left * 1e9))) != 0
+                && cb.status < MTLCommandBufferStatusCompleted) {
                 pk_mtl_mark_lost(c, "it did not finish a submission");
                 return -1;
             }
-            if (t > PK_MTL_SPIN_S)
-                sched_yield();
         }
+        if (cb.status != MTLCommandBufferStatusCompleted) {
+            pk_mtl_mark_lost(c, "it failed a submission");
+            return -1;
+        }
+        return 0;
     }
 }
 
@@ -500,7 +513,7 @@ static float f32_round_bf16(float x) {
 static double probe_tier(pk_mtl_ctx *c, int sanity_only) {
     /* T=1024 saturates 80-core Apple Silicon GPUs (1024 threadgroups for 64x64)
      * matching batched encoder wave occupancy (~15 ms probe on M5 Ultra). */
-    const uint32_t R = 4096u, K = 1024u, T = 1024u;
+    const uint32_t R = sanity_only ? 64u : 4096u, K = sanity_only ? 64u : 1024u, T = sanity_only ? 64u : 1024u;
     pk_mtl_buf bw = {0}, bf = {0}, ba_f = {0}, ba_bf = {0}, bo = {0};
     int ok = pk_mtl_buf_alloc(c, &bw,    (size_t)R * K) == 0
           && pk_mtl_buf_alloc(c, &bf,    (size_t)R * sizeof(float)) == 0
@@ -618,12 +631,13 @@ static int         g_best_tier  = PK_MTL_TIER_NONE;
 static pk_mtl_ctx  g_ctx0;
 static pk_mtl_ctx *g_cur        = &g_ctx0;
 static pk_mtl_ctx *g_retired    = NULL;
-static int         g_in_probe   = 0;
+/* this thread holds g_mtl_mu for a probe, so mark_lost must not take it */
+static _Thread_local int tl_in_probe = 0;
 
 void pk_mtl_mark_lost(pk_mtl_ctx *c, const char *why) {
     if (!c) return;
     atomic_store(&c->lost, 1);
-    if (!g_in_probe) mtl_lock();
+    if (!tl_in_probe) mtl_lock();
     if (c == g_cur) {
         g_cur->info.status = PK_GPU_REJECTED;
         g_cur->info.asr    = 0;
@@ -631,7 +645,7 @@ void pk_mtl_mark_lost(pk_mtl_ctx *c, const char *why) {
         snprintf(g_cur->info.reason, sizeof g_cur->info.reason, "%s",
                  why ? why : "it stopped answering");
     }
-    if (!g_in_probe) mtl_unlock();
+    if (!tl_in_probe) mtl_unlock();
 }
 
 static id<MTLDevice> pick_device(int idx) {
@@ -682,6 +696,21 @@ static int open_device_ctx(pk_mtl_ctx *c, int dev_idx) {
     return -1;
 }
 
+/* Whether device idx has Neural Accelerators; its name in dname, empty where
+ * there is no Metal 4 device. */
+static int family_apple10(int idx, char *dname, size_t n) {
+    dname[0] = 0;
+    if (@available(macOS 26.0, iOS 26.0, *)) {
+        @autoreleasepool {
+            id<MTLDevice> dev = pick_device(idx);
+            if (!dev || ![dev supportsFamily:MTLGPUFamilyMetal4]) return 0;
+            snprintf(dname, n, "%s", dev.name.UTF8String);
+            return [dev supportsFamily:MTLGPUFamilyApple10] ? 1 : 0;
+        }
+    }
+    return 0;
+}
+
 static void close_device_ctx(pk_mtl_ctx *c) {
     if (!c) return;
     if (!atomic_load(&c->lost)) {
@@ -710,6 +739,15 @@ static double verified_gmac(const char *dname) {
     return 0.0;
 }
 
+/* The rate from which the GPU outruns the same Mac's Neural Engine (info->asr
+ * 2). Over AliceBench's 10,731 s, two chips measured (gpu/CLIMB.md, "Metal
+ * against the Neural Engine"): at the M6's 9,600 the Neural Engine is ahead
+ * with all four recognizers, by 1.09x (Ultra) to 1.22x (the 2B); at the M5
+ * Ultra's 42,600 the GPU is, by 1.25x (nano) to 3.6x (GigaAM), though that
+ * chip has two Neural Engines. No chip between has been measured: this is the
+ * rate at which the M6's widest gap would have closed, and a third more. */
+#define PK_MTL_OVER_ANE_GMAC 16000.0
+
 static void run_probe_body_locked(void) {
     memset(g_cur, 0, sizeof *g_cur);
     pk_gpu_info *info = &g_cur->info;
@@ -723,8 +761,27 @@ static void run_probe_body_locked(void) {
 
     if (@available(macOS 26.0, iOS 26.0, *)) {
         int want_dev = pk_env_int("PIQUITO_GPU_DEV", 0);
+        /* A GPU without Neural Accelerators (M1 to M4) is declined by its
+         * family alone, before the shaders are compiled: they are for a run
+         * that asks for the GPU (pk_mtl_acquire compiles them then). */
+        if (tier_env != 1 && !family_apple10(want_dev, info->device, sizeof info->device)) {
+            if (!info->device[0]) {
+                snprintf(info->reason, sizeof info->reason, "no Metal 4 GPU device");
+                return;
+            }
+            g_best_idx   = want_dev;
+            g_best_tier  = PK_MTL_TIER_1_W8_BF16;
+            info->status = PK_GPU_REJECTED;
+            snprintf(info->api,    sizeof info->api,    "metal");
+            snprintf(info->driver, sizeof info->driver, "Metal 4 (Apple9 or earlier)");
+            snprintf(info->reason, sizeof info->reason,
+                     "pre-M5 GPU without Neural Accelerators; use --gpu to force");
+            return;
+        }
         if (open_device_ctx(g_cur, want_dev) != 0) {
-            snprintf(info->reason, sizeof info->reason, "no Metal 4 GPU device");
+            snprintf(info->reason, sizeof info->reason, "its Metal 4 kernels did not compile");
+            snprintf(info->api, sizeof info->api, "metal");
+            info->status = PK_GPU_REJECTED;
             return;
         }
         char dname[128] = "Apple GPU";
@@ -781,29 +838,20 @@ static void run_probe_body_locked(void) {
          * measured 1.9-5.4x faster than CPU SME2 from base M6 to M5 Ultra in
          * gpu/CLIMB.md). Pre-M5 Apple9 GPUs stay on CPU/ANE unless forced with
          * --gpu or PIQUITO_GPU_TIER=1. */
-        int adopt = g_cur->has_apple10 || timed;
-
-        if (adopt) {
-            g_cur->tier  = g_best_tier;
-            info->status = PK_GPU_ACTIVE;
-            info->diar   = 1;
-            info->asr    = 1;
-            if (timed && cpu_gmac > 0.0)
-                snprintf(info->reason, sizeof info->reason,
-                         "GPU %.0f vs CPU %.0f GMAC/s (%.1fx)", gpu_gmac, cpu_gmac, gpu_gmac / cpu_gmac);
-            else if (timed)
-                snprintf(info->reason, sizeof info->reason,
-                         "Metal 4 GPU timed at %.0f GMAC/s", gpu_gmac);
-            else
-                snprintf(info->reason, sizeof info->reason,
-                         "%s Neural Accelerators (verified by gpu/CLIMB.md)",
-                         g_cur->has_apple11 ? "Apple11" : "Apple10");
-        } else {
-            close_device_ctx(g_cur);
-            info->status = PK_GPU_REJECTED;
+        g_cur->tier  = g_best_tier;
+        info->status = PK_GPU_ACTIVE;
+        info->diar   = 1;
+        info->asr    = info->gpu_gmac >= PK_MTL_OVER_ANE_GMAC ? 2 : 1;
+        if (timed && cpu_gmac > 0.0)
             snprintf(info->reason, sizeof info->reason,
-                     "pre-M5 GPU without Neural Accelerators; use --gpu to force");
-        }
+                     "GPU %.0f vs CPU %.0f GMAC/s (%.1fx)", gpu_gmac, cpu_gmac, gpu_gmac / cpu_gmac);
+        else if (timed)
+            snprintf(info->reason, sizeof info->reason,
+                     "Metal 4 GPU timed at %.0f GMAC/s", gpu_gmac);
+        else
+            snprintf(info->reason, sizeof info->reason,
+                     "%s Neural Accelerators (verified by gpu/CLIMB.md)",
+                     g_cur->has_apple11 ? "Apple11" : "Apple10");
     } else {
         snprintf(info->reason, sizeof info->reason, "Metal 4 needs macOS 26 or iOS 26, or later");
     }
@@ -812,9 +860,9 @@ static void run_probe_body_locked(void) {
 static void run_probe_locked(void) {
     if (g_probed) return;
     g_probed = 1;
-    g_in_probe = 1;
+    tl_in_probe = 1;
     run_probe_body_locked();
-    g_in_probe = 0;
+    tl_in_probe = 0;
     g_verdict = g_cur->info;
 }
 
@@ -870,8 +918,22 @@ pk_mtl_ctx *pk_mtl_acquire(int force, pk_gpu_info *info_out) {
         }
     }
     if (!g_cur->dev && force && g_best_idx >= 0 && !g_probe_lost) {
-        if (open_device_ctx(g_cur, g_best_idx) == 0)
-            g_cur->tier = g_best_tier;
+        /* asked for on a GPU the probe declined unopened: its first compile, and the same check of its arithmetic */
+        if (open_device_ctx(g_cur, g_best_idx) == 0) {
+            tl_in_probe = 1;
+            const int sane = probe_tier(g_cur, 1) > 0.0;
+            tl_in_probe = 0;
+            if (sane) {
+                g_cur->tier = g_best_tier;
+            } else {
+                close_device_ctx(g_cur);
+                g_probe_lost = 1;
+                snprintf(g_cur->info.reason, sizeof g_cur->info.reason, "Metal 4 GEMM probe failed");
+            }
+        } else {
+            g_probe_lost = 1;
+            snprintf(g_cur->info.reason, sizeof g_cur->info.reason, "its Metal 4 kernels did not compile");
+        }
     }
     pk_mtl_ctx *ret = NULL;
     if (g_cur->dev && (g_cur->info.status == PK_GPU_ACTIVE || force))

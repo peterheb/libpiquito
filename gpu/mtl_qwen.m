@@ -384,7 +384,8 @@ static void put_qw_model(mtl_qw_model *qm) {
     if (!qm) return;
     int do_free = 0;
     cache_lock();
-    if (--qm->refs == 0 && qm->released) {
+    /* nothing finds a lost context's copy again: a reopened GPU uploads its own */
+    if (--qm->refs == 0 && (qm->released || atomic_load(&qm->c->lost))) {
         mtl_qw_model **pp = &g_qw_cache;
         while (*pp && *pp != qm) pp = &(*pp)->next;
         if (*pp == qm) *pp = qm->next;

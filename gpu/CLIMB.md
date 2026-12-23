@@ -3018,3 +3018,67 @@ support to `tests/haascheck.c` and `tools/haas_quantcheck.py`.
   - **Base Apple M6 (`Apple11 NAX`):** `ja_bench60.wav` **`0.089 s (671.7x RT)`**
     vs CPU `0.284 s (211.6x)` (`3.17×`); `ja_long600.wav` **`0.934 s (642.7x RT)`**
     vs CPU `2.807 s (213.7x)` (`3.01×`).
+
+### 2026-12-23 — Review: waiting without spinning, safe math, and Metal against the Neural Engine
+
+AliceBench's 12 chapters (10,731.4 s) in one process, whole-process wall time
+and CPU time (user + system), best of three rounds or four, builds and devices
+taking turns; `ANE=1 METAL=1`, macOS 27.2 (M5 Ultra) and 27.2.1 (M6).
+
+**Waiting without spinning.** `pk_mtl_cb_commit_wait` polled a submission to
+its end, `sched_yield` after 2 ms: a core at 100% for as long as the GPU
+worked. It now polls 0.2 ms, then sleeps on a semaphore the command buffer's
+completion handler signals, with the same bound. The transcripts are the same
+bytes.
+
+| M5 Ultra, CPU seconds (wall) | polling to the end | 0.2 ms, then asleep |
+| ---------------------------- | -----------------: | ------------------: |
+| Parakeet Ultra               |      20.9 (5.67 s) |       18.1 (5.67 s) |
+| Cohere nano                  |      35.9 (7.23 s) |       31.4 (7.41 s) |
+| Cohere 2B                    |     52.5 (14.83 s) |      35.7 (15.19 s) |
+| GigaAM v2                    |      26.7 (8.57 s) |       21.2 (8.59 s) |
+
+On the M6: Ultra 30.6 to 18.0 CPU seconds, nano 43.5 to 22.9, the 2B 118.5 to
+30.6, GigaAM 73.2 to 41.3, with wall times level or better (the 2B 56.5 to
+52.5 s). What it costs is up to 2.5% on the M5 Ultra for the Cohere models,
+whose decoders wait on thousands of short submissions.
+
+- _Rejected:_ a 0.5 ms poll: nano 7.30 s, but the 2B 16.12-16.18 s in four
+  runs of four, against 15.30 s at 0.2 ms and 15.12 s at 1 ms.
+- _Rejected:_ 1 ms and 2 ms: within 1% of polling to the end, for 39.6 and
+  40.0 CPU seconds on the 2B (35.9 at 0.2 ms).
+
+**Safe math.** `MTLCompileOptions` defaults to fast math, which may assume no
+NaN or infinity and so drop the `isfinite` guards of `mtl_quant8_sg128` and
+`qw_quant_half64`. `MTLMathModeSafe` costs 1% at most (GigaAM 8.57 to 8.64 s,
+the 2B 14.83 to 14.95 s) and moves the transcripts within the same distance of
+the CPU's: Ultra 36 to 39 words of 27,141, nano 29 to 32 of 27,122, the 2B 20
+and GigaAM 108 both ways.
+
+**Metal against the Neural Engine.** The backend above was measured against
+the CPU alone on the M6, whose Neural Engine runs the same models' Core ML
+editions faster:
+
+| wall (x real time) | M6, Metal      | M6, Neural Engine  | M5 Ultra, Metal     | M5 Ultra, Neural Engine |
+| ------------------ | -------------- | ------------------ | ------------------- | ----------------------- |
+| Parakeet Ultra     | 16.24 s (661x) | **14.92 s (719x)** | **5.69 s (1,886x)** | 12.47 s (861x)          |
+| Cohere nano        | 17.33 s (619x) | **15.05 s (713x)** | **7.26 s (1,478x)** | 9.08 s (1,182x)         |
+| Cohere 2B          | 52.53 s (204x) | **43.54 s (246x)** | **15.02 s (714x)**  | 27.07 s (396x)          |
+| GigaAM v2          | 34.18 s (314x) | **28.43 s (377x)** | **8.61 s (1,246x)** | 31.22 s (344x)          |
+
+So `pk_gpu_info.asr` is 2 from `PK_MTL_OVER_ANE_GMAC` (16,000) on, a rate
+between the M6's 9,600 and the M5 Ultra's 42,600 that no measured chip has
+tested: there a run left to choose takes the GPU though the Neural Engine's
+encoder is beside the model, and below it the Neural Engine. With no encoder
+there, or in a build without `ANE=1`, both chips take Metal, as before.
+
+The diarizer has no Neural Engine edition: 56 minutes of an 8-voice programme
+in 3.24 s on the M6's GPU and 1.3 CPU seconds, against 10.55 s and 117. Its
+speakers are CUDA's: 0.23% of the speech goes to another voice than on a GB10's
+GPU, where both GPUs give 3.7-4.4% of it to another than the CPU's int8 path.
+
+**An M4 Pro forced** (`--gpu`, chapters 1-3): Ultra 288x against its CPU's
+265x, nano 331x and 308x, GigaAM 154x and 139x, the 2B 86x and 89x, all behind
+its Neural Engine's Ultra. A GPU without Neural Accelerators is now declined
+by its family before the shaders are compiled: the first start on an M4 Pro
+took 1.38 s where the later ones took 0.33 s.
