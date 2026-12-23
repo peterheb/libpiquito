@@ -309,23 +309,27 @@ same on every machine.
 | **Core i9-12900HK** (6P + 8E)            | CPU `avx2-vnni` (14 threads; `avx2`: 43.7x)         |         0.754 s (79.6x) |                                                   — |                  1.00x | `kcheck` 3,502/3,502 `ref`'s bits                                                |
 | **Raspberry Pi 5** (4x Cortex-A76)       | CPU `neon-dp-a76` (4 threads)                       |         3.432 s (17.5x) |                                                   — |                  1.00x | `kcheck` 3,502/3,502 `ref`'s bits                                                |
 
-### On two phones, a Surface and a Pi, by the file 1.2.0 ships (2026-12-22)
+### On phones, laptops and a Pi, by the file 1.2.0 ships (2026-12-22)
 
-`ja_long600.wav`, best of five, the CPU's transcript the same bytes on all
-four and on the M4 Pro:
+`ja_long600.wav`, best of five (the iPhone: the median of three runs in the
+app), the CPU's transcript the same bytes on all of them and on the M4 Pro:
 
-| Device                          | CPU   | NPU or GPU      | Characters of 3,938 from the CPU's |
-| ------------------------------- | ----- | --------------- | ---------------------------------- |
-| Galaxy S24 Ultra (SM8650)       | 35.1x | 200.0x (NPU)    | 9                                  |
-| Galaxy S25 Ultra (SM8750)       | 52.9x | 269.4x (NPU)    | 7                                  |
-| Surface Pro 8 (i7-1185G7, Iris) | 65.5x | 100.4x (Vulkan) | 9                                  |
-| Raspberry Pi 5 (Cortex-A76)     | 17.6x | none            |                                    |
+| Device                          | CPU    | NPU or GPU      | Characters of 3,938 from the CPU's |
+| ------------------------------- | ------ | --------------- | ---------------------------------- |
+| Galaxy S24 Ultra (SM8650)       | 35.1x  | 200.0x (NPU)    | 9                                  |
+| Galaxy S25 Ultra (SM8750)       | 52.9x  | 269.4x (NPU)    | 7                                  |
+| iPhone 16e (A18)                | -      | 362.0x (NPU)    | 0                                  |
+| Snapdragon X2 Elite (Windows)   | 113.0x | 319.5x (NPU)    | 10                                 |
+| Snapdragon X Elite (Windows)    | 149.5x | 154.8x (NPU)    | 7                                  |
+| Surface Pro 8 (i7-1185G7, Iris) | 65.5x  | 100.4x (Vulkan) | 9                                  |
+| Raspberry Pi 5 (Cortex-A76)     | 17.6x  | none            |                                    |
 
 The five QNN graphs were compiled on the 9950X from that file (QAIRT
 2.51.0.260929, 51 to 95 s and 4.4 to 4.6 GB each). `tools/qnn/check.wav` is
 English, which Haas writes as letters that make no word; each graph writes
 its own the same way every time, so the text still tells a graph that runs
-right from one that does not.
+right from one that does not. The S26's graph was run on the X2 Elite, whose
+Hexagon is the same V81, and writes what the X2's own does.
 
 ### Hill-climb summary (kept and rejected)
 

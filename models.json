@@ -1697,6 +1697,11 @@
       "needs": "1.2.0",
       "about": "Japanese alone, the most accurate in it",
       "languages": ["ja"],
+      "announce": {
+        "since": "1.2.0",
+        "languages": ["ja"],
+        "why": "on an internal set of everyday recordings, paired bootstrap of its errors less the other model's in points, in 100 characters, 95% interval: -2.07 against nano (-3.37 to -1.22), -1.31 against the 2B (-2.67 to -0.46)"
+      },
       "by": "Third Intelligence",
       "license": "Apache-2.0",
       "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
@@ -1814,14 +1819,102 @@
               "note": "run on the S25 Ultra, 2026-12-22: 10 minutes of Japanese 269.4x, 7 of 3,938 characters from the CPU's"
             }
           }
+        },
+        {
+          "id": "qnn-sm8850",
+          "about": "the Snapdragon 8 Elite Gen 5 (Galaxy S26)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "87,81,8,1,0",
+            "systems": ["android"],
+            "check": "1045645e129e88177d8578913a3d0dbfc080b09c4b94f83677c8213856dd3bde"
+          },
+          "model": {
+            "file": "haas-ja-v1.5-slim.pkf",
+            "bytes": 14067332,
+            "sha256": "2a7c4a08a5ea76c74bf5b51e2cb4df35b6387413ed50779f83939f35c39c3504",
+            "made": {
+              "by": "piquito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "haas-ja-v1.5-sm8850.qnn",
+            "bytes": 714412648,
+            "sha256": "7fe77c35d061f6f80b2db215ae25d9bf733861128b8d075b3943c6efa3526bac",
+            "made": {
+              "by": "pktito-qnn-graph 2, libpiquito feat/haas 4b6e34d, from the CPU edition's file",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-12-22",
+              "note": "run on the X2 Elite, whose Hexagon is the same V81, 2026-12-22: check.wav as the X2 Elite's own graph writes it; not yet run on an S26"
+            }
+          }
+        },
+        {
+          "id": "qnn-x1e80100",
+          "about": "the Snapdragon X Elite (X1E80100)",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "60,73,8,1,1",
+            "systems": ["android", "windows"],
+            "check": "82eeaa9868671fc64ea59643cbcddc8006807f367e9504d782ae60dd1c90d1a2"
+          },
+          "model": {
+            "file": "haas-ja-v1.5-slim.pkf",
+            "bytes": 14067332,
+            "sha256": "2a7c4a08a5ea76c74bf5b51e2cb4df35b6387413ed50779f83939f35c39c3504",
+            "made": {
+              "by": "piquito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "haas-ja-v1.5-x1e80100.qnn",
+            "bytes": 714523240,
+            "sha256": "93c6c19d38d55052f87eeabb83709da12107743a6a9927153c24b914293399c0",
+            "made": {
+              "by": "pktito-qnn-graph 2, libpiquito feat/haas 4b6e34d, from the CPU edition's file",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-12-22",
+              "note": "run on an X1E-78-100 (Windows), 2026-12-22: 10 minutes of Japanese 154.8x against the CPU's 149.5x, 7 of 3,938 characters from the CPU's"
+            }
+          }
+        },
+        {
+          "id": "qnn-sc8480xp",
+          "about": "the Snapdragon X2 Elite",
+          "runtime": {
+            "kind": "qnn",
+            "chip": "88,81,8,1,1",
+            "systems": ["windows"],
+            "check": "1045645e129e88177d8578913a3d0dbfc080b09c4b94f83677c8213856dd3bde"
+          },
+          "model": {
+            "file": "haas-ja-v1.5-slim.pkf",
+            "bytes": 14067332,
+            "sha256": "2a7c4a08a5ea76c74bf5b51e2cb4df35b6387413ed50779f83939f35c39c3504",
+            "made": {
+              "by": "piquito-tools slim, from the CPU edition's file"
+            }
+          },
+          "encoder": {
+            "file": "haas-ja-v1.5-sc8480xp.qnn",
+            "bytes": 714445416,
+            "sha256": "3b2cf78a33c565a2cef3b9c8106acbda84a849bc30db7aca8cd8af80db8b583c",
+            "made": {
+              "by": "pktito-qnn-graph 2, libpiquito feat/haas 4b6e34d, from the CPU edition's file",
+              "with": "QAIRT 2.51.0.260929",
+              "on": "2026-12-22",
+              "note": "run on the X2E-84-100, 2026-12-22: 10 minutes of Japanese 319.5x against the CPU's 113.0x, 10 of 3,938 characters from the CPU's"
+            }
+          }
         }
       ],
       "family": "haas-tdt",
       "released": "2026-12-17",
       "speed": {
         "npu-coreml": {
-          "x": 227.9,
-          "estimated": "Parakeet Ultra's, whose encoder it has; to be measured"
+          "x": 362.0,
+          "on": "an iPhone 16e (A18)",
+          "from": "10 minutes of Japanese in the app, median of three, 2026-12-22"
         },
         "npu-qnn": {
           "x": 200.0,
