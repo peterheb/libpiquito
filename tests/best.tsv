@@ -62,6 +62,7 @@ de	windows	0.0	-	8	arm	-	-	cohere-transcribe-2.0-nano	faster	5	2	-
 de	windows	0.0	-	4	-	-	-	cohere-transcribe-2.0-nano	faster	5	2	-
 de	linux	0.0	-	4	arm	-	-	cohere-transcribe-2.0-nano	faster	5	2	-
 pl	macos	26.0	-	12	arm	-	16	cohere-transcribe-2.0	accurate	5	3	-
+pl	macos	26.0	-	36	arm	gpu+	-	cohere-transcribe-2.0	accurate	5	2	-
 pl	macos	14.7	-	8	arm	-	16	cohere-transcribe-2.0-nano	runs_well	4	3	-
 pl	ios	26.7	-	6	arm	-	7	cohere-transcribe-2.0	accurate	5	3	-
 pl	ios	26.4	-	6	arm	-	5	cohere-transcribe-2.0-nano	runs_well	4	3	-
