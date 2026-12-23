@@ -163,8 +163,13 @@ static int env_off(pk_gpu_info *out) {
 #endif
 
 #if defined(PK_CUDA) || defined(PK_VULKAN) || defined(PK_METAL)
+/* What a caller is told when no API opened: the first that saw a GPU, for it
+ * was the one to decline it, else the last asked. CUDA is asked first and
+ * names no device on a PC without NVIDIA's, where "libcuda.so.1 not found"
+ * would send its owner after the wrong driver: Vulkan is what serves any
+ * other GPU, and its word is the useful one. */
 static void record_decline(pk_gpu_info *best, int *have_best, const pk_gpu_info *cand) {
-    if (!*have_best || (!best->device[0] && cand->device[0])) {
+    if (!*have_best || !best->device[0]) {
         *best = *cand;
         *have_best = 1;
     }
