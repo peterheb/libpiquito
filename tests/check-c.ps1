@@ -276,10 +276,13 @@ $env:PIQUITO_GPU = $wasGpuEnv
 'piquito-c: ends 2 for a command line it cannot act on and 1 for a run that failed; PIQUITO_GPU=0 keeps --gpu off the GPU'
 
 # check-c.sh's --language picks: with both of NVIDIA's recognizers in models\
-# and no -m, the catalog's best for the language of the files found (Cohere
-# nano for English, Japanese and German where it is there, 5 units in each;
-# else v2 for English, the smallest at 4 units, Ultra for German, v3 without
-# Ultra, and no model for Japanese), and nothing else does
+# and no -m, the catalog's best for the language of the files found. Of the
+# Parakeets and Cohere nano, linked into a models\ of their own (hard links,
+# which need no rights a symbolic one does): nano for English, German and
+# Japanese where it is there; else v2 for English, the smallest at 4 units,
+# Ultra for German, v3 without Ultra, and no model for Japanese; and nothing
+# else does. Not of all that models\ has: with the 2B or Haas there,
+# Japanese is theirs where they run well, which is the machine's to say
 function picked([string]$lang) {
     $o = cmd /c "piquito-c.exe info $lang 2>nul"
     foreach ($l in $o) { if ($l -match '^model +([^,]*),') { return $Matches[1] } }
@@ -292,12 +295,29 @@ if ((Test-Path 'models\parakeet-tdt-0.6b-v2.pkf') -and (Test-Path 'models\parake
     if (Test-Path 'models\cohere-transcribe-2.0-nano.pkf') {
         $english = $german = $japanese = 'cohere-transcribe-2.0-nano'
     }
-    if ((picked '--language en') -ne $english -or (picked '--language de') -ne $german -or
-        (picked '') -ne '' -or (picked '--language ja') -ne $japanese) {
-        "piquito-c: FAIL - --language does not pick the model tests\best.tsv says"; exit 1
+    $t = 'tests\langpick.tmp'
+    Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force "$t\models" | Out-Null
+    foreach ($m in 'parakeet-tdt-0.6b-v2', 'parakeet-tdt-0.6b-v3', 'parakeet-ultra', 'cohere-transcribe-2.0-nano') {
+        if (Test-Path "models\$m.pkf") {
+            New-Item -ItemType HardLink -Path "$t\models\$m.pkf" -Target (Resolve-Path "models\$m.pkf").Path -ErrorAction Stop | Out-Null
+        }
     }
-    cmd /c "piquito-c.exe --language en tests\data\test.wav > nul 2>&1"
-    if ($LASTEXITCODE) { "piquito-c: FAIL - --language en, with two models: the run failed"; exit 1 }
+    Push-Location $t
+    function of([string]$lang) {
+        $o = cmd /c "..\..\piquito-c.exe info $lang 2>nul"
+        foreach ($l in $o) { if ($l -match '^model +([^,]*),') { return $Matches[1] } }
+        ''
+    }
+    $got = "$(of '--language en') $(of '--language de') $(of '--language ja') $(of '')"
+    cmd /c "..\..\piquito-c.exe --language en ..\data\test.wav > nul 2>&1"
+    $ran = $LASTEXITCODE
+    Pop-Location
+    Remove-Item -Recurse -Force $t
+    if ($got -ne "$english $german $japanese ") {
+        "piquito-c: FAIL - --language en, de, ja and none pick '$got', not '$english $german $japanese '"; exit 1
+    }
+    if ($ran) { "piquito-c: FAIL - --language en, with two models: the run failed"; exit 1 }
     'piquito-c: with two models and no -m, --language picks the one measured best for it'
 } else { "piquito-c: --language's picks need v2 and v3 in models\ and no PIQUITO_MODEL - skipped" }
 # and ranks each model by what this run gives it: under --cpu the CPU's

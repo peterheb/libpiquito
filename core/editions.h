@@ -335,9 +335,12 @@ typedef struct {
  * well, where now it is the one of two that runs well.
  *
  * On models.json that is nano for English, German, Spanish, French,
- * Italian, Dutch, Japanese, Korean and Vietnamese everywhere (5 units, and
- * the fastest or smallest of those with 5); the 2B for Chinese, Greek,
- * Polish, Portuguese and Arabic where it runs well, and nano elsewhere
+ * Italian, Dutch, Korean and Vietnamese everywhere (5 units, and the
+ * fastest or smallest of those with 5); Haas for Japanese where it runs
+ * well (5 units, as the 2B, and the smaller and faster), and nano on a small
+ * computer's CPU, a Raspberry Pi 5's (4 units), where neither does; the 2B
+ * for Chinese, Greek, Polish, Portuguese and Arabic where it runs well, and
+ * nano elsewhere
  * (GigaAM for Portuguese on a 6 GB iPhone's Core ML and a computer's CPU,
  * 4 units to nano's 3); GigaAM for Russian and Romanian where it runs
  * well, Core ML, QNN, a GPU and a computer's CPU, and Ultra on a phone's

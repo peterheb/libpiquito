@@ -291,7 +291,7 @@ examples/transcribe: examples/transcribe.c libpiquito.a
 %.o: %.c
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -MMD -MP -c $< -o $@
 
--include $(LIB_OBJ:.o=.d) $(SH_OBJ:.o=.d) core/cli.d
+-include $(LIB_OBJ:.o=.d) $(SH_OBJ:.o=.d) core/cli.d core/editions.d core/catalog.d
 $(LIB_OBJ) $(SH_OBJ) core/cli.o: build.opts
 
 # ---------------------------------------------------------------- models ----

@@ -235,11 +235,14 @@ echo "piquito-c: ends 2 for a command line it cannot act on and 1 for a run that
 # With both of NVIDIA's recognizers in models/ and no -m, --language picks
 # the one ed_best recommends of the files found (core/editions.h): of those
 # that run well here the most accurate, then the fastest, then the
-# smallest. So Cohere nano for English, German and Japanese where models/
-# has it (5 units in each, and on a computer's CPU 3 bolts to the
-# Parakeets' 2), else v2 for English (4 units, as v3 and Ultra, and the
-# smallest file), Ultra for German (5 units to v3's 4), v3 where there is
-# no Ultra, and no model for Japanese; and nothing else does.
+# smallest. Of the Parakeets and Cohere nano, linked into a models/ of
+# their own, that is nano on every machine for English and German (5 units)
+# and Japanese, which it alone of them takes; without nano, v2 for English
+# (4 units, as v3 and Ultra, and the smallest file), Ultra for German (5
+# units to v3's 4), v3 where there is no Ultra, and no model for Japanese;
+# and nothing else does. Not of all that models/ has: with the 2B or Haas
+# there, Japanese is theirs where they run well (5 units to nano's 4),
+# which is the machine's to say, and tests/best.tsv's.
 picked() { ./piquito-c info $1 2>/dev/null | sed -n 's/^model  *\([^,]*\),.*/\1/p'; }
 if [ -f models/parakeet-tdt-0.6b-v2.pkf ] && [ -f models/parakeet-tdt-0.6b-v3.pkf ] && [ -z "${PIQUITO_MODEL:-}" ]; then
   english=parakeet-tdt-0.6b-v2
@@ -248,11 +251,18 @@ if [ -f models/parakeet-tdt-0.6b-v2.pkf ] && [ -f models/parakeet-tdt-0.6b-v3.pk
   japanese=
   [ ! -f models/cohere-transcribe-2.0-nano.pkf ] \
     || english=cohere-transcribe-2.0-nano japanese=cohere-transcribe-2.0-nano german=cohere-transcribe-2.0-nano
-  [ "$(picked "--language en")" = "$english" ] && [ "$(picked "--language de")" = "$german" ] \
-    && [ -z "$(picked "")" ] && [ "$(picked "--language ja")" = "$japanese" ] \
-    || { echo "piquito-c: --language does not pick the model tests/best.tsv says"; exit 1; }
-  ./piquito-c --language en tests/data/test.wav > /dev/null 2>&1 \
-    || { echo "piquito-c: --language en, with two models: the run failed"; exit 1; }
+  t=tests/langpick.tmp
+  rm -rf $t && mkdir -p $t/models
+  for m in parakeet-tdt-0.6b-v2 parakeet-tdt-0.6b-v3 parakeet-ultra cohere-transcribe-2.0-nano; do
+    [ ! -f models/$m.pkf ] || ln -s "$PWD/models/$m.pkf" $t/models/
+  done
+  of() { (cd $t && ../../piquito-c info $1 2>/dev/null | sed -n 's/^model  *\([^,]*\),.*/\1/p'); }
+  got="$(of "--language en") $(of "--language de") $(of "--language ja") $(of "")"
+  [ "$got" = "$english $german $japanese " ] \
+    || { rm -rf $t; echo "piquito-c: --language en, de, ja and none pick \"$got\", not \"$english $german $japanese \""; exit 1; }
+  (cd $t && ../../piquito-c --language en ../data/test.wav > /dev/null 2>&1) \
+    || { rm -rf $t; echo "piquito-c: --language en, with two models: the run failed"; exit 1; }
+  rm -rf $t
   echo "piquito-c: with two models and no -m, --language picks the one measured best for it"
 else echo "piquito-c: --language's picks need v2 and v3 in models/ and no PIQUITO_MODEL - skipped"
 fi
