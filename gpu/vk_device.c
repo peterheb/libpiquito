@@ -811,6 +811,28 @@ static void free_pipes_locked(pk_vk_ctx *c) {
     c->pipes.ready = 0;
 }
 
+static double probe_tier(pk_vk_ctx *c, int tier, int t2_wmma, int *exact_out, int sanity_only);
+
+/* Whether this device's cooperative matrices give the right answers, asked
+ * of it once, before the first attention shader that uses them: the same
+ * check the GEMM tiers pass before they are picked, in INT8 where it has
+ * them, whose sums have one right answer. A driver may offer matrices and
+ * get them wrong. AMD's for Windows (32.0.21042.62) does on an RDNA 2 iGPU,
+ * which has no matrix cores: the INT8 GEMM failed its check there and dot4x8
+ * ran in its place, but the attention shaders, which had no check, ran on
+ * and nano wrote one phrase over and over (gpu/CLIMB.md, 2026-12-23). */
+static int matrices_right(pk_vk_ctx *c) {
+    if (!c->mat_asked) {
+        int ex = 0;
+        c->mat_asked = 1;
+        if (c->has_coop_i8 || c->has_xmx_i8)
+            c->mat_right = probe_tier(c, PK_VK_TIER_2_Q8_DOT4X8, c->has_coop_i8 ? 1 : 2, &ex, 1) > 0.0 && ex;
+        else
+            c->mat_right = c->has_coop_f16 && probe_tier(c, PK_VK_TIER_1_W8A16, 0, NULL, 1) > 0.0;
+    }
+    return c->mat_right && !c->lost;
+}
+
 int pk_vk_ensure_model_pipes(pk_vk_ctx *c, int which, int tier) {
     if (!c || !c->dev) return -1;
     vk_lock();
@@ -870,14 +892,16 @@ int pk_vk_ensure_model_pipes(pk_vk_ctx *c, int which, int tier) {
             && pk_vk_pipe_create(c, &c->pipes.rel_attn, pk_spv_rel_attn, sizeof pk_spv_rel_attn,
                                  6, sizeof(pk_vk_pc_relattn), 0) != 0) ok = 0;
         if (ok && c->has_coop_f16 && c->has_fp16 && c->has_subg_shuffle
-            && (c->subg_size == 32u || c->has_subg_ctrl) && !c->pipes.rel_attn_wmma.pipe) {
+            && (c->subg_size == 32u || c->has_subg_ctrl) && !c->pipes.rel_attn_wmma.pipe
+            && matrices_right(c)) {
             /* Optional FP16 WMMA relative attention (dk == 128); falls back to rel_attn. */
             if (pk_vk_pipe_create(c, &c->pipes.rel_attn_wmma,
                                   pk_spv_rel_attn_wmma, sizeof pk_spv_rel_attn_wmma,
                                   8, sizeof(pk_vk_pc_relattn_wmma), 32u) == 0)
                 c->pipes.rel_attn_bq = 64u;
         } else if (ok && c->has_xmx_f16 && c->has_fp16 && c->has_subg_shuffle
-                   && (c->subg_size == 16u || c->has_subg_ctrl_16) && !c->pipes.rel_attn_wmma.pipe) {
+                   && (c->subg_size == 16u || c->has_subg_ctrl_16) && !c->pipes.rel_attn_wmma.pipe
+                   && matrices_right(c)) {
             /* Optional Intel XMX FP16 relative attention (dk == 128, BQ=32). */
             if (pk_vk_pipe_create(c, &c->pipes.rel_attn_wmma,
                                   pk_spv_rel_attn_xmx, sizeof pk_spv_rel_attn_xmx,
@@ -905,7 +929,9 @@ int pk_vk_ensure_model_pipes(pk_vk_ctx *c, int which, int tier) {
                                  4, sizeof(pk_vk_pc_co_attn), 0) != 0) ok = 0;
         if (ok && c->has_fp16 && c->has_subg_shuffle
             && ((c->has_coop_f16 && (c->subg_size == 32u || c->has_subg_ctrl))
-                || (c->has_xmx_f16 && (c->subg_size == 16u || c->has_subg_ctrl_16)))) {
+                || (c->has_xmx_f16 && (c->subg_size == 16u || c->has_subg_ctrl_16)))
+            && (!c->pipes.cohere_attn_wmma96.pipe || !c->pipes.cohere_attn_wmma160.pipe)
+            && matrices_right(c)) {
             const int use_xmx = !c->has_coop_f16;
             const uint32_t *cspv = use_xmx ? pk_spv_cohere_attn_xmx : pk_spv_cohere_attn_wmma;
             const size_t csz = use_xmx ? sizeof pk_spv_cohere_attn_xmx : sizeof pk_spv_cohere_attn_wmma;
@@ -959,13 +985,13 @@ int pk_vk_ensure_model_pipes(pk_vk_ctx *c, int which, int tier) {
             && pk_vk_pipe_create(c, &c->pipes.qw_prefill_attn, pk_spv_qw_prefill_attn, sizeof pk_spv_qw_prefill_attn,
                                  5, sizeof(pk_vk_pc_pf_attn), 0) != 0) ok = 0;
         if (ok && c->has_coop_f16 && c->has_fp16 && (c->subg_size == 32u || c->has_subg_ctrl)
-            && !c->pipes.qw_prefill_attn_wmma.pipe) {
+            && !c->pipes.qw_prefill_attn_wmma.pipe && matrices_right(c)) {
             /* Optional FP16 WMMA FlashAttention; silently falls back to scalar qw_prefill_attn. */
             (void)pk_vk_pipe_create(c, &c->pipes.qw_prefill_attn_wmma,
                                     pk_spv_qw_prefill_attn_wmma, sizeof pk_spv_qw_prefill_attn_wmma,
                                     5, sizeof(pk_vk_pc_pf_attn), 32u);
         } else if (ok && c->has_xmx_f16 && c->has_fp16 && (c->subg_size == 16u || c->has_subg_ctrl_16)
-                   && !c->pipes.qw_prefill_attn_wmma.pipe) {
+                   && !c->pipes.qw_prefill_attn_wmma.pipe && matrices_right(c)) {
             /* Optional Intel XMX FP16 FlashAttention; falls back to scalar qw_prefill_attn. */
             (void)pk_vk_pipe_create(c, &c->pipes.qw_prefill_attn_wmma,
                                     pk_spv_qw_prefill_attn_xmx, sizeof pk_spv_qw_prefill_attn_xmx,
@@ -978,7 +1004,7 @@ int pk_vk_ensure_model_pipes(pk_vk_ctx *c, int which, int tier) {
             && pk_vk_pipe_create(c, &c->pipes.qw_enc_attn, pk_spv_qw_enc_attn, sizeof pk_spv_qw_enc_attn,
                                  3, sizeof(pk_vk_pc_qw_enc_attn), 0) != 0) ok = 0;
         if (ok && c->has_xmx_f16 && c->has_fp16 && (c->subg_size == 16u || c->has_subg_ctrl_16)
-            && !c->pipes.qw_enc_attn_xmx.pipe) {
+            && !c->pipes.qw_enc_attn_xmx.pipe && matrices_right(c)) {
             (void)pk_vk_pipe_create(c, &c->pipes.qw_enc_attn_xmx,
                                     pk_spv_qw_enc_attn_xmx, sizeof pk_spv_qw_enc_attn_xmx,
                                     3, sizeof(pk_vk_pc_qw_enc_attn), 16u);
@@ -1393,6 +1419,7 @@ static int open_physical_device(pk_vk_ctx *c, VkPhysicalDevice phys) {
     c->has_dot4x8 = cap.has_dot;
     c->has_fp16 = cap.has_fp16;
     c->has_coop_f16 = cap.has_coop_f16;
+    c->mat_asked = c->mat_right = 0;        /* another device's answer is not this one's */
     c->has_coop_i8 = cap.has_coop_i8;
     c->has_xmx_f16 = cap.has_xmx_f16;
     c->has_xmx_i8 = cap.has_xmx_i8;

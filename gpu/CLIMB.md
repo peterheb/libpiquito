@@ -3082,3 +3082,31 @@ GPU, where both GPUs give 3.7-4.4% of it to another than the CPU's int8 path.
 its Neural Engine's Ultra. A GPU without Neural Accelerators is now declined
 by its family before the shaders are compiled: the first start on an M4 Pro
 took 1.38 s where the later ones took 0.33 s.
+
+### 2026-12-23 — Vulkan: no matrix shader before the matrices have been checked
+
+On the 9950X's own Radeon (Raphael, RDNA 2, which has no matrix cores; Windows
+driver 32.0.21042.62, Vulkan 1.4.315) the driver offers cooperative matrices
+and gets them wrong: `vkcheck` forced onto it fails 32 checks, the INT8 WMMA
+GEMM (11) and the attention shaders built on them (`rel_attn_wmma` 10,
+`cohere_attn_wmma` 10, `qw_prefill_attn_wmma` 1). The probe drops the INT8 GEMM
+when it fails its check and runs `dot4x8`, exact. The FP16 attention shaders
+had no check and ran on: forced with `--gpu`, nano wrote 1,415 words for 719,
+the rest repeats. libpiquito 1.0.1 and 1.1.0 give the same bytes.
+
+That GPU is declined by itself (0.05x the CPU). A faster GPU of the kind under
+the same driver need not be: the Radeon 680M is listed for its `dot4x8` rate,
+measured on Linux, whose RADV offers it no matrices.
+
+Now the first shader that uses matrices asks `matrices_right`, once a device:
+the INT8 matrix GEMM against its exact answer, or the FP16 one where there is
+no INT8. Wrong, and every attention runs its scalar shader.
+
+| GPU                      | matrices    | nano, Ultra and GigaAM before and after | nano's mean of 10, before and after | vkcheck |
+| ------------------------ | ----------- | --------------------------------------- | ----------------------------------- | ------- |
+| Radeon 8060S (evo1)      | INT8 WMMA   | the same transcripts                    | 605.8x, 600.9x                      | 207 ok  |
+| Arc Pro B50 (xeb50)      | XMX         | the same transcripts                    | 403.0x, 398.9x                      | 197 ok  |
+| NVIDIA GB10 (its Vulkan) | coopmat F16 |                                         |                                     | 196 ok  |
+
+GigaAM, which has no matrix attention, wrote nothing on that Radeon either:
+still open.

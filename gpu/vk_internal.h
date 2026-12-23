@@ -249,6 +249,8 @@ typedef struct {
     int              has_subg_shuffle;
     int              tier;       /* selected PK_VK_TIER_* */
     int              exact_t2;   /* 1 if Tier 2 verified 0 bit-diffs vs ref */
+    int              mat_asked;  /* matrices_right has checked this device: mat_right is its answer */
+    int              mat_right;
     int              use_t2_wmma;/* 1: 16x16x16 INT8 WMMA, 2: 8x16x32 Intel INT8 XMX */
 
     /* Reusable transfer staging command resources (protected by q_lock) */
