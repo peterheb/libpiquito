@@ -156,6 +156,7 @@ def make_golden(nemo_path, manifests, wav_dirs, out_path, clean=False, limit=0):
 
 def parse_cand(spec):
     fast = False
+    gpu = False
     enc = None
     label = None
     parts = spec.split(":")
@@ -163,6 +164,8 @@ def parse_cand(spec):
     for p in parts[1:]:
         if p == "fast":
             fast = True
+        elif p == "gpu":
+            gpu = True
         elif p.startswith("enc="):
             enc = p[4:]
         elif p.startswith("name="):
@@ -171,13 +174,20 @@ def parse_cand(spec):
         label = os.path.basename(pkf_path)
         if fast:
             label += ":fast"
+        if gpu:
+            label += ":gpu"
         if enc:
             label += ":npu"
-    return dict(label=label, pkf=pkf_path, fast=fast, enc=enc)
+    return dict(label=label, pkf=pkf_path, fast=fast, gpu=gpu, enc=enc)
 
 
 def run_cand(haascheck, cand, golden, clean=False, threads=0):
-    base_cmd = [haascheck, "--cpu"] if not cand["enc"] else [haascheck]
+    if cand["enc"]:
+        base_cmd = [haascheck]
+    elif cand["gpu"]:
+        base_cmd = [haascheck, "--gpu"]
+    else:
+        base_cmd = [haascheck, "--cpu"]
     if clean:
         base_cmd.append("--clean")
     if cand["fast"]:

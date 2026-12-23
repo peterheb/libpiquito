@@ -2830,3 +2830,191 @@ butterfly for `(bv - bu).P^T` on every 16 keys, while also trading IEEE-754
 FP32 precision (`mean cosine 0.999966`) for TF32 (`mean cosine 0.999912`).
 Reverted `rel_attn_tf32_dk128` cleanly so `gpu/kernels_ptx.h` and `enc_attn.cu`
 remain untouched.
+
+## 2026-12-21 — Metal 4 GPU backend (Apple10+ Neural Accelerators)
+
+Added a native Metal 4 GPU backend (`METAL=1` default on macOS arm64; `METAL=0`
+compiles it out) targeting Apple Silicon's per-core GPU Neural Accelerators
+("NAX", `MTLGPUFamilyApple10` / `Apple11`: M5, M6, A19+) via
+`MetalPerformancePrimitives` (`mpp::tensor_ops::matmul2d`).
+
+### Architecture & adoption policy
+
+- **Zero build-time Metal Toolchain dependency:** `gpu/gen_mtl.py` bundles
+  `gpu/metal/*.metal` (MSL 4.0) into `gpu/kernels_mtl.h` (`179,299` bytes of
+  source). At run time `gpu/mtl_device.m` compiles the bundle through
+  `newLibraryWithSource:` (driver-cached across runs) against the system
+  `Metal` and `Foundation` frameworks, so binaries built on one Mac run
+  directly on Macs without Xcode Command Line Tools installed (verified on
+  Base M6).
+- **Single W8A16-BF16 tier (`tier1-w8-bf16`):** `.pkf` `PK_Q8` weights are
+  unpacked once in parallel (`pk_mtl_unpack_q8_many`, up to 12 `pk_pool`
+  threads when total weight bytes >= 32 MB) to row-major `int8_t` in unified
+  `MTLResourceStorageModeShared` memory; activations cast to `bfloat16`, and
+  `mpp::tensor_ops::matmul2d` accumulates in FP32. Covers all six model
+  families end-to-end: Parakeet TDT 0.6B & Haas TDT (`mtl_parakeet.m`),
+  Nemotron-3 Diarization (`mtl_diar.m`), Cohere Transcribe 2 nano & 2B encoder +
+  continuous-batched GPU decoder (`mtl_cohere.m`), GigaAM Multilingual v2
+  (`mtl_gigaam.m`), and Qwen3-ASR + Qwen3-ForcedAligner (`mtl_qwen.m`).
+- **Deterministic Apple10+ adoption & Split-K sizing:** On startup
+  `gpu/mtl_device.m` runs a ~2 ms 64×64×64 numerical sanity check against
+  exact scalar `W_i8 * bf16(A) * ws` (`< 1e-4`) and auto-adopts `Apple10+`
+  GPUs deterministically (matching `cu_device.c`'s `GB10`/`N1X` and
+  `vk_device.c`'s `k_unified_devs[]`). An initial timed `>= 1.50×` startup
+  probe jittered when background Metal jobs (`omlx-server` on M5 Ultra)
+  lowered the 45 ms GPU probe from `42.8k` to `18.2k` GMAC/s or when shared
+  SME2 CPU timing spiked to `8.7k` GMAC/s on Base M6, flipping runs back to
+  CPU even though real models still beat CPU by 1.9–5.4× across both boards.
+  Pre-M5 `Apple9` GPUs (M4 Pro: `~3.0k` vs `~7.7k` GMAC/s, `0.39×`) stay on
+  CPU/ANE by default unless forced (`--gpu` or `PIQUITO_GPU_TIER=1`, which
+  also runs the timed GMAC/s probe). Split-K target occupancy (`512` Ultra/Max,
+  `256` Pro, `128` Base) is selected from static `MTLDevice.name` rather than
+  runtime timing so floating-point reduction order is invariant across runs.
+- **Lost-device recovery:** Every command buffer wait is bounded; a stalled or
+  failed submission marks the context lost without destroying live handles,
+  finishes the active request on CPU, and reopens up to three times per
+  process (`tests/lostcheck`).
+
+### Kernel climb (and rejected hypotheses)
+
+1. **GEMM tile sizing (`gemm_w8_bf16.metal`):**
+   - `64×64` 4-simdgroup (`128` threads) beat `128×64` on M5 Ultra at `T=384`
+     (`34.6k` vs `30.3k` GMAC/s) and `T=1536` (`37.9k` vs `36.6k` GMAC/s), and
+     on M4 Pro (`3.0k` vs `2.8k` GMAC/s).
+   - `64×32` for `T <= 48` or `R < 512`; `16×16` 1-simdgroup (`32` threads)
+     for `T <= 16`; SIMD `gemv_w8_bf16_t1` for `T = 1` (`1,193 GB/s` on M5
+     Ultra).
+2. **Wave 1 — Decode occupancy, encoder FFN fusion, parallel unpack:**
+   - _Rejected:_ Register-blocked multi-T SIMD GEMV (`gemv_t4/t8/t16`,
+     `gemv_t8_tiled`) for `T = 4..16` lost badly to NAX `matmul2d` at `T >= 8`
+     (e.g. `190 µs` vs `32 µs` on Cohere `gate_up` at `T = 16`).
+   - _Kept:_ Deterministic Split-K (`gemm_w8_bf16_splitk_16x16` + fixed
+     ascending-order `gemm_w8_bf16_splitk_reduce`, `K_step = 256`, per-instance
+     4 MB scratch) scaled small-`R`/large-`K` decode projections on M5 Ultra
+     from 70–180 GB/s to 200–750 GB/s: `co_dn (2048×8192)` `99 -> 22.4 µs`
+     (4.42×), `qw_dn (1024×3072)` `42 -> 15.6 µs` (2.70×), `qw_o (1024×2048)`
+     `31 -> 13.8 µs` (2.25×).
+   - _Kept:_ Fused Cohere encoder `ff1.gate + ff1.up` and `ff2.gate + ff2.up`
+     via `co_dec_swiglu` (96 -> 48 FFN GEMM dispatches on Cohere 2B) and
+     parallel `pk_mtl_unpack_q8_many`.
+3. **Wave 2 — Direct `device bfloat` NAX FlashAttention (all 5 families):**
+   - _Rejected:_ Threadgroup-buffered `sQ/sK/sV` NAX FlashAttention (`10.38 ms`
+     on 48-layer Cohere 2B) and `BQ=64, BK=32` NAX FlashAttention (`4.83 ms` on
+     Cohere 2B, `4.05 ms` on GigaAM) due to halved threadgroup occupancy.
+   - _Kept:_ Direct `device bfloat` `mpp::tensor_ops::matmul2d` FlashAttention
+     (`BQ=32, BK=32`, ~6 KB TG memory for `sS`/`sP`/`sM`/`sL`/`sAlpha`,
+     `mtl_expf` online softmax) on `Apple10+` with scalar FP32 fallback for
+     `Apple9` and non-standard `dk`: `cohere_attn_nax_dk{96,128,160}` cut
+     48-layer Cohere 2B attention `24.75 -> 4.42 ms` (5.60×), plus
+     `rel_attn_nax_dk128` (Parakeet relative Toeplitz), `rope_attn_nax_dk64`
+     (Nemotron-3 Diarization), `ga_attn_nax_dk64` (GigaAM Zapformer),
+     `qw_enc_attn_nax_dk64` (Qwen3 ViT windowed), and
+     `qw_prefill_attn_nax_dk128` (Qwen3 causal GQA prefill & aligner).
+   - _Apple9 compiler bug workaround:_ `matmul2d_descriptor(32, 160, 32)` on
+     `Apple9` (M4 Pro) miscompiled columns `128..159` for rows `16..31` (512
+     zeros in `cohere_attn_nax_dk160`) while passing on `Apple10`/`Apple11`.
+     Splitting `dk = 160` into power-of-2 `128 + 32` tiles passed `mtlcheck`
+     215/215 on Apple9, Apple10, and Apple11 and saved ~1 ms on M5 Ultra.
+
+### Benchmarks: `wonderland_ch_01.wav` (640.5 s, `piquito-c bench`)
+
+#### Apple M5 Ultra (`Apple10 NAX`, 80 GPU cores, 36 CPU SME2 cores, macOS 27.2)
+
+| Model                                  | CPU (`neon-sme`) | Metal Untuned | Metal Wave 1 | **Metal Wave 2 (Final)** | **vs CPU** |
+| -------------------------------------- | ---------------: | ------------: | -----------: | -----------------------: | ---------: |
+| Parakeet TDT 0.6B v2                   |   0.982 s (652×) |       0.215 s |            — |  **0.183 s (3,497× RT)** |  **5.37×** |
+| Parakeet Ultra                         |   0.998 s (642×) |       0.233 s |            — |  **0.211 s (3,041× RT)** |  **4.73×** |
+| Nemotron-3 Diarizer                    |   0.827 s (774×) |       0.293 s |            — |  **0.219 s (2,927× RT)** |  **3.78×** |
+| GigaAM Multilingual v2                 |   1.801 s (356×) |       0.404 s |            — |  **0.345 s (1,854× RT)** |  **5.22×** |
+| Cohere Transcribe 2 nano               |   0.880 s (728×) |       0.569 s |      0.486 s |  **0.458 s (1,398× RT)** |  **1.92×** |
+| Cohere Transcribe 2 (2B)               |   3.154 s (203×) |       1.195 s |      1.019 s |    **0.932 s (688× RT)** |  **3.38×** |
+| Qwen3-ASR 0.6B (`--no-align`)          |   3.606 s (178×) |       1.766 s |      1.286 s |    **1.246 s (514× RT)** |  **2.89×** |
+| Qwen3-ASR 0.6B + FA (`test.wav`, 60 s) |   0.601 s (100×) |       0.383 s |            — |    **0.291 s (206× RT)** |  **2.07×** |
+
+#### Base Apple M6 Mac mini (`Apple11 NAX`, 12 CPU SME2 cores, 16 GB, macOS 27.2.1, `caffeinate -u -s`)
+
+| Model                    | CPU (`neon-sme`) | Metal Untuned | Metal Wave 1 | **Metal Wave 2 (Final)** | **vs CPU** |
+| ------------------------ | ---------------: | ------------: | -----------: | -----------------------: | ---------: |
+| Parakeet TDT 0.6B v2     |   2.987 s (215×) |       1.084 s |            — |    **0.801 s (800× RT)** |  **3.73×** |
+| Parakeet Ultra           |   2.977 s (215×) |       1.009 s |            — |    **0.816 s (785× RT)** |  **3.65×** |
+| Nemotron-3 Diarizer      |   1.519 s (422×) |       0.962 s |            — |  **0.433 s (1,480× RT)** |  **3.51×** |
+| GigaAM Multilingual v2   |   5.685 s (113×) |       2.297 s |            — |    **1.764 s (363× RT)** |  **3.22×** |
+| Cohere Transcribe 2 nano |   2.732 s (235×) |       1.331 s |      1.245 s |    **1.098 s (583× RT)** |  **2.49×** |
+| Cohere Transcribe 2 (2B) |   10.888 s (59×) |       4.029 s |      3.754 s |    **3.278 s (195× RT)** |  **3.32×** |
+
+### Full-book AliceBench (12 chapters, 10,731.4 s, `./piquito-c -v`, best of 3)
+
+Apple M5 Ultra Metal 4 NAX (all models 3/3 identical SHA-256 across rounds):
+
+| Model          | M5U CPU (`--cpu`) | M5U ANE (`--npu`) |   RTX 5090 CUDA |    **M5U Metal 4 NAX** |  **vs CPU / ANE** | CPU Distance (word edits / WER / char edits) |
+| -------------- | ----------------: | ----------------: | --------------: | ---------------------: | ----------------: | -------------------------------------------- |
+| Parakeet Ultra |    19.17 s (560×) |    12.41 s (865×) | 5.54 s (1,937×) | **5.61 s (1,914× RT)** | **3.42× / 2.21×** | 36 / 27,153 (0.133%), 59 chars               |
+| Cohere nano    |    13.79 s (778×) |   9.08 s (1,182×) | 6.17 s (1,739×) | **7.12 s (1,508× RT)** | **1.94× / 1.28×** | 29 / 27,134 (0.107%), 37 chars               |
+| Cohere 2B      |    51.44 s (209×) |    27.05 s (397×) |  11.60 s (925×) |  **14.65 s (733× RT)** | **3.51× / 1.85×** | 20 / 27,118 (0.074%), 25 chars               |
+| GigaAM v2      |    32.82 s (327×) |                 — |               — | **8.50 s (1,262× RT)** |     **3.86× / —** | 108 / 27,015 (0.400%), 171 chars             |
+
+### Verification matrix
+
+- **Apple M5 Ultra (`Apple10 NAX`):** `tests/mtlcheck` **215/215 ok**, full
+  `make check-c` passed (including default auto-GPU 10/10, `--gpu` 3/3,
+  Fibonacci `PIQUITO_GPU_STALL` recovery, `lostcheck` on Parakeet v2 and
+  Cohere nano, Cohere `PIQUITO_GPU_CHECK=1`, diarizer `--gpu` 3/3 and
+  `holdcheck --gpu` 9/9, `gpucheck` 30/30 active alongside `omlx-server`),
+  and 10/10 `--json` determinism on `ch01.wav` across all 5 model families
+  (nano, 2B, Ultra, GigaAM v2, Qwen3-ASR 0.6B), plus 0-diff parity on
+  `test.wav` / `conv2.wav` across all 6 checks (including Qwen3-ASR 0.6B +
+  ForcedAligner 0.6B byte-identical JSON).
+- **Base Apple M6 (`Apple11 NAX`):** `tests/mtlcheck` **215/215 ok**, full
+  `sh tests/check-c.sh` passed (default 10/10, `--gpu` 3/3,
+  `PIQUITO_GPU_STALL`, `lostcheck`, diarizer `--gpu` 3/3, `holdcheck --gpu`
+  9/9, `gpucheck`), 5/5 `--json` determinism on `ch01.wav` across Ultra,
+  GigaAM v2, Cohere nano, Cohere 2B, and 0-diff parity on `test.wav` /
+  `conv2.wav`.
+- **Apple M4 Pro (`Apple9`, auto-declined):** `tests/mtlcheck` **215/215 ok**
+  (and **215/215 ok under ASan + UBSan**), `make check-c` (default
+  auto-declined) and `make check-c FORCED_GPU=1` (forced Metal 4 on Apple9)
+  both passed, plus `make check-sanitize`, `make check-qwen`,
+  `make check-tsan`, `make shared`, `make ANE=1 METAL=1`, `make METAL=0`,
+  `sh tests/envcheck.sh`, `python3 gpu/gen_mtl.py --check`, and
+  `./scripts/fmt.sh --check`.
+
+### 2026-12-22 — Haas-ja-v1.5 (`haas-tdt`) on Metal 4 NAX
+
+`gpu/mtl_parakeet.m`'s `asr_model_supported` and `B <= 4` batched `W8A16-BF16`
+FastConformer encoder (`rel_attn_nax_dk128` Toeplitz relative NAX
+FlashAttention + overlapped 4-worker parallel NEON CPU KDA-TDT decoding in
+`core/asr.c`) run `haas-ja-v1.5.pkf` (with `xscaling = sqrt(1024) = 32` folded
+offline into `sub.out.{w,b}`) with zero overflow (`bfloat16`'s 8-bit exponent +
+FP32 accumulation + FP32 LayerNorm). Aligned `core/probe.c`'s 192 MiB CUDA/Metal
+headroom rule for `haas-*` (`tests/probecheck`) and added `--gpu` / `:gpu`
+support to `tests/haascheck.c` and `tools/haas_quantcheck.py`.
+
+- **Encoder parity (`PIQUITO_GPU_CHECK=1` on `ja_bench60.wav` & `haascheck --gpu enc` on 5 FLEURS clips):**
+  - M5 Ultra (`Apple10 NAX`) & Base M6 (`Apple11 NAX`): identical cosines across
+    both GPU generations — `ja_bench60.wav` mean cosine **`0.999951–0.999961`**,
+    worst **`0.999856–0.999880`**, `max |diff| 0.0486–0.0669`, `0 not finite`;
+    5 FLEURS clips relative L2 error **`0.86%–1.03%`**, mean cosine
+    **`0.999953–0.999965`**, worst **`0.999826–0.999886`**.
+  - Determinism & cross-chip parity: `3/3` verbatim `--json` SHA-256
+    `2378e4badabecead` and `--clean` `B=4 == B=1` `e7e6a2b8b23fe797`
+    **byte-for-byte identical** between M5 Ultra (`Apple10`) and Base M6
+    (`Apple11`), and **byte-for-byte identical** over 10-minute `ja_long600.wav`
+    (**`2` of `3,937` characters** from CPU `ref` on both chips); `gpucheck` and
+    `lostcheck` (4× GPU loss/reopen) ok on M5 Ultra, Base M6, and M4 Pro.
+- **440-recording PyTorch float32 golden evaluation (`tools/haas_quantcheck.py`, M5 Ultra Metal 4 NAX, `31,200` TDT decisions):**
+  - FLEURS `ja` dev (`verbatim`, 190 clips, 11,375 decisions): `dlogp -0.00017`
+    (`t = -1.2`), `79 / 11,375 (0.69%)` flips, `14 / 190` changed (`0.28%` vs
+    `f32`), `jacer` `2.18% / 1.88% / 1.28%` (`strict / flex / kana`),
+    **`574.3x RT`** unbatched `B=1`.
+  - Formal speech (`--clean`, 250 clips, 19,825 decisions): `dlogp +0.00002`
+    (`t = +0.2`), `167 / 19,825 (0.84%)` flips, `38 / 250` changed (`0.24%` vs
+    `f32`), `jacer` `5.43% / 4.18% / 3.39%` (matching PyTorch `f32`'s
+    `5.43% / 4.18% / 3.38%`), **`604.1x RT`** unbatched `B=1`.
+- **End-to-end throughput (`piquito-c bench`, best of 5):**
+  - **Apple M5 Ultra (`Apple10 NAX`):** `ja_bench60.wav` **`0.033 s (1,836.9x RT)`**
+    vs CPU `0.117 s (514.1x)` & dual-ANE `0.101 s (594.7x)`; `ja_long600.wav`
+    **`0.195 s (3,080.5x RT)`** vs CPU `0.903 s (664.1x)` (`4.64×`) & dual-ANE
+    `0.623 s (963.1x)` (`3.20×`).
+  - **Base Apple M6 (`Apple11 NAX`):** `ja_bench60.wav` **`0.089 s (671.7x RT)`**
+    vs CPU `0.284 s (211.6x)` (`3.17×`); `ja_long600.wav` **`0.934 s (642.7x RT)`**
+    vs CPU `2.807 s (213.7x)` (`3.01×`).

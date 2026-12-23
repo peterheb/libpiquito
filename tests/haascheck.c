@@ -1,14 +1,14 @@
 /* Drive Haas TDT (or Parakeet TDT) directly from C for parity, quantization
- * and NPU encoder measurements (tools/haas_quantcheck.py):
+ * and GPU / NPU encoder measurements (tools/haas_quantcheck.py):
  *
- *   tests/haascheck [--clean] [--fast] [--cpu] [--threads N] [--times]
+ *   tests/haascheck [--clean] [--fast] [--cpu|--gpu] [--threads N] [--times]
  *                   [--encoder ENC.mlmodelc|ENC.qnn] model.pkf
  *
  * Reads tab-separated lines on stdin:
  *   run\tWAV                 -> prints: WAV\tids_csv\tframes_csv\tTEXT
  *   score\tWAV\tF:ID:DI,...  -> prints: WAV\tdecs\tflips\tsum_logp
  *   enc\tWAV                 -> prints: WAV\tframes\trel\tcos_mean\tcos_min\tmax_abs
- *     (with --encoder: compares NPU encoder frames against CPU encoder frames)
+ *     (with --encoder or --gpu: compares NPU/GPU encoder frames against CPU)
  */
 #include "../core/decoder.c"
 #include "gpu.h"
@@ -188,7 +188,7 @@ static int enc_line(pk_asr *a_npu, pk_asr *a_cpu, const char *wav, const float *
 }
 
 int main(int argc, char **argv) {
-    int clean = 0, fast = 0, cpu_only = 0, threads = 0, show_times = 0;
+    int clean = 0, fast = 0, cpu_only = 0, gpu_force = 0, threads = 0, show_times = 0;
     const char *mpath = NULL, *enc = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--clean"))
@@ -197,6 +197,8 @@ int main(int argc, char **argv) {
             fast = 1;
         else if (!strcmp(argv[i], "--cpu"))
             cpu_only = 1;
+        else if (!strcmp(argv[i], "--gpu"))
+            gpu_force = 1;
         else if (!strcmp(argv[i], "--times"))
             show_times = 1;
         else if (!strcmp(argv[i], "--threads") && i + 1 < argc)
@@ -206,8 +208,8 @@ int main(int argc, char **argv) {
         else
             mpath = argv[i];
     }
-    if (!mpath) {
-        fprintf(stderr, "usage: haascheck [--clean] [--fast] [--cpu] [--threads N] [--times] "
+    if (!mpath || (cpu_only && gpu_force) || (enc && gpu_force)) {
+        fprintf(stderr, "usage: haascheck [--clean] [--fast] [--cpu|--gpu] [--threads N] [--times] "
                         "[--encoder ENC.mlmodelc|ENC.qnn] model.pkf\n");
         return 2;
     }
@@ -218,13 +220,21 @@ int main(int argc, char **argv) {
         return 1;
     }
     pk_asr *a = pk_asr_new(m, threads);
-    pk_asr *a_cpu = enc ? pk_asr_new(m, threads) : NULL;
-    if (!a || (enc && !a_cpu)) {
+    pk_asr *a_cpu = (enc || gpu_force) ? pk_asr_new(m, threads) : NULL;
+    if (!a || ((enc || gpu_force) && !a_cpu)) {
         fprintf(stderr, "haascheck: pk_asr_new failed\n");
         return 1;
     }
     if (cpu_only)
         pk_asr_set_gpu(a, PK_GPU_MODE_OFF);
+    else if (gpu_force) {
+        pk_gpu_info gi;
+        pk_asr_set_gpu(a, PK_GPU_MODE_FORCE);
+        if (!pk_asr_gpu_open(a, &gi)) {
+            fprintf(stderr, "haascheck: --gpu: %s\n", gi.reason[0] ? gi.reason : "no GPU available");
+            return 1;
+        }
+    }
     if (a_cpu)
         pk_asr_set_gpu(a_cpu, PK_GPU_MODE_OFF);
     pk_asr_set_fast_mode(a, fast);

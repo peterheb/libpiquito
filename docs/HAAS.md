@@ -4,7 +4,7 @@
 `47249ad0723ee1c8863f5c992325f7e83c69c6d0`) transcribes Japanese and nothing
 else: Parakeet TDT's FastConformer encoder with a Kimi Delta Attention
 prediction network. This page has its converter, how the engine runs it on
-the CPU, GPUs (CUDA and Vulkan) and NPUs (Apple's Neural Engine and
+the CPU, GPUs (CUDA, Metal and Vulkan) and NPUs (Apple's Neural Engine and
 Qualcomm's Hexagon), what int8 costs it, its accuracy and its speed.
 
 ```sh
@@ -259,6 +259,7 @@ recordings** (`100.3` minutes, **`31,200` TDT decisions**):
 | **`haas-ja-v1.5.pkf` (pure 1-plane int8, shipped)** | **626.4** | **`-0.00006`** | **`-0.4`** | **`79 / 11,375 (0.69%)`** | **`16 / 190`** | **`0.27%`** | **`2.14%`** | **`1.86%`** | **`1.30%`** | **`170.0x`** |
 | `haas-ja-v1.5.pkf:fast` (`--fast`, `qb = 64`)       |     626.4 |     `-0.00001` |     `-0.1` |     `77 / 11,375 (0.68%)` |     `15 / 190` |     `0.23%` |     `2.13%` |     `1.85%` |     `1.26%` |     `174.8x` |
 | **Core ML ANE (`slim` 14.1 MB + `.mlmodelc`)**      | **621.5** | **`-0.00011`** | **`-0.7`** | **`68 / 11,375 (0.60%)`** | **`12 / 190`** | **`0.19%`** | **`2.02%`** | **`1.74%`** | **`1.24%`** | **`212.1x`** |
+| **Metal 4 NAX (`--gpu`, `W8A16-BF16`, M5 Ultra)**   | **626.4** | **`-0.00017`** | **`-1.2`** | **`79 / 11,375 (0.69%)`** | **`14 / 190`** | **`0.28%`** | **`2.18%`** | **`1.88%`** | **`1.28%`** | **`574.3x`** |
 
 ### Formal speech (`--clean`, 250 recordings, 60.2 min, 19,825 TDT decisions)
 
@@ -271,6 +272,7 @@ recordings** (`100.3` minutes, **`31,200` TDT decisions**):
 | **`haas-ja-v1.5.pkf` (pure 1-plane int8, shipped)** | **626.4** | **`+0.00014`** | **`+1.0`** | **`175 / 19,825 (0.88%)`** | **`34 / 250`** | **`0.19%`** | **`5.37%`** | **`4.14%`** | **`3.35%`** | **`174.2x`** |
 | `haas-ja-v1.5.pkf:fast` (`--fast`, `qb = 64`)       |     626.4 |     `+0.00026` |     `+1.9` |     `170 / 19,825 (0.86%)` |     `38 / 250` |     `0.22%` |     `5.39%` |     `4.15%` |     `3.36%` |     `193.6x` |
 | **Core ML ANE (`slim` 14.1 MB + `.mlmodelc`)**      | **621.5** | **`+0.00014`** | **`+1.0`** | **`165 / 19,825 (0.83%)`** | **`36 / 250`** | **`0.24%`** | **`5.38%`** | **`4.15%`** | **`3.37%`** | **`235.0x`** |
+| **Metal 4 NAX (`--gpu`, `W8A16-BF16`, M5 Ultra)**   | **626.4** | **`+0.00002`** | **`+0.2`** | **`167 / 19,825 (0.84%)`** | **`38 / 250`** | **`0.24%`** | **`5.43%`** | **`4.18%`** | **`3.39%`** | **`604.1x`** |
 
 **Finding**: Every candidate has $|t| < 2.0$ and $|\text{dlogp}| \le 0.00026$ per
 decision. Keeping `dec.embed`, `dec.mode.clean`, ShortConv taps, `a`, `dt_bias`,
@@ -297,8 +299,11 @@ same on every machine.
 | **DGX Spark GB10** (20c Grace)           | CPU `neon-sve` (10 X925s picked)                    |        0.262 s (228.8x) |                             2.64 s (227.3x, w/ VAD) |                  1.00x | `kcheck` 3,502/3,502 `ref`'s bits                                                |
 | **Intel Arc Pro B50** (`xeb50`, BMG G21) | **Vulkan `tier2-q8` (`xmx, exact`, `auto`, `B=4`)** |    **0.111 s (539.8x)** | **1.027 s (584.4x)** (`--gpu`: **1.013 s, 592.1x**) | **7.06x / 8.24–8.35x** | `cos 0.999954–0.999965`, `vkcheck` 197/197, JSON `8356ef01b62ce870` == CPU `ref` |
 | **Core i9-10850K** (`xeb50`, 10c)        | CPU `avx2` (10 threads)                             |         0.784 s (76.5x) |                                     8.462 s (70.9x) |                  1.00x | `kcheck` 3,502/3,502 `ref`'s bits, JSON `8356ef01b62ce870`                       |
+| **Mac Studio M5 Ultra** (`Apple10 NAX`)  | **Metal 4 `tier1-w8-bf16`** (`auto`, `B=4`)         |  **0.033 s (1,836.9x)** |                              **0.195 s (3,080.5x)** |      **3.57x / 4.64x** | `cos 0.999951–0.999961`, `mtlcheck` 215/215, 440-clip `quantcheck`               |
 | **Mac Studio M5 Ultra** (2 ANEs)         | **Core ML `ANE=1`** (`INFLIGHT=2`, `14.1 MB` slim)  |    **0.101 s (594.7x)** |                                **0.623 s (963.1x)** |      **1.16x / 1.45x** | Whole == slim == M4 Pro ANE byte-exact                                           |
 | **Mac Studio M5 Ultra** (36c)            | CPU `neon-sme` (36 threads)                         |        0.117 s (514.1x) |                                    0.903 s (664.1x) |                  1.00x | Raw JSON `8356ef01b62ce870` (`ref`'s bits)                                       |
+| **Mac mini Base M6** (`Apple11 NAX`)     | **Metal 4 `tier1-w8-bf16`** (`auto`, `B=4`)         |    **0.089 s (671.7x)** |                                **0.934 s (642.7x)** |      **3.17x / 3.01x** | `cos 0.999951–0.999961`, `mtlcheck` 215/215, byte-exact to M5 Ultra              |
+| **Mac mini Base M6** (12c)               | CPU `neon-sme` (12 threads)                         |        0.284 s (211.6x) |                                    2.807 s (213.7x) |                  1.00x | `ref`'s bits                                                                     |
 | **Mac mini M4 Pro** (1 ANE)              | **Core ML `ANE=1`** (`INFLIGHT=2`, `14.1 MB` slim)  |    **0.164 s (366.3x)** |                                **1.254 s (478.6x)** |      **1.44x / 1.78x** | `cos 0.999943–0.999959`, 440-clip `quantcheck`                                   |
 | **Mac mini M4 Pro** (12c)                | CPU `neon-sme` (12 threads)                         |        0.236 s (254.6x) |                                    2.230 s (269.0x) |                  1.00x | `kcheck` 3,991/3,991 `ref`'s bits                                                |
 | **Snapdragon X2 Elite** (`X2E-84-100`)   | **Hexagon V81 `QNN=1`** (`14.1 MB` slim + `.qnn`)   |    **0.246 s (243.6x)** |                                **1.903 s (315.3x)** |      **1.52x / 2.87x** | `cos 0.999879–0.999897`, whole == slim == V73                                    |
@@ -314,15 +319,17 @@ same on every machine.
 `ja_long600.wav`, best of five (the iPhone: the median of three runs in the
 app), the CPU's transcript the same bytes on all of them and on the M4 Pro:
 
-| Device                          | CPU    | NPU or GPU      | Characters of 3,938 from the CPU's |
-| ------------------------------- | ------ | --------------- | ---------------------------------- |
-| Galaxy S24 Ultra (SM8650)       | 35.1x  | 200.0x (NPU)    | 9                                  |
-| Galaxy S25 Ultra (SM8750)       | 52.9x  | 269.4x (NPU)    | 7                                  |
-| iPhone 16e (A18)                | -      | 362.0x (NPU)    | 0                                  |
-| Snapdragon X2 Elite (Windows)   | 113.0x | 319.5x (NPU)    | 10                                 |
-| Snapdragon X Elite (Windows)    | 149.5x | 154.8x (NPU)    | 7                                  |
-| Surface Pro 8 (i7-1185G7, Iris) | 65.5x  | 100.4x (Vulkan) | 9                                  |
-| Raspberry Pi 5 (Cortex-A76)     | 17.6x  | none            |                                    |
+| Device                          | CPU    | NPU or GPU         | Characters of 3,938 from the CPU's |
+| ------------------------------- | ------ | ------------------ | ---------------------------------- |
+| Mac Studio M5 Ultra (Apple10)   | 654.0x | 3,080.5x (Metal 4) | 2                                  |
+| Mac mini Base M6 (Apple11)      | 213.7x | 642.7x (Metal 4)   | 2                                  |
+| Galaxy S24 Ultra (SM8650)       | 35.1x  | 200.0x (NPU)       | 9                                  |
+| Galaxy S25 Ultra (SM8750)       | 52.9x  | 269.4x (NPU)       | 7                                  |
+| iPhone 16e (A18)                | -      | 362.0x (NPU)       | 0                                  |
+| Snapdragon X2 Elite (Windows)   | 113.0x | 319.5x (NPU)       | 10                                 |
+| Snapdragon X Elite (Windows)    | 149.5x | 154.8x (NPU)       | 7                                  |
+| Surface Pro 8 (i7-1185G7, Iris) | 65.5x  | 100.4x (Vulkan)    | 9                                  |
+| Raspberry Pi 5 (Cortex-A76)     | 17.6x  | none               |                                    |
 
 The five QNN graphs were compiled on the 9950X from that file (QAIRT
 2.51.0.260929, 51 to 95 s and 4.4 to 4.6 GB each). `tools/qnn/check.wav` is

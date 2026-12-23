@@ -1,6 +1,6 @@
-/* Internal GPU accelerator facade for core/ (CUDA Driver API and Vulkan).
+/* Internal GPU accelerator facade for core/ (CUDA Driver API, Metal 4, and Vulkan).
  * core/ includes only this header and never depends on a specific GPU API.
- * When built without any GPU backend (e.g. macOS or CUDA=0 VULKAN=0), core/
+ * When built without any GPU backend (e.g. CUDA=0 VULKAN=0 METAL=0), core/
  * still compiles cleanly against the stub implementations. */
 #ifndef PK_GPU_H
 #define PK_GPU_H
@@ -18,10 +18,10 @@ typedef struct pk_gpu_gigaam pk_gpu_gigaam;
 
 /* Machine-level probe (lazy, cached once per process). */
 void   pk_gpu_probe(pk_gpu_info *out);
-/* ASR-specific probe (lazy, cached once per process): checks CUDA then Vulkan
- * for a GPU that auto-adopts transcribers, short-circuiting known slow unified
- * GPUs without device creation (pk_vk_asr_never). Returns 1 with *out and
- * available VRAM in *vram_out when an ASR GPU is active, 0 otherwise. */
+/* ASR-specific probe (lazy, cached once per process): checks CUDA, Metal, then
+ * Vulkan for a GPU that auto-adopts transcribers, short-circuiting known slow
+ * unified GPUs without device creation (pk_vk_asr_never). Returns 1 with *out
+ * and available VRAM in *vram_out when an ASR GPU is active, 0 otherwise. */
 int    pk_gpu_asr_probe(pk_gpu_info *out, uint64_t *vram_out);
 /* Optional diagnostic note from the last probe (e.g., small UEFI UMA fallback);
  * returns bytes written (0 when there is no note). */

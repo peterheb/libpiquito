@@ -26,6 +26,7 @@ run ./tests/kcheck "$MODEL"
 run ./tests/poolcheck
 run ./tests/vkcheck
 run ./tests/cucheck
+run ./tests/mtlcheck
 run ./tests/q8check
 run ./tests/pkfcheck $TINY tests/pkfcheck.wav
 run ./tests/pkfcheck $TINY_DIAR
@@ -374,7 +375,7 @@ if [ "$gpu_runs" = 1 ]; then
   done
   echo "test.wav: a GPU lost at any wait leaves the run whole (--gpu: $st_none before the model, $st_cpu the CPU ran the rest, $st_gpu past the last wait)"
   # and in a program that stays up, the next transcriber made opens the GPU again (tests/lostcheck.c)
-  for f in "$MODEL" models/cohere-transcribe-2.0-nano.pkf; do
+  for f in "$MODEL" models/cohere-transcribe-2.0-nano.pkf models/haas-ja-v1.5.pkf; do
     [ -f "$f" ] || continue
     o=$(./tests/lostcheck "$f" tests/data/test.wav) || { echo "$o"; exit 1; }
     echo "$o" | grep -v '^lostcheck: ok'
@@ -397,6 +398,15 @@ if [ "$gpu_runs" = 1 ]; then
       && [ "$(grep -c '^cohere gpu check:' $g-c2.err)" -eq 3 ] && cmp -s $g-c1.json $g-c2.json \
       && echo "test.wav: Cohere nano compared all three GPU chunks and kept the GPU document" \
       || { cat $g-c2.err >&2; rm -f $g-*; echo "test.wav: FAIL - Cohere GPU check"; exit 1; }
+  fi
+  hf=models/haas-ja-v1.5.pkf
+  if [ -f "$hf" ]; then
+    ./piquito-c --gpu --clean --json -m "$hf" tests/data/test.wav > $g-hg1.json \
+      && ./piquito-c --gpu --clean --json -m "$hf" tests/data/test.wav > $g-hg2.json && cmp -s $g-hg1.json $g-hg2.json \
+      && ./piquito-c --gpu --clean --json -m "$hf" tests/data/test.wav > $g-hg3.json && cmp -s $g-hg1.json $g-hg3.json \
+      && ./tests/gpucheck "$hf" > /dev/null \
+      && echo "test.wav: Haas --gpu --clean stable 3/3 and gpucheck ok" \
+      || { rm -f $g-*; echo "test.wav: FAIL - Haas --gpu unstable or gpucheck failed"; exit 1; }
   fi
 fi
 rm -f $g-*

@@ -234,11 +234,31 @@ ifeq ($(CUDA),1)
   endif
 endif
 
+# Opportunistic Metal 4 GPU acceleration (gpu/): on by default on macOS arm64
+# (Apple Silicon; auto-adopts Apple10+ GPUs with per-core Neural Accelerators
+# via MetalPerformancePrimitives mpp::tensor_ops::matmul2d; older Apple9 GPUs
+# stay on CPU/ANE unless forced with --gpu). Zero build-time Xcode Metal
+# Toolchain dependency (MSL 4.0 kernels embedded in gpu/kernels_mtl.h and
+# compiled at runtime). Override with METAL=0 or METAL=1.
+METAL ?= $(if $(and $(filter Darwin,$(UNAME_S)),$(filter arm64 aarch64,$(UNAME_M))),1,0)
+ifeq ($(METAL),1)
+  LIB_OBJ += gpu/mtl_device.o gpu/mtl_parakeet.o gpu/mtl_diar.o gpu/mtl_cohere.o gpu/mtl_qwen.o gpu/mtl_gigaam.o
+  CFLAGS  += -DPK_METAL
+  LDLIBS  += -framework Metal
+  ifneq ($(ANE),1)
+    LDLIBS += -framework Foundation
+  endif
+endif
+gpu/%.o: gpu/%.m gpu/mtl_internal.h
+	$(CC) $(CFLAGS) -fobjc-arc $(PLATFLAGS) $(INC) -MMD -MP -c $< -o $@
+gpu/%.pic.o: gpu/%.m gpu/mtl_internal.h
+	$(CC) $(CFLAGS) -fobjc-arc $(PIC) $(PLATFLAGS) $(INC) -MMD -MP -c $< -o $@
+
 # The objects hold the options they were compiled with (-DPK_ANE, -DPK_QNN,
-# -DPK_VULKAN, -DPK_CUDA): build.opts names them, rewritten only when they change, so
+# -DPK_VULKAN, -DPK_CUDA, -DPK_METAL): build.opts names them, rewritten only when they change, so
 # that a build with others compiles its objects again rather than link the
 # last build's.
-BUILD_OPTS := ANE=$(ANE) QNN=$(QNN) VULKAN=$(VULKAN) CUDA=$(CUDA)
+BUILD_OPTS := ANE=$(ANE) QNN=$(QNN) VULKAN=$(VULKAN) CUDA=$(CUDA) METAL=$(METAL)
 build.opts: FORCE
 	@[ "$$(cat $@ 2> /dev/null)" = "$(BUILD_OPTS)" ] || echo "$(BUILD_OPTS)" > $@
 FORCE:
@@ -316,7 +336,7 @@ TINY_EMBED := tests/data/tiny-embed.pkf
 TINY_COHERE := tests/data/tiny-cohere.pkf
 TINY_GIGAAM := tests/data/tiny-gigaam.pkf
 TINY_HAAS := tests/data/tiny-haas.pkf
-TESTS := tests/cocheck tests/gacheck tests/haascheck tests/kcheck tests/vkcheck tests/cucheck tests/q8check tests/mathcheck tests/pkfcheck tests/wavcheck tests/capcheck tests/langcheck \
+TESTS := tests/cocheck tests/gacheck tests/haascheck tests/kcheck tests/vkcheck tests/cucheck tests/mtlcheck tests/q8check tests/mathcheck tests/pkfcheck tests/wavcheck tests/capcheck tests/langcheck \
          tests/chunkcheck tests/pathcheck tests/transcheck tests/growcheck tests/holdcheck tests/gpucheck tests/sentcheck tests/streamcheck \
          tests/editioncheck tests/voicecheck tests/markcheck tests/poolcheck tests/lostcheck tests/probecheck
 BENCHES := tests/q8bench tests/gemmbench tests/spinbench
@@ -331,6 +351,8 @@ tests/vkcheck: tests/vkcheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/vkcheck.c $(LIB_OBJ) $(LDLIBS)
 tests/cucheck: tests/cucheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/cucheck.c $(LIB_OBJ) $(LDLIBS)
+tests/mtlcheck: tests/mtlcheck.c $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/mtlcheck.c $(LIB_OBJ) $(LDLIBS)
 # q8check the int8 product of each at its edges, every operand at a guard page
 tests/q8check: tests/q8check.c $(BACK_OBJ) core/os.o
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/q8check.c $(BACK_OBJ) core/os.o $(LDLIBS)
@@ -729,7 +751,10 @@ shaders:
 ptx:
 	$(PYTHON) gpu/gen_ptx.py
 
-.PHONY: FORCE models shared shaders ptx check check-c check-python check-sanitize check-math check-ffi fuzz fuzz-corpus fuzz-smoke fuzz-run fuzz-max fuzz-replay remote adb clean benches
+mtl:
+	$(PYTHON) gpu/gen_mtl.py
+
+.PHONY: FORCE models shared shaders ptx mtl check check-c check-python check-sanitize check-math check-ffi fuzz fuzz-corpus fuzz-smoke fuzz-run fuzz-max fuzz-replay remote adb clean benches
 
 clean:
 	rm -f piquito-c libpiquito.a libpiquito.so libpiquito.dylib libpiquito.dll examples/transcribe build.opts

@@ -10,6 +10,7 @@
 /tests/poolcheck-tsan
 /tests/vkcheck
 /tests/cucheck
+/tests/mtlcheck
 /tests/q8check
 /tests/qwencheck
 /tests/qwenscore

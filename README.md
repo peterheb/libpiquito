@@ -49,9 +49,11 @@ arecord -f S16_LE -r 16000 -c 1 -t wav | ./piquito-c --stream -      # live, a l
 ```
 
 piquito-c reads WAV and AIFF at any sample rate and channel count. On
-Linux and Windows it uses the GPU when the GPU is faster for the model:
-through CUDA on an NVIDIA GPU from the RTX 30 series (Ampere) on, through
-Vulkan on any other. `--cpu` keeps it on the CPU.
+Linux, Windows and Apple Silicon Macs (M5/M6 and later) it uses the GPU
+when the GPU is faster for the model: through CUDA on an NVIDIA GPU from
+the RTX 30 series (Ampere) on, through Metal 4 on Apple Silicon GPUs with
+Neural Accelerators (M5/M6+, macOS 26+), and through Vulkan on any other.
+`--cpu` keeps it on the CPU.
 
 On Windows, build in an [MSYS2](https://www.msys2.org) UCRT64 shell
 (`pacman -S make diffutils mingw-w64-ucrt-x86_64-gcc`), or CLANGARM64 on
@@ -82,12 +84,14 @@ Snapdragon's NPU gives one within about a word in a thousand of it.
 ## How fast
 
 The twelve chapters of LibriVox's _Alice's Adventures in Wonderland_, 2
-hours 59 minutes, in seconds and times real time, at 1.0.0-rc.1, and the
-RTX 5090 through CUDA since (2026-12-13):
+hours 59 minutes, in seconds and times real time, at 1.0.0-rc.1, the RTX
+5090 through CUDA (2026-12-13) and the M5 Ultra through Metal 4 NAX
+(2026-12-21):
 
 |                             | nano         | 2B           | Ultra        |
 | --------------------------- | ------------ | ------------ | ------------ |
 | Apple M4 Pro, Neural Engine | 16.1 (667x)  | 55.5 (193x)  | 23.3 (460x)  |
+| Apple M5 Ultra, Metal 4 NAX | 7.1 (1,508x) | 14.7 (733x)  | 5.6 (1,914x) |
 | Ryzen 9 9950X, RTX 5090     | 6.2 (1,739x) | 11.6 (925x)  | 5.5 (1,937x) |
 | Core i7-1185G7 laptop, CPU  | 132 (81x)    | 575 (19x)    | 211 (51x)    |
 | Raspberry Pi 5, CPU         | 479 (22x)    | 1,985 (5.4x) | 683 (16x)    |

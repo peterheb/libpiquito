@@ -209,6 +209,37 @@ static void check_gpu_models(const pk_probe_result *base) {
             die("Arc Pro B50 XMX hybrid bolts should be Ultra 3, nano 3, 2B 2");
     }
 
+    /* 1c. Apple Silicon Metal 4 NAX (Apple M5 Ultra): Ultra > nano > 2B and 2B = 2 bolts */
+    {
+        pk_probe_result r = *base;
+        memset(&r.rates, 0, sizeof r.rates);
+        for (int i = 0; i < r.n; i++) {
+            if (!strcmp(r.est[i].model, "parakeet-ultra")) r.est[i].cpu_x = 560.0;
+            else if (!strcmp(r.est[i].model, "cohere-transcribe-2.0-nano")) r.est[i].cpu_x = 778.0;
+            else if (!strcmp(r.est[i].model, "cohere-transcribe-2.0")) r.est[i].cpu_x = 209.0;
+            r.est[i].x = r.est[i].cpu_x;
+            r.est[i].decoder = 0.0;
+        }
+        pk_gpu_info gi;
+        memset(&gi, 0, sizeof gi);
+        gi.status = PK_GPU_ACTIVE;
+        gi.asr = 1;
+        gi.diar = 1;
+        gi.gpu_gmac = 42600.0;
+        snprintf(gi.api, sizeof gi.api, "metal");
+        snprintf(gi.device, sizeof gi.device, "Apple M5 Ultra");
+        snprintf(gi.driver, sizeof gi.driver, "Metal 4 (Apple10 NAX)");
+        snprintf(gi.tier, sizeof gi.tier, "tier1-w8-bf16 (Metal 4 NAX)");
+        pk_probe_apply_gpu(&r, &gi, 128ull << 30);
+        const pk_probe_est *u  = find_est(&r, "parakeet-ultra");
+        const pk_probe_est *n  = find_est(&r, "cohere-transcribe-2.0-nano");
+        const pk_probe_est *b2 = find_est(&r, "cohere-transcribe-2.0");
+        if (!(u->x > n->x && n->x > b2->x))
+            die("Apple M5 Ultra Metal 4 should order Ultra > nano > 2B");
+        if (u->bolts != 3 || n->bolts != 3 || b2->bolts != 2)
+            die("Apple M5 Ultra Metal 4 hybrid bolts should be Ultra 3, nano 3, 2B 2");
+    }
+
     /* 2. Entry-level Vulkan iGPU (Iris Xe on Surface Pro 8 CPU):
      *    Ultra & nano abs-3, GigaAM & 2B abs-2; hybrid separates 3/3/2/1 */
     {
@@ -306,12 +337,15 @@ static void check_gpu_models(const pk_probe_result *base) {
              * nano's 938 and Ultra's 1416 fit both */
             { "vulkan", "tier1-w8a16 (coop_matrix)", 3072, 1, 1, 0 },
             { "vulkan", "tier3-w8a16 (fp16)", 2560, 1, 1, 0 },
-            /* CUDA counts the 2B's decoder with its encoder: 2281 MiB */
+            /* CUDA and Metal count the 2B's decoder with its encoder: 2281 MiB */
             { "cuda", "tier1-q8-tc (mma.sync)", 3072, 1, 1, 1 },
             { "cuda", "tier1-q8-tc (mma.sync)", 2560, 1, 1, 0 },
-            /* Parakeet's CUDA headroom is 192 MiB, Vulkan's 256: Ultra's 772
-             * MiB fits 807.5 on CUDA, its 836 does not on Vulkan */
+            { "metal", "tier1-w8-bf16 (Metal 4 NAX)", 3072, 1, 1, 1 },
+            { "metal", "tier1-w8-bf16 (Metal 4 NAX)", 2560, 1, 1, 0 },
+            /* Parakeet's and Haas's CUDA and Metal headroom is 192 MiB, Vulkan's 256:
+             * Ultra's and Haas's 772 MiB fit 807.5 on CUDA and Metal, 836 does not on Vulkan */
             { "cuda", "tier1-q8-tc (mma.sync)", 950, 1, 1, 0 },
+            { "metal", "tier1-w8-bf16 (Metal 4 NAX)", 950, 1, 1, 0 },
             { "vulkan", "tier2-q8 (dot4x8, exact)", 950, 0, 1, 0 },
         };
         for (size_t t = 0; t < sizeof T / sizeof *T; t++) {
@@ -326,12 +360,13 @@ static void check_gpu_models(const pk_probe_result *base) {
             snprintf(gi.driver, sizeof gi.driver, "(discrete)");
             snprintf(gi.tier, sizeof gi.tier, "%s", T[t].tier);
             pk_probe_apply_gpu(&r, &gi, T[t].vram_mib << 20);
-            const int on[3] = { find_est(&r, "parakeet-ultra")->gpu_x > 0.0,
+            const int on[4] = { find_est(&r, "parakeet-ultra")->gpu_x > 0.0,
+                                find_est(&r, "haas-ja-v1.5")->gpu_x > 0.0,
                                 find_est(&r, "cohere-transcribe-2.0-nano")->gpu_x > 0.0,
                                 find_est(&r, "cohere-transcribe-2.0")->gpu_x > 0.0 };
-            if (on[0] != T[t].ultra || on[1] != T[t].nano || on[2] != T[t].b2) {
-                fprintf(stderr, "probecheck: %s %s %llu MiB: Ultra %d nano %d 2B %d on the GPU\n",
-                        T[t].api, T[t].tier, (unsigned long long)T[t].vram_mib, on[0], on[1], on[2]);
+            if (on[0] != T[t].ultra || on[1] != T[t].ultra || on[2] != T[t].nano || on[3] != T[t].b2) {
+                fprintf(stderr, "probecheck: %s %s %llu MiB: Ultra %d Haas %d nano %d 2B %d on the GPU\n",
+                        T[t].api, T[t].tier, (unsigned long long)T[t].vram_mib, on[0], on[1], on[2], on[3]);
                 die("a model's GPU fit differs from the runtime's");
             }
         }
