@@ -121,8 +121,12 @@ static int fields(char *line, char *f[MAX_COLS]) {
     return n;
 }
 
+/* a table's gpu, as ed_device has it: "gpu" where a transcriber runs on it,
+ * "gpu+" where that outruns the NPU too, "-" for neither */
+static int gpu_of(const char *f) { return !strcmp(f, "gpu") ? 1 : !strcmp(f, "gpu+") ? 2 : 0; }
+
 /* a device from a table's system, os, qnn, cores ("-" not known), arm
- * ("arm" for an Arm CPU, or "-"), gpu ("gpu" or "-") and memory in GiB ("-"
+ * ("arm" for an Arm CPU, or "-"), gpu (gpu_of) and memory in GiB ("-"
  * not known): 1, or 0 having said what was wrong */
 static int device_of(char *const f[7], const char *path, ed_device *d) {
     memset(d, 0, sizeof *d);
@@ -134,7 +138,7 @@ static int device_of(char *const f[7], const char *path, ed_device *d) {
     snprintf(d->qnn, sizeof d->qnn, "%s", strcmp(f[2], "-") ? f[2] : "");
     d->cores = strcmp(f[3], "-") ? atoi(f[3]) : 0;
     d->arm = !strcmp(f[4], "arm");
-    d->gpu = !strcmp(f[5], "gpu");
+    d->gpu = gpu_of(f[5]);
     d->memory = strcmp(f[6], "-") ? atoi(f[6]) : 0;
     return 1;
 }
@@ -290,7 +294,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     char line[1024], head[1024], *h[MAX_COLS] = { 0 }, *f[MAX_COLS];
-    int nh = 0, devices = 0, bad = 0;
+    int nh = 0, first = 4, devices = 0, bad = 0;     /* first: the models' first column */
     while (fgets(line, sizeof line, in)) {
         if (line[0] == '#' || line[0] == '\n')
             continue;
@@ -301,7 +305,8 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "editioncheck: no header line\n");
                 return 2;
             }
-            for (int c = 4; c < nh; c++)
+            first += !strcmp(h[4], "gpu");
+            for (int c = first; c < nh; c++)
                 if (!model(h[c])) {
                     fprintf(stderr, "editioncheck: no model %s in models.json or tests/editions-rules.json\n", h[c]);
                     return 2;
@@ -320,8 +325,9 @@ int main(int argc, char **argv) {
             return 2;
         }
         snprintf(d.qnn, sizeof d.qnn, "%s", strcmp(f[3], "-") ? f[3] : "");
+        d.gpu = first > 4 ? gpu_of(f[4]) : 0;
         devices++;
-        for (int c = 4; c < nh; c++) {
+        for (int c = first; c < nh; c++) {
             const ed_model *m = model(h[c]);
             int top = 0, at_top = 0;
             for (int i = 0; i < m->n_editions; i++) {

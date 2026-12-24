@@ -12,6 +12,7 @@ TINY_DIAR=tests/data/tiny-diar.pkf
 TINY_EMBED=tests/data/tiny-embed.pkf
 TINY_COHERE=tests/data/tiny-cohere.pkf
 TINY_GIGAAM=tests/data/tiny-gigaam.pkf
+TINY_HAAS=tests/data/tiny-haas.pkf
 # A --json document without the one line a release changes, the engine's
 # version: what tests/data's documents are kept as
 doc() { grep -v '^  "engine": '; }
@@ -25,12 +26,14 @@ run ./tests/kcheck "$MODEL"
 run ./tests/poolcheck
 run ./tests/vkcheck
 run ./tests/cucheck
+run ./tests/mtlcheck
 run ./tests/q8check
 run ./tests/pkfcheck $TINY tests/pkfcheck.wav
 run ./tests/pkfcheck $TINY_DIAR
 run ./tests/pkfcheck $TINY_EMBED
 run ./tests/pkfcheck $TINY_COHERE
 run ./tests/pkfcheck $TINY_GIGAAM
+run ./tests/pkfcheck $TINY_HAAS
 run ./tests/wavcheck tests/wavcheck.tmp
 run ./tests/pathcheck $TINY
 run ./tests/capcheck
@@ -114,6 +117,13 @@ fi
   && ./piquito-c -m $TINY_COHERE tests/data/test.wav tests/data/test.wav > /dev/null \
   && echo "piquito-c: the tiny Cohere model's words and times are ref's" \
   || { echo "piquito-c: FAIL - the tiny Cohere model's differ from tests/data/test.tiny-cohere.json"; exit 1; }
+# A Haas TDT model's, the tiny one's, in its clean style: the bytes ref
+# wrote, on every thread, on one, and with a lane a chunk
+./piquito-c --cpu --clean -m $TINY_HAAS --json tests/data/test.wav | doc | cmp -s - tests/data/test.tiny-haas.json \
+  && ./piquito-c --cpu -t 1 --clean -m $TINY_HAAS --json tests/data/test.wav | doc | cmp -s - tests/data/test.tiny-haas.json \
+  && ./piquito-c --cpu -t 12 --clean -m $TINY_HAAS --json tests/data/test.wav | doc | cmp -s - tests/data/test.tiny-haas.json \
+  && echo "piquito-c: the tiny Haas model's words and times are ref's" \
+  || { echo "piquito-c: FAIL - the tiny Haas model's differ from tests/data/test.tiny-haas.json"; exit 1; }
 # On the CPU a chunk takes the slot of one handed over (core/cohere.c,
 # co_run_chunks_cpu). Eight-second chunks of test.wav, more than the slots:
 # through five slots on two lanes, two slots on one thread and three on one
@@ -226,11 +236,14 @@ echo "piquito-c: ends 2 for a command line it cannot act on and 1 for a run that
 # With both of NVIDIA's recognizers in models/ and no -m, --language picks
 # the one ed_best recommends of the files found (core/editions.h): of those
 # that run well here the most accurate, then the fastest, then the
-# smallest. So Cohere nano for English, German and Japanese where models/
-# has it (5 units in each, and on a computer's CPU 3 bolts to the
-# Parakeets' 2), else v2 for English (4 units, as v3 and Ultra, and the
-# smallest file), Ultra for German (5 units to v3's 4), v3 where there is
-# no Ultra, and no model for Japanese; and nothing else does.
+# smallest. Of the Parakeets and Cohere nano, linked into a models/ of
+# their own, that is nano on every machine for English and German (5 units)
+# and Japanese, which it alone of them takes; without nano, v2 for English
+# (4 units, as v3 and Ultra, and the smallest file), Ultra for German (5
+# units to v3's 4), v3 where there is no Ultra, and no model for Japanese;
+# and nothing else does. Not of all that models/ has: with the 2B or Haas
+# there, Japanese is theirs where they run well (5 units to nano's 4),
+# which is the machine's to say, and tests/best.tsv's.
 picked() { ./piquito-c info $1 2>/dev/null | sed -n 's/^model  *\([^,]*\),.*/\1/p'; }
 if [ -f models/parakeet-tdt-0.6b-v2.pkf ] && [ -f models/parakeet-tdt-0.6b-v3.pkf ] && [ -z "${PIQUITO_MODEL:-}" ]; then
   english=parakeet-tdt-0.6b-v2
@@ -239,11 +252,18 @@ if [ -f models/parakeet-tdt-0.6b-v2.pkf ] && [ -f models/parakeet-tdt-0.6b-v3.pk
   japanese=
   [ ! -f models/cohere-transcribe-2.0-nano.pkf ] \
     || english=cohere-transcribe-2.0-nano japanese=cohere-transcribe-2.0-nano german=cohere-transcribe-2.0-nano
-  [ "$(picked "--language en")" = "$english" ] && [ "$(picked "--language de")" = "$german" ] \
-    && [ -z "$(picked "")" ] && [ "$(picked "--language ja")" = "$japanese" ] \
-    || { echo "piquito-c: --language does not pick the model tests/best.tsv says"; exit 1; }
-  ./piquito-c --language en tests/data/test.wav > /dev/null 2>&1 \
-    || { echo "piquito-c: --language en, with two models: the run failed"; exit 1; }
+  t=tests/langpick.tmp
+  rm -rf $t && mkdir -p $t/models
+  for m in parakeet-tdt-0.6b-v2 parakeet-tdt-0.6b-v3 parakeet-ultra cohere-transcribe-2.0-nano; do
+    [ ! -f models/$m.pkf ] || ln -s "$PWD/models/$m.pkf" $t/models/
+  done
+  of() { (cd $t && ../../piquito-c info $1 2>/dev/null | sed -n 's/^model  *\([^,]*\),.*/\1/p'); }
+  got="$(of "--language en") $(of "--language de") $(of "--language ja") $(of "")"
+  [ "$got" = "$english $german $japanese " ] \
+    || { rm -rf $t; echo "piquito-c: --language en, de, ja and none pick \"$got\", not \"$english $german $japanese \""; exit 1; }
+  (cd $t && ../../piquito-c --language en ../data/test.wav > /dev/null 2>&1) \
+    || { rm -rf $t; echo "piquito-c: --language en, with two models: the run failed"; exit 1; }
+  rm -rf $t
   echo "piquito-c: with two models and no -m, --language picks the one measured best for it"
 else echo "piquito-c: --language's picks need v2 and v3 in models/ and no PIQUITO_MODEL - skipped"
 fi
@@ -355,7 +375,7 @@ if [ "$gpu_runs" = 1 ]; then
   done
   echo "test.wav: a GPU lost at any wait leaves the run whole (--gpu: $st_none before the model, $st_cpu the CPU ran the rest, $st_gpu past the last wait)"
   # and in a program that stays up, the next transcriber made opens the GPU again (tests/lostcheck.c)
-  for f in "$MODEL" models/cohere-transcribe-2.0-nano.pkf; do
+  for f in "$MODEL" models/cohere-transcribe-2.0-nano.pkf models/haas-ja-v1.5.pkf; do
     [ -f "$f" ] || continue
     o=$(./tests/lostcheck "$f" tests/data/test.wav) || { echo "$o"; exit 1; }
     echo "$o" | grep -v '^lostcheck: ok'
@@ -378,6 +398,15 @@ if [ "$gpu_runs" = 1 ]; then
       && [ "$(grep -c '^cohere gpu check:' $g-c2.err)" -eq 3 ] && cmp -s $g-c1.json $g-c2.json \
       && echo "test.wav: Cohere nano compared all three GPU chunks and kept the GPU document" \
       || { cat $g-c2.err >&2; rm -f $g-*; echo "test.wav: FAIL - Cohere GPU check"; exit 1; }
+  fi
+  hf=models/haas-ja-v1.5.pkf
+  if [ -f "$hf" ]; then
+    ./piquito-c --gpu --clean --json -m "$hf" tests/data/test.wav > $g-hg1.json \
+      && ./piquito-c --gpu --clean --json -m "$hf" tests/data/test.wav > $g-hg2.json && cmp -s $g-hg1.json $g-hg2.json \
+      && ./piquito-c --gpu --clean --json -m "$hf" tests/data/test.wav > $g-hg3.json && cmp -s $g-hg1.json $g-hg3.json \
+      && ./tests/gpucheck "$hf" > /dev/null \
+      && echo "test.wav: Haas --gpu --clean stable 3/3 and gpucheck ok" \
+      || { rm -f $g-*; echo "test.wav: FAIL - Haas --gpu unstable or gpucheck failed"; exit 1; }
   fi
 fi
 rm -f $g-*

@@ -23,6 +23,7 @@
  *   pk_tanhf    at most 1 ulp everywhere; 0.17% not
  *   pk_erff     at most 1 ulp everywhere; 0.70% not
  *   pk_sigmoidf at most 2 ulp on [-87, inf); 5.2% not
+ *   pk_softplusf at most 1 ulp on [-87, inf); 2.5% not
  *   pk_logf     at most 1 ulp on every positive float; a handful of the 2.1e9 not
  *   pk_sincosf  0 ulp on the 25 million angles the positional encoding takes
  *               at 30 minutes, the diarizer's 21,888 rotary angles and a
@@ -290,6 +291,30 @@ static inline float pk_logf(float x) {
     int e;
     double m = frexp((double)x, &e);                   /* x = m 2^e, m in [0.5, 1) */
     if (m < 0x1.6a09e667f3bcdp-1) {                    /* sqrt(1/2) */
+        m *= 2;
+        e -= 1;
+    }
+    double s = (m - 1) / (m + 1), s2 = s * s;
+    double p = 1.0 / 23;
+    for (int k = 21; k >= 3; k -= 2) p = p * s2 + 1.0 / k;
+    p = p * s2 + 1.0;
+    return (float)(2 * s * p + e * PK_LN2_D);
+}
+
+/* log(1 + exp(x)) without cancellation, matching fla's threshold at 20:
+ * above 20 exp(x) + 1 is exp(x) to float precision so softplus(x) = x;
+ * below -17.3 (u < 2^-25) log(1 + u) = u to float precision; in between,
+ * 1 + (double)pk_expf(x) keeps all 24 mantissa bits of u in 53-bit double
+ * before the same frexp + atanh series as pk_logf. */
+static inline float pk_softplusf(float x) {
+    if (!(x <= 20.0f))
+        return x;
+    float u = pk_expf(x);
+    if (u < 0x1p-25f)
+        return u;
+    int e;
+    double m = frexp(1.0 + (double)u, &e);
+    if (m < 0x1.6a09e667f3bcdp-1) {
         m *= 2;
         e -= 1;
     }

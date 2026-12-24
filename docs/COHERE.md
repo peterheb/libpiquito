@@ -443,7 +443,7 @@ long40 under 5 dB of three-speaker babble 5.59% to 6.90%). Nano and the
 
 A chunk that now holds Chinese and English words, a retry's or the
 speaker's own, keeps a word to each Chinese character or kana even where
-its Latin letters are more (core/cohere_align.c, co_tok_words); before,
+its Latin letters are more (core/tokens.c, pk_token_words); before,
 the chunk's count of the two decided, and 27 to 58 Chinese characters ran
 together as one word on the -zh splices.
 

@@ -169,10 +169,11 @@ static const char *usage_options =
     "      --cpu, --gpu, --npu\n"
     "                      where the encoder runs, and nowhere else: piquito-c says\n"
     "                      why and stops where it cannot. Without one it chooses:\n"
-    "                      an NPU's edition that is all here, else a GPU its probe\n"
-    "                      finds faster than the CPU, else the CPU (-v says which)\n"
+    "                      an NPU's edition all here, unless a GPU is faster,\n"
+    "                      else a GPU its probe finds faster than the CPU, else\n"
+    "                      the CPU (-v says which)\n"
     "                        --cpu  the CPU: the same transcript on every machine\n"
-    "                        --gpu  a GPU, through CUDA or Vulkan (Linux and Windows)\n"
+    "                        --gpu  a GPU, through CUDA, Metal or Vulkan\n"
     "                        --npu  the Neural Engine (a build with ANE=1) or a\n"
     "                               Snapdragon's NPU (QNN=1), its encoder the one\n"
     "                               beside the model (piquito-c models); with QNN=1\n"
@@ -513,9 +514,11 @@ static int qnn_chip(char *chip, unsigned cap) {
 }
 
 /* this machine as models.json's rule sees it, asked once: with QNN=1 QNN
- * loads its library to name the NPU's chip. Its GPU is left to
- * device_gpu, since only ed_best's speeds ask it */
-static ed_device *device_of(void) {
+ * loads its library to name the NPU's chip. Its gpu stays 0, whatever is
+ * there, so that ed_choose on it gives the NPU's edition where one fits: a
+ * GPU that outruns the NPU puts the CPU's first (ed_fit), and what a slim
+ * file runs on is still the NPU. device_gpu has the GPU */
+static const ed_device *device(void) {
     static ed_device d;
     static int asked;
     if (!asked) {
@@ -526,22 +529,29 @@ static ed_device *device_of(void) {
     return &d;
 }
 
-static const ed_device *device(void) { return device_of(); }
-
-/* the same, with whether a transcriber runs on its GPU, which sets the
- * class of a CPU edition's speed (ed_class): the GPU probe, 0.35-0.39 s on
- * a GB10 (pk_gpu_describe), run once and only for ed_best */
+/* the same in a record of its own, with whether a transcriber runs on its
+ * GPU, which sets the class of a CPU edition's speed (ed_class) and, on a
+ * Mac whose GPU outruns its Neural Engine, the edition to have: the GPU
+ * probe, 0.35-0.39 s on a GB10 (pk_gpu_describe), run once */
 static const ed_device *device_gpu(void) {
+    static ed_device d;
     static int asked;
-    ed_device *d = device_of();
     if (!asked) {
         pk_gpu_info g;
+        d = *device();
         hush_begin();
         pk_gpu_describe(&g), asked = 1;
         hush_end();
-        d->gpu = g.asr;
+        d.gpu = g.asr;
     }
-    return d;
+    return &d;
+}
+
+/* Whether a whole model left to choose runs on the GPU before the NPU whose
+ * edition is npu: only a Mac's GPU ever does (pk_gpu_info.asr 2), so no
+ * other machine's probe is run to know it */
+static int gpu_first(const ed_edition *npu) {
+    return npu && npu->kind == ED_COREML && device_gpu()->gpu > 1;
 }
 
 /* an edition's encoder as it sits in a models folder: a Core ML model
@@ -704,6 +714,11 @@ static const char *find_model(const char *argv0, char *found, size_t cap) {
              * slim file has not */
             const ed_edition *npu = ed_choose(m, device(), can_run, 0), *runs = NULL;
             if (npu->kind == ED_CPU || want_dev == DEV_CPU || want_dev == DEV_GPU)
+                npu = NULL;
+            /* the whole model for a GPU that comes first, where it is here:
+             * a slim file beside it, or alone, is the NPU's */
+            snprintf(p, sizeof p, "%s%s.pkf", dir, m->name);
+            if (npu && !want_dev && file_size(p) >= 0 && gpu_first(npu))
                 npu = NULL;
             snprintf(p, sizeof p, "%s%s-slim.pkf", dir, m->name);
             if (file_size(p) >= 0) {
@@ -913,7 +928,9 @@ static void asr_device(pk_asr *a, const opts *o, const pk_model *m, int encodes)
     const char *npu = o->npu;
     const ed_edition *e = NULL;
     int build = 0;              /* --npu with QNN=1 and no graph beside the model: built here */
-    if (!npu && edition_encoder(m, here, sizeof here, &e))
+    /* left to choose, a GPU that outruns this machine's NPU runs the whole
+     * model though the NPU's encoder is beside it (an M5 Ultra) */
+    if (!npu && edition_encoder(m, here, sizeof here, &e) && !(whole && !o->dev && gpu_first(e)))
         npu = here;
     else if (!npu && (o->dev == DEV_NPU || !whole)) {
         if (o->dev == DEV_NPU && whole && builds_graph(e))
@@ -3091,7 +3108,9 @@ static void caveats(int preview, const char *needs, const char *named) {
  * --all every model and edition, previews too, what each runs on, and its
  * files' SHA-256s */
 static int models(const opts *o, const char *argv0) {
-    const ed_device *d = device();
+    /* a Mac's GPU may be what its edition is for; another machine's edition
+     * is the same whatever its GPU, which is not probed to list it */
+    const ed_device *d = !strcmp(device()->system, "macos") ? device_gpu() : device();
     int ane = 0, qnn = 0;
 #ifdef PK_ANE
     ane = 1;
@@ -3337,8 +3356,9 @@ static int info(pk_model *m) {
                    mi.pred_hidden, mi.pred_layers, mi.joint_hidden, mi.vocab,
                    pk_model_frame_seconds(m) * 1e3);
         } else {
-            printf("decoder   %u-unit LSTM x %u, joint %u; %u tokens and blank; durations",
-                   mi.pred_hidden, mi.pred_layers, mi.joint_hidden, mi.vocab);
+            const char *kind = (caps.family && !strcmp(caps.family, "haas-tdt")) ? "KDA" : "LSTM";
+            printf("decoder   %u-unit %s x %u, joint %u; %u tokens and blank; durations",
+                   mi.pred_hidden, kind, mi.pred_layers, mi.joint_hidden, mi.vocab);
             for (uint32_t i = 0; i < mi.n_durations; i++)
                 printf(" %u", mi.durations[i]);
             printf("\n");

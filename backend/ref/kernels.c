@@ -399,6 +399,87 @@ static void k_rmsnorm(float *out, size_t os, const float *x, size_t xs, uint32_t
     }
 }
 
+static void k_kda_step(float *out, float *conv_state, float *S, float *qkv,
+                       const float *qkv_in, const float *g_raw, const float *gate, const float *b_raw,
+                       const float *conv_w, const float *a, const float *dt_bias, const float *o_norm,
+                       uint32_t H, uint32_t kh, uint32_t vh, uint32_t W) {
+    const uint32_t K = H * kh, C = 2 * K + H * vh;
+    for (uint32_t c = 0; c < C; c++) {
+        float *cs = conv_state + (size_t)c * W;
+        const float *cw = conv_w + (size_t)c * W;
+        for (uint32_t w = 0; w + 1 < W; w++)
+            cs[w] = cs[w + 1];
+        cs[W - 1] = qkv_in[c];
+        float acc = 0.0f;
+        for (uint32_t w = 0; w < W; w++)
+            acc = pk_fmaf(cs[w], cw[w], acc);
+        qkv[c] = acc * pk_sigmoidf(acc);
+    }
+
+    const float q_scale = 1.0f / sqrtf((float)kh);
+    for (uint32_t h = 0; h < H; h++) {
+        float *q = qkv + (size_t)h * kh;
+        float *k = qkv + (size_t)(H + h) * kh;
+        const float *v = qkv + (size_t)(2 * K) + (size_t)h * vh;
+        float *Sh = S + (size_t)h * kh * vh;
+        float *oh = out + (size_t)h * vh;
+        const float *gh = g_raw + (size_t)h * kh;
+        const float *dth = dt_bias + (size_t)h * kh;
+        const float *gate_h = gate + (size_t)h * vh;
+
+        float acc_q[PK_LANES] = { 0 };
+        for (uint32_t i = 0; i < kh; i += PK_LANES)
+            for (uint32_t l = 0; l < PK_LANES; l++)
+                acc_q[l] = acc_q[l] + q[i + l] * q[i + l];
+        const float rq = 1.0f / sqrtf(lanes_sum(acc_q) + 1e-6f);
+        for (uint32_t i = 0; i < kh; i++)
+            q[i] = (q[i] * rq) * q_scale;
+
+        float acc_k[PK_LANES] = { 0 };
+        for (uint32_t i = 0; i < kh; i += PK_LANES)
+            for (uint32_t l = 0; l < PK_LANES; l++)
+                acc_k[l] = acc_k[l] + k[i + l] * k[i + l];
+        const float rk = 1.0f / sqrtf(lanes_sum(acc_k) + 1e-6f);
+        for (uint32_t i = 0; i < kh; i++)
+            k[i] = k[i] * rk;
+
+        const float ah = a[h];
+        const float beta = pk_sigmoidf(b_raw[h]);
+        float ks[256] = { 0 }, delta[256];
+        for (uint32_t i = 0; i < kh; i++) {
+            const float dec = pk_expf(-ah * pk_softplusf(gh[i] + dth[i]));
+            const float ki = k[i];
+            float *row = Sh + (size_t)i * vh;
+            for (uint32_t j = 0; j < vh; j++) {
+                const float s = row[j] * dec;
+                row[j] = s;
+                ks[j] = pk_fmaf(ki, s, ks[j]);
+            }
+        }
+        for (uint32_t j = 0; j < vh; j++) {
+            delta[j] = (v[j] - ks[j]) * beta;
+            oh[j] = 0.0f;
+        }
+        for (uint32_t i = 0; i < kh; i++) {
+            const float ki = k[i], qi = q[i];
+            float *row = Sh + (size_t)i * vh;
+            for (uint32_t j = 0; j < vh; j++) {
+                const float s = pk_fmaf(ki, delta[j], row[j]);
+                row[j] = s;
+                oh[j] = pk_fmaf(qi, s, oh[j]);
+            }
+        }
+
+        float acc_o[PK_LANES] = { 0 };
+        for (uint32_t j = 0; j < vh; j += PK_LANES)
+            for (uint32_t l = 0; l < PK_LANES; l++)
+                acc_o[l] = acc_o[l] + oh[j + l] * oh[j + l];
+        const float ro = 1.0f / sqrtf(lanes_sum(acc_o) / (float)vh + 1e-5f);
+        for (uint32_t j = 0; j < vh; j++)
+            oh[j] = ((oh[j] * ro) * o_norm[j]) * pk_sigmoidf(gate_h[j]);
+    }
+}
+
 static void k_bf16_f32(float *out, const uint16_t *w, size_t n) {
     for (size_t i = 0; i < n; i++) {
         const uint32_t u = (uint32_t)w[i] << 16;
@@ -434,5 +515,6 @@ const pk_kernels pk_kernels_ref = {
     .rmsnorm = k_rmsnorm,
     .swish = k_swish,
     .gate = k_gate,
+    .kda_step = k_kda_step,
     .bf16_f32 = k_bf16_f32,
 };

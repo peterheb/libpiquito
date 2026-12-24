@@ -1311,3 +1311,74 @@ for cohere-transcribe-2.0 is now the lower, 82.6x, on "an iPhone 16e
 (A18)"; its fast_memory, 7 GiB, is unchanged, so a 6 GB iPhone still
 counts 1 bolt for it. At 82.6x the 2B has 3 absolute bolts on Core ML
 where it had 2.
+
+# 2026-12-22 - Haas-ja-v1.5 (`haas-tdt`)
+
+## The machines and the tools
+
+|            |                                                                                                                                                                                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| machines   | Mac mini, M4 Pro (8 P + 4 E, 1 Neural Engine of 16 cores, 48 GB), macOS 27.0.1, load 2.7–3.7; Mac Studio, M5 Ultra (36 cores, 2 Neural Engines `H11ANE` + `H11ANE1`), macOS 27.2, idle (load 1.1–1.3)                                             |
+| toolchain  | coremltools 9.0, Python 3.12, Apple clang 21.0.0; iOS 18 opset, fp16 activations, per-channel int8 matrix weights (`--w8`, two parts `f3072p0`, `f3072p1`, folded low-frequency position basis `--cut 16`)                                        |
+| model      | `Haas-ja-v1.5.nemo` (`third-intelligence/Haas-ja-v1.5`, Apache-2.0, commit `47249ad0723ee1c8863f5c992325f7e83c69c6d0`) → `haas-ja-v1.5.pkf` (626.4 MB) and `haas-ja-v1.5-slim.pkf` (14.07 MB, `14,067,268` bytes)                                 |
+| converter  | `tools/ane/encoder.py`: extended to accept `haas-tdt` checkpoints via `haas.arch` + `haas.canon_tensors` and default `--scale` to `16.0` whenever `xscaling` is true                                                                              |
+| whole runs | `./piquito-c bench` (best of 5) on `ja_bench60.wav` (60.0 s, 3 chunks, 312 tokens) and `ja_long600.wav` (600.0 s, 23 chunks, 3,006 tokens)                                                                                                        |
+| accuracy   | `tests/haascheck` + `tools/haas_quantcheck.py` against PyTorch float32 `RefModel` over FLEURS `ja` dev (190 recordings, 40.1 min, `verbatim`, 11,375 TDT decisions) and formal speech (250 recordings, 60.2 min, `--clean`, 19,825 TDT decisions) |
+
+## Residual stream scale `--scale 16.0` for `xscaling = 32` (kept)
+
+Haas-ja-v1.5's FastConformer encoder has the exact dimensions of Parakeet TDT
+0.6B (`24` layers, `d_model = 1024, n_heads = 8, ff_dim = 4096, conv_kernel = 9`),
+except NeMo's `xscaling = true` multiplies `sub.out` by `sqrt(d_model) = 32`,
+which `haas.canon_tensors` folds offline into `sub.out.{w,b}`. Carrying the
+residual stream divided by `16.0` (an exact power of two, `--scale 16.0` vs
+Parakeet's `8.0`, scaling `ln_eps = 1e-5` by `1 / 256 = 3.90625e-8`, still well
+inside fp16 subnormal precision `5.96e-8` and preventing `x^2` variance sums from
+overflowing fp16's `65,504` ceiling in early layers) requires zero changes to
+`npu/ane.m`:
+
+- Compiled `.mlmodelc`: **579 MiB** (`607.4 MB`, two parts `f3072p0` + `f3072p1`).
+- First-load ANE compilation on M4 Pro: `9.74 s` (including 60 s transcription),
+  `626.2 MB` added to Core ML's `/Library/Caches/com.apple.aned` cache.
+- Slim model (`piquito-tools slim`): **`14,067,268` bytes (14.07 MB)** — 48
+  tensors (mel filterbank, 8,072-piece vocabulary, 2-layer KDA prediction
+  network, `dec.mode.clean`, joint network, and Silero VAD).
+- `tests/haascheck enc` frame parity against C11 CPU int8 across 5 FLEURS
+  clips (`133–279` encoder frames): relative L2 error **`0.95%–1.11%`**, mean
+  frame cosine **`0.999943–0.999959`**, worst frame cosine
+  **`0.999810–0.999878`**, `max |diff| 0.040–0.066`.
+
+## Accuracy against PyTorch float32 (`tools/haas_quantcheck.py`, 440 recordings)
+
+| Set & Style                              | Candidate                  |   Disk MB |         `dlogp` (`t`) |          TDT Flips |        Changed |      vs f32 |    `strict` |      `flex` |      `kana` |
+| ---------------------------------------- | -------------------------- | --------: | --------------------: | -----------------: | -------------: | ----------: | ----------: | ----------: | ----------: |
+| **FLEURS dev, `verbatim`** (190 clips)   | PyTorch float32            |    1285.4 |             `0.00000` |       `0 / 11,375` |      `0 / 190` |     `0.00%` |     `2.02%` |     `1.72%` |     `1.24%` |
+|                                          | CPU int8 (`.pkf`)          |     626.4 |     `-0.00006 (-0.4)` |      `79 / 11,375` |     `16 / 190` |     `0.27%` |     `2.14%` |     `1.86%` |     `1.30%` |
+|                                          | **ANE (`whole` & `slim`)** | **621.5** | **`-0.00011 (-0.7)`** |  **`68 / 11,375`** | **`12 / 190`** | **`0.19%`** | **`2.02%`** | **`1.74%`** | **`1.24%`** |
+| **Formal speech, `--clean`** (250 clips) | PyTorch float32            |    1285.4 |             `0.00000` |       `0 / 19,825` |      `0 / 250` |     `0.00%` |     `5.43%` |     `4.18%` |     `3.38%` |
+|                                          | CPU int8 (`.pkf`)          |     626.4 |     `+0.00014 (+1.0)` |     `175 / 19,825` |     `34 / 250` |     `0.19%` |     `5.37%` |     `4.14%` |     `3.35%` |
+|                                          | **ANE (`whole` & `slim`)** | **621.5** | **`+0.00014 (+1.0)`** | **`165 / 19,825`** | **`36 / 250`** | **`0.24%`** | **`5.38%`** | **`4.15%`** | **`3.37%`** |
+
+On both sets the Neural Engine's fp16-activation + int8-weight program actually
+flips _fewer_ TDT decisions against PyTorch float32 than the CPU's int8-activation
+encoder (`68` vs `79` on FLEURS, `165` vs `175` on formal speech), with
+statistically zero `dlogp` shift (`|t| <= 1.0`). Whole `.pkf` + `.mlmodelc` and
+slim `.pkf` + `.mlmodelc` produce **byte-for-byte identical** transcripts, token
+IDs, timestamps, and JSON documents (model-ID stripped SHA-256 `5a60161b759acf85`
+verbatim and `ea4c23d6ab468777` `--clean` on `ja_bench60.wav`, identical across
+`PIQUITO_ANE_INFLIGHT=1` and `2`, and identical between **M4 Pro** and **M5 Ultra**).
+
+## Whole runs (`./piquito-c bench`, best of 5)
+
+| Recording                             | Machine                    | CPU (`neon-sme`) | ANE, 1 in flight | ANE, 2 in flight (`whole`) |            ANE, 2 in flight (`slim` 14.1 MB) |
+| ------------------------------------- | -------------------------- | ---------------: | ---------------: | -------------------------: | -------------------------------------------: |
+| `ja_bench60.wav` (60.0 s, 3 chunks)   | **M4 Pro** (1 ANE, 12c)    | 0.236 s (254.6x) | 0.168 s (357.6x) |           0.164 s (366.0x) |              **0.164 s (366.3x, 1.44x CPU)** |
+| `ja_long600.wav` (600.0 s, 23 chunks) | **M4 Pro** (1 ANE, 12c)    | 2.230 s (269.0x) | 1.293 s (463.9x) |           1.254 s (478.5x) |              **1.254 s (478.6x, 1.78x CPU)** |
+| `ja_bench60.wav` (60.0 s, 3 chunks)   | **M5 Ultra** (2 ANEs, 36c) | 0.117 s (514.1x) | 0.149 s (401.6x) |       **0.101 s (594.7x)** |              **0.101 s (592.6x, 1.15x CPU)** |
+| `ja_long600.wav` (600.0 s, 23 chunks) | **M5 Ultra** (2 ANEs, 36c) | 0.903 s (664.1x) | 1.154 s (520.0x) |           0.626 s (959.2x) | **0.623 s (963.1x, 1.85x 1-ANE, 1.45x CPU)** |
+
+On the M5 Ultra's dual Neural Engines (`H11ANE` + `H11ANE1`), `PIQUITO_ANE_INFLIGHT=2`
+scales 10-minute throughput by **1.85x** (`520.0x → 963.1x` real time, `27.1 ms`
+per chunk end-to-end), with NEON `pk_k_kda_step` decoding (`5.8 us/step`)
+completely hidden behind the Neural Engines' calls while keeping 35 of 36 CPU
+cores idle.

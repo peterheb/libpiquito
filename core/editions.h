@@ -131,7 +131,8 @@ typedef struct {
 /* a device as the rule sees it: its system (as Rust's std::env::consts::OS
  * names them), its version, QNN's name for its NPU ("" for none), its
  * logical CPUs (0 for not known), whether they are Arm's (aarch64), whether
- * a transcriber left to choose runs on its GPU (pk_gpu_info.asr), its
+ * a transcriber left to choose runs on its GPU (pk_gpu_info.asr: 1 it does,
+ * 2 and outruns this machine's NPU), its
  * memory in GiB as it reports it, rounded down (0 for not known), and the
  * speeds the probe measured here (n_probed of them, none where it has not
  * run), which ed_speed takes over models.json's for the CPU's editions */
@@ -163,7 +164,8 @@ typedef struct {
 
 /* How well e fits d: 3 Core ML on a system at its floor or later, or QNN
  * for d's chip exactly; 2 QNN for another chip of the same Hexagon with no
- * more VTCM, on one of e's systems; 1 the CPU's, always; 0 none */
+ * more VTCM, on one of e's systems; 1 the CPU's, always, and 4 where a GPU
+ * that outruns the NPU runs it (d->gpu 2); 0 none */
 int ed_fit(const ed_edition *e, const ed_device *d);
 
 /* a's order against b's, as versions: "0.9.10" is above "0.9.8". <0, 0 or
@@ -335,9 +337,12 @@ typedef struct {
  * well, where now it is the one of two that runs well.
  *
  * On models.json that is nano for English, German, Spanish, French,
- * Italian, Dutch, Japanese, Korean and Vietnamese everywhere (5 units, and
- * the fastest or smallest of those with 5); the 2B for Chinese, Greek,
- * Polish, Portuguese and Arabic where it runs well, and nano elsewhere
+ * Italian, Dutch, Korean and Vietnamese everywhere (5 units, and the
+ * fastest or smallest of those with 5); Haas for Japanese where it runs
+ * well (5 units, as the 2B, and the smaller and faster), and nano on a small
+ * computer's CPU, a Raspberry Pi 5's (4 units), where neither does; the 2B
+ * for Chinese, Greek, Polish, Portuguese and Arabic where it runs well, and
+ * nano elsewhere
  * (GigaAM for Portuguese on a 6 GB iPhone's Core ML and a computer's CPU,
  * 4 units to nano's 3); GigaAM for Russian and Romanian where it runs
  * well, Core ML, QNN, a GPU and a computer's CPU, and Ultra on a phone's

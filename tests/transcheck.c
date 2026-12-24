@@ -908,6 +908,11 @@ int main(int argc, char **argv) {
                 CHECK(!heard_again(&sr, &at, c[0].t, c[0].n) && sr.n == 6, "same words: Parakeet's stay");
             }
             sr.m = m;
+            /* the marks scripts of their own have are no letters: as one,
+             * "です。" and "です" were two words where a chunk was cut */
+            CHECK(punct_char(0x3002) && punct_char(0x3001) && punct_char(0xFF1F) && punct_char(0x61F)
+                      && !punct_char(0x3067) && !punct_char('a') && !punct_char(0),
+                  "marks: 。 、 ？ and Arabic's ؟ are no letters");
             /* a stretch heard again up to the chunk's mark, a word's mark
              * written late (stretches): the stretch's own closing mark goes
              * and the chunk's stays, as GigaAM's "полярная ночь., когда"

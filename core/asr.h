@@ -83,6 +83,17 @@ void pk_hbuf_free(pk_hbuf *b);
 
 /* A piece with no letter or digit in it, past its space (core/sentences.c) */
 int pk_punct_piece(const char *s, size_t len);
+/* A mark that ends a sentence, or a part of one, in a script that has its
+ * own: 。 and 、, Arabic's ؟ (core/sentences.c) */
+int pk_ends_sentence(uint32_t c);
+int pk_ends_part(uint32_t c);
+
+/* Text of byte pieces, and of words written without spaces (core/tokens.c) */
+int32_t pk_utf8_next(const unsigned char *s, size_t n, size_t *i, int *bad);
+int     pk_is_cjk(int32_t c);
+size_t  pk_piece_bytes(const pk_model *m, uint32_t id, const unsigned char **out, int *byte, int *mark);
+size_t  pk_token_words(const pk_model *m, const pk_ftok *t, size_t n, const unsigned char *starts, int each,
+                       pk_fword *out);
 
 /* What the caller says of the stretches after this call (pk_ask): 0, or -1
  * where the model cannot take it, which leaves what was said before */

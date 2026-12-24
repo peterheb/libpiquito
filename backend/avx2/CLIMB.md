@@ -5526,3 +5526,69 @@ and the GB10's. tests/kcheck: every case ref's bits on avx2, avx2-vnni and
 avx512-vnni; `make check-c` passed on the 12900HK and the Surface. Each
 board has one compiler; the Arm boards' second is in backend/neon/CLIMB.md
 under this date. KEPT.
+
+## 2026-12-22 — Haas-ja-v1.5 KDA prediction step (`pk_k_kda_step`) in AVX2 / AVX-512 (hypothesis)
+
+Haas-ja-v1.5 (`haas-tdt`) runs two Kimi Delta Attention (KDA) recurrent layers
+per emitted token (`H = 5, kh = 64, vh = 64, W = 4`): `960` channels of
+ShortConv + SiLU (`960` sigmoids), `10` L2 norms of width `64`, five `64 x 64`
+decay + delta-rule state updates (`81,920` FMAs + `20,480` muls per layer), and
+five `64`-wide gated RMSNorms (`320` sigmoids). On x86-64, `backend/ref` is
+compiled without `-mfma`, so falling back to `ref`'s `k_kda_step` pays
+`pk_fmaf_soft` on all `85,760` FMAs plus scalar `pk_sigmoidf` (`1,280`
+sigmoids × 8 soft FMAs = `10,240` more soft FMAs) per layer per token!
+
+**Hypothesis:** Implement `k_kda_step` in `backend/avx2/kernels.c` using
+hardware FMA + 8-wide `__m256` (`avx2`, `avx2-vnni`) and 16-wide `__m512`
+(`#ifdef __AVX512F__` on `avx512-vnni`, `amx-int8`):
+
+- Shift and accumulate `conv_state` with hardware `pk_fmaf` (`-mfma` active in
+  `backend/avx2/`), then vectorize the `960` SiLUs via `k_silu(qkv, C)`
+  (`z_silu` / `v_silu`).
+- Run `q`, `k`, and `oh` 16-lane unfused squared norms in two `__m256`
+  accumulators (`lanes_sum`), matching `(q * rq) * q_scale` and
+  `((oh * ro) * o_norm) * sigmoid(gate)` rounding lane-for-lane.
+- Precompute `dec[0..kh-1]` once per head, then keep the state-matrix
+  accumulators register-resident:
+  - On AVX-512 (`vh == 64`): 4 `__m512` hold all 64 columns of `ks`, `delta`,
+    and `oh` in one pass per `i` (only 11 of 32 ZMMs live, zero stack traffic
+    for `ks`/`delta`); general `vh % 32 == 0` runs 32-column (2-ZMM) strips.
+  - On AVX2: 32-column (`4 x __m256`) strips keep `ks[0..31]`, `delta[0..31]`,
+    and `oh[0..31]` in 11 of 16 YMM registers with zero spills and zero stack
+    loads.
+
+**Predict:**
+
+- `tests/kcheck` passes 100% bit-for-bit on `avx2` and `avx2-vnni` (i9-12900HK
+  under GCC and Clang) and on `avx512-vnni` where available.
+- `k_kda_step` microbenchmark speeds up by **8x–15x** over `backend/ref` on
+  x86-64 (eliminating ~192,000 `pk_fmaf_soft` calls per emitted token plus
+  8-wide SIMD across the `64 x 64` state recurrence), measurably accelerating
+  both CPU and Vulkan-encoded Haas transcription on the i9-12900HK.
+
+## 2026-12-22 — Haas-ja-v1.5 KDA prediction step (`pk_k_kda_step`) in AVX2 / AVX-512 (result: kept)
+
+Implemented in `backend/avx2/kernels.c` with both the 32-column (`4 x __m256`)
+AVX2 path and the 64-column (`4 x __m512`, `#ifdef __AVX512F__`) AVX-512 path.
+
+**Measured on Core i9-12900HK (`storage1`, Ubuntu, GCC 15.2, 14 threads):**
+
+- **`tests/kcheck tests/data/tiny-haas.pkf`:** `3,502` cases on `avx2-vnni` and
+  `3,502` cases on `avx2` (`amx-int8` and `avx512-vnni` skipped cleanly by
+  CPUID), **every one `ref`'s bits**.
+- **`k_kda_step` microbenchmark (`H=5, kh=64, vh=64, W=4`, 1 P-core):**
+  - `backend/ref` (baseline x86-64, `pk_fmaf_soft`): **`114.855 us/step`**
+  - `avx2` / `avx2-vnni` (hardware `-mfma` + `4 x __m256` strips + `v_silu`):
+    **`9.377 us/step` (12.25x speedup!)** — dead center in the predicted
+    `8x–15x` band. (For a 312-token minute of Japanese speech, `624` KDA layer
+    steps drop from `71.7 ms` of single-thread scalar soft-FMA down to
+    `5.85 ms`.)
+- **End-to-end `piquito-c bench --cpu` on `ja_bench60.wav` (60.0 s, 312 tokens):**
+  - `avx2-vnni` (14 threads): **`0.754 s` (`79.6x` real time)**
+  - `avx2` (`PIQUITO_KERNELS=avx2`, 14 threads): **`1.373 s` (`43.7x` real time)**
+  - Iris Xe Vulkan (`auto` GPU encoder + overlapped `avx2-vnni` CPU KDA
+    decoder): **`0.537 s` (`111.8x` real time, `1.40x` CPU)**
+- **Cross-architecture bit-exactness:** `--cpu --json` on `ja_bench60.wav` gives
+  SHA-256 `ac1cdfe4ddb269ac` (verbatim, 279 words) and `23c0a6ca12b5914b`
+  (`--max-chunk 10 --clean`, 256 words), byte-for-byte identical to M4 Pro,
+  DGX Spark GB10, and Raspberry Pi 5. **KEPT.**

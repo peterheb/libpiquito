@@ -95,7 +95,7 @@ from coremltools.converters.mil import Builder as mb
 from coremltools.converters.mil.mil import get_new_symbol, types
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from piquito_tools import canon, hf  # noqa: E402
+from piquito_tools import canon, haas, hf  # noqa: E402
 from piquito_tools.convert import sha256_file  # noqa: E402
 
 
@@ -482,14 +482,25 @@ def main():
     ap.add_argument(
         "--scale",
         type=float,
-        default=8,
-        help="the residual stream carried divided by this",
+        default=None,
+        help="the residual stream carried divided by this (default 16 with xscaling, else 8)",
     )
     args = ap.parse_args()
 
     nm = hf.open_checkpoint(args.nemo, args.nemo_base)
-    a = canon.arch(nm.config)
-    w = dict(canon.tensors(nm.state, a))
+    if (
+        nm.config.get("decoder", {})
+        .get("_target_", "")
+        .endswith("KDATransducerDecoder")
+    ):
+        a = haas.arch(nm.config)
+        w = dict(haas.canon_tensors(nm.state, a))
+    else:
+        a = canon.arch(nm.config)
+        w = dict(canon.tensors(nm.state, a))
+    scale = (
+        args.scale if args.scale is not None else (16.0 if a.get("xscaling") else 8.0)
+    )
     dt = np.float32 if args.f32 else np.float16
     if not args.out.endswith(".mlmodelc"):
         sys.exit("the output is a compiled model, NAME.mlmodelc")
@@ -512,7 +523,7 @@ def main():
                 a,
                 lengths,
                 dt,
-                args.scale,
+                scale,
                 args.cut,
                 lo=k * L // n,
                 hi=(k + 1) * L // n,

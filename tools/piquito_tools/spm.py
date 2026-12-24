@@ -29,6 +29,39 @@ TYPE_NAMES = {
 SPACE = "▁"  # the piece's spelling of a space
 
 
+def _decode_utf8(buf):
+    """SentencePiece's string_util::DecodeUTF8 over a run of BYTE pieces:
+    each well-formed UTF-8 codepoint consumes its 1..4 bytes; any ill-formed
+    byte consumes 1 byte and emits U+FFFD."""
+    out, i, n = [], 0, len(buf)
+    while i < n:
+        b0 = buf[i]
+        if b0 < 0x80:
+            out.append(chr(b0))
+            i += 1
+            continue
+        if 0xC2 <= b0 <= 0xDF:
+            k, cp, lo = 2, b0 & 0x1F, 0x80
+        elif 0xE0 <= b0 <= 0xEF:
+            k, cp, lo = 3, b0 & 0x0F, 0x800
+        elif 0xF0 <= b0 <= 0xF4:
+            k, cp, lo = 4, b0 & 0x07, 0x10000
+        else:
+            out.append("\ufffd")
+            i += 1
+            continue
+        if i + k <= n and all((buf[i + j] & 0xC0) == 0x80 for j in range(1, k)):
+            for j in range(1, k):
+                cp = (cp << 6) | (buf[i + j] & 0x3F)
+            if lo <= cp <= 0x10FFFF and not (0xD800 <= cp <= 0xDFFF):
+                out.append(chr(cp))
+                i += k
+                continue
+        out.append("\ufffd")
+        i += 1
+    return "".join(out)
+
+
 class Model:
     def __init__(self, data):
         self.pieces, self.types = [], []
@@ -67,19 +100,30 @@ class Model:
             raise ValueError("no pieces: not a SentencePiece model")
 
     def decode(self, ids):
-        """sentencepiece's Decode (sentencepiece_processor.cc) for a model
-        without byte pieces, which the converter refuses: a control piece is
-        nothing, the unknown piece is unk_surface, any other piece is its
+        """sentencepiece's Decode (sentencepiece_processor.cc): a control
+        piece is nothing, the unknown piece is unk_surface, a run of byte
+        pieces (<0xNN>, or a 1-byte bytes entry from a .pkf) is decoded as
+        UTF-8 with U+FFFD per ill-formed byte, and any other piece is its
         text with its space symbols made spaces. While nothing has been
         written and no leading space consumed, a piece's leading space symbol
         is consumed, when the model adds a dummy prefix or removes extra
         whitespace; removing extra whitespace keeps consuming them until text
         appears."""
-        out, seen = [], False
+        out, buf, seen = [], bytearray(), False
         for i in ids:
             typ, piece = self.types[i], self.pieces[i]
             if typ == BYTE:
-                raise ValueError("byte pieces are not supported")
+                b = (
+                    piece[0]
+                    if isinstance(piece, (bytes, bytearray))
+                    else int(piece[3:5], 16)
+                )
+                buf.append(b)
+                seen = False
+                continue
+            if buf:
+                out.append(_decode_utf8(buf))
+                buf.clear()
             bos_ws = not seen and not out
             seen = False
             if typ == CONTROL:
@@ -97,4 +141,6 @@ class Model:
                 s = piece.replace(SPACE, " ")
             if s:
                 out.append(s)
+        if buf:
+            out.append(_decode_utf8(buf))
         return "".join(out)

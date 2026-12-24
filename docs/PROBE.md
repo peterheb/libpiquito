@@ -227,9 +227,11 @@ hardware startup latency**, not kernel runtime.
 Because `pk_gpu_asr_probe` already provides `gpu_gmac` (either timed via
 its 45 ms `4096×1024 T=256` GEMM probe or read from the verified unified
 table), `api`, `tier`, `driver` (unified vs discrete), and available VRAM
-(`pk_cu_avail_bytes` / `pk_vk_avail_bytes`), `core/probe.c` never opens a
-fake GPU model, never uploads fake weights, and never compiles model
-pipelines:
+(`pk_cu_avail_bytes` / `pk_mtl_avail_bytes` / `pk_vk_avail_bytes`),
+`core/probe.c` never opens a fake GPU model, never uploads fake weights,
+and never compiles model pipelines (Metal's kernels are one library, compiled
+when the GPU is opened and cached by the driver after that; a Mac whose GPU has
+no Neural Accelerators is answered without it):
 
 - **Two-phase API for latency-sensitive UIs:** call `pk_probe(0, 0, &r, ...)`
   first (~40 ms, zero GPU driver `dlopen`) to render initial CPU bolts,
@@ -259,9 +261,10 @@ pipelines:
   open on the adopted GPU leaves `gpu_x = 0` and stays on `cpu_x`. The probe
   makes the check the runtime's GPU opens in `gpu/` make: the weights plus
   headroom against 85% of the available bytes, rejecting `need > cap`, so a
-  cap of 0 fits nothing. CUDA counts int8 weights, a Cohere model's decoder with its
-  encoder, with 192 MiB of headroom for Parakeet and 256 MiB for the
-  others. Vulkan counts the encoder's int8 weights on Tier 2 and twice them
+  cap of 0 fits nothing. CUDA and Metal (`tier1-w8-bf16`) count int8 weights,
+  a Cohere model's decoder with its encoder, with 192 MiB of headroom for
+  Parakeet and Haas and 256 MiB for the others. Vulkan counts the encoder's int8
+  weights on Tier 2 and twice them
   on Tier 1 and Tier 3, which upload FP16, with 256 MiB, and decodes Cohere
   on the GPU only on Tier 2 where encoder and decoder fit together.
   `MODELS[]`'s `enc_mb` and `dec_mb` are those weights, held to each

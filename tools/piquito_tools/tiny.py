@@ -959,3 +959,234 @@ def write_gigaam(path):
     }
     vocab = pkf.vocab_blob(pieces, types, "")
     return pkf.write(path, gigaam.ARCH, "piquito-tiny-gigaam", params, ts, vocab, meta)
+
+
+def write_haas(path):
+    """Tiny deterministic Haas TDT (`haas-tdt`) .pkf for C checks: xscaling
+    Conformer encoder, 2-layer KDA prediction network, verbatim + intended
+    (--clean) mode vector, and byte-fallback SentencePiece vocabulary."""
+    from . import cohere, haas
+
+    rng = np.random.default_rng(SEED)
+    M, N = 16, 512
+    D, heads, ff_mult, K, C = 64, 4, 2, 9, 32
+    F = D * ff_mult
+    P, L_dec = 64, 2
+    H_kda, kh, W = 2, 32, 4
+    K_kda = H_kda * kh
+    J = 32
+    durs = [0, 1, 2, 3, 4]
+
+    normal_pieces = [
+        spm.SPACE,
+        spm.SPACE + "日",
+        "本",
+        "語",
+        "です",
+        "ます",
+        "の",
+        "は",
+        "を",
+        "に",
+        "て",
+        "た",
+        "、",
+        "。",
+        "？",
+        "！",
+        ".",
+        ",",
+        "?",
+        "a",
+        "b",
+        "c",
+        spm.SPACE + "test",
+        "€",
+        spm.SPACE + "é",
+        spm.SPACE + "\U0001f600",
+    ]
+    pieces = ["<unk>"] + normal_pieces + ["<0x%02X>" % b for b in range(256)]
+    types = [spm.UNKNOWN] + [spm.NORMAL] * len(normal_pieces) + [spm.BYTE] * 256
+    V = len(pieces)
+    sp_model = spm.Model.__new__(spm.Model)
+    sp_model.pieces, sp_model.types = pieces, types
+    sp_model.byte_fallback = True
+    sp_model.unk_surface = " ⁇ "
+    sp_model.add_dummy_prefix, sp_model.remove_extra_whitespaces = True, False
+
+    state = {}
+
+    def w(name, *shape):
+        fan = int(np.prod(shape[1:])) if len(shape) > 1 else 1
+        scale = 1.0 / np.sqrt(fan) if len(shape) > 1 else 0.1
+        state[name] = _grid(scale * rng.standard_normal(shape)).astype(np.float32)
+
+    def one(name, n):
+        state[name] = _grid(1.0 + 0.1 * rng.standard_normal(n)).astype(np.float32)
+
+    bins = N // 2 + 1
+    fb = np.zeros((M, bins), dtype=np.float64)
+    edges = np.linspace(1, bins - 1, M + 2)
+    k = np.arange(bins)
+    for b in range(1, M):
+        lo, mid, hi = edges[b], edges[b + 1], edges[b + 2]
+        fb[b] = np.maximum(0, np.minimum((k - lo) / (mid - lo), (hi - k) / (hi - mid)))
+    state["preprocessor.featurizer.fb"] = _grid(fb)[None].astype(np.float32)
+    state["preprocessor.featurizer.window"] = np.hanning(400).astype(np.float32)
+
+    pre = "encoder.pre_encode."
+    for idx in (0, 2, 5):
+        w(pre + "conv.%d.weight" % idx, C, 1, 3, 3)
+        w(pre + "conv.%d.bias" % idx, C)
+    for idx in (3, 6):
+        w(pre + "conv.%d.weight" % idx, C, C, 1, 1)
+        w(pre + "conv.%d.bias" % idx, C)
+    w(pre + "out.weight", D, C * (M // 8))
+    w(pre + "out.bias", D)
+
+    for i in range(2):
+        lp = "encoder.layers.%d." % i
+        for ff in ("feed_forward1", "feed_forward2"):
+            one(lp + "norm_" + ff + ".weight", D)
+            w(lp + "norm_" + ff + ".bias", D)
+            w(lp + ff + ".linear1.weight", F, D)
+            w(lp + ff + ".linear2.weight", D, F)
+        one(lp + "norm_self_att.weight", D)
+        w(lp + "norm_self_att.bias", D)
+        for part in ("q", "k", "v", "pos", "out"):
+            w(lp + "self_attn.linear_" + part + ".weight", D, D)
+        w(lp + "self_attn.pos_bias_u", heads, D // heads)
+        w(lp + "self_attn.pos_bias_v", heads, D // heads)
+        one(lp + "norm_conv.weight", D)
+        w(lp + "norm_conv.bias", D)
+        w(lp + "conv.pointwise_conv1.weight", 2 * D, D, 1)
+        w(lp + "conv.depthwise_conv.weight", D, 1, K)
+        one(lp + "conv.batch_norm.weight", D)
+        w(lp + "conv.batch_norm.bias", D)
+        w(lp + "conv.batch_norm.running_mean", D)
+        state[lp + "conv.batch_norm.running_var"] = _grid(0.5 + rng.random(D)).astype(
+            np.float32
+        )
+        w(lp + "conv.pointwise_conv2.weight", D, D, 1)
+        one(lp + "norm_out.weight", D)
+        w(lp + "norm_out.bias", D)
+
+    w("decoder.prediction.embed.weight", V + 1, P)
+    state["decoder.prediction.embed.weight"][V] = 0.0
+    w("mode_tags.prednet_term", 1, P)
+    dp = "decoder.prediction.dec_rnn."
+    for i in range(L_dec):
+        one(dp + "norms.%d.weight" % i, P)
+        w(dp + "norms.%d.bias" % i, P)
+        lp = dp + "layers.%d." % i
+        w(lp + "q_proj.weight", K_kda, P)
+        w(lp + "k_proj.weight", K_kda, P)
+        w(lp + "v_proj.weight", K_kda, P)
+        w(lp + "q_conv1d.weight", K_kda, 1, W)
+        w(lp + "k_conv1d.weight", K_kda, 1, W)
+        w(lp + "v_conv1d.weight", K_kda, 1, W)
+        w(lp + "f_proj.0.weight", kh, P)
+        w(lp + "f_proj.1.weight", K_kda, kh)
+        w(lp + "b_proj.weight", H_kda, P)
+        state[lp + "A_log"] = _grid(1.5 + 0.5 * rng.random(H_kda)).astype(np.float32)
+        w(lp + "dt_bias", K_kda)
+        w(lp + "g_proj.0.weight", kh, P)
+        w(lp + "g_proj.1.weight", K_kda, kh)
+        w(lp + "g_proj.1.bias", K_kda)
+        one(lp + "o_norm.weight", kh)
+        w(lp + "o_proj.weight", P, K_kda)
+    one(dp + "final_norm.weight", P)
+    w(dp + "final_norm.bias", P)
+
+    n_out = V + 1 + len(durs)
+    w("joint.enc.weight", J, D)
+    w("joint.enc.bias", J)
+    w("joint.pred.weight", J, P)
+    w("joint.pred.bias", J)
+    w("joint.joint_net.2.weight", n_out, J)
+    w("joint.joint_net.2.bias", n_out)
+    state["joint.joint_net.2.bias"][V] = 0.45
+    state["joint.joint_net.2.bias"][V + 2] = 0.25  # prefer advancing 1 frame on silence
+
+    cfg = {
+        "preprocessor": {
+            "_target_": "nemo.collections.asr.modules.AudioToMelSpectrogramPreprocessor",
+            "sample_rate": 16000,
+            "normalize": "per_feature",
+            "window_size": 0.025,
+            "window_stride": 0.01,
+            "window": "hann",
+            "features": M,
+            "n_fft": N,
+            "log": True,
+        },
+        "encoder": {
+            "_target_": "nemo.collections.asr.modules.ConformerEncoder",
+            "n_layers": 2,
+            "d_model": D,
+            "subsampling": "dw_striding",
+            "subsampling_factor": 8,
+            "subsampling_conv_channels": C,
+            "causal_downsampling": False,
+            "ff_expansion_factor": ff_mult,
+            "self_attention_model": "rel_pos",
+            "n_heads": heads,
+            "att_context_size": [-1, -1],
+            "xscaling": True,
+            "untie_biases": True,
+            "conv_kernel_size": K,
+            "conv_norm_type": "batch_norm",
+            "use_bias": False,
+        },
+        "decoder": {
+            "_target_": "haas_asr.prednet.KDATransducerDecoder",
+            "normalization_mode": None,
+            "blank_as_pad": True,
+            "vocab_size": V,
+            "prednet": {
+                "pred_hidden": P,
+                "pred_rnn_layers": L_dec,
+                "kda_num_heads": H_kda,
+                "kda_head_dim": kh,
+                "kda_expand_v": 1.0,
+                "kda_conv_size": W,
+                "kda_final_norm": True,
+            },
+        },
+        "joint": {
+            "jointnet": {
+                "joint_hidden": J,
+                "activation": "relu",
+            }
+        },
+        "decoding": {
+            "model_type": "tdt",
+            "durations": durs,
+            "greedy": {"max_symbols": 10},
+        },
+        "mode_tags": {
+            "default": "verbatim",
+            "tags": ["intended"],
+        },
+    }
+
+    _, ts, params, _ = haas.pack(state, cfg, sp_model)
+    ts = list(ts) + [
+        t for t in tensors(np.random.default_rng(SEED)) if t[0].startswith("vad.")
+    ]
+    meta = {
+        "family": "tiny",
+        "params": "%.0fK" % (sum(int(np.prod(d)) for _, _, d, _ in ts) / 1e3),
+        "source": "piquito-tools tiny --haas, seed %d" % SEED,
+        "source_sha256": hashlib.sha256(
+            b"piquito-tools tiny --haas, seed %d" % SEED
+        ).hexdigest(),
+        "license": "MIT",
+        "notice": "Synthetic weights for libpiquito's checks: seeded random, not a speech recognizer.",
+        "languages": "ja",
+        "pktito_min": "1.1.0",
+    }
+    vocab = pkf.vocab_blob(
+        cohere.file_pieces(pieces, types), types, convert.punctuation(pieces)
+    )
+    return pkf.write(path, haas.ARCH, "piquito-tiny-haas", params, ts, vocab, meta)

@@ -724,6 +724,7 @@ EVERYDAY_IDS = {
     "parakeet-v2": "parakeet-tdt-0.6b-v2",
     "parakeet-v3": "parakeet-tdt-0.6b-v3",
     "gigaam-multilingual-v2": "gigaam-multilingual-v2",
+    "haas-ja-v1.5": "haas-ja-v1.5",
 }
 
 

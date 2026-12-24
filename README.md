@@ -49,9 +49,11 @@ arecord -f S16_LE -r 16000 -c 1 -t wav | ./piquito-c --stream -      # live, a l
 ```
 
 piquito-c reads WAV and AIFF at any sample rate and channel count. On
-Linux and Windows it uses the GPU when the GPU is faster for the model:
-through CUDA on an NVIDIA GPU from the RTX 30 series (Ampere) on, through
-Vulkan on any other. `--cpu` keeps it on the CPU.
+Linux, Windows and Apple Silicon Macs (M5/M6 and later) it uses the GPU
+when the GPU is faster for the model: through CUDA on an NVIDIA GPU from
+the RTX 30 series (Ampere) on, through Metal 4 on Apple Silicon GPUs with
+Neural Accelerators (M5/M6+, macOS 26+), and through Vulkan on any other.
+`--cpu` keeps it on the CPU.
 
 On Windows, build in an [MSYS2](https://www.msys2.org) UCRT64 shell
 (`pacman -S make diffutils mingw-w64-ucrt-x86_64-gcc`), or CLANGARM64 on
@@ -67,24 +69,29 @@ piquito-c.exe then runs from cmd or PowerShell. Neither shell expands
 | Cohere Transcribe 2 nano    | 14, Chinese, Japanese, Korean and Arabic among them          | 479 MB         |
 | Cohere Transcribe 2 (2B)    | the same 14, larger and more accurate than nano              | 2,186 MB       |
 | Parakeet Ultra              | 24 European languages                                        | 648 MB         |
+| GigaAM Multilingual v2      | 20, Russian, Kazakh, Uzbek and Georgian among them           | 792 MB         |
+| Haas-ja-v1.5                | Japanese alone, the most accurate on everyday recordings     | 626 MB         |
 | Parakeet TDT 0.6B v2 and v3 | English (v2), or 24 European languages (v3); still supported | 624 and 648 MB |
 | Nemotron 3 Diarization      | who speaks when, up to 8 speakers                            | 100 MB         |
 
 Start with nano, or with Parakeet Ultra for a European language nano does
-not cover; the 2B is more accurate than nano and two to four times
-slower. The models run in int8, and the CPU gives the same transcript, to
+not cover, GigaAM for Russian and the languages of Central Asia and the
+Caucasus, and Haas where all of it is Japanese; the 2B is more accurate than
+nano and two to four times slower. The models run in int8, and the CPU gives the same transcript, to
 the byte, on every machine and backend; a GPU, Apple's Neural Engine or a
 Snapdragon's NPU gives one within about a word in a thousand of it.
 
 ## How fast
 
 The twelve chapters of LibriVox's _Alice's Adventures in Wonderland_, 2
-hours 59 minutes, in seconds and times real time, at 1.0.0-rc.1, and the
-RTX 5090 through CUDA since (2026-12-13):
+hours 59 minutes, in seconds and times real time, at 1.0.0-rc.1, the RTX
+5090 through CUDA (2026-12-13) and the M5 Ultra through Metal 4 NAX
+(2026-12-21):
 
 |                             | nano         | 2B           | Ultra        |
 | --------------------------- | ------------ | ------------ | ------------ |
 | Apple M4 Pro, Neural Engine | 16.1 (667x)  | 55.5 (193x)  | 23.3 (460x)  |
+| Apple M5 Ultra, Metal 4 NAX | 7.3 (1,478x) | 15.0 (714x)  | 5.7 (1,886x) |
 | Ryzen 9 9950X, RTX 5090     | 6.2 (1,739x) | 11.6 (925x)  | 5.5 (1,937x) |
 | Core i7-1185G7 laptop, CPU  | 132 (81x)    | 575 (19x)    | 211 (51x)    |
 | Raspberry Pi 5, CPU         | 479 (22x)    | 1,985 (5.4x) | 683 (16x)    |
@@ -133,7 +140,8 @@ For questions, ideas and news, join Piquito's
 The code is MIT (LICENSE). Each model file carries its own licence and its
 notices in its metadata (`piquito-c info`): Cohere Transcribe 2 is Cohere's,
 under Apache-2.0; Parakeet Ultra (Moondream's) and Parakeet v2 and v3
-(NVIDIA's) are under CC-BY-4.0; Nemotron 3 Diarization is NVIDIA's, under
+(NVIDIA's) are under CC-BY-4.0; GigaAM Multilingual v2 is ai-sage's, under
+MIT; Haas-ja-v1.5 is Third Intelligence's, under Apache-2.0; Nemotron 3 Diarization is NVIDIA's, under
 OpenMDW-1.1; ReDimNet2 B4, which tells voices apart across recordings, is
 Palabra.ai's, under MIT; and Silero VAD, inside each recognizer's file, is
 MIT.

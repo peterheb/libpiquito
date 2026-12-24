@@ -33,11 +33,13 @@ int main(int argc, char **argv) {
         size_t len = pk_ftext(m, t, n, text, sizeof text);
         char small[7];
         size_t len2 = pk_ftext(m, t, n, small, sizeof small);
-        if (len2 != len || strlen(small) > 6 || strncmp(small, text, strlen(small))) {
+        if (len2 != len || strlen(text) != len || strlen(small) > 6 || strncmp(small, text, strlen(small))) {
             fprintf(stderr, "tokcheck: the cut text is not a prefix of the whole\n");
             return 1;
         }
-        printf("%s\n", text);
+        printf("%zu:", len);
+        fwrite(text, 1, len, stdout);
+        putchar('\n');
     }
     pk_model_free(m);
     return 0;

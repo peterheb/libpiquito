@@ -447,4 +447,12 @@ void pk_k_rmsnorm(float *out, size_t os, const float *x, size_t xs, uint32_t T, 
     K_OR_REF(rmsnorm)(out, os, x, xs, T, n, w, eps);
 }
 
+void pk_k_kda_step(float *out, float *conv_state, float *S, float *qkv,
+                   const float *qkv_in, const float *g_raw, const float *gate, const float *b_raw,
+                   const float *conv_w, const float *a, const float *dt_bias, const float *o_norm,
+                   uint32_t H, uint32_t kh, uint32_t vh, uint32_t W) {
+    K_OR_REF(kda_step)(out, conv_state, S, qkv, qkv_in, g_raw, gate, b_raw, conv_w, a, dt_bias,
+                       o_norm, H, kh, vh, W);
+}
+
 void pk_k_bf16_f32(float *out, const uint16_t *w, size_t n) { K_OR_REF(bf16_f32)(out, w, n); }

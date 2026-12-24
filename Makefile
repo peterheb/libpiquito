@@ -234,11 +234,37 @@ ifeq ($(CUDA),1)
   endif
 endif
 
+# Opportunistic Metal 4 GPU acceleration (gpu/): on by default on macOS arm64
+# (Apple Silicon; auto-adopts Apple10+ GPUs with per-core Neural Accelerators
+# via MetalPerformancePrimitives mpp::tensor_ops::matmul2d; older Apple9 GPUs
+# stay on CPU/ANE unless forced with --gpu). Zero build-time Xcode Metal
+# Toolchain dependency (MSL 4.0 kernels embedded in gpu/kernels_mtl.h and
+# compiled at runtime). Override with METAL=0 or METAL=1.
+HASH := \#
+# A macOS SDK before 26's (Xcode 25 and earlier) has no Metal 4 to compile
+# against: METAL is 0 there, as a backend the compiler cannot build is left out.
+METAL_SDK = $(shell printf '%s\n' '$(HASH)import <Metal/Metal.h>' 'long x = MTLLanguageVersion4_0 + MTLGPUFamilyMetal4 + MTLGPUFamilyApple10;' | $(CC) -x objective-c -c -o /dev/null - 2>/dev/null && echo 1)
+ifeq ($(origin METAL),undefined)
+METAL := $(if $(and $(filter Darwin,$(UNAME_S)),$(filter arm64 aarch64,$(UNAME_M)),$(METAL_SDK)),1,0)
+endif
+ifeq ($(METAL),1)
+  LIB_OBJ += gpu/mtl_device.o gpu/mtl_parakeet.o gpu/mtl_diar.o gpu/mtl_cohere.o gpu/mtl_qwen.o gpu/mtl_gigaam.o
+  CFLAGS  += -DPK_METAL
+  LDLIBS  += -framework Metal
+  ifneq ($(ANE),1)
+    LDLIBS += -framework Foundation
+  endif
+endif
+gpu/%.o: gpu/%.m gpu/mtl_internal.h
+	$(CC) $(CFLAGS) -fobjc-arc $(PLATFLAGS) $(INC) -MMD -MP -c $< -o $@
+gpu/%.pic.o: gpu/%.m gpu/mtl_internal.h
+	$(CC) $(CFLAGS) -fobjc-arc $(PIC) $(PLATFLAGS) $(INC) -MMD -MP -c $< -o $@
+
 # The objects hold the options they were compiled with (-DPK_ANE, -DPK_QNN,
-# -DPK_VULKAN, -DPK_CUDA): build.opts names them, rewritten only when they change, so
+# -DPK_VULKAN, -DPK_CUDA, -DPK_METAL): build.opts names them, rewritten only when they change, so
 # that a build with others compiles its objects again rather than link the
 # last build's.
-BUILD_OPTS := ANE=$(ANE) QNN=$(QNN) VULKAN=$(VULKAN) CUDA=$(CUDA)
+BUILD_OPTS := ANE=$(ANE) QNN=$(QNN) VULKAN=$(VULKAN) CUDA=$(CUDA) METAL=$(METAL)
 build.opts: FORCE
 	@[ "$$(cat $@ 2> /dev/null)" = "$(BUILD_OPTS)" ] || echo "$(BUILD_OPTS)" > $@
 FORCE:
@@ -291,7 +317,7 @@ examples/transcribe: examples/transcribe.c libpiquito.a
 %.o: %.c
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -MMD -MP -c $< -o $@
 
--include $(LIB_OBJ:.o=.d) $(SH_OBJ:.o=.d) core/cli.d
+-include $(LIB_OBJ:.o=.d) $(SH_OBJ:.o=.d) core/cli.d core/editions.d core/catalog.d
 $(LIB_OBJ) $(SH_OBJ) core/cli.o: build.opts
 
 # ---------------------------------------------------------------- models ----
@@ -315,7 +341,8 @@ TINY_DIAR := tests/data/tiny-diar.pkf
 TINY_EMBED := tests/data/tiny-embed.pkf
 TINY_COHERE := tests/data/tiny-cohere.pkf
 TINY_GIGAAM := tests/data/tiny-gigaam.pkf
-TESTS := tests/cocheck tests/gacheck tests/kcheck tests/vkcheck tests/cucheck tests/q8check tests/mathcheck tests/pkfcheck tests/wavcheck tests/capcheck tests/langcheck \
+TINY_HAAS := tests/data/tiny-haas.pkf
+TESTS := tests/cocheck tests/gacheck tests/haascheck tests/kcheck tests/vkcheck tests/cucheck tests/mtlcheck tests/q8check tests/mathcheck tests/pkfcheck tests/wavcheck tests/capcheck tests/langcheck \
          tests/chunkcheck tests/pathcheck tests/transcheck tests/growcheck tests/holdcheck tests/gpucheck tests/sentcheck tests/streamcheck \
          tests/editioncheck tests/voicecheck tests/markcheck tests/poolcheck tests/lostcheck tests/probecheck
 BENCHES := tests/q8bench tests/gemmbench tests/spinbench
@@ -330,6 +357,8 @@ tests/vkcheck: tests/vkcheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/vkcheck.c $(LIB_OBJ) $(LDLIBS)
 tests/cucheck: tests/cucheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/cucheck.c $(LIB_OBJ) $(LDLIBS)
+tests/mtlcheck: tests/mtlcheck.c $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/mtlcheck.c $(LIB_OBJ) $(LDLIBS)
 # q8check the int8 product of each at its edges, every operand at a guard page
 tests/q8check: tests/q8check.c $(BACK_OBJ) core/os.o
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/q8check.c $(BACK_OBJ) core/os.o $(LDLIBS)
@@ -341,6 +370,9 @@ tests/cocheck: tests/cocheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/cocheck.c $(LIB_OBJ) $(LDLIBS)
 tests/gacheck: tests/gacheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/gacheck.c $(LIB_OBJ) $(LDLIBS)
+# haascheck includes core/decoder.c itself, for its static parts
+tests/haascheck: tests/haascheck.c core/decoder.c $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/haascheck.c $(filter-out core/decoder.o,$(LIB_OBJ)) $(LDLIBS)
 tests/chunkcheck: tests/chunkcheck.c $(LIB_OBJ)
 	$(CC) $(CFLAGS) $(PLATFLAGS) $(INC) -o $@ tests/chunkcheck.c $(LIB_OBJ) $(LDLIBS)
 tests/growcheck: tests/growcheck.c $(LIB_OBJ)
@@ -535,6 +567,7 @@ check-sanitize: $(if $(filter 1,$(ANE)),tests/ane-san.o)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_EMBED)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_COHERE)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_GIGAAM)
+	ASAN_OPTIONS=detect_leaks=0 ./tests/pkfcheck-san $(TINY_HAAS)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/wavcheck-san tests/wavcheck.tmp
 	# piquito-c down a pipe, transcribed as it is read: a chunk's speech and
 	# words are kept past pk_asr_transcribe's fn there (core/cli.c, keep_late)
@@ -543,6 +576,7 @@ check-sanitize: $(if $(filter 1,$(ANE)),tests/ane-san.o)
 	ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --json -m $(TINY) - < tests/data/test.wav > /dev/null
 	cat tests/data/test.wav | ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --json -m $(TINY) - > /dev/null
 	cat tests/data/test.wav | ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --json -m $(TINY_GIGAAM) - > /dev/null
+	cat tests/data/test.wav | ASAN_OPTIONS=detect_leaks=0 ./tests/piquito-c-san --cpu --clean --json -m $(TINY_HAAS) - > /dev/null
 
 # The thread pool and every pass split over it, under ThreadSanitizer: a
 # transcription and a stream on six threads, and a transcription in chunks
@@ -581,6 +615,8 @@ check-tsan:
 	  ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 -m $(TINY_COHERE) - > /dev/null
 	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 \
 	  -m $(TINY_GIGAAM) tests/data/test.wav > /dev/null
+	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan --cpu -t 12 --max-chunk 8 --clean \
+	  -m $(TINY_HAAS) tests/data/test.wav > /dev/null
 	@# Qwen's batched decoder and multi-lane encode+prefill and aligner, on
 	@# default threads, on 3 lanes of 12 threads, and down a pipe
 	TSAN_OPTIONS=halt_on_error=1 ./tests/piquito-c-tsan $(QWEN_TINY) tests/data/test.wav > /dev/null
@@ -670,6 +706,7 @@ fuzz-corpus: $(FUZZ_DIR)/seeds
 	cp $(TINY_DIAR) $(FUZZ_CORPUS)/pkf_bytes/tiny-diar.pkf
 	cp $(TINY_COHERE) $(FUZZ_CORPUS)/pkf_bytes/tiny-cohere.pkf
 	cp $(TINY_GIGAAM) $(FUZZ_CORPUS)/pkf_bytes/tiny-gigaam.pkf
+	cp $(TINY_HAAS) $(FUZZ_CORPUS)/pkf_bytes/tiny-haas.pkf
 	$(FUZZ_DIR)/seeds $(FUZZ_CORPUS)
 
 fuzz: $(FUZZ_BINS) fuzz-corpus
@@ -720,7 +757,10 @@ shaders:
 ptx:
 	$(PYTHON) gpu/gen_ptx.py
 
-.PHONY: FORCE models shared shaders ptx check check-c check-python check-sanitize check-math check-ffi fuzz fuzz-corpus fuzz-smoke fuzz-run fuzz-max fuzz-replay remote adb clean benches
+mtl:
+	$(PYTHON) gpu/gen_mtl.py
+
+.PHONY: FORCE models shared shaders ptx mtl check check-c check-python check-sanitize check-math check-ffi fuzz fuzz-corpus fuzz-smoke fuzz-run fuzz-max fuzz-replay remote adb clean benches
 
 clean:
 	rm -f piquito-c libpiquito.a libpiquito.so libpiquito.dylib libpiquito.dll examples/transcribe build.opts

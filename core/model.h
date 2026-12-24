@@ -318,6 +318,30 @@ typedef struct {
     const float *jenc_b, *jpred_b, *jout_b;
 } pk_gigaamw;
 
+/* ---------------------------------------------------------- Haas TDT --- */
+
+typedef struct {
+    const float *norm_w, *norm_b;
+    pk_q8        in_proj;          /* [in_pad][P]: q, k, v, f0, g0, b_raw */
+    const float *conv_w;           /* [2*H*kh + H*vh][W] */
+    pk_q8        f1;               /* [H*kh][vh] */
+    pk_q8        g1;               /* [H*vh][vh] */
+    const float *g1_b;             /* [H*vh] */
+    const float *a;                /* [H]: exp(A_log) > 0 */
+    const float *dt_bias;          /* [H*kh] */
+    const float *o_norm;           /* [vh] */
+    pk_q8        o_proj;           /* [P][H*vh] */
+} pk_kda_layer;
+
+typedef struct {
+    uint32_t     heads, head_dim, v_dim, conv_size, in_rows, in_pad;
+    uint32_t     xscaling;         /* 1 when sqrt(d_model) was folded into sub.out */
+    uint32_t     late;             /* encoder frames its tokens come after their sound */
+    const float *mode_clean;       /* [P] intended (--clean) vector, or NULL */
+    pk_kda_layer *layers;          /* [pred_layers] */
+    const float *final_nw, *final_nb; /* [P], or NULL when kda_final_norm == 0 */
+} pk_kdaw;
+
 /* ------------------------------------------------------------ a model --- */
 
 #define PK_MAX_DUR 16
@@ -386,6 +410,7 @@ struct pk_model {
                                   features, the encoder's shapes, the vocabulary and the VAD
                                   above, and core/cohere.h runs it */
     pk_gigaamw *ga;            /* a GigaAM Multilingual v2 model's ("gigaam-rnnt"), or NULL */
+    pk_kdaw    *kda;           /* a Haas TDT model's ("haas-tdt"), or NULL */
 };
 
 /* Every byte-level rule core/pkf.h states, on a whole file in memory: 0, or

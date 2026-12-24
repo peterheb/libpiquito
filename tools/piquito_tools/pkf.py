@@ -239,7 +239,7 @@ def slim(src, dst):
     f = File(src)
     if "encoder_coreml" in f.params:
         raise ValueError("%s is slim already" % src)
-    if f.arch not in ("parakeet-tdt", "cohere-asr", "gigaam-rnnt"):
+    if f.arch not in ("parakeet-tdt", "cohere-asr", "gigaam-rnnt", "haas-tdt"):
         raise ValueError("%s: a %s model has no slim file" % (src, f.arch))
     params = list(f.params.items()) + [("encoder_coreml", 1)]
     tensors = [

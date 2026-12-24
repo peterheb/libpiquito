@@ -1,4 +1,4 @@
-"""piquito-tools convert | cohere | gigaam | qwen | qwen-tiny | tiny | info | slim | ref | diar"""
+"""piquito-tools convert | cohere | gigaam | haas | qwen | qwen-tiny | tiny | info | slim | ref | diar"""
 
 import argparse
 import sys
@@ -105,6 +105,14 @@ def main(argv=None):
         help="classes of matrices kept float32, with 2: in two int8 planes, or with 8: "
         "in int8: fe,proj,ff,att,atto,conv,fusion,dec,joint,all",
     )
+    ha = sub.add_parser(
+        "haas",
+        help="a Haas TDT .nemo and silero_vad.onnx -> .pkf (docs/HAAS.md)",
+    )
+    ha.add_argument("src", help="Haas-ja-v1.5.nemo")
+    ha.add_argument("vad", help="silero_vad.onnx")
+    ha.add_argument("dst")
+    ha.add_argument("--repo", help="HuggingFace repo, owner/name")
     t = sub.add_parser("tiny", help="a tiny .pkf with random weights, for the C checks")
     t.add_argument(
         "--diarizer", action="store_true", help="a diarizer's, not a recognizer's"
@@ -115,6 +123,7 @@ def main(argv=None):
     t.add_argument(
         "--gigaam", action="store_true", help="a GigaAM Multilingual v2 model's"
     )
+    t.add_argument("--haas", action="store_true", help="a Haas TDT model's")
     t.add_argument(
         "--embedder",
         action="store_true",
@@ -131,6 +140,11 @@ def main(argv=None):
     s.add_argument("file")
     s.add_argument("dst")
     r = sub.add_parser("ref", help="transcribe a 16 kHz WAV with the float64 reference")
+    r.add_argument(
+        "--clean",
+        action="store_true",
+        help="intended (--clean) transcription style for a Haas model",
+    )
     r.add_argument(
         "model", help="a .nemo (the checkpoint itself) or a .pkf (its rounded weights)"
     )
@@ -193,6 +207,10 @@ def main(argv=None):
         from . import gigaam
 
         gigaam.convert(a.src, a.vad, a.dst, [c for c in a.f32.split(",") if c])
+    elif a.cmd == "haas":
+        from . import haas
+
+        haas.convert_file(a.src, a.vad, a.dst, repo=a.repo)
     elif a.cmd == "qwen":
         from . import qwen
 
@@ -211,6 +229,8 @@ def main(argv=None):
             if a.cohere
             else tiny.write_gigaam
             if a.gigaam
+            else tiny.write_haas
+            if a.haas
             else tiny.write_embedder
             if a.embedder
             else tiny.write
@@ -242,10 +262,16 @@ def main(argv=None):
         size = pkf.slim(a.file, a.dst)
         print("%s: %d bytes" % (a.dst, size))
     elif a.cmd == "ref":
-        from . import reference, spm
+        from . import haas, haas_ref, pkf, reference, spm
 
+        is_haas = False
         if a.model.endswith(".pkf"):
-            w, arch, f = pkf_weights(a.model)
+            pf = pkf.File(a.model)
+            is_haas = pf.arch == haas.ARCH
+            if is_haas:
+                w, arch, f = haas.pkf_weights(a.model)
+            else:
+                w, arch, f = pkf_weights(a.model)
             m = spm.Model.__new__(spm.Model)
             m.pieces, m.types = f.pieces, f.types
             m.unk_surface, m.add_dummy_prefix, m.remove_extra_whitespaces = (
@@ -258,16 +284,28 @@ def main(argv=None):
             from . import canon, convert, nemo
 
             nm = nemo.Nemo(a.model)
-            arch = canon.arch(nm.config)
-            w = dict(canon.tensors(nm.state, arch))
+            is_haas = (
+                nm.config.get("decoder", {})
+                .get("_target_", "")
+                .endswith("KDATransducerDecoder")
+            )
+            if is_haas:
+                arch = haas.arch(nm.config)
+                w = dict(haas.canon_tensors(nm.state, arch))
+            else:
+                arch = canon.arch(nm.config)
+                w = dict(canon.tensors(nm.state, arch))
             m = spm.Model(nm.tokenizer_model())
             punct = convert.punctuation(m.pieces)
         for path in a.wav:
-            toks, _, _ = reference.transcribe(read_wav(path), w, arch)
+            if is_haas:
+                toks, _, _ = haas_ref.transcribe(read_wav(path), w, arch, clean=a.clean)
+            else:
+                toks, _, _ = reference.transcribe(read_wav(path), w, arch)
             text = m.decode([k for k, _, _ in toks])
             for p in punct:
                 text = text.replace(" " + p, p)
-            print(text)
+            print(text.strip() if is_haas else text)
     elif a.cmd == "diar":
         import os
         from . import nemo, nemotron3, sortformer

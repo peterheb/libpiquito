@@ -20,9 +20,9 @@
  *   5. Cohere CPU decoder: batched int8 GEMM (T=6 streaming weights) plus
  *      unbatched per-token cross-attention (q8 K + softmax + f32 V).
  *
- * On GPUs (CUDA and Vulkan), pk_probe_gpu reuses pk_gpu_asr_probe's already-
- * measured (or table-verified) GEMM rate and available VRAM together with
- * the CPU probe's rates — adding zero model weight uploads and zero extra
+ * On GPUs (CUDA, Metal, and Vulkan), pk_probe_gpu reuses pk_gpu_asr_probe's
+ * already-measured (or table-verified) GEMM rate and available VRAM together
+ * with the CPU probe's rates — adding zero model weight uploads and zero extra
  * shader compilations. NPUs (Core ML, QNN) are not probed at runtime; apps
  * use the precalculated catalog speeds in models.json (ed_speed). */
 #include "probe.h"
@@ -135,6 +135,9 @@ static const model_spec MODELS[] = {
     { "parakeet-ultra",             1.0438,  7.94, 0.330, 2.344, 0.000, 1.00, 0,        0u, 0, 0.0000, 0.000,  580u,   0u },
     { "parakeet-tdt-0.6b-v3",       1.0520,  7.94, 0.330, 2.344, 0.000, 1.00, 0,        0u, 0, 0.0000, 0.000,  580u,   0u },
     { "parakeet-tdt-0.6b-v2",       1.0525,  7.94, 0.330, 2.344, 0.000, 1.00, 0,        0u, 0, 0.0000, 0.000,  580u,   0u },
+    /* Haas-ja-v1.5: Parakeet's encoder and chunks; its prediction network's step
+     * is 6 us on an M4 Pro (backend/neon-dp/CLIMB.md), five a second of speech. */
+    { "haas-ja-v1.5",               1.0438,  7.94, 0.330, 2.344, 0.000, 1.00, 0,        0u, 0, 0.0000, 0.000,  580u,   0u },
     /* GigaAM Multilingual v2: 3-stack Zapformer (7L D=1024 @ 40 ms, 12L D=1280 @ 80 ms,
      * 6L D=1024 @ 40 ms). Q8 = 13.68 + 0.32 fe/proj/fusion = 14.00 GMAC/s.
      * Attention: 13L@T=700 (0.466) + 12L@T=350 (0.134) = 0.600 GFMAC/s. */
@@ -640,10 +643,11 @@ static void estimate_cpu(pk_probe_result *out) {
 /* Whether model ms's weights fit this GPU as the runtime's open decides,
  * which rejects need > cap (cap 85% of the available bytes) and sends the
  * model to the CPU:
- *   CUDA counts int8 weights, a Cohere model's decoder with its encoder
- *   (cu_cohere.c's estimate_weight_bytes), with 192 MiB of headroom for
- *   Parakeet (cu_parakeet.c) and 256 MiB for GigaAM and Cohere
- *   (cu_gigaam.c, cu_cohere.c), and decodes Cohere on the GPU;
+ *   CUDA and Metal (tier1-w8-bf16) count int8 weights, a Cohere model's
+ *   decoder with its encoder (cu_cohere.c / mtl_cohere.m estimate_weight_bytes),
+ *   with 192 MiB of headroom for Parakeet and Haas (cu_parakeet.c,
+ *   mtl_parakeet.m) and 256 MiB for GigaAM and Cohere (cu_gigaam.c,
+ *   mtl_gigaam.m, cu_cohere.c, mtl_cohere.m), and decode Cohere on the GPU;
  *   Vulkan counts the encoder's int8 weights on Tier 2 and twice them on
  *   Tier 1 and Tier 3, which upload FP16, with 256 MiB of headroom
  *   (vk_parakeet.c, vk_gigaam.c, vk_cohere.c), and puts a Cohere decoder
@@ -654,11 +658,12 @@ static void estimate_cpu(pk_probe_result *out) {
  * winner's rate, so the probe cannot price that step and leaves such a
  * model on the CPU, below what the runtime may give; Tier 3 is chosen only
  * where Tier 2 did not run (vk_device.c), so it never steps down. */
-static int gpu_fits(const model_spec *ms, int is_cuda, int is_t2, uint64_t cap, int *dec_fits) {
+static int gpu_fits(const model_spec *ms, int is_i8_full, int is_t2, uint64_t cap, int *dec_fits) {
     const uint64_t mib = 1024ull * 1024ull;
     const uint64_t enc = ms->enc_mb * mib, dec = ms->dec_mb * mib;
-    if (is_cuda) {
-        const uint64_t headroom = (strncmp(ms->name, "parakeet", 8) ? 256ull : 192ull) * mib;
+    if (is_i8_full) {
+        const int is_tdt = !strncmp(ms->name, "parakeet", 8) || !strncmp(ms->name, "haas", 4);
+        const uint64_t headroom = (is_tdt ? 192ull : 256ull) * mib;
         *dec_fits = 1;
         return enc + dec + headroom <= cap;
     }
@@ -705,8 +710,8 @@ void pk_probe_apply_gpu(pk_probe_result *r, const pk_gpu_info *gi, uint64_t vram
     r->gpu_vram = vram_bytes;
     snprintf(r->gpu_tier, sizeof r->gpu_tier, "%s", gi->tier);
 
-    const int is_cuda = !strcmp(gi->api, "cuda");
-    const int is_unified = strstr(gi->driver, "unified") != NULL;
+    const int is_i8_full = !strcmp(gi->api, "cuda") || !strcmp(gi->api, "metal");
+    const int is_unified = strstr(gi->driver, "unified") != NULL || !strcmp(gi->api, "metal");
     const int is_t2 = strstr(gi->tier, "tier2") != NULL;
 
     /* Host-side CPU mel/VAD/search/staging overhead when encoder runs on GPU:
@@ -743,7 +748,7 @@ void pk_probe_apply_gpu(pk_probe_result *r, const pk_gpu_info *gi, uint64_t vram
          * CPU, below what the runtime gives and never above it, as with
          * gpu_fits's Tier 1 to Tier 2 step. */
         int dec_fits = 0;
-        if (!gpu_fits(ms, is_cuda, is_t2, cap_vram, &dec_fits))
+        if (!gpu_fits(ms, is_i8_full, is_t2, cap_vram, &dec_fits))
             continue;
 
         const double gmac = ms->speech * ms->q8_gmac;
@@ -751,7 +756,7 @@ void pk_probe_apply_gpu(pk_probe_result *r, const pk_gpu_info *gi, uint64_t vram
         double t_wall = t_enc;
         if (ms->is_cohere) {
             const double dec_ov = PR_GPU_DEC * (ms->dec_w_gb / 0.0744);
-            const int vk_gpu_dec = is_cuda || (is_t2 && dec_fits && (!is_unified
+            const int vk_gpu_dec = is_i8_full || (is_t2 && dec_fits && (!is_unified
                 ? (gi->cpu_gmac <= 0.0 || gi->gpu_gmac >= gi->cpu_gmac * 2.0)
                 : (gi->gpu_gmac >= 4000.0 && ms->dec_layers > 4)));
             if (!vk_gpu_dec) {

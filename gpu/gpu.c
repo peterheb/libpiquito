@@ -1,8 +1,9 @@
-/* GPU accelerator dispatch facade: the CUDA Driver API on NVIDIA GPUs of sm_80
- * and later, Vulkan on any other GPU and on an NVIDIA GPU CUDA does not take,
- * and quietly the CPU where neither opens (pk_gpu_probe).
+/* GPU accelerator dispatch facade: CUDA Driver API on NVIDIA sm_80+, Metal 4
+ * on Apple Silicon (targeting Apple10+ GPU Neural Accelerators), Vulkan on any
+ * other GPU or where CUDA/Metal do not take it, and quietly the CPU where none
+ * opens (pk_gpu_probe).
  * Always compiled into libpiquito so callers can query pk_gpu_describe() on
- * every platform, including macOS or CUDA=0 VULKAN=0 builds. */
+ * every platform, including CUDA=0 VULKAN=0 METAL=0 builds. */
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -22,13 +23,17 @@
 #ifdef PK_CUDA
 #include "cu_internal.h"
 #endif
+#ifdef PK_METAL
+#include "mtl_internal.h"
+#endif
 #ifdef PK_VULKAN
 #include "vk_internal.h"
 #endif
 
 enum {
     PK_GPU_BE_CUDA   = 1,
-    PK_GPU_BE_VULKAN = 2
+    PK_GPU_BE_VULKAN = 2,
+    PK_GPU_BE_METAL  = 3
 };
 
 /* Each call into CUDA that can reach the driver is bracketed by pk_cu_enter
@@ -42,7 +47,7 @@ struct pk_gpu_cohere { int be; void *impl; };
 struct pk_gpu_qwen   { int be; void *impl; };
 struct pk_gpu_gigaam { int be; void *impl; };
 
-#if defined(PK_CUDA) || defined(PK_VULKAN)
+#if defined(PK_CUDA) || defined(PK_VULKAN) || defined(PK_METAL)
 /* ---------------------------------------------------------- CPU baseline --- */
 
 static double thread_cpu_now(void) {
@@ -145,7 +150,7 @@ double pk_gpu_cpu_gmac(void) {
 }
 #endif
 
-#if defined(PK_CUDA) || defined(PK_VULKAN)
+#if defined(PK_CUDA) || defined(PK_VULKAN) || defined(PK_METAL)
 static int env_off(pk_gpu_info *out) {
     if (pk_env_int("PIQUITO_GPU", 1) != 0)
         return 0;
@@ -157,20 +162,17 @@ static int env_off(pk_gpu_info *out) {
 }
 #endif
 
-/* CUDA first, where the build holds it; Vulkan whenever CUDA does not take
- * the GPU, whatever its reason (no NVIDIA driver, a GPU older than sm_80, a
- * probe that measured it slower than the CPU, a device lost in this run more
- * often than it is reopened, a model it does not run); the CPU when neither
- * does. A GPU CUDA declines may still win on Vulkan, which has its own tiers
- * and its own probe, and a model CUDA refuses may fit Vulkan's limits. */
-#if defined(PK_CUDA) && defined(PK_VULKAN)
-/* What a caller is told when neither opened: CUDA's word where CUDA saw a
- * GPU (it was the one to decline it), else Vulkan's. A model CUDA declines
- * before it looks for a GPU (its geometry, a tiny model) leaves no device
- * named, and is Vulkan's to report. */
-static void tell(pk_gpu_info *out, const pk_gpu_info *ci, const pk_gpu_info *vi) {
-    if (out)
-        *out = ci->device[0] ? *ci : *vi;
+#if defined(PK_CUDA) || defined(PK_VULKAN) || defined(PK_METAL)
+/* What a caller is told when no API opened: the first that saw a GPU, for it
+ * was the one to decline it, else the last asked. CUDA is asked first and
+ * names no device on a PC without NVIDIA's, where "libcuda.so.1 not found"
+ * would send its owner after the wrong driver: Vulkan is what serves any
+ * other GPU, and its word is the useful one. */
+static void record_decline(pk_gpu_info *best, int *have_best, const pk_gpu_info *cand) {
+    if (!*have_best || !best->device[0]) {
+        *best = *cand;
+        *have_best = 1;
+    }
 }
 #endif
 
@@ -178,45 +180,71 @@ void pk_gpu_probe(pk_gpu_info *out) {
     if (!out)
         return;
     memset(out, 0, sizeof *out);
-#if defined(PK_CUDA) || defined(PK_VULKAN)
+#if defined(PK_CUDA) || defined(PK_VULKAN) || defined(PK_METAL)
     if (env_off(out))
         return;
-#endif
-#if defined(PK_CUDA) && defined(PK_VULKAN)
-    pk_gpu_info ci, vi;
-    /* lost and still to be reopened: the next open is CUDA's again */
-    pk_cu_enter();
-    const int again = pk_cu_probe(&ci);
-    pk_cu_leave();
-    if (again || ci.status == PK_GPU_ACTIVE) {
-        *out = ci;
-        /* CUDA takes the GPU but not every model on it (an unlisted unified
-         * GPU's recognizers): the opens then try Vulkan for that model, so
-         * what Vulkan would take is the machine's answer too */
-        if (!again && (!ci.asr || !ci.diar)) {
-            pk_vk_probe(&vi);
-            if (vi.status == PK_GPU_ACTIVE && ((vi.asr && !ci.asr) || (vi.diar && !ci.diar))) {
-                const size_t n = strlen(out->reason);
-                snprintf(out->reason + n, sizeof out->reason - n, "; %s on Vulkan",
-                         vi.asr && !ci.asr ? (vi.diar && !ci.diar ? "the recognizers and the diarizer" : "the recognizers")
-                                           : "the diarizer");
-                out->asr |= vi.asr;
-                out->diar |= vi.diar;
+    pk_gpu_info declined;
+    memset(&declined, 0, sizeof declined);
+    int have_declined = 0;
+#ifdef PK_CUDA
+    {
+        pk_gpu_info ci;
+        memset(&ci, 0, sizeof ci);
+        /* lost and still to be reopened: the next open is CUDA's again */
+        pk_cu_enter();
+        const int again = pk_cu_probe(&ci);
+        pk_cu_leave();
+        if (again || ci.status == PK_GPU_ACTIVE) {
+            *out = ci;
+#ifdef PK_VULKAN
+            /* CUDA takes the GPU but not every model on it (an unlisted unified
+             * GPU's recognizers): the opens then try Vulkan for that model, so
+             * what Vulkan would take is the machine's answer too */
+            if (!again && (!ci.asr || !ci.diar)) {
+                pk_gpu_info vi;
+                memset(&vi, 0, sizeof vi);
+                pk_vk_probe(&vi);
+                if (vi.status == PK_GPU_ACTIVE && ((vi.asr && !ci.asr) || (vi.diar && !ci.diar))) {
+                    const size_t n = strlen(out->reason);
+                    snprintf(out->reason + n, sizeof out->reason - n, "; %s on Vulkan",
+                             vi.asr && !ci.asr ? (vi.diar && !ci.diar ? "the recognizers and the diarizer" : "the recognizers")
+                                               : "the diarizer");
+                    out->asr |= vi.asr;
+                    out->diar |= vi.diar;
+                }
             }
+#endif
+            return;
         }
-        return;
+        record_decline(&declined, &have_declined, &ci);
     }
-    pk_vk_probe(&vi);
-    if (vi.status == PK_GPU_ACTIVE)
-        *out = vi;
-    else
-        tell(out, &ci, &vi);
-#elif defined(PK_CUDA)
-    pk_cu_enter();
-    (void)pk_cu_probe(out);
-    pk_cu_leave();
-#elif defined(PK_VULKAN)
-    pk_vk_probe(out);
+#endif
+#ifdef PK_METAL
+    {
+        pk_gpu_info mi;
+        memset(&mi, 0, sizeof mi);
+        const int again = pk_mtl_probe(&mi);
+        if (again || mi.status == PK_GPU_ACTIVE) {
+            *out = mi;
+            return;
+        }
+        record_decline(&declined, &have_declined, &mi);
+    }
+#endif
+#ifdef PK_VULKAN
+    {
+        pk_gpu_info vi;
+        memset(&vi, 0, sizeof vi);
+        pk_vk_probe(&vi);
+        if (vi.status == PK_GPU_ACTIVE) {
+            *out = vi;
+            return;
+        }
+        record_decline(&declined, &have_declined, &vi);
+    }
+#endif
+    if (have_declined)
+        *out = declined;
 #else
     out->status = PK_GPU_OFF;
     snprintf(out->reason, sizeof out->reason, "built without GPU support");
@@ -230,47 +258,64 @@ int pk_gpu_asr_probe(pk_gpu_info *out, uint64_t *vram_out) {
         memset(out, 0, sizeof *out);
     if (vram_out)
         *vram_out = 0;
-#if defined(PK_CUDA) || defined(PK_VULKAN)
+#if defined(PK_CUDA) || defined(PK_VULKAN) || defined(PK_METAL)
     if (env_off(out))
         return 0;
-#endif
+    pk_gpu_info declined;
+    memset(&declined, 0, sizeof declined);
+    int have_declined = 0;
 #ifdef PK_CUDA
-    pk_gpu_info ci;
-    memset(&ci, 0, sizeof ci);
-    pk_cu_enter();
-    pk_cu_ctx *cc = pk_cu_acquire(0, &ci);
-    uint64_t cv = (cc && ci.status == PK_GPU_ACTIVE && ci.asr) ? pk_cu_avail_bytes(cc) : 0;
-    pk_cu_leave();
-    if (cc && ci.status == PK_GPU_ACTIVE && ci.asr) {
-        if (out)
-            *out = ci;
-        if (vram_out)
-            *vram_out = cv;
-        return 1;
+    {
+        pk_gpu_info ci;
+        memset(&ci, 0, sizeof ci);
+        pk_cu_enter();
+        pk_cu_ctx *cc = pk_cu_acquire(0, &ci);
+        uint64_t cv = (cc && ci.status == PK_GPU_ACTIVE && ci.asr) ? pk_cu_avail_bytes(cc) : 0;
+        pk_cu_leave();
+        if (cc && ci.status == PK_GPU_ACTIVE && ci.asr) {
+            if (out)
+                *out = ci;
+            if (vram_out)
+                *vram_out = cv;
+            return 1;
+        }
+        record_decline(&declined, &have_declined, &ci);
+    }
+#endif
+#ifdef PK_METAL
+    {
+        pk_gpu_info mi;
+        memset(&mi, 0, sizeof mi);
+        pk_mtl_ctx *mc = pk_mtl_acquire(0, &mi);
+        if (mc && mi.status == PK_GPU_ACTIVE && mi.asr) {
+            if (out)
+                *out = mi;
+            if (vram_out)
+                *vram_out = pk_mtl_avail_bytes(mc);
+            return 1;
+        }
+        record_decline(&declined, &have_declined, &mi);
     }
 #endif
 #ifdef PK_VULKAN
-    pk_gpu_info vi;
-    memset(&vi, 0, sizeof vi);
-    if (!pk_vk_asr_never(&vi)) {
-        pk_vk_ctx *vc = pk_vk_acquire(PK_GPU_MODE_AUTO, &vi);
-        if (vc && vi.status == PK_GPU_ACTIVE && vi.asr) {
-            if (out)
-                *out = vi;
-            if (vram_out)
-                *vram_out = pk_vk_avail_bytes(vc);
-            return 1;
+    {
+        pk_gpu_info vi;
+        memset(&vi, 0, sizeof vi);
+        if (!pk_vk_asr_never(&vi)) {
+            pk_vk_ctx *vc = pk_vk_acquire(PK_GPU_MODE_AUTO, &vi);
+            if (vc && vi.status == PK_GPU_ACTIVE && vi.asr) {
+                if (out)
+                    *out = vi;
+                if (vram_out)
+                    *vram_out = pk_vk_avail_bytes(vc);
+                return 1;
+            }
         }
+        record_decline(&declined, &have_declined, &vi);
     }
 #endif
-#if defined(PK_CUDA) && defined(PK_VULKAN)
-    tell(out, &ci, &vi);
-#elif defined(PK_CUDA)
-    if (out)
-        *out = ci;
-#elif defined(PK_VULKAN)
-    if (out)
-        *out = vi;
+    if (out && have_declined)
+        *out = declined;
 #else
     if (out) {
         out->status = PK_GPU_OFF;
@@ -297,10 +342,13 @@ void pk_gpu_model_release(const pk_model *m) {
     pk_cu_model_release(m);
     pk_cu_leave();
 #endif
+#ifdef PK_METAL
+    pk_mtl_model_release(m);
+#endif
 #ifdef PK_VULKAN
     pk_vk_model_release(m);
 #endif
-#if !defined(PK_CUDA) && !defined(PK_VULKAN)
+#if !defined(PK_CUDA) && !defined(PK_VULKAN) && !defined(PK_METAL)
     (void)m;
 #endif
 }
@@ -316,42 +364,55 @@ pk_gpu_asr *pk_gpu_asr_open(const pk_model *m, int mode, pk_gpu_info *info_out) 
         }
         return NULL;
     }
-#if defined(PK_CUDA) || defined(PK_VULKAN)
+#if defined(PK_CUDA) || defined(PK_VULKAN) || defined(PK_METAL)
     if (env_off(info_out))
         return NULL;
     pk_gpu_asr *g = malloc(sizeof *g);
     if (!g)
         return NULL;
-#endif
+    pk_gpu_info declined;
+    memset(&declined, 0, sizeof declined);
+    int have_declined = 0;
 #ifdef PK_CUDA
-    pk_gpu_info ci;
-    memset(&ci, 0, sizeof ci);
-    pk_cu_enter();
-    g->impl = pk_cu_asr_open(m, mode, &ci);
-    pk_cu_leave();
-    if (g->impl) {
-        g->be = PK_GPU_BE_CUDA;
-        if (info_out) *info_out = ci;
-        return g;
+    {
+        pk_gpu_info ci;
+        memset(&ci, 0, sizeof ci);
+        pk_cu_enter();
+        g->impl = pk_cu_asr_open(m, mode, &ci);
+        pk_cu_leave();
+        if (g->impl) {
+            g->be = PK_GPU_BE_CUDA;
+            if (info_out) *info_out = ci;
+            return g;
+        }
+        record_decline(&declined, &have_declined, &ci);
+    }
+#endif
+#ifdef PK_METAL
+    {
+        pk_gpu_info mi;
+        memset(&mi, 0, sizeof mi);
+        if ((g->impl = pk_mtl_asr_open(m, mode, &mi))) {
+            g->be = PK_GPU_BE_METAL;
+            if (info_out) *info_out = mi;
+            return g;
+        }
+        record_decline(&declined, &have_declined, &mi);
     }
 #endif
 #ifdef PK_VULKAN
-    pk_gpu_info vi;
-    memset(&vi, 0, sizeof vi);
-    if ((g->impl = pk_vk_asr_open(m, mode, &vi))) {
-        g->be = PK_GPU_BE_VULKAN;
-        if (info_out) *info_out = vi;
-        return g;
+    {
+        pk_gpu_info vi;
+        memset(&vi, 0, sizeof vi);
+        if ((g->impl = pk_vk_asr_open(m, mode, &vi))) {
+            g->be = PK_GPU_BE_VULKAN;
+            if (info_out) *info_out = vi;
+            return g;
+        }
+        record_decline(&declined, &have_declined, &vi);
     }
 #endif
-#if defined(PK_CUDA) && defined(PK_VULKAN)
-    tell(info_out, &ci, &vi);
-#elif defined(PK_CUDA)
-    if (info_out) *info_out = ci;
-#elif defined(PK_VULKAN)
-    if (info_out) *info_out = vi;
-#endif
-#if defined(PK_CUDA) || defined(PK_VULKAN)
+    if (info_out && have_declined) *info_out = declined;
     free(g);
 #else
     (void)m;
@@ -372,6 +433,9 @@ void pk_gpu_asr_free(pk_gpu_asr *g) {
         pk_cu_leave();
     }
 #endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL) pk_mtl_asr_free((pk_mtl_asr *)g->impl);
+#endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) pk_vk_asr_free((pk_vk_asr *)g->impl);
 #endif
@@ -385,6 +449,9 @@ int pk_gpu_asr_info(const pk_gpu_asr *g, pk_gpu_info *out) {
     }
 #ifdef PK_CUDA
     if (g->be == PK_GPU_BE_CUDA) return pk_cu_asr_info((const pk_cu_asr *)g->impl, out);
+#endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL) return pk_mtl_asr_info((const pk_mtl_asr *)g->impl, out);
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) return pk_vk_asr_info((const pk_vk_asr *)g->impl, out);
@@ -401,6 +468,9 @@ uint32_t pk_gpu_asr_encode(pk_gpu_asr *g, const float *feat, uint32_t T0, float 
         pk_cu_leave();
         return r;
     }
+#endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL) return pk_mtl_asr_encode((pk_mtl_asr *)g->impl, feat, T0, x_out);
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) return pk_vk_asr_encode((pk_vk_asr *)g->impl, feat, T0, x_out);
@@ -419,6 +489,10 @@ int pk_gpu_asr_encode_batch(pk_gpu_asr *g, uint32_t B, const float *const *feats
         pk_cu_leave();
         return r;
     }
+#endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL)
+        return pk_mtl_asr_encode_batch((pk_mtl_asr *)g->impl, B, feats, T0s, x_outs, T3_outs);
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
@@ -439,42 +513,55 @@ pk_gpu_diar *pk_gpu_diar_open(const pk_model *m, int mode, pk_gpu_info *info_out
         }
         return NULL;
     }
-#if defined(PK_CUDA) || defined(PK_VULKAN)
+#if defined(PK_CUDA) || defined(PK_VULKAN) || defined(PK_METAL)
     if (env_off(info_out))
         return NULL;
     pk_gpu_diar *g = malloc(sizeof *g);
     if (!g)
         return NULL;
-#endif
+    pk_gpu_info declined;
+    memset(&declined, 0, sizeof declined);
+    int have_declined = 0;
 #ifdef PK_CUDA
-    pk_gpu_info ci;
-    memset(&ci, 0, sizeof ci);
-    pk_cu_enter();
-    g->impl = pk_cu_diar_open(m, mode, &ci);
-    pk_cu_leave();
-    if (g->impl) {
-        g->be = PK_GPU_BE_CUDA;
-        if (info_out) *info_out = ci;
-        return g;
+    {
+        pk_gpu_info ci;
+        memset(&ci, 0, sizeof ci);
+        pk_cu_enter();
+        g->impl = pk_cu_diar_open(m, mode, &ci);
+        pk_cu_leave();
+        if (g->impl) {
+            g->be = PK_GPU_BE_CUDA;
+            if (info_out) *info_out = ci;
+            return g;
+        }
+        record_decline(&declined, &have_declined, &ci);
+    }
+#endif
+#ifdef PK_METAL
+    {
+        pk_gpu_info mi;
+        memset(&mi, 0, sizeof mi);
+        if ((g->impl = pk_mtl_diar_open(m, mode, &mi))) {
+            g->be = PK_GPU_BE_METAL;
+            if (info_out) *info_out = mi;
+            return g;
+        }
+        record_decline(&declined, &have_declined, &mi);
     }
 #endif
 #ifdef PK_VULKAN
-    pk_gpu_info vi;
-    memset(&vi, 0, sizeof vi);
-    if ((g->impl = pk_vk_diar_open(m, mode, &vi))) {
-        g->be = PK_GPU_BE_VULKAN;
-        if (info_out) *info_out = vi;
-        return g;
+    {
+        pk_gpu_info vi;
+        memset(&vi, 0, sizeof vi);
+        if ((g->impl = pk_vk_diar_open(m, mode, &vi))) {
+            g->be = PK_GPU_BE_VULKAN;
+            if (info_out) *info_out = vi;
+            return g;
+        }
+        record_decline(&declined, &have_declined, &vi);
     }
 #endif
-#if defined(PK_CUDA) && defined(PK_VULKAN)
-    tell(info_out, &ci, &vi);
-#elif defined(PK_CUDA)
-    if (info_out) *info_out = ci;
-#elif defined(PK_VULKAN)
-    if (info_out) *info_out = vi;
-#endif
-#if defined(PK_CUDA) || defined(PK_VULKAN)
+    if (info_out && have_declined) *info_out = declined;
     free(g);
 #else
     (void)m;
@@ -495,6 +582,9 @@ void pk_gpu_diar_free(pk_gpu_diar *g) {
         pk_cu_leave();
     }
 #endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL) pk_mtl_diar_free((pk_mtl_diar *)g->impl);
+#endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) pk_vk_diar_free((pk_vk_diar *)g->impl);
 #endif
@@ -514,6 +604,9 @@ int pk_gpu_diar_info(const pk_gpu_diar *g, pk_gpu_info *out) {
         return r;
     }
 #endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL) return pk_mtl_diar_info((const pk_mtl_diar *)g->impl, out);
+#endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) return pk_vk_diar_info((const pk_vk_diar *)g->impl, out);
 #endif
@@ -529,6 +622,9 @@ int pk_gpu_diar_step(pk_gpu_diar *g, const float *in, uint32_t T, float *prob_ou
         pk_cu_leave();
         return r;
     }
+#endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL) return pk_mtl_diar_step((pk_mtl_diar *)g->impl, in, T, prob_out);
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) return pk_vk_diar_step((pk_vk_diar *)g->impl, in, T, prob_out);
@@ -548,42 +644,55 @@ pk_gpu_cohere *pk_gpu_cohere_open(const pk_model *m, int mode, pk_gpu_info *info
         }
         return NULL;
     }
-#if defined(PK_CUDA) || defined(PK_VULKAN)
+#if defined(PK_CUDA) || defined(PK_VULKAN) || defined(PK_METAL)
     if (env_off(info_out))
         return NULL;
     pk_gpu_cohere *g = malloc(sizeof *g);
     if (!g)
         return NULL;
-#endif
+    pk_gpu_info declined;
+    memset(&declined, 0, sizeof declined);
+    int have_declined = 0;
 #ifdef PK_CUDA
-    pk_gpu_info ci;
-    memset(&ci, 0, sizeof ci);
-    pk_cu_enter();
-    g->impl = pk_cu_cohere_open(m, mode, &ci);
-    pk_cu_leave();
-    if (g->impl) {
-        g->be = PK_GPU_BE_CUDA;
-        if (info_out) *info_out = ci;
-        return g;
+    {
+        pk_gpu_info ci;
+        memset(&ci, 0, sizeof ci);
+        pk_cu_enter();
+        g->impl = pk_cu_cohere_open(m, mode, &ci);
+        pk_cu_leave();
+        if (g->impl) {
+            g->be = PK_GPU_BE_CUDA;
+            if (info_out) *info_out = ci;
+            return g;
+        }
+        record_decline(&declined, &have_declined, &ci);
+    }
+#endif
+#ifdef PK_METAL
+    {
+        pk_gpu_info mi;
+        memset(&mi, 0, sizeof mi);
+        if ((g->impl = pk_mtl_cohere_open(m, mode, &mi))) {
+            g->be = PK_GPU_BE_METAL;
+            if (info_out) *info_out = mi;
+            return g;
+        }
+        record_decline(&declined, &have_declined, &mi);
     }
 #endif
 #ifdef PK_VULKAN
-    pk_gpu_info vi;
-    memset(&vi, 0, sizeof vi);
-    if ((g->impl = pk_vk_cohere_open(m, mode, &vi))) {
-        g->be = PK_GPU_BE_VULKAN;
-        if (info_out) *info_out = vi;
-        return g;
+    {
+        pk_gpu_info vi;
+        memset(&vi, 0, sizeof vi);
+        if ((g->impl = pk_vk_cohere_open(m, mode, &vi))) {
+            g->be = PK_GPU_BE_VULKAN;
+            if (info_out) *info_out = vi;
+            return g;
+        }
+        record_decline(&declined, &have_declined, &vi);
     }
 #endif
-#if defined(PK_CUDA) && defined(PK_VULKAN)
-    tell(info_out, &ci, &vi);
-#elif defined(PK_CUDA)
-    if (info_out) *info_out = ci;
-#elif defined(PK_VULKAN)
-    if (info_out) *info_out = vi;
-#endif
-#if defined(PK_CUDA) || defined(PK_VULKAN)
+    if (info_out && have_declined) *info_out = declined;
     free(g);
 #else
     (void)m;
@@ -604,6 +713,9 @@ void pk_gpu_cohere_free(pk_gpu_cohere *g) {
         pk_cu_leave();
     }
 #endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL) pk_mtl_cohere_free((pk_mtl_cohere *)g->impl);
+#endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) pk_vk_cohere_free((pk_vk_cohere *)g->impl);
 #endif
@@ -618,6 +730,9 @@ int pk_gpu_cohere_info(const pk_gpu_cohere *g, pk_gpu_info *out) {
 #ifdef PK_CUDA
     if (g->be == PK_GPU_BE_CUDA) return pk_cu_cohere_info((const pk_cu_cohere *)g->impl, out);
 #endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL) return pk_mtl_cohere_info((const pk_mtl_cohere *)g->impl, out);
+#endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) return pk_vk_cohere_info((const pk_vk_cohere *)g->impl, out);
 #endif
@@ -628,6 +743,9 @@ int pk_gpu_cohere_fast_cpu(const pk_gpu_cohere *g, int fast, int total) {
     if (!g) return 0;
 #ifdef PK_CUDA
     if (g->be == PK_GPU_BE_CUDA) return pk_cu_cohere_fast_cpu((const pk_cu_cohere *)g->impl, fast, total);
+#endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL) return pk_mtl_cohere_fast_cpu((const pk_mtl_cohere *)g->impl, fast, total);
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) return pk_vk_cohere_fast_cpu((const pk_vk_cohere *)g->impl, fast, total);
@@ -646,6 +764,10 @@ uint32_t pk_gpu_cohere_encode(pk_gpu_cohere *g, const float *feat, uint32_t T0,
         pk_cu_leave();
         return r;
     }
+#endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL)
+        return pk_mtl_cohere_encode((pk_mtl_cohere *)g->impl, feat, T0, x_out, hc_out, hb_out);
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
@@ -668,6 +790,10 @@ int pk_gpu_cohere_encode_batch(pk_gpu_cohere *g, uint32_t B, const float *const 
         return r;
     }
 #endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL)
+        return pk_mtl_cohere_encode_batch((pk_mtl_cohere *)g->impl, B, feats, T0s, x_outs, hc_outs, hb_outs, T3_outs);
+#endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
         return pk_vk_cohere_encode_batch((pk_vk_cohere *)g->impl, B, feats, T0s, x_outs, hc_outs, hb_outs, T3_outs);
@@ -680,6 +806,9 @@ int pk_gpu_cohere_has_decoder(const pk_gpu_cohere *g) {
     if (!g) return 0;
 #ifdef PK_CUDA
     if (g->be == PK_GPU_BE_CUDA) return pk_cu_cohere_has_decoder((const pk_cu_cohere *)g->impl);
+#endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL) return pk_mtl_cohere_has_decoder((const pk_mtl_cohere *)g->impl);
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) return pk_vk_cohere_has_decoder((const pk_vk_cohere *)g->impl);
@@ -696,6 +825,10 @@ int pk_gpu_cohere_decode_setup(pk_gpu_cohere *g, uint32_t n_slots, uint32_t max_
         pk_cu_leave();
         return r;
     }
+#endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL)
+        return pk_mtl_cohere_decode_setup((pk_mtl_cohere *)g->impl, n_slots, max_A);
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
@@ -718,6 +851,10 @@ int pk_gpu_cohere_decode_admit(pk_gpu_cohere *g, uint32_t slot,
         return r;
     }
 #endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL)
+        return pk_mtl_cohere_decode_admit((pk_mtl_cohere *)g->impl, slot, enc_x, A, prompt, P, first_tok_out);
+#endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
         return pk_vk_cohere_decode_admit((pk_vk_cohere *)g->impl, slot, enc_x, A, prompt, P, first_tok_out);
@@ -738,6 +875,10 @@ int pk_gpu_cohere_decode_step(pk_gpu_cohere *g, uint32_t n_run,
         return r;
     }
 #endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL)
+        return pk_mtl_cohere_decode_step((pk_mtl_cohere *)g->impl, n_run, slots, in_toks, pos, out_toks);
+#endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
         return pk_vk_cohere_decode_step((pk_vk_cohere *)g->impl, n_run, slots, in_toks, pos, out_toks);
@@ -757,42 +898,55 @@ pk_gpu_qwen *pk_gpu_qwen_open(const pk_model *m, int mode, pk_gpu_info *info_out
         }
         return NULL;
     }
-#if defined(PK_CUDA) || defined(PK_VULKAN)
+#if defined(PK_CUDA) || defined(PK_VULKAN) || defined(PK_METAL)
     if (env_off(info_out))
         return NULL;
     pk_gpu_qwen *g = malloc(sizeof *g);
     if (!g)
         return NULL;
-#endif
+    pk_gpu_info declined;
+    memset(&declined, 0, sizeof declined);
+    int have_declined = 0;
 #ifdef PK_CUDA
-    pk_gpu_info ci;
-    memset(&ci, 0, sizeof ci);
-    pk_cu_enter();
-    g->impl = pk_cu_qwen_open(m, mode, &ci);
-    pk_cu_leave();
-    if (g->impl) {
-        g->be = PK_GPU_BE_CUDA;
-        if (info_out) *info_out = ci;
-        return g;
+    {
+        pk_gpu_info ci;
+        memset(&ci, 0, sizeof ci);
+        pk_cu_enter();
+        g->impl = pk_cu_qwen_open(m, mode, &ci);
+        pk_cu_leave();
+        if (g->impl) {
+            g->be = PK_GPU_BE_CUDA;
+            if (info_out) *info_out = ci;
+            return g;
+        }
+        record_decline(&declined, &have_declined, &ci);
+    }
+#endif
+#ifdef PK_METAL
+    {
+        pk_gpu_info mi;
+        memset(&mi, 0, sizeof mi);
+        if ((g->impl = pk_mtl_qwen_open(m, mode, &mi))) {
+            g->be = PK_GPU_BE_METAL;
+            if (info_out) *info_out = mi;
+            return g;
+        }
+        record_decline(&declined, &have_declined, &mi);
     }
 #endif
 #ifdef PK_VULKAN
-    pk_gpu_info vi;
-    memset(&vi, 0, sizeof vi);
-    if ((g->impl = pk_vk_qwen_open(m, mode, &vi))) {
-        g->be = PK_GPU_BE_VULKAN;
-        if (info_out) *info_out = vi;
-        return g;
+    {
+        pk_gpu_info vi;
+        memset(&vi, 0, sizeof vi);
+        if ((g->impl = pk_vk_qwen_open(m, mode, &vi))) {
+            g->be = PK_GPU_BE_VULKAN;
+            if (info_out) *info_out = vi;
+            return g;
+        }
+        record_decline(&declined, &have_declined, &vi);
     }
 #endif
-#if defined(PK_CUDA) && defined(PK_VULKAN)
-    tell(info_out, &ci, &vi);
-#elif defined(PK_CUDA)
-    if (info_out) *info_out = ci;
-#elif defined(PK_VULKAN)
-    if (info_out) *info_out = vi;
-#endif
-#if defined(PK_CUDA) || defined(PK_VULKAN)
+    if (info_out && have_declined) *info_out = declined;
     free(g);
 #else
     (void)m;
@@ -813,6 +967,9 @@ void pk_gpu_qwen_free(pk_gpu_qwen *g) {
         pk_cu_leave();
     }
 #endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL) pk_mtl_qwen_free((pk_mtl_qwen *)g->impl);
+#endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) pk_vk_qwen_free((pk_vk_qwen *)g->impl);
 #endif
@@ -827,6 +984,9 @@ int pk_gpu_qwen_info(const pk_gpu_qwen *g, pk_gpu_info *out) {
 #ifdef PK_CUDA
     if (g->be == PK_GPU_BE_CUDA) return pk_cu_qwen_info((const pk_cu_qwen *)g->impl, out);
 #endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL) return pk_mtl_qwen_info((const pk_mtl_qwen *)g->impl, out);
+#endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) return pk_vk_qwen_info((const pk_vk_qwen *)g->impl, out);
 #endif
@@ -837,6 +997,9 @@ int pk_gpu_qwen_has_encoder(const pk_gpu_qwen *g) {
     if (!g) return 0;
 #ifdef PK_CUDA
     if (g->be == PK_GPU_BE_CUDA) return pk_cu_qwen_has_encoder((const pk_cu_qwen *)g->impl);
+#endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL) return pk_mtl_qwen_has_encoder((const pk_mtl_qwen *)g->impl);
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) return pk_vk_qwen_has_encoder((const pk_vk_qwen *)g->impl);
@@ -853,6 +1016,10 @@ int pk_gpu_qwen_decode_setup(pk_gpu_qwen *g, uint32_t n_slots, uint32_t max_toke
         pk_cu_leave();
         return r;
     }
+#endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL)
+        return pk_mtl_qwen_decode_setup((pk_mtl_qwen *)g->impl, n_slots, max_tokens);
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
@@ -874,6 +1041,10 @@ int pk_gpu_qwen_prefill(pk_gpu_qwen *g, uint32_t slot,
         pk_cu_leave();
         return r;
     }
+#endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL)
+        return pk_mtl_qwen_prefill((pk_mtl_qwen *)g->impl, slot, prompt, P, audio, A, first_tok_out);
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
@@ -897,6 +1068,11 @@ int pk_gpu_qwen_encode_prefill(pk_gpu_qwen *g, uint32_t slot,
         return r;
     }
 #endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL)
+        return pk_mtl_qwen_encode_prefill((pk_mtl_qwen *)g->impl, slot, mel, T, C,
+                                          prompt, P, first_tok_out, enc_sec_out);
+#endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
         return pk_vk_qwen_encode_prefill((pk_vk_qwen *)g->impl, slot, mel, T, C,
@@ -919,6 +1095,10 @@ int pk_gpu_qwen_decode_step(pk_gpu_qwen *g, uint32_t n_run,
         return r;
     }
 #endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL)
+        return pk_mtl_qwen_decode_step((pk_mtl_qwen *)g->impl, n_run, slots, in_toks, pos, out_toks);
+#endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
         return pk_vk_qwen_decode_step((pk_vk_qwen *)g->impl, n_run, slots, in_toks, pos, out_toks);
@@ -940,6 +1120,10 @@ int pk_gpu_qwen_align_pass(pk_gpu_qwen *g,
         pk_cu_leave();
         return r;
     }
+#endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL)
+        return pk_mtl_qwen_align_pass((pk_mtl_qwen *)g->impl, prompt, P, audio, A, ts_pos, n_ts, pred_out);
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
@@ -964,6 +1148,11 @@ int pk_gpu_qwen_encode_align(pk_gpu_qwen *g,
         return r;
     }
 #endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL)
+        return pk_mtl_qwen_encode_align((pk_mtl_qwen *)g->impl, mel, T, C,
+                                        prompt, P, ts_pos, n_ts, pred_out, enc_sec_out);
+#endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
         return pk_vk_qwen_encode_align((pk_vk_qwen *)g->impl, mel, T, C,
@@ -985,42 +1174,55 @@ pk_gpu_gigaam *pk_gpu_gigaam_open(const pk_model *m, int mode, pk_gpu_info *info
         }
         return NULL;
     }
-#if defined(PK_CUDA) || defined(PK_VULKAN)
+#if defined(PK_CUDA) || defined(PK_VULKAN) || defined(PK_METAL)
     if (env_off(info_out))
         return NULL;
     pk_gpu_gigaam *g = malloc(sizeof *g);
     if (!g)
         return NULL;
-#endif
+    pk_gpu_info declined;
+    memset(&declined, 0, sizeof declined);
+    int have_declined = 0;
 #ifdef PK_CUDA
-    pk_gpu_info ci;
-    memset(&ci, 0, sizeof ci);
-    pk_cu_enter();
-    g->impl = pk_cu_gigaam_open(m, mode, &ci);
-    pk_cu_leave();
-    if (g->impl) {
-        g->be = PK_GPU_BE_CUDA;
-        if (info_out) *info_out = ci;
-        return g;
+    {
+        pk_gpu_info ci;
+        memset(&ci, 0, sizeof ci);
+        pk_cu_enter();
+        g->impl = pk_cu_gigaam_open(m, mode, &ci);
+        pk_cu_leave();
+        if (g->impl) {
+            g->be = PK_GPU_BE_CUDA;
+            if (info_out) *info_out = ci;
+            return g;
+        }
+        record_decline(&declined, &have_declined, &ci);
+    }
+#endif
+#ifdef PK_METAL
+    {
+        pk_gpu_info mi;
+        memset(&mi, 0, sizeof mi);
+        if ((g->impl = pk_mtl_gigaam_open(m, mode, &mi))) {
+            g->be = PK_GPU_BE_METAL;
+            if (info_out) *info_out = mi;
+            return g;
+        }
+        record_decline(&declined, &have_declined, &mi);
     }
 #endif
 #ifdef PK_VULKAN
-    pk_gpu_info vi;
-    memset(&vi, 0, sizeof vi);
-    if ((g->impl = pk_vk_gigaam_open(m, mode, &vi))) {
-        g->be = PK_GPU_BE_VULKAN;
-        if (info_out) *info_out = vi;
-        return g;
+    {
+        pk_gpu_info vi;
+        memset(&vi, 0, sizeof vi);
+        if ((g->impl = pk_vk_gigaam_open(m, mode, &vi))) {
+            g->be = PK_GPU_BE_VULKAN;
+            if (info_out) *info_out = vi;
+            return g;
+        }
+        record_decline(&declined, &have_declined, &vi);
     }
 #endif
-#if defined(PK_CUDA) && defined(PK_VULKAN)
-    tell(info_out, &ci, &vi);
-#elif defined(PK_CUDA)
-    if (info_out) *info_out = ci;
-#elif defined(PK_VULKAN)
-    if (info_out) *info_out = vi;
-#endif
-#if defined(PK_CUDA) || defined(PK_VULKAN)
+    if (info_out && have_declined) *info_out = declined;
     free(g);
 #else
     (void)m;
@@ -1041,6 +1243,9 @@ void pk_gpu_gigaam_free(pk_gpu_gigaam *g) {
         pk_cu_leave();
     }
 #endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL) pk_mtl_gigaam_free((pk_mtl_gigaam *)g->impl);
+#endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) pk_vk_gigaam_free((pk_vk_gigaam *)g->impl);
 #endif
@@ -1054,6 +1259,9 @@ int pk_gpu_gigaam_info(const pk_gpu_gigaam *g, pk_gpu_info *out) {
     }
 #ifdef PK_CUDA
     if (g->be == PK_GPU_BE_CUDA) return pk_cu_gigaam_info((const pk_cu_gigaam *)g->impl, out);
+#endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL) return pk_mtl_gigaam_info((const pk_mtl_gigaam *)g->impl, out);
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN) return pk_vk_gigaam_info((const pk_vk_gigaam *)g->impl, out);
@@ -1071,6 +1279,10 @@ uint32_t pk_gpu_gigaam_encode(pk_gpu_gigaam *g, const float *feat, uint32_t T0,
         pk_cu_leave();
         return r;
     }
+#endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL)
+        return pk_mtl_gigaam_encode((pk_mtl_gigaam *)g->impl, feat, T0, lang_slot, x_out);
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)
@@ -1091,6 +1303,10 @@ int pk_gpu_gigaam_encode_batch(pk_gpu_gigaam *g, uint32_t B, const float *const 
         pk_cu_leave();
         return r;
     }
+#endif
+#ifdef PK_METAL
+    if (g->be == PK_GPU_BE_METAL)
+        return pk_mtl_gigaam_encode_batch((pk_mtl_gigaam *)g->impl, B, feats, T0s, lang_slot, x_outs, T2_outs);
 #endif
 #ifdef PK_VULKAN
     if (g->be == PK_GPU_BE_VULKAN)

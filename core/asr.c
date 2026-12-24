@@ -111,6 +111,34 @@ static int reserve(pk_asr *a, size_t T0) {
     return 0;
 }
 
+static int alloc_dec_buffers(pk_asr *a, const pk_model *m) {
+    const size_t P = m->pred_hidden, L = m->pred_layers, J = m->joint_hidden;
+    size_t wide = P > J ? P : J;
+    size_t dh_n = L * P, dc_n = L * P, gates_n = 4 * P;
+    if (m->kda) {
+        const size_t H = m->kda->heads, kh = m->kda->head_dim, vh = m->kda->v_dim;
+        const size_t K = H * kh, V_d = H * vh, C = 2 * K + V_d;
+        dh_n = L * C * m->kda->conv_size;
+        dc_n = L * H * kh * vh;
+        gates_n = P + m->kda->in_pad + K + 2 * V_d + C;
+        if (vh > wide) wide = vh;
+        if (V_d > wide) wide = V_d;
+        a->dx = calloc(P, sizeof(float));
+        if (!a->dx)
+            return -1;
+    }
+    a->dh = calloc(dh_n, sizeof(float));
+    a->dc = calloc(dc_n, sizeof(float));
+    a->gates = calloc(gates_n, sizeof(float));
+    a->gp = calloc(J, sizeof(float));
+    a->z = calloc(J, sizeof(float));
+    a->logit = calloc(m->n_out_pad, sizeof(float));
+    a->dact.q = calloc(wide, 1);
+    a->dact.d = calloc(wide, sizeof(float));
+    return (!a->dh || !a->dc || !a->gates || !a->gp || !a->z || !a->logit
+            || !a->dact.q || !a->dact.d) ? -1 : 0;
+}
+
 /* A transcriber of one lane: pk_asr_new's, and each of its other lanes */
 static pk_asr *transcriber(const pk_model *m, int threads) {
     if (!m)
@@ -136,18 +164,7 @@ static pk_asr *transcriber(const pk_model *m, int threads) {
     a->nth = threads > 0 ? threads : pk_os_cores();
     a->pool = pk_pool_new(a->nth);
     a->tws = calloc((size_t)a->nth, sizeof *a->tws);
-    const size_t P = m->pred_hidden, L = m->pred_layers, J = m->joint_hidden;
-    const size_t wide = P > J ? P : J;
-    a->dh = calloc(L * P, sizeof(float));
-    a->dc = calloc(L * P, sizeof(float));
-    a->gates = calloc(4 * P, sizeof(float));
-    a->gp = calloc(J, sizeof(float));
-    a->z = calloc(J, sizeof(float));
-    a->logit = calloc(m->n_out_pad, sizeof(float));
-    a->dact.q = calloc(wide, 1);
-    a->dact.d = calloc(wide, sizeof(float));
-    if (!a->pool || !a->tws || !a->dh || !a->dc || !a->gates || !a->gp || !a->z || !a->logit
-        || !a->dact.q || !a->dact.d) {
+    if (!a->pool || !a->tws || alloc_dec_buffers(a, m)) {
         pk_asr_free(a);
         return NULL;
     }
@@ -532,6 +549,7 @@ void pk_asr_free(pk_asr *a) {
     }
     free(a->tws);
     free(a->mem);
+    free(a->dx);
     free(a->dh);
     free(a->dc);
     free(a->gates);
@@ -1037,6 +1055,7 @@ static int run_lanes(pk_asr *a, const pk_audio *x, const chunk_list *l, int k, p
         pk_asr *q = j ? a->lane[j] : a;
         q->wide = share(a->nth, j, k);
         q->qb64 = a->qb64;                     /* the caller's mode, in every lane */
+        q->ask.style = a->ask.style;
         if (j)
             pk_asr_set_gpu(q, PK_GPU_MODE_OFF); /* lanes are CPU-only */
         if (q->ga) {
@@ -1219,18 +1238,7 @@ static pk_asr *gpu_dec_new(const pk_model *m) {
     if (!w)
         return NULL;
     w->m = m;
-    const size_t P = m->pred_hidden, L = m->pred_layers, J = m->joint_hidden;
-    const size_t wide = P > J ? P : J;
-    w->dh = calloc(L * P, sizeof(float));
-    w->dc = calloc(L * P, sizeof(float));
-    w->gates = calloc(4 * P, sizeof(float));
-    w->gp = calloc(J, sizeof(float));
-    w->z = calloc(J, sizeof(float));
-    w->logit = calloc(m->n_out_pad, sizeof(float));
-    w->dact.q = calloc(wide, 1);
-    w->dact.d = calloc(wide, sizeof(float));
-    if (!w->dh || !w->dc || !w->gates || !w->gp || !w->z || !w->logit
-        || !w->dact.q || !w->dact.d) {
+    if (alloc_dec_buffers(w, m)) {
         pk_asr_free(w);
         return NULL;
     }
@@ -1391,6 +1399,7 @@ static int gpu_chunks(pk_asr *a, const pk_audio *x, const pk_seg *c, size_t n, s
         if (!a->gpu_feat[k] || !a->gpu_x[0][k] || !a->gpu_x[1][k] || !a->gpu_fproj[k]
             || !a->gpu_aq[k] || !a->gpu_ad[k] || !a->gpu_dec[k])
             return -1;
+        a->gpu_dec[k]->ask.style = a->ask.style;
     }
 
     pk_os_throttle was = pk_os_unthrottle();

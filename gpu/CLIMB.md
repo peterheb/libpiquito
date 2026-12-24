@@ -2694,3 +2694,453 @@ verified unified GPU`: Ultra 139.5-148.0x, GigaAM 72.9-76.2x, nano
   alike and the same bytes as `--gpu` before the entry. With no race to run,
   a whole run of the 60 s `test.wav` (Ultra) took 0.92 s, where the CPU
   took 1.21 s.
+
+### Haas-ja-v1.5 GPU support & 1-warp TF32 Tensor-Core `rel_attn_tf32_dk128` on CUDA (2026-12-22, hypothesis)
+
+Haas-ja-v1.5 (`haas-tdt`) shares Parakeet TDT's 24-layer FastConformer encoder
+(`d_model = 1024, n_heads = 8, dk = 128, conv_kernel = 9`), with
+`xscaling = sqrt(d_model) = 32` folded offline into `sub.out.{w,b}`, paired
+with a 2-layer KDA recurrent prediction network. While Vulkan already accelerates
+`dk = 128` Transformer-XL relative attention on FP16 matrix cores
+(`rel_attn_wmma`, `rel_attn_xmx`) and CUDA already accelerates Cohere (`dk = 96,
+128`) and Qwen (`dk = 64, 128`) attention on 1-warp TF32 Tensor Cores
+(`mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32`), CUDA's Conformer
+encoder (`gpu/cu_parakeet.c`) still dispatches scalar FP32 `rel_attn`
+(`enc_attn.cu`, 128 threads, `f4_dot`, loading 63 rows of `P` per 32 keys).
+
+**Hypothesis:**
+
+1. Enable `haas-tdt` across CUDA and Vulkan (`gpu/cu_parakeet.c`,
+   `gpu/vk_parakeet.c`, tightening `model_supported` so non-Conformer families
+   `embedder, co, qw, ga` are rejected cleanly while both `parakeet-tdt` and
+   `haas-tdt` run batched `B <= 4` GPU Conformer encoding overlapped with
+   4-worker CPU decoding in `core/asr.c`).
+2. Add a 1-warp (`32` threads, zero `bar.sync`, `19.0 KB` shared memory) TF32
+   Tensor-Core kernel `rel_attn_tf32_dk128` (`BQ = 16 x BK = 16`) in
+   `gpu/cuda/gemm_q8_mma.cu`:
+   - Holds `(Q + bu) * (scale * log2e)` in 64 TF32 registers (`q[16][4]`),
+     `O[16x128]` in 64 FP32 registers (`o[16][4]`), and `(bv - bu) * (scale *
+log2e)` in 4 FP32 registers (`dv0..3`), matching `cohere_attn_tf32_dk128`'s
+     zero-spill register footprint.
+   - Uses `(Q + bu).K^T + (Q + bv).P^T = (Q + bu).K^T + (Q + bu).P^T +
+(bv - bu).P^T` with a 2-slot ping-pong `sQP[2][16][20]` table in shared
+     memory: because `p_base(j0 + 16) = p_base(j0) + 16`, each `BK = 16` step
+     loads only **one** 16-row tile of `P` via `cp.async.cg`, evaluates
+     `(Q + bu).P^T` on TF32 Tensor Cores + `(bv - bu).P^T` via warp butterfly,
+     and reuses that slot as the low half of the next `j0` step with zero copy.
+   - Fuses `PK_Q8` (`qb = 32`) output quantization in the epilogue.
+3. Also measure whether `B = 4` CUDA Graph Conformer encoding + 4-worker
+   overlapped NEON CPU KDA decoding on DGX Spark GB10 saturates the pipeline
+   (`T_cpu_dec` hidden behind `T_gpu_enc` or vice versa) before adding any
+   separate GPU KDA kernel.
+
+**Predict:**
+
+- `tests/cucheck` passes `rel_attn_tf32_dk128` (`B = 2, T = 105/67`) within
+  `5e-4` of FP32 reference, including fused `PK_Q8` epilogue parity.
+- On DGX Spark GB10 (`sm_121`), `rel_attn_tf32_dk128` reduces Conformer encoder
+  batch latency on both `haas-ja-v1.5.pkf` and `parakeet-tdt-0.6b-v2.pkf`
+  (`PIQUITO_GPU_PROFILE=1`, `PIQUITO_CU_SCALAR_ATTN=1` vs `0`), while keeping
+  `PIQUITO_GPU_CHECK=1` cosine parity `> 0.9999` and the Japanese error rate
+  unchanged.
+
+### Haas-ja-v1.5 GPU support & 1-warp TF32 `rel_attn_tf32_dk128` (2026-12-22, result: GPU support kept; `rel_attn_tf32_dk128` rejected)
+
+#### 1. CUDA & Vulkan `haas-tdt` Support (`gpu/cu_parakeet.c`, `gpu/vk_parakeet.c` — KEPT)
+
+Tightened `asr_model_supported` (`gpu/cu_parakeet.c`) and `model_supported`
+(`gpu/vk_parakeet.c`) to reject `m->embedder || m->co || m->qwen || m->ga` while
+accepting both `parakeet-tdt` and `haas-tdt` (whose `xscaling = sqrt(1024) = 32`
+is folded offline into `sub.out.{w,b}`). `core/asr.c`'s `gpu_chunks` propagates
+`a->ask.style` (`PK_STYLE_VERBATIM` / `PK_STYLE_CLEAN`) to all four overlapped
+CPU KDA decoder workers (`a->gpu_dec[0..3]`).
+
+- **DGX Spark GB10 (`sm_121`, CUDA 13.0 & Vulkan 1.4.312):**
+  - `tests/cucheck`: **228/228 ok**; `tests/vkcheck`: **196/196 ok**;
+    `tests/gpucheck models/haas-ja-v1.5.pkf`: **ok** (`active`).
+  - `PIQUITO_GPU_CHECK=1` on `ja_bench60.wav` (3 chunks):
+    - CUDA (`tier1-q8-tc`): mean cosine **`0.999960–0.999966`**, worst
+      **`0.999845`**, `0 not finite`.
+    - Vulkan (`tier1-w8a16 coop_matrix`): mean cosine **`0.999944–0.999953`**,
+      worst **`0.999812`**, `0 not finite`.
+- **Intel Arc Pro B50 (`xeb50`, Battlemage G21 discrete Xe2 + `i9-10850K` 10c AVX2, Mesa Vulkan `1.4.354`):**
+  - Full `tests/check-c.sh`: **ok** (`rc = 0`, including `lostcheck` 4× GPU loss/recovery);
+    `tests/kcheck`: **3,502/3,502 `ref`'s bits** (`avx2`); `tests/vkcheck`:
+    **197/197 ok**; `tests/gpucheck models/haas-ja-v1.5.pkf`: **ok** (`auto: active`,
+    `tier2-q8 (xmx, exact)`, `GPU 31,434 vs CPU 751 GMAC/s = 41.8x`).
+  - `PIQUITO_GPU_CHECK=1` on `ja_bench60.wav`: mean cosine **`0.999954–0.999965`**,
+    worst **`0.999821`**, max `|diff| 0.04722`, `0 not finite`.
+  - Determinism & parity: `auto`, `--gpu` (`B=4`), and `PIQUITO_GPU_BATCH=1 --gpu`
+    produced raw `--json` SHA-256 **`8356ef01b62ce870`** (identical byte-for-byte
+    tokens and timestamps to `--cpu` `ref`); `--clean` `B=4` == `B=1`
+    (`dca36cbe83b83790`).
+  - `PIQUITO_GPU_PROFILE=1` on `ja_long600.wav`: steady-state `B=4` XMX batches
+    run in **`151.63–165.23 ms` (`37.91–41.31 ms/chunk`)** while 4 AVX2 CPU
+    workers decode KDA-TDT in parallel behind the next GPU batch.
+- **Core i9-12900HK (`Intel Iris Xe ADL GT2`, Mesa Vulkan `1.4.354`):**
+  - `tests/vkcheck`: **164/164 ok**; `tests/gpucheck models/haas-ja-v1.5.pkf`:
+    **ok** (`active`, `tier2-q8 (dot4x8, exact)`).
+  - `PIQUITO_GPU_CHECK=1` on `ja_bench60.wav`: mean cosine
+    **`0.999954–0.999965`**, worst **`0.999847`**, `0 not finite`.
+
+| Board                     | Backend / Tier                                            | Clip                     |   CPU Time (xRT) |                              GPU Time (xRT) |         GPU / CPU |
+| ------------------------- | --------------------------------------------------------- | ------------------------ | ---------------: | ------------------------------------------: | ----------------: |
+| **DGX Spark GB10**        | CUDA `tier1-q8-tc` (`B=4` CUDA Graph)                     | `ja_bench60.wav` (60 s)  | 0.262 s (228.8x) |                      **0.051 s (1,175.8x)** |         **5.14x** |
+| **DGX Spark GB10**        | CUDA `tier1-q8-tc` (`B=4`, `-v` w/ VAD)                   | `ja_long600.wav` (600 s) |  2.64 s (227.3x) |                         **0.61 s (978.1x)** |         **4.30x** |
+| **DGX Spark GB10**        | Vulkan `tier1-w8a16` (`coop_matrix`, `B=4`)               | `ja_bench60.wav` (60 s)  | 0.262 s (228.8x) |                        **0.081 s (743.1x)** |         **3.25x** |
+| **Arc Pro B50 (`xeb50`)** | Vulkan `tier2-q8` (`xmx, exact`, `auto`, `B=4`)           | `ja_bench60.wav` (60 s)  |  0.784 s (76.5x) |                        **0.111 s (539.8x)** |         **7.06x** |
+| **Arc Pro B50 (`xeb50`)** | Vulkan `tier2-q8` (`xmx, exact`, `auto` / `--gpu`, `B=4`) | `ja_long600.wav` (600 s) |  8.462 s (70.9x) | **1.027 s (584.4x)** / **1.013 s (592.1x)** | **8.24x / 8.35x** |
+| **i9-12900HK**            | Vulkan `tier2-q8` (Iris Xe `dot4x8`, `B=1`)               | `ja_bench60.wav` (60 s)  |  0.754 s (79.6x) |                        **0.537 s (111.8x)** |         **1.40x** |
+
+On `ja_long600.wav` (10 min, 23 chunks), `PIQUITO_GPU_PROFILE=1` on GB10 CUDA
+shows steady-state `B=4` Conformer CUDA Graph batches taking **`67.23–67.61 ms`
+(`16.81 ms/chunk`)**, while 4-worker parallel NEON CPU KDA decoding
+(`7.4–7.8 us/step`, ~520 emitted tokens per 4-chunk batch) finishes in ~18–22 ms
+and is **100% hidden** behind the next GPU Conformer batch. Moving sequential
+per-token KDA recurrence onto the single GPU stream would serialize decode
+behind encode (matching 2026-12-16's Parakeet LSTM finding), so the overlapped
+`B=4` GPU Conformer + 4-worker CPU KDA pipeline is kept as optimal.
+
+#### 2. 1-Warp `BQ=16 x BK=16` TF32 `rel_attn_tf32_dk128` (`gpu/cuda/gemm_q8_mma.cu` — REJECTED & REVERTED)
+
+Built `rel_attn_tf32_dk128` and verified mathematical correctness (`cucheck`
+229/229 ok, max abs diff `1.7e-4 < 5e-4`, fused `PK_Q8` epilogue `0` scale diffs
+and max q diff `1`). Note: an initial A/B using `pk_env_on("PIQUITO_CU_SCALAR_ATTN")`
+was confounded because unregistered `PIQUITO_*` names return `0` in `core/env.c`;
+re-tested cleanly with `getenv("PK_SCALAR")` in interleaved ABBA rounds on GB10:
+
+- **`ja_bench60.wav` (`piquito-c bench`, best of 5, 3 interleaved rounds):**
+  - Existing 4-warp `BQ=32 x BK=32` full-FP32 `rel_attn` (`enc_attn.cu`):
+    **`0.051–0.052 s` (`1,175.8x RT`)**
+  - 1-warp `BQ=16 x BK=16` TF32 `rel_attn_tf32_dk128`:
+    `0.057–0.065 s` (`1,061.6x RT`, **~10% slower**)
+- **`ja_long600.wav` (`PIQUITO_GPU_PROFILE=1`, steady-state `B=4` CUDA Graph
+  batches, `T3 = 374..375`):**
+  - Existing 4-warp `BQ=32 x BK=32` FP32 `rel_attn`: **`67.23–67.61 ms/batch`**
+  - 1-warp `BQ=16 x BK=16` TF32 `rel_attn_tf32_dk128`: `71.29–74.61 ms/batch`
+    (**+4–7 ms/batch slower**)
+
+**Why it lost:** At Conformer chunk lengths (`T3 <= 384`), attention is
+L2-bandwidth- and instruction-overhead-bound rather than FP32-FMA-bound. The
+existing 4-warp `BQ=32 x BK=32` kernel shares each loaded `K`, `V`, and 63-row
+`P` tile across **32 queries** in shared memory with direct FP32 register dots,
+whereas a 1-warp `BQ=16` tile halves query reuse (doubling `K`/`V` L2 traffic)
+and pays an extra `ldmatrix` + shared-memory ping-pong `sQP` write/read + warp
+butterfly for `(bv - bu).P^T` on every 16 keys, while also trading IEEE-754
+FP32 precision (`mean cosine 0.999966`) for TF32 (`mean cosine 0.999912`).
+Reverted `rel_attn_tf32_dk128` cleanly so `gpu/kernels_ptx.h` and `enc_attn.cu`
+remain untouched.
+
+## 2026-12-21 — Metal 4 GPU backend (Apple10+ Neural Accelerators)
+
+Added a native Metal 4 GPU backend (`METAL=1` default on macOS arm64; `METAL=0`
+compiles it out) targeting Apple Silicon's per-core GPU Neural Accelerators
+("NAX", `MTLGPUFamilyApple10` / `Apple11`: M5, M6, A19+) via
+`MetalPerformancePrimitives` (`mpp::tensor_ops::matmul2d`).
+
+### Architecture & adoption policy
+
+- **Zero build-time Metal Toolchain dependency:** `gpu/gen_mtl.py` bundles
+  `gpu/metal/*.metal` (MSL 4.0) into `gpu/kernels_mtl.h` (`179,299` bytes of
+  source). At run time `gpu/mtl_device.m` compiles the bundle through
+  `newLibraryWithSource:` (driver-cached across runs) against the system
+  `Metal` and `Foundation` frameworks, so binaries built on one Mac run
+  directly on Macs without Xcode Command Line Tools installed (verified on
+  Base M6).
+- **Single W8A16-BF16 tier (`tier1-w8-bf16`):** `.pkf` `PK_Q8` weights are
+  unpacked once in parallel (`pk_mtl_unpack_q8_many`, up to 12 `pk_pool`
+  threads when total weight bytes >= 32 MB) to row-major `int8_t` in unified
+  `MTLResourceStorageModeShared` memory; activations cast to `bfloat16`, and
+  `mpp::tensor_ops::matmul2d` accumulates in FP32. Covers all six model
+  families end-to-end: Parakeet TDT 0.6B & Haas TDT (`mtl_parakeet.m`),
+  Nemotron-3 Diarization (`mtl_diar.m`), Cohere Transcribe 2 nano & 2B encoder +
+  continuous-batched GPU decoder (`mtl_cohere.m`), GigaAM Multilingual v2
+  (`mtl_gigaam.m`), and Qwen3-ASR + Qwen3-ForcedAligner (`mtl_qwen.m`).
+- **Deterministic Apple10+ adoption & Split-K sizing:** On startup
+  `gpu/mtl_device.m` runs a ~2 ms 64×64×64 numerical sanity check against
+  exact scalar `W_i8 * bf16(A) * ws` (`< 1e-4`) and auto-adopts `Apple10+`
+  GPUs deterministically (matching `cu_device.c`'s `GB10`/`N1X` and
+  `vk_device.c`'s `k_unified_devs[]`). An initial timed `>= 1.50×` startup
+  probe jittered when background Metal jobs (`omlx-server` on M5 Ultra)
+  lowered the 45 ms GPU probe from `42.8k` to `18.2k` GMAC/s or when shared
+  SME2 CPU timing spiked to `8.7k` GMAC/s on Base M6, flipping runs back to
+  CPU even though real models still beat CPU by 1.9–5.4× across both boards.
+  Pre-M5 `Apple9` GPUs (M4 Pro: `~3.0k` vs `~7.7k` GMAC/s, `0.39×`) stay on
+  CPU/ANE by default unless forced (`--gpu` or `PIQUITO_GPU_TIER=1`, which
+  also runs the timed GMAC/s probe). Split-K target occupancy (`512` Ultra/Max,
+  `256` Pro, `128` Base) is selected from static `MTLDevice.name` rather than
+  runtime timing so floating-point reduction order is invariant across runs.
+- **Lost-device recovery:** Every command buffer wait is bounded; a stalled or
+  failed submission marks the context lost without destroying live handles,
+  finishes the active request on CPU, and reopens up to three times per
+  process (`tests/lostcheck`).
+
+### Kernel climb (and rejected hypotheses)
+
+1. **GEMM tile sizing (`gemm_w8_bf16.metal`):**
+   - `64×64` 4-simdgroup (`128` threads) beat `128×64` on M5 Ultra at `T=384`
+     (`34.6k` vs `30.3k` GMAC/s) and `T=1536` (`37.9k` vs `36.6k` GMAC/s), and
+     on M4 Pro (`3.0k` vs `2.8k` GMAC/s).
+   - `64×32` for `T <= 48` or `R < 512`; `16×16` 1-simdgroup (`32` threads)
+     for `T <= 16`; SIMD `gemv_w8_bf16_t1` for `T = 1` (`1,193 GB/s` on M5
+     Ultra).
+2. **Wave 1 — Decode occupancy, encoder FFN fusion, parallel unpack:**
+   - _Rejected:_ Register-blocked multi-T SIMD GEMV (`gemv_t4/t8/t16`,
+     `gemv_t8_tiled`) for `T = 4..16` lost badly to NAX `matmul2d` at `T >= 8`
+     (e.g. `190 µs` vs `32 µs` on Cohere `gate_up` at `T = 16`).
+   - _Kept:_ Deterministic Split-K (`gemm_w8_bf16_splitk_16x16` + fixed
+     ascending-order `gemm_w8_bf16_splitk_reduce`, `K_step = 256`, per-instance
+     4 MB scratch) scaled small-`R`/large-`K` decode projections on M5 Ultra
+     from 70–180 GB/s to 200–750 GB/s: `co_dn (2048×8192)` `99 -> 22.4 µs`
+     (4.42×), `qw_dn (1024×3072)` `42 -> 15.6 µs` (2.70×), `qw_o (1024×2048)`
+     `31 -> 13.8 µs` (2.25×).
+   - _Kept:_ Fused Cohere encoder `ff1.gate + ff1.up` and `ff2.gate + ff2.up`
+     via `co_dec_swiglu` (96 -> 48 FFN GEMM dispatches on Cohere 2B) and
+     parallel `pk_mtl_unpack_q8_many`.
+3. **Wave 2 — Direct `device bfloat` NAX FlashAttention (all 5 families):**
+   - _Rejected:_ Threadgroup-buffered `sQ/sK/sV` NAX FlashAttention (`10.38 ms`
+     on 48-layer Cohere 2B) and `BQ=64, BK=32` NAX FlashAttention (`4.83 ms` on
+     Cohere 2B, `4.05 ms` on GigaAM) due to halved threadgroup occupancy.
+   - _Kept:_ Direct `device bfloat` `mpp::tensor_ops::matmul2d` FlashAttention
+     (`BQ=32, BK=32`, ~6 KB TG memory for `sS`/`sP`/`sM`/`sL`/`sAlpha`,
+     `mtl_expf` online softmax) on `Apple10+` with scalar FP32 fallback for
+     `Apple9` and non-standard `dk`: `cohere_attn_nax_dk{96,128,160}` cut
+     48-layer Cohere 2B attention `24.75 -> 4.42 ms` (5.60×), plus
+     `rel_attn_nax_dk128` (Parakeet relative Toeplitz), `rope_attn_nax_dk64`
+     (Nemotron-3 Diarization), `ga_attn_nax_dk64` (GigaAM Zapformer),
+     `qw_enc_attn_nax_dk64` (Qwen3 ViT windowed), and
+     `qw_prefill_attn_nax_dk128` (Qwen3 causal GQA prefill & aligner).
+   - _Apple9 compiler bug workaround:_ `matmul2d_descriptor(32, 160, 32)` on
+     `Apple9` (M4 Pro) miscompiled columns `128..159` for rows `16..31` (512
+     zeros in `cohere_attn_nax_dk160`) while passing on `Apple10`/`Apple11`.
+     Splitting `dk = 160` into power-of-2 `128 + 32` tiles passed `mtlcheck`
+     215/215 on Apple9, Apple10, and Apple11 and saved ~1 ms on M5 Ultra.
+
+### Benchmarks: `wonderland_ch_01.wav` (640.5 s, `piquito-c bench`)
+
+#### Apple M5 Ultra (`Apple10 NAX`, 80 GPU cores, 36 CPU SME2 cores, macOS 27.2)
+
+| Model                                  | CPU (`neon-sme`) | Metal Untuned | Metal Wave 1 | **Metal Wave 2 (Final)** | **vs CPU** |
+| -------------------------------------- | ---------------: | ------------: | -----------: | -----------------------: | ---------: |
+| Parakeet TDT 0.6B v2                   |   0.982 s (652×) |       0.215 s |            — |  **0.183 s (3,497× RT)** |  **5.37×** |
+| Parakeet Ultra                         |   0.998 s (642×) |       0.233 s |            — |  **0.211 s (3,041× RT)** |  **4.73×** |
+| Nemotron-3 Diarizer                    |   0.827 s (774×) |       0.293 s |            — |  **0.219 s (2,927× RT)** |  **3.78×** |
+| GigaAM Multilingual v2                 |   1.801 s (356×) |       0.404 s |            — |  **0.345 s (1,854× RT)** |  **5.22×** |
+| Cohere Transcribe 2 nano               |   0.880 s (728×) |       0.569 s |      0.486 s |  **0.458 s (1,398× RT)** |  **1.92×** |
+| Cohere Transcribe 2 (2B)               |   3.154 s (203×) |       1.195 s |      1.019 s |    **0.932 s (688× RT)** |  **3.38×** |
+| Qwen3-ASR 0.6B (`--no-align`)          |   3.606 s (178×) |       1.766 s |      1.286 s |    **1.246 s (514× RT)** |  **2.89×** |
+| Qwen3-ASR 0.6B + FA (`test.wav`, 60 s) |   0.601 s (100×) |       0.383 s |            — |    **0.291 s (206× RT)** |  **2.07×** |
+
+#### Base Apple M6 Mac mini (`Apple11 NAX`, 12 CPU SME2 cores, 16 GB, macOS 27.2.1, `caffeinate -u -s`)
+
+| Model                    | CPU (`neon-sme`) | Metal Untuned | Metal Wave 1 | **Metal Wave 2 (Final)** | **vs CPU** |
+| ------------------------ | ---------------: | ------------: | -----------: | -----------------------: | ---------: |
+| Parakeet TDT 0.6B v2     |   2.987 s (215×) |       1.084 s |            — |    **0.801 s (800× RT)** |  **3.73×** |
+| Parakeet Ultra           |   2.977 s (215×) |       1.009 s |            — |    **0.816 s (785× RT)** |  **3.65×** |
+| Nemotron-3 Diarizer      |   1.519 s (422×) |       0.962 s |            — |  **0.433 s (1,480× RT)** |  **3.51×** |
+| GigaAM Multilingual v2   |   5.685 s (113×) |       2.297 s |            — |    **1.764 s (363× RT)** |  **3.22×** |
+| Cohere Transcribe 2 nano |   2.732 s (235×) |       1.331 s |      1.245 s |    **1.098 s (583× RT)** |  **2.49×** |
+| Cohere Transcribe 2 (2B) |   10.888 s (59×) |       4.029 s |      3.754 s |    **3.278 s (195× RT)** |  **3.32×** |
+
+### Full-book AliceBench (12 chapters, 10,731.4 s, `./piquito-c -v`, best of 3)
+
+Apple M5 Ultra Metal 4 NAX (all models 3/3 identical SHA-256 across rounds):
+
+| Model          | M5U CPU (`--cpu`) | M5U ANE (`--npu`) |   RTX 5090 CUDA |    **M5U Metal 4 NAX** |  **vs CPU / ANE** | CPU Distance (word edits / WER / char edits) |
+| -------------- | ----------------: | ----------------: | --------------: | ---------------------: | ----------------: | -------------------------------------------- |
+| Parakeet Ultra |    19.17 s (560×) |    12.41 s (865×) | 5.54 s (1,937×) | **5.61 s (1,914× RT)** | **3.42× / 2.21×** | 36 / 27,153 (0.133%), 59 chars               |
+| Cohere nano    |    13.79 s (778×) |   9.08 s (1,182×) | 6.17 s (1,739×) | **7.12 s (1,508× RT)** | **1.94× / 1.28×** | 29 / 27,134 (0.107%), 37 chars               |
+| Cohere 2B      |    51.44 s (209×) |    27.05 s (397×) |  11.60 s (925×) |  **14.65 s (733× RT)** | **3.51× / 1.85×** | 20 / 27,118 (0.074%), 25 chars               |
+| GigaAM v2      |    32.82 s (327×) |                 — |               — | **8.50 s (1,262× RT)** |     **3.86× / —** | 108 / 27,015 (0.400%), 171 chars             |
+
+### Verification matrix
+
+- **Apple M5 Ultra (`Apple10 NAX`):** `tests/mtlcheck` **215/215 ok**, full
+  `make check-c` passed (including default auto-GPU 10/10, `--gpu` 3/3,
+  Fibonacci `PIQUITO_GPU_STALL` recovery, `lostcheck` on Parakeet v2 and
+  Cohere nano, Cohere `PIQUITO_GPU_CHECK=1`, diarizer `--gpu` 3/3 and
+  `holdcheck --gpu` 9/9, `gpucheck` 30/30 active alongside `omlx-server`),
+  and 10/10 `--json` determinism on `ch01.wav` across all 5 model families
+  (nano, 2B, Ultra, GigaAM v2, Qwen3-ASR 0.6B), plus 0-diff parity on
+  `test.wav` / `conv2.wav` across all 6 checks (including Qwen3-ASR 0.6B +
+  ForcedAligner 0.6B byte-identical JSON).
+- **Base Apple M6 (`Apple11 NAX`):** `tests/mtlcheck` **215/215 ok**, full
+  `sh tests/check-c.sh` passed (default 10/10, `--gpu` 3/3,
+  `PIQUITO_GPU_STALL`, `lostcheck`, diarizer `--gpu` 3/3, `holdcheck --gpu`
+  9/9, `gpucheck`), 5/5 `--json` determinism on `ch01.wav` across Ultra,
+  GigaAM v2, Cohere nano, Cohere 2B, and 0-diff parity on `test.wav` /
+  `conv2.wav`.
+- **Apple M4 Pro (`Apple9`, auto-declined):** `tests/mtlcheck` **215/215 ok**
+  (and **215/215 ok under ASan + UBSan**), `make check-c` (default
+  auto-declined) and `make check-c FORCED_GPU=1` (forced Metal 4 on Apple9)
+  both passed, plus `make check-sanitize`, `make check-qwen`,
+  `make check-tsan`, `make shared`, `make ANE=1 METAL=1`, `make METAL=0`,
+  `sh tests/envcheck.sh`, `python3 gpu/gen_mtl.py --check`, and
+  `./scripts/fmt.sh --check`.
+
+### 2026-12-22 — Haas-ja-v1.5 (`haas-tdt`) on Metal 4 NAX
+
+`gpu/mtl_parakeet.m`'s `asr_model_supported` and `B <= 4` batched `W8A16-BF16`
+FastConformer encoder (`rel_attn_nax_dk128` Toeplitz relative NAX
+FlashAttention + overlapped 4-worker parallel NEON CPU KDA-TDT decoding in
+`core/asr.c`) run `haas-ja-v1.5.pkf` (with `xscaling = sqrt(1024) = 32` folded
+offline into `sub.out.{w,b}`) with zero overflow (`bfloat16`'s 8-bit exponent +
+FP32 accumulation + FP32 LayerNorm). Aligned `core/probe.c`'s 192 MiB CUDA/Metal
+headroom rule for `haas-*` (`tests/probecheck`) and added `--gpu` / `:gpu`
+support to `tests/haascheck.c` and `tools/haas_quantcheck.py`.
+
+- **Encoder parity (`PIQUITO_GPU_CHECK=1` on `ja_bench60.wav` & `haascheck --gpu enc` on 5 FLEURS clips):**
+  - M5 Ultra (`Apple10 NAX`) & Base M6 (`Apple11 NAX`): identical cosines across
+    both GPU generations — `ja_bench60.wav` mean cosine **`0.999951–0.999961`**,
+    worst **`0.999856–0.999880`**, `max |diff| 0.0486–0.0669`, `0 not finite`;
+    5 FLEURS clips relative L2 error **`0.86%–1.03%`**, mean cosine
+    **`0.999953–0.999965`**, worst **`0.999826–0.999886`**.
+  - Determinism & cross-chip parity: `3/3` verbatim `--json` SHA-256
+    `2378e4badabecead` and `--clean` `B=4 == B=1` `e7e6a2b8b23fe797`
+    **byte-for-byte identical** between M5 Ultra (`Apple10`) and Base M6
+    (`Apple11`), and **byte-for-byte identical** over 10-minute `ja_long600.wav`
+    (**`2` of `3,937` characters** from CPU `ref` on both chips); `gpucheck` and
+    `lostcheck` (4× GPU loss/reopen) ok on M5 Ultra, Base M6, and M4 Pro.
+- **440-recording PyTorch float32 golden evaluation (`tools/haas_quantcheck.py`, M5 Ultra Metal 4 NAX, `31,200` TDT decisions):**
+  - FLEURS `ja` dev (`verbatim`, 190 clips, 11,375 decisions): `dlogp -0.00017`
+    (`t = -1.2`), `79 / 11,375 (0.69%)` flips, `14 / 190` changed (`0.28%` vs
+    `f32`), `jacer` `2.18% / 1.88% / 1.28%` (`strict / flex / kana`),
+    **`574.3x RT`** unbatched `B=1`.
+  - Formal speech (`--clean`, 250 clips, 19,825 decisions): `dlogp +0.00002`
+    (`t = +0.2`), `167 / 19,825 (0.84%)` flips, `38 / 250` changed (`0.24%` vs
+    `f32`), `jacer` `5.43% / 4.18% / 3.39%` (matching PyTorch `f32`'s
+    `5.43% / 4.18% / 3.38%`), **`604.1x RT`** unbatched `B=1`.
+- **End-to-end throughput (`piquito-c bench`, best of 5):**
+  - **Apple M5 Ultra (`Apple10 NAX`):** `ja_bench60.wav` **`0.033 s (1,836.9x RT)`**
+    vs CPU `0.117 s (514.1x)` & dual-ANE `0.101 s (594.7x)`; `ja_long600.wav`
+    **`0.195 s (3,080.5x RT)`** vs CPU `0.903 s (664.1x)` (`4.64×`) & dual-ANE
+    `0.623 s (963.1x)` (`3.20×`).
+  - **Base Apple M6 (`Apple11 NAX`):** `ja_bench60.wav` **`0.089 s (671.7x RT)`**
+    vs CPU `0.284 s (211.6x)` (`3.17×`); `ja_long600.wav` **`0.934 s (642.7x RT)`**
+    vs CPU `2.807 s (213.7x)` (`3.01×`).
+
+### 2026-12-23 — Review: waiting without spinning, safe math, and Metal against the Neural Engine
+
+AliceBench's 12 chapters (10,731.4 s) in one process, whole-process wall time
+and CPU time (user + system), best of three rounds or four, builds and devices
+taking turns; `ANE=1 METAL=1`, macOS 27.2 (M5 Ultra) and 27.2.1 (M6).
+
+**Waiting without spinning.** `pk_mtl_cb_commit_wait` polled a submission to
+its end, `sched_yield` after 2 ms: a core at 100% for as long as the GPU
+worked. It now polls 0.2 ms, then sleeps on a semaphore the command buffer's
+completion handler signals, with the same bound. The transcripts are the same
+bytes.
+
+| M5 Ultra, CPU seconds (wall) | polling to the end | 0.2 ms, then asleep |
+| ---------------------------- | -----------------: | ------------------: |
+| Parakeet Ultra               |      20.9 (5.67 s) |       18.1 (5.67 s) |
+| Cohere nano                  |      35.9 (7.23 s) |       31.4 (7.41 s) |
+| Cohere 2B                    |     52.5 (14.83 s) |      35.7 (15.19 s) |
+| GigaAM v2                    |      26.7 (8.57 s) |       21.2 (8.59 s) |
+
+On the M6: Ultra 30.6 to 18.0 CPU seconds, nano 43.5 to 22.9, the 2B 118.5 to
+30.6, GigaAM 73.2 to 41.3, with wall times level or better (the 2B 56.5 to
+52.5 s). What it costs is up to 2.5% on the M5 Ultra for the Cohere models,
+whose decoders wait on thousands of short submissions.
+
+- _Rejected:_ a 0.5 ms poll: nano 7.30 s, but the 2B 16.12-16.18 s in four
+  runs of four, against 15.30 s at 0.2 ms and 15.12 s at 1 ms.
+- _Rejected:_ 1 ms and 2 ms: within 1% of polling to the end, for 39.6 and
+  40.0 CPU seconds on the 2B (35.9 at 0.2 ms).
+
+**Safe math.** `MTLCompileOptions` defaults to fast math, which may assume no
+NaN or infinity and so drop the `isfinite` guards of `mtl_quant8_sg128` and
+`qw_quant_half64`. `MTLMathModeSafe` costs 1% at most (GigaAM 8.57 to 8.64 s,
+the 2B 14.83 to 14.95 s) and moves the transcripts within the same distance of
+the CPU's: Ultra 36 to 39 words of 27,141, nano 29 to 32 of 27,122, the 2B 20
+and GigaAM 108 both ways.
+
+**Metal against the Neural Engine.** The backend above was measured against
+the CPU alone on the M6, whose Neural Engine runs the same models' Core ML
+editions faster:
+
+| wall (x real time) | M6, Metal      | M6, Neural Engine  | M5 Ultra, Metal     | M5 Ultra, Neural Engine |
+| ------------------ | -------------- | ------------------ | ------------------- | ----------------------- |
+| Parakeet Ultra     | 16.24 s (661x) | **14.92 s (719x)** | **5.69 s (1,886x)** | 12.47 s (861x)          |
+| Cohere nano        | 17.33 s (619x) | **15.05 s (713x)** | **7.26 s (1,478x)** | 9.08 s (1,182x)         |
+| Cohere 2B          | 52.53 s (204x) | **43.54 s (246x)** | **15.02 s (714x)**  | 27.07 s (396x)          |
+| GigaAM v2          | 34.18 s (314x) | **28.43 s (377x)** | **8.61 s (1,246x)** | 31.22 s (344x)          |
+
+So `pk_gpu_info.asr` is 2 from `PK_MTL_OVER_ANE_GMAC` (16,000) on, a rate
+between the M6's 9,600 and the M5 Ultra's 42,600 that no measured chip has
+tested: there a run left to choose takes the GPU though the Neural Engine's
+encoder is beside the model, and below it the Neural Engine. With no encoder
+there, or in a build without `ANE=1`, both chips take Metal, as before.
+
+The diarizer has no Neural Engine edition: 56 minutes of an 8-voice programme
+in 3.24 s on the M6's GPU and 1.3 CPU seconds, against 10.55 s and 117. Its
+speakers are CUDA's: 0.23% of the speech goes to another voice than on a GB10's
+GPU, where both GPUs give 3.7-4.4% of it to another than the CPU's int8 path.
+
+**An M4 Pro forced** (`--gpu`, chapters 1-3): Ultra 288x against its CPU's
+265x, nano 331x and 308x, GigaAM 154x and 139x, the 2B 86x and 89x, all behind
+its Neural Engine's Ultra. A GPU without Neural Accelerators is now declined
+by its family before the shaders are compiled: the first start on an M4 Pro
+took 1.38 s where the later ones took 0.33 s.
+
+### 2026-12-23 — Vulkan: no matrix shader before the matrices have been checked
+
+On the 9950X's own Radeon (Raphael, RDNA 2, which has no matrix cores; Windows
+driver 32.0.21042.62, Vulkan 1.4.315) the driver offers cooperative matrices
+and gets them wrong: `vkcheck` forced onto it fails 32 checks, the INT8 WMMA
+GEMM (11) and the attention shaders built on them (`rel_attn_wmma` 10,
+`cohere_attn_wmma` 10, `qw_prefill_attn_wmma` 1). The probe drops the INT8 GEMM
+when it fails its check and runs `dot4x8`, exact. The FP16 attention shaders
+had no check and ran on: forced with `--gpu`, nano wrote 1,415 words for 719,
+the rest repeats. libpiquito 1.0.1 and 1.1.0 give the same bytes.
+
+That GPU is declined by itself (0.05x the CPU). A faster GPU of the kind under
+the same driver need not be: the Radeon 680M is listed for its `dot4x8` rate,
+measured on Linux, whose RADV offers it no matrices.
+
+Now the first shader that uses matrices asks `matrices_right`, once a device:
+the INT8 matrix GEMM against its exact answer, or the FP16 one where there is
+no INT8. Wrong, and every attention runs its scalar shader.
+
+| GPU                      | matrices    | nano, Ultra and GigaAM before and after | nano's mean of 10, before and after | vkcheck |
+| ------------------------ | ----------- | --------------------------------------- | ----------------------------------- | ------- |
+| Radeon 8060S (evo1)      | INT8 WMMA   | the same transcripts                    | 605.8x, 600.9x                      | 207 ok  |
+| Arc Pro B50 (xeb50)      | XMX         | the same transcripts                    | 403.0x, 398.9x                      | 197 ok  |
+| NVIDIA GB10 (its Vulkan) | coopmat F16 |                                         |                                     | 196 ok  |
+
+GigaAM, which has no matrix attention, wrote nothing on that Radeon either:
+still open.
+
+### 2026-12-23 — Vulkan: GigaAM's silence on an RDNA 2 Radeon
+
+The open question above. Forced onto the 9950X's Radeon (Raphael, Windows
+driver 32.0.21042.62), GigaAM wrote nothing at any tier or length: its encoder's
+cosine to the CPU's was 0.2207 on 10 s of English. The weights read back from
+the GPU whole. With every step's buffer saved and set beside an RTX 5090's, 200
+steps agreed within 3%, and the first wrong one was the end of stack 0, its
+`Bypass` sum.
+
+`gigaam_post`'s layer mode went wrong where `q_out` is 0 and D is 1024: a
+stack's last layer, whose weight in that sum is 0.92 against 0.04 at most for
+the six before it. X, Lres and Bypass were all wrong; no other combination was.
+`vkcheck` had tried the mode with `q_out` 1 and 2 alone, and passed. It now
+tries 24 combinations and reads back all three buffers (72 checks): 12 fail on
+that Radeon with the old shader, none with the new.
+
+Tried on it:
+
+| Change                                         | `gigaam_post` failures | cosine, 10 s | transcript |
+| ---------------------------------------------- | ---------------------- | ------------ | ---------- |
+| none                                           | 12                     | 0.2207       | empty      |
+| Bypass read first, and written before X        | 12                     | 0.2207       | empty      |
+| the last layer's output quantized all the same | the case is not run    | 0.9994       | the CPU's  |
+| **Bypass added after a barrier of its own**    | **0**                  | **0.9994**   | the CPU's  |
+
+Kept the last: it puts the shader itself right, whoever calls it. (Of 130 s of
+Russian, 193 words to the CPU's 191, from none.) The arithmetic needs no such
+barrier, so this works around the driver's compiler, and `vkcheck` is what will
+say if another version needs more.
+
+Nothing changes where it was right: the same GigaAM transcript on a Radeon 8060S
+(359.9x real time against 351.4x, means of 10, spread 337-380x) and an Arc Pro
+B50 (407.0x against 407.6x). `make check-c` passes on the 8060S and the GB10.

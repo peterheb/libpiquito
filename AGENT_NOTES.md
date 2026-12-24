@@ -14,14 +14,16 @@ Moondream's post-training of NVIDIA's Parakeet TDT 0.6B v3). Parakeet TDT
 on v2 and v3 and are kept where they are the evidence a current rule rests
 on; new decisions rest on nano, the 2B and Ultra. For 1.1, GigaAM Multilingual
 v2 (ai-sage, Sber's Hugging Face organization; 21 languages, 20 of them offered) joins them for Russian and
-Romanian where it runs well, and for eleven CIS languages (docs/GIGAAM.md). Speakers come from
+Romanian where it runs well, and for eleven CIS languages (docs/GIGAAM.md). For
+1.2, Haas-ja-v1.5 (Third Intelligence) joins them for Japanese, which is all it
+writes (docs/HAAS.md). Speakers come from
 NVIDIA's Nemotron 3 Diarization, and saved voices are told apart across
 recordings with ReDimNet2 B4 (docs/VOICES.md).
 
 ## What this is
 
 - **Models:** Cohere Transcribe 2 nano (479 MB) and 2B (2,186 MB), Parakeet
-  Ultra (648 MB), GigaAM Multilingual v2 (792 MB), Parakeet TDT 0.6B v2
+  Ultra (648 MB), GigaAM Multilingual v2 (792 MB), Haas-ja-v1.5 (626 MB), Parakeet TDT 0.6B v2
   (624 MB) and v3 (648 MB); Nemotron 3
   Diarization (100 MB); ReDimNet2 B4 (9 MB). models.json is the catalog;
   `./piquito-c models --all` lists it.
@@ -40,13 +42,16 @@ recordings with ReDimNet2 B4 (docs/VOICES.md).
   RF64, streamed from a pipe) and AIFF/AIFF-C (PCM 8 to 32 bits either byte
   order, float 32/64, A-law, mu-law); any channel count; any rate, brought
   to 16 kHz.
-- **Accelerators:** a GPU, on by default on Linux and Windows: CUDA on an
-  NVIDIA GPU of compute capability 8.0 or later, Vulkan on any other ("GPU
-  acceleration"); Apple's Neural Engine or a Snapdragon's Hexagon NPU in a
-  build that asks for one ("The Neural Engine and NPUs").
+- **Accelerators:** a GPU, on by default on Linux, Windows and macOS arm64:
+  CUDA on an NVIDIA GPU of compute capability 8.0 or later, Metal 4 on Apple
+  Silicon GPUs with per-core Neural Accelerators (Apple10+, M5/M6+ on macOS
+  26+), Vulkan on any other ("GPU acceleration"); Apple's Neural Engine or a
+  Snapdragon's Hexagon NPU in a build that asks for one ("The Neural Engine
+  and NPUs").
 - **Dependencies:** the C library, libm and pthreads (and `libdl` on Linux
-  with `VULKAN=1` or `CUDA=1`); at run time, a GPU's driver where there is
-  one, opened only if present.
+  with `VULKAN=1` or `CUDA=1`, and `-framework Metal -framework Foundation` on
+  macOS arm64 with `METAL=1`); at run time, a GPU's driver where there is one,
+  opened only if present.
 - **Systems:** Linux, macOS, Windows 10 and later (MSYS2's MinGW-w64 gcc, or
   llvm-mingw's clang), Android (the NDK).
 
@@ -185,6 +190,15 @@ N1X's Vulkan was slower that day than its row above, on main as well):
 | RTX A4000, Ryzen 7 5700X, Linux | 19.86 (540x)  | 35.08 (306x) | 17.37 (618x)  |
 | RTX 3060 Laptop, i7-12800H      | 21.23 (505x)  | 62.06 (173x) | 25.92 (414x)  |
 
+On macOS 26+ with Apple10+ GPUs (M5/M6+ hardware Neural Accelerators), Metal 4
+runs by default (`gpu/mtl_*.m`, `METAL=1`). On the M5 Ultra Mac Studio (best of
+three rounds, 3/3 identical SHA-256, 2026-12-21; `gpu/CLIMB.md` also has Base
+M6, GigaAM v2 at 8.50 s / 1,262x, Nemotron-3 Diarization and Qwen3-ASR):
+
+|                         | nano          | 2B           | Ultra         |
+| ----------------------- | ------------- | ------------ | ------------- |
+| Apple M5 Ultra, Metal 4 | 7.26 (1,478x) | 15.02 (714x) | 5.69 (1,886x) |
+
 On the Neural Engine through the iOS app's debug bench, the iPhone 16e ran
 nano at 255x, the 2B at 50.0x and Ultra at 247x, its transcripts the M4
 Pro's Neural Engine's to the character, and the M1 iPad Pro at 303x, 21.5x
@@ -198,6 +212,7 @@ the WER between the two, and character edits:
 | the encoder on                       | nano (27,122 words) | 2B (27,106)     | Ultra (27,141) |
 | ------------------------------------ | ------------------- | --------------- | -------------- |
 | an NVIDIA GPU (RTX 5090, GB10, N1X)  | 7, 0.026%, 24       | 7, 0.026%, 29   | 5, 0.018%, 40  |
+| Apple M5 Ultra (Metal 4 NAX)         | 32, 0.118%, 43      | 20, 0.074%, 26  | 39, 0.144%, 55 |
 | the Neural Engine (M4 Pro, M5 Ultra) | 18, 0.066%, 165     | 17, 0.063%, 132 | 9, 0.033%, 70  |
 | the X2 Elite's NPU                   | 15, 0.055%, 92      | 9, 0.033%, 38   | 17, 0.063%, 76 |
 | the X Elite's NPU                    | 20, 0.074%, 101     |                 | 11, 0.041%, 72 |
@@ -371,13 +386,36 @@ for QNN's messages (core/cli.c, hush_begin).
 ## GPU acceleration
 
 On Linux and Windows, `make` builds two GPU APIs into libpiquito, CUDA and
-Vulkan, and a model's encoder runs on the first that takes the GPU
-(`gpu/gpu.c`). CUDA is tried first. It takes an NVIDIA GPU of compute
-capability 8.0 or later (Ampere, Ada, Hopper, Blackwell) that its probe
-adopts. Vulkan takes any other GPU, and an NVIDIA GPU that CUDA does not
-take: an older one, one CUDA measured slower than the CPU, one lost more
-often than CUDA reopens it, or a model CUDA does not run. Where neither
-takes the GPU, the CPU runs the model.
+Vulkan, and on macOS arm64 it builds Metal 4 (`METAL=1`; `METAL=0` leaves it
+out). A model's accelerator runs on the first API that takes the GPU
+(`gpu/gpu.c`): CUDA is tried first on NVIDIA sm_80+, Metal 4 on Apple Silicon
+macOS 26+, and Vulkan on any other GPU (or an NVIDIA GPU CUDA does not take).
+Where none takes the GPU, the CPU runs the model.
+
+Metal 4 (`METAL=1`, default on macOS arm64) compiles against the system `Metal`
+and `Foundation` frameworks with no Xcode Metal Toolchain at build time:
+`gpu/gen_mtl.py` bundles `gpu/metal/*.metal` (MSL 4.0) into
+`gpu/kernels_mtl.h`, which the driver compiles and caches at run time via
+`newLibraryWithSource:`. Its tier (`tier1-w8-bf16`) unpacks `.pkf` int8 weights
+to row-major unified memory in parallel and multiplies against bfloat16
+activations via `MetalPerformancePrimitives` (`mpp::tensor_ops::matmul2d`) with
+FP32 accumulation across all six model families (`gpu/mtl_parakeet.m` for
+Parakeet TDT and Haas TDT, `gpu/mtl_diar.m`, `gpu/mtl_cohere.m`,
+`gpu/mtl_gigaam.m`, `gpu/mtl_qwen.m`), including full GPU decoders for Cohere
+and Qwen3-ASR/ForcedAligner and direct `device bfloat` NAX FlashAttention on
+Apple10+ GPUs. On startup it runs a ~2 ms
+64×64×64 numerical sanity check and deterministically auto-adopts `Apple10+`
+GPUs (M5/M6/A19+ per-core Neural Accelerators, measured 1.9–5.4× faster than
+CPU SME2 from Base M6 to M5 Ultra in `gpu/CLIMB.md`) so transient background
+GPU load cannot flip runs back to the CPU; pre-M5 `Apple9` GPUs (M4) stay on
+CPU/ANE unless forced with `--gpu` or `PIQUITO_GPU_TIER=1` (which also runs the
+timed GMAC/s probe). `ANE=1 METAL=1` builds coexist cleanly (`--npu`, `--gpu`,
+`--cpu`): left to choose, a run takes the Neural Engine's encoder where it is
+beside the model, except on a GPU fast enough to outrun it (`pk_gpu_info.asr`
+2: the M5 Ultra and not the M6; `gpu/CLIMB.md`, 2026-12-23). Like CUDA and
+Vulkan, Metal bounds every command buffer wait, marks a
+stalled device lost without destroying live handles, and reopens up to three
+times per process before falling back to the CPU (`tests/lostcheck`).
 
 CUDA (`CUDA=1`; `CUDA=0` leaves it out, and it is off on macOS, Android and
 32-bit targets) needs no CUDA toolkit to build or run. `gpu/gen_ptx.py`
@@ -611,6 +649,7 @@ its words. So the high level hears a stretch again, once, when:
 
 - no word of the chunk covers it, and Silero heard at least 2 s of speech
   in it, or 1 s where it follows the end of a sentence or ends the chunk.
+  A sentence's end is . ? or !, or a mark a script has of its own (。 ？ ؟).
   At 1 s inside a sentence, a FLEURS Polish "km" left a second that gave its
   words twice; at 2 s between sentences, six of AliceBench's chunks lost
   words that 1 s gets back.
@@ -643,7 +682,8 @@ it (`Gracias,Pues`, `ойлайды.Бұған`). Over GigaAM's 20 FLEURS and Co
 Voice sets run together (not English) that split 179 words, and WER fell
 from 31.70% to 30.42%. Parakeet's and Cohere's first pieces carry their
 space, and their JSON is as before (docs/GIGAAM.md, "A stretch heard again
-starts a word").
+starts a word"). Haas's carry it into Japanese, which has none, and the joined
+text leaves it out there (docs/HAAS.md, "Stretches joined").
 
 A stretch ends where the chunk's next word starts as the model wrote it,
 and GigaAM writes the first word after a pause late: against Parakeet
@@ -1079,11 +1119,14 @@ backend/     the seam (kernels.h, and kernels.c, which picks the backend that
              amx-int8/); a CLIMB.md beside each tuned backend
 npu/         the encoder on an NPU, in a build that asks for one: Core ML's
              (ane.m, make ANE=1) and QNN's (qnn.c, make QNN=1)
-gpu/         the encoders on a GPU behind gpu.h: CUDA (cu_device.c,
+gpu/         the encoders and decoders on a GPU behind gpu.h: CUDA (cu_device.c,
              cu_parakeet.c, cu_cohere.c, cu_diar.c, cuda/*.cu -> kernels_ptx.h
-             by gen_ptx.py, cu_min.h) and Vulkan (vk_device.c, vk_parakeet.c,
-             vk_cohere.c, vk_diar.c, shaders/*.comp -> shaders_spv.h,
-             vk_min.h); gpu/CLIMB.md records their measurements
+             by gen_ptx.py, cu_min.h), Metal 4 on macOS arm64 (mtl_device.m,
+             mtl_parakeet.m, mtl_diar.m, mtl_cohere.m, mtl_gigaam.m, mtl_qwen.m,
+             metal/*.metal -> kernels_mtl.h by gen_mtl.py), and Vulkan
+             (vk_device.c, vk_parakeet.c, vk_cohere.c, vk_diar.c,
+             shaders/*.comp -> shaders_spv.h, vk_min.h); gpu/CLIMB.md records
+             their measurements
 tools/       the converters, the float64 reference, the corpora, the
              quantization experiments; ane/ and qnn/, the NPUs' makers and
              CLIMB.md records; catalog.py, models.json as core/catalog.c

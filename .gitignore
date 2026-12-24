@@ -10,6 +10,7 @@
 /tests/poolcheck-tsan
 /tests/vkcheck
 /tests/cucheck
+/tests/mtlcheck
 /tests/q8check
 /tests/qwencheck
 /tests/qwenscore
@@ -19,6 +20,7 @@
 /tests/cocheck
 /tests/cocheck-san
 /tests/gacheck
+/tests/haascheck
 /tests/pkfcheck-san
 /tests/*.tmp
 /tests/pkfcheck.wav

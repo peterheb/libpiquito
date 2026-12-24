@@ -373,6 +373,43 @@
  *   dec.embed [V+1][P] f32; dec.l0.wx, .wh [4P][P] mat, .b [4P]
  *   joint.enc.w [J][D], .pred.w [J][P], .out.w [O][J] mat + .b   O = up16(V+1)
  *   vad.*                                                   Silero VAD
+ *
+ * -------------------------------------------------------------- haas-tdt --
+ *
+ * Third Intelligence's Haas TDT ("haas-tdt", docs/HAAS.md;
+ * tools/piquito_tools/haas.py writes it): Parakeet TDT's mel preprocessor,
+ * 24-layer FastConformer encoder (with RelPositionalEncoding's
+ * xscaling = sqrt(d_model) folded into sub.out.{w,b}), ReLU TDT joint and
+ * Silero VAD, paired with a 2-layer Kimi Delta Attention (KDA) prediction
+ * network, an optional learned `intended` (`--clean`) mode vector, and a
+ * byte-fallback SentencePiece vocabulary (PK_PIECE_BYTE + NeMo punctuation).
+ * Metadata carries `languages`, `license`, `source_sha256` and `pktito_min`.
+ *
+ * Params: Parakeet TDT's params above, plus:
+ *   xscaling                              0 or 1 (folded into sub.out.{w,b})
+ *   kda_heads kda_head_dim kda_v_dim      H, kh (multiple of 16), vh (multiple of 32)
+ *   kda_conv kda_final_norm               ShortConv taps W, 0 or 1
+ *   has_clean_mode                        0 or 1 (dec.mode.clean present)
+ *   late_frames                           0 to 16: the encoder frames these
+ *                                         weights write a token after its
+ *                                         sound, measured (tools/wordtimes.py)
+ *                                         and taken back from its times
+ *
+ * Tensors: Parakeet TDT's mel.*, pos.freq, sub.*, l<i>.*, joint.* and vad.*,
+ * with dec.* replaced by (K = H*kh, Vd = H*vh,
+ * I = up16(2K + Vd + 2vh + H)):
+ *   dec.embed [V+1][P] f32                row V (blank) is zeros
+ *   dec.mode.clean [P] f32                present when has_clean_mode == 1
+ *   dec.l<i>.norm.w, .b [P] f32
+ *   dec.l<i>.in [I][P] q8                [q; k; v; f0; g0; b_raw], zero-padded
+ *   dec.l<i>.conv [2K+Vd][W] f32          causal ShortConv taps for q, k, v
+ *   dec.l<i>.f1 [K][vh] q8
+ *   dec.l<i>.g1 [Vd][vh] q8, .g1.b [Vd] f32
+ *   dec.l<i>.a [H] f32                    exp(A_log) > 0
+ *   dec.l<i>.dt_bias [K] f32
+ *   dec.l<i>.o_norm [vh] f32
+ *   dec.l<i>.o_proj [P][Vd] q8
+ *   dec.norm.w, .b [P] f32                present when kda_final_norm == 1
  */
 #ifndef PK_PKF_H
 #define PK_PKF_H
@@ -391,11 +428,11 @@ enum { PK_F32 = 0, PK_Q8 = 1, PK_I32 = 2, PK_BF16 = 3, PK_U32 = 4, PK_NTYPES };
 enum { PK_PARAM_U32 = 0, PK_PARAM_I32 = 1, PK_PARAM_F32 = 2 };
 enum { PK_PIECE_NORMAL = 1, PK_PIECE_UNKNOWN = 2, PK_PIECE_CONTROL = 3,
        PK_PIECE_USER = 4, PK_PIECE_UNUSED = 5,
-       PK_PIECE_BYTE = 6 };       /* one byte, a part of a character: a "cohere-asr" file's alone */
+       PK_PIECE_BYTE = 6 };       /* one byte, a part of a character: "cohere-asr" and "haas-tdt" */
 
 typedef struct {
     uint32_t magic, version;
-    char     arch[32];            /* NUL-terminated: "parakeet-tdt", "sortformer", "redimnet2", "cohere-asr", "qwen3-asr" or "gigaam-rnnt" */
+    char     arch[32];            /* NUL-terminated: "parakeet-tdt", "haas-tdt", "sortformer", "redimnet2", "cohere-asr", "qwen3-asr" or "gigaam-rnnt" */
     char     name[64];            /* NUL-terminated: "parakeet-tdt-0.6b-v2" */
     uint32_t n_params, n_tensors;
     uint64_t params_off, tensors_off;
