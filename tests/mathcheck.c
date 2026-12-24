@@ -1,7 +1,7 @@
 /* core/vmath.h against the platform's double-precision functions.
  *
  * Every float x in a function's domain (or one in 61, by default) through
- * pk_expf, pk_sigmoidf, pk_tanhf and pk_erff, each held to the double result rounded
+ * pk_expf, pk_sigmoidf, pk_softplusf, pk_tanhf and pk_erff, each held to the double result rounded
  * once to float, which differs from the correctly rounded float only where
  * the double lands within an ulp of a float's rounding boundary: never, for
  * any purpose here. The distance is counted in floats, so 1 is the next
@@ -10,6 +10,8 @@
  *   exp      [-87, 88]       inside the clamp; past it the result is the
  *                            clamp's own e^-87 or e^88
  *   sigmoid  [-87, inf)      below it 1/(1 + e^88) at most, which is 6e-39
+ *   softplus [-87, inf)      below it the clamp's e^-87, as exp's; the
+ *                            thresholds at u = 2^-25 and x = 20 among them
  *   tanh     every float
  *   erf      every float
  *   log      every positive finite float
@@ -22,8 +24,8 @@
  * on the cases that rounding twice gets wrong, and on special and random
  * values; elsewhere it is held to one of those cases.
  *
- *     ./tests/mathcheck          one float in 61: half a second
- *     ./tests/mathcheck --all    every float: 28 s on an M4 Pro, 20 min on a Pi 3
+ *     ./tests/mathcheck          one float in 61: 2 s on an M4 Pro, 53 s on a Pi 3
+ *     ./tests/mathcheck --all    every float: 93 s on an M4 Pro, 7 min on a 12900HK
  */
 #include "vmath.h"
 
@@ -73,7 +75,7 @@ static void check(stat *s, float x, float got, double want) {
 int main(int argc, char **argv) {
     const uint32_t step = argc > 1 && !strcmp(argv[1], "--all") ? 1 : 61;
     stat se = { "exp", 0, 0, 0, 0 }, ss = { "sigmoid", 0, 0, 0, 0 }, st = { "tanh", 0, 0, 0, 0 };
-    stat sf = { "erf", 0, 0, 0, 0 };
+    stat sf = { "erf", 0, 0, 0, 0 }, sp = { "softplus", 0, 0, 0, 0 };
     stat sl = { "log", 0, 0, 0, 0 }, sn = { "sin", 0, 0, 0, 0 }, sc = { "cos", 0, 0, 0, 0 };
     uint64_t sqrt_bad = 0, sqrt_n = 0;
     for (uint64_t u = 0; u < (1ull << 32); u += step) {
@@ -84,8 +86,11 @@ int main(int argc, char **argv) {
             continue;
         if (x >= -87.0f && x <= 88.0f)
             check(&se, x, pk_expf(x), exp((double)x));
-        if (x >= -87.0f)
+        if (x >= -87.0f) {
             check(&ss, x, pk_sigmoidf(x), 1.0 / (1.0 + exp(-(double)x)));
+            /* x + log(1 + e^-x) above 0, which a large x does not overflow */
+            check(&sp, x, pk_softplusf(x), x > 0 ? x + log1p(exp(-(double)x)) : log1p(exp((double)x)));
+        }
         check(&st, x, pk_tanhf(x), tanh((double)x));
         check(&sf, x, pk_erff(x), erf((double)x));
         if (x > 0 && isfinite(x))
@@ -178,13 +183,14 @@ int main(int argc, char **argv) {
 #endif
 
     /* the bounds core/vmath.h states: `--all` on an M4 Pro, a 12900HK and a
-     * Pi 3B+, which agree to the last digit printed */
-    const double bound[7] = { 1, 1, 2, 1, 1, 1, 1 };
-    stat *all[7] = { &se, &st, &ss, &sf, &sl, &sn, &sc };
+     * Pi 3B+, which agree to the last digit printed (softplus's on the first
+     * two, and one float in 61 of it on a Pi 3B+ and a Pi 5) */
+    const double bound[8] = { 1, 1, 2, 1, 1, 1, 1, 1 };
+    stat *all[8] = { &se, &st, &ss, &sf, &sl, &sn, &sc, &sp };
     int bad = sqrt_bad != 0 || fma_bad;
     printf("mathcheck sqrt     %llu floats: sqrt(x * x) is |x| %s\n", (unsigned long long)sqrt_n,
            sqrt_bad ? "NOT everywhere  FAIL" : "for every one");
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         stat *s = all[i];
         int over = s->max_ulp > bound[i];
         printf("mathcheck %-8s %llu floats: at most %.0f ulp (at %a), %.4f%% not the rounded double%s\n",

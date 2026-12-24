@@ -23,6 +23,7 @@
  *   pk_tanhf    at most 1 ulp everywhere; 0.17% not
  *   pk_erff     at most 1 ulp everywhere; 0.70% not
  *   pk_sigmoidf at most 2 ulp on [-87, inf); 5.2% not
+ *   pk_softplusf at most 1 ulp on [-87, inf); 2.5% not
  *   pk_logf     at most 1 ulp on every positive float; a handful of the 2.1e9 not
  *   pk_sincosf  0 ulp on the 25 million angles the positional encoding takes
  *               at 30 minutes, the diarizer's 21,888 rotary angles and a
