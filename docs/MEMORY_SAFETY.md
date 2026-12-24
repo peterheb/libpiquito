@@ -46,9 +46,9 @@ pointer into the file. It checks:
 
 - **the header**: at least 256 bytes and at most 16 GB, which bounds every sum
   below well inside 64 bits; the magic and the version; the declared size
-  equal to the real one; the architecture, "parakeet-tdt", "sortformer"
-  (a diarizer's), "redimnet2" (a speaker embedder's), "cohere-asr" (a
-  Cohere Transcribe 2 model's), "qwen3-asr" (a Qwen3-ASR model's or its
+  equal to the real one; the architecture, "parakeet-tdt", "haas-tdt" (a
+  Haas TDT model's, docs/HAAS.md), "sortformer" (a diarizer's), "redimnet2"
+  (a speaker embedder's), "cohere-asr" (a Cohere Transcribe 2 model's), "qwen3-asr" (a Qwen3-ASR model's or its
   forced aligner's) or "gigaam-rnnt" (a GigaAM Multilingual RNN-T model's),
   and the model's name each NUL-terminated within its field
   and NUL-padded after; the reserved bytes zero; 1 to 256 params and 1 to
@@ -65,8 +65,8 @@ pointer into the file. It checks:
   table inside the blob; the offsets starting at 0 and never going backward,
   the last one inside the blob with four bytes left for the punctuation's
   length; each type 1 to 5 (normal, unknown, control, user-defined, unused),
-  and in a "cohere-asr" file 6 too, a byte piece, whose text is one byte
-  and may be any; every other piece and the punctuation well-formed UTF-8 - no
+  and in a "cohere-asr" or "haas-tdt" file 6 too, a byte piece, whose text is
+  one byte and may be any; every other piece and the punctuation well-formed UTF-8 - no
   overlong form, no surrogate, nothing past U+10FFFF - and free of NUL, since
   a transcript is a C string; but in a "qwen3-asr" file a piece of types 1
   to 5 is bytes of any length and any value, a NUL among them, since
@@ -75,8 +75,8 @@ pointer into the file. It checks:
 - **the metadata**: whole strings, each terminated inside the table, in key and
   value pairs, no empty key, every string UTF-8; `pktito_min`, where there
   is one, a version of three numbers of three digits at most and no later
-  than the engine's own; and in a "cohere-asr", "qwen3-asr" or "gigaam-rnnt"
-  file `languages`, `license`, `pktito_min` and a `source_sha256` of 64 hex
+  than the engine's own; and in a "cohere-asr", "qwen3-asr", "gigaam-rnnt" or
+  "haas-tdt" file `languages`, `license`, `pktito_min` and a `source_sha256` of 64 hex
   digits, each there and not empty.
 - **each tensor**: its name NUL-terminated within 48 bytes, NUL-padded, no name
   twice; type f32 or q8, or in a "cohere-asr" file i32, a table, or bf16, or in a "qwen3-asr" file u32, its merges (tests/qwencheck.c holds a "qwen3-asr" file to these by name); one or two dimensions, neither zero, a vector's second
@@ -152,6 +152,15 @@ Byte-valid is not model-valid. The binder then:
   labels than twice the chunk's frames is not aligned at all. A
   transcript's text is UTF-8 whatever the tokens: a run of byte pieces
   that is not well-formed is written as U+FFFD, and a NUL not at all;
+- for a Haas TDT model (`"haas-tdt"`), reads Parakeet's params and its own:
+  1 to 64 heads in the prediction network, keys of 16 to 256 a head in
+  multiples of 16, values of 32 to 256 in multiples of 32, a convolution over
+  1 to 16 tokens, at most 16 frames taken back from a token's time
+  (`late_frames`), and three switches of 0 or 1, for scaling the encoder's
+  input, a final norm and the clean style, whose vector and norms are bound
+  only where the file says it has them; derives the shapes of the prediction
+  network's tensors, in 1 to 16 layers, from those; and refuses a head whose
+  decay rate, `dec.l*.a`, is not positive;
 - for a GigaAM Multilingual RNN-T model (`"gigaam-rnnt"`), reads its own params
   — 16000 Hz, `n_fft` and `win_length` both 320 (the frontend's FFT is a
   320-point one, core/gigaam.c's `stft320_power`), 1 to 4 Zapformer stacks
@@ -168,7 +177,7 @@ Byte-valid is not model-valid. The binder then:
   encoder_coreml, u32 1 and nothing else, as a slim file's (`piquito-tools
 slim`), whose encoder is a Core ML model's or the NPU's compiled graph:
   then binds none of the encoder's tensors and, as for any tensor it did not
-  bind, refuses a file holding one. Parakeet's and Cohere's encoder is the
+  bind, refuses a file holding one. Parakeet's, Haas's and Cohere's encoder is the
   subsampling and the layers; GigaAM's is the frontend, the stacks, every
   layer but its FiLM weights, the rotation, the output norm and the fusion
   but for its language columns and bias, which a slim GigaAM file keeps with
@@ -349,7 +358,13 @@ its tokens inside the vocabulary, its text UTF-8 at every cut, and the words
 and times of its own tokens and of tokens it never wrote - every kind of
 piece, ids past the vocabulary, more of them than a chunk holds - inside
 the chunk and in order; a recording's chunks on three threads and on one,
-the same tokens and times; and on tests/data/tiny-gigaam.pkf, a GigaAM
+the same tokens and times; and on tests/data/tiny-haas.pkf, a Haas TDT
+model's: each of its params out of range, a decay rate of zero and one below
+it, a byte piece of three bytes, the metadata it must have dropped one at a
+time, a language and a context refused, the clean style on one thread and on
+three, the same tokens and text, its tokens' words, and the text of stretches
+joined where the second opens with a word mark, before a Japanese character
+or a Latin word; and on tests/data/tiny-gigaam.pkf, a GigaAM
 Multilingual RNN-T model's: each of its params out of range or out of step
 with the stacks, FiLM mask, language count, or rotary frequencies, every
 tensor dropped or resized, a frontend whose first convolution is wider than

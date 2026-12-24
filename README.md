@@ -70,7 +70,7 @@ piquito-c.exe then runs from cmd or PowerShell. Neither shell expands
 | Cohere Transcribe 2 (2B)    | the same 14, larger and more accurate than nano              | 2,186 MB       |
 | Parakeet Ultra              | 24 European languages                                        | 648 MB         |
 | GigaAM Multilingual v2      | 20, Russian, Kazakh, Uzbek and Georgian among them           | 792 MB         |
-| Haas-ja-v1.5                | Japanese alone, the most accurate in it                      | 626 MB         |
+| Haas-ja-v1.5                | Japanese alone, the most accurate on everyday recordings     | 626 MB         |
 | Parakeet TDT 0.6B v2 and v3 | English (v2), or 24 European languages (v3); still supported | 624 and 648 MB |
 | Nemotron 3 Diarization      | who speaks when, up to 8 speakers                            | 100 MB         |
 
